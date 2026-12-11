@@ -1,0 +1,28 @@
+[package]
+name = "dt-studio"
+version = "0.1.0"
+edition = "2021"
+description = "Dirt Town Vehicle Studio: turn a Blender model into a Dirt Town vehicle mod and edit it visually"
+publish = false
+
+[features]
+default = ["gui"]
+# the desktop window (Tauri); without it the binary is the CLI plus `--serve` (browser mode)
+gui = ["dep:tauri", "dep:tauri-build", "dep:tauri-runtime"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+toml = { version = "0.8", features = ["preserve_order"] }
+tiny_http = "0.12"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+tauri = { version = "2", optional = true }
+tauri-runtime = { version = "2", optional = true }
+
+[build-dependencies]
+tauri-build = { version = "2", optional = true }
+
+[profile.release]
+opt-level = 3
+lto = true
+strip = true
