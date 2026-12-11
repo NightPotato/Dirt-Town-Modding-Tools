@@ -593,6 +593,16 @@ function buildOverlays() {
   { const wh = it.wheels || {}; (it.axle || []).forEach((a, ai) => { const tr = (a.track ?? 2) / 2, sel = isSel("axle", ai); for (const sx of [1, -1]) G(a.body).add(mkCyl([sx * tr, a.y ?? 0.5, a.z ?? 0], wh.radius ?? 0.5, wh.width ?? 0.3, 0x4fb89a, { table: "axle", index: ai, field: null, label: `axle ${a.name} on ${a.body}` }, sel)); }); }
   (it.seat || []).forEach((st, i) => { if (st.eye) G(st.body).add(mkSphere(st.eye, 0xffe066, 0.16, { table: "seat", index: i, field: "eye", label: "driver's eye" }, isSel("seat", i))); });
   (it.hitch || []).forEach((h, i) => { if (h.at) G(h.body).add(mkSphere(h.at, 0x66e0a3, 0.13, { table: "hitch", index: i, field: "at", label: `hitch pin ${h.name || ""}` }, isSel("hitch", i))); });
+  if (it.winch && typeof it.winch === "object") {
+    const w = it.winch, g = G(bs[0]?.name), fl = w.mount || [0, 0, 0], re = w.remote_mount || [0, 0, 0], selF = isSel("winch", 0) && S.selOverlay.field !== "remote_mount", selR = isSel("winch", 0) && S.selOverlay.field === "remote_mount";
+    const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.34, 20, 1, true), new THREE.MeshBasicMaterial({ color: 0xff9a3c, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthTest: false }));
+    drum.rotation.z = Math.PI / 2; drum.position.set(fl[0], fl[1], fl[2] - 0.2); drum.renderOrder = 4; g.add(drum);
+    g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(fl[0], fl[1], fl[2] - 0.2), new THREE.Vector3(...fl), new THREE.Vector3(fl[0], fl[1] - 0.04, fl[2] + 0.45)]), new THREE.LineBasicMaterial({ color: 0xff9a3c, depthTest: false, transparent: true, opacity: 0.95 })));
+    const hook = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.016, 8, 16), new THREE.MeshBasicMaterial({ color: 0xff9a3c, depthTest: false })); hook.position.set(fl[0], fl[1] - 0.04, fl[2] + 0.5); hook.renderOrder = 6; g.add(hook);
+    g.add(mkSphere(fl, 0xff9a3c, 0.12, { table: "winch", index: 0, field: "mount", label: "winch fairlead (the line leaves here, the hook rests here)" }, selF));
+    g.add(mkBox(re, [0.045, 0.08, 0.025], 0x38d6e8, { table: "winch", index: 0, field: "remote_mount", label: "winch remote (hangs here when nobody holds it)" }, selR));
+    if (w.lever) { /* the lever is a control: nothing to draw */ }
+  }
   (it.recovery || []).forEach((r, i) => { if (r.at) G(r.body).add(mkEye(r.at, r.side, r.through, r.drawn, { table: "recovery", index: i, field: "at", label: `tow point ${i + 1} (${r.side}) on ${r.body}` }, isSel("recovery", i))); });
   (it.joint || []).forEach((j, i) => {
     if (!j.at) return;
@@ -604,12 +614,13 @@ function buildOverlays() {
 }
 
 // translate gizmo for the selected overlay's point
+const rowAt = (table, index) => { const v = item()[table]; return Array.isArray(v) ? v[index] : index === 0 ? v : undefined; };
 function targetOf(sel) {
   if (!sel) return null;
   const it = item(); let obj;
   if (sel.sub === "shape") obj = it.body?.[sel.index]?.shape?.[sel.si];
-  else obj = it[sel.table]?.[sel.index];
-  if (!obj || !sel.field || !Array.isArray(obj[sel.field])) return null;
+  else obj = rowAt(sel.table, sel.index);
+  if (!obj || typeof obj !== "object" || !sel.field || !Array.isArray(obj[sel.field])) return null;
   return { obj, field: sel.field };
 }
 // gizmo for the selected overlay: arrows to move a point; on a box shape also handles to size it (a cube on each face) and rotate it (a ring per axis)
@@ -1071,8 +1082,10 @@ function singleSection(table, label) {
       if (table === "deck") d.body = bodies()[0]?.name || "";
       if (table === "winch") { Object.assign(d, { mount: [0, 0.4, (item().body?.[0]?.shape?.[0]?.box?.[2] ?? 2) + 0.1], remote_mount: [1, 0.55, 0.2] }); const l = (item().control || []).find((c) => c.kind === "axis" && /winch/i.test(c.name)); if (l) d.lever = l.name + ".value"; }
       if (table === "exhaust") Object.assign(d, { part: partNames()[0] || "", at: [0, 0, 0], aim: [0, 1, 0] });
-      item()[table] = d; changed(); renderPanel(true);
+      item()[table] = d; if (table === "winch") { S.selOverlay = { table, index: 0, field: "mount" }; S.osel = { table, index: 0 }; }
+      changed(); renderPanel(true);
     } }, "+ Add")));
+  if (table === "winch" && o) root.append(el("div", { class: "row" }, el("button", { class: "small", title: "Select the winch in the viewport", onclick: () => { selectItem("winch", 0); } }, "Show in the viewport"), el("span", { class: "dim" }, "orange: fairlead and hook · blue: remote")));
   if (!o) { root.append(el("div", { class: "help" }, spec.help || "not used")); return root; }
   if (spec.free) {
     const ta = el("textarea", { rows: 6, style: "width:100%;font:12px ui-monospace,monospace" }, JSON.stringify(o, null, 2));
@@ -1600,7 +1613,7 @@ function initLayout() {
 // ---------------------------------------------------------------- properties: what the outliner selected, edited on the right
 S.osel = null; // { table, index }: a row of the item (a body, a joint, a unit) chosen in the outliner or the viewport
 function selectItem(table, index) {
-  const field = { body: "center_of_mass", seat: "eye" }[table] || "at";
+  const field = { body: "center_of_mass", seat: "eye", winch: "mount" }[table] || "at";
   S.osel = { table, index }; S.sel = new Set(); S.selOverlay = { table, index, field }; S.rtab = "props";
   applyObjectStyles(); buildOverlays(); renderPanel(); renderOutliner();
 }
@@ -1614,7 +1627,7 @@ function goWhere(where) {
 function propTarget() {
   if (S.sel.size) return { kind: "parts" };
   const o = S.osel;
-  if (o && item()[o.table]?.[o.index]) return { kind: "item", table: o.table, index: o.index };
+  if (o && rowAt(o.table, o.index)) return { kind: "item", table: o.table, index: o.index };
   return { kind: "none" };
 }
 function panelProperties(p) {
@@ -1635,9 +1648,9 @@ function panelProperties(p) {
     return;
   }
   if (t.kind === "item") {
-    const { table, index } = t, row = it[table][index], spec = S.schema.tables[table];
+    const { table, index } = t, row = rowAt(table, index), spec = S.schema.tables[table];
     title.textContent = `· ${table.replace(/_/g, " ")}${row.name ? " “" + row.name + "”" : ""}`;
-    p.append(arraySection(table, { only: index }));
+    p.append(spec.array === false ? singleSection(table) : arraySection(table, { only: index }));
     if (row.name && (GRAPH_COL[table] !== undefined || table === "joint")) { const miss = missingInputs(table, row); p.append(el("h3", {}, "Connections", el("span", { class: "sp" }), miss.length ? el("span", { class: "warnchip", title: "required but empty" }, "needs " + miss.join(", ")) : null, el("button", { class: "small", title: "Show this unit in the signal graph", onclick: () => goTab("signals") }, "in graph")), connectionsView(table, row)); }
     if (table === "body") {
       const mine0 = (S.scene?.objects || []).map((o) => o.name).filter((n) => { const a = S.project.source.kind === "blend" ? assignOf(n) : { part: true }; return a.part && bindOf(n).body === row.name; });
@@ -3467,6 +3480,7 @@ if (new URLSearchParams(location.search).has("shapetest")) {
   const q = new URLSearchParams(location.search);
   if (q.has("select") || q.has("selpart")) { const t = setInterval(() => { if (!S.scene || !S.project) return; clearInterval(t); setTimeout(() => {
     if (q.get("select")) { const [tb, ix] = q.get("select").split(":"); selectItem(tb, Number(ix)); }
+    if (q.has("yaw")) { orbit.yaw = Number(q.get("yaw")); orbit.pitch = Number(q.get("pitch") || 0.15); if (q.has("dist")) orbit.dist = Number(q.get("dist")); redraw(); }
     if (q.get("selpart")) setSelection(q.get("selpart").split(","), false);
   }, 700); }, 200); }
 }
@@ -3766,6 +3780,29 @@ if (new URLSearchParams(location.search).has("listtest")) {
         goTab("drive"); await wait(); const ax = rowOf("axles"); out.push(`road drive axles as a list: ${ax ? [...ax.querySelectorAll(".srow input")].map((i) => i.value).join(", ") : "not found"}`);
       } catch (e) { errs.push(e.stack || String(e)); }
       const pre = document.createElement("pre"); pre.id = "listtest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
+    }, 800);
+  }, 200);
+}
+// test hook: ?winchtest checks the winch is drawn, selectable and movable
+if (new URLSearchParams(location.search).has("winchtest")) {
+  const t = setInterval(() => {
+    if (!S.scene || !S.project) return; clearInterval(t);
+    setTimeout(async () => {
+      const out = [], errs = [], wait = (ms = 150) => new Promise((r) => setTimeout(r, ms));
+      const mine = () => olPick.filter((m) => m.userData.table === "winch");
+      try {
+        out.push(`winch row in the file: ${JSON.stringify(item().winch)}; pickable overlays: ${mine().map((m) => m.userData.field).join(", ")}`);
+        selectItem("winch", 0); await wait();
+        out.push(`selected: osel ${JSON.stringify(S.osel)}, panel title "${$("#prop-title").textContent}", gizmo handles ${gizmo.children.length}`);
+        const t0 = targetOf(S.selOverlay); out.push(`move target: field ${t0?.field} = ${JSON.stringify(t0?.obj[t0.field])}`);
+        S.selOverlay = { table: "winch", index: 0, field: "remote_mount" }; buildOverlays(); await wait();
+        const t1 = targetOf(S.selOverlay); out.push(`remote target: ${JSON.stringify(t1?.obj[t1.field])}, handles ${gizmo.children.length}`);
+        const w = item().winch; delete item().winch; changed(); renderPanel(true); await wait(); out.push(`removed: pickable ${mine().length}`);
+        goTab("drive"); await wait();
+        const h = [...document.querySelectorAll("h3")].find((x) => x.firstChild?.textContent === "Winch"); h.querySelector("button").click(); await wait();
+        out.push(`added again: ${JSON.stringify(item().winch)}; drawn ${mine().length} overlays; selected ${JSON.stringify(S.selOverlay)}`);
+      } catch (e) { errs.push(e.stack || String(e)); }
+      const pre = document.createElement("pre"); pre.id = "winchtest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
     }, 800);
   }, 200);
 }
