@@ -158,7 +158,23 @@ pub fn referenced_files(item: &Value) -> Vec<String> {
 
 /// What export may call on: the developers' tools folder and uv (which runs mod_walk.py and mod_coarse.py).
 #[derive(Default, Clone)]
-pub struct Env { pub tools: Option<PathBuf>, pub uv: Option<PathBuf> }
+pub struct Env { pub tools: Option<PathBuf>, pub uv: Option<PathBuf>, /** every item of the mod as (id, item file), for mod.toml; empty means just this one */ pub items: Vec<(String, String)> }
+
+/// A saved project holds one item (the old format: the project itself) or several: { "dtprojVersion": 2, "activeItem": n, "items": [project, ...] }.
+pub fn split_doc(doc: Value) -> (Vec<Value>, usize) {
+    if let Some(items) = doc["items"].as_array().filter(|a| !a.is_empty() && a.iter().all(|x| x["source"].is_object())) {
+        return (items.clone(), doc["activeItem"].as_u64().unwrap_or(0) as usize);
+    }
+    (vec![doc], 0)
+}
+pub fn make_doc(mut items: Vec<Value>, active: usize) -> Value {
+    if items.len() == 1 { return items.remove(0); }
+    json!({"dtprojVersion": 2, "activeItem": active, "items": items})
+}
+/// The (id, item file) list mod.toml names.
+pub fn item_list(projects: &[Value]) -> Vec<(String, String)> {
+    projects.iter().map(|p| { let id = p["itemId"].as_str().unwrap_or("vehicle").to_string(); let f = format!("{}.toml", id); (id, f) }).collect()
+}
 
 pub struct ExportOut { pub ok: bool, pub log: Vec<String>, pub files: Vec<String>, pub item: Value }
 
@@ -178,7 +194,7 @@ pub fn export(p: &Value, schema: &Value, blender_bin: Option<&Path>, outdir: &Pa
     let official = p["export"]["official"].as_bool().unwrap_or(true);
     if kind == "blend" {
         let bb = blender_bin.ok_or("Blender was not found: set its path in Settings")?;
-        if official && env.tools.is_none() { return Err("The developers' tools were not found. Set the folder that holds mod_build.py (the zip's tools/ folder) in Settings, or switch to the direct writer under Check & Export.".into()); }
+        if official && env.tools.is_none() { return Err("The developers' tools were not found. Set the folder that holds mod_build.py (the zip's tools/ folder) in Settings, or switch to the direct writer under Export.".into()); }
         let pp = work.join("export_project.json");
         std::fs::write(&pp, serde_json::to_vec(p).unwrap()).map_err(|e| e.to_string())?;
         let r = blender::run(bb, Some(Path::new(p["source"]["path"].as_str().unwrap_or(""))), "export", &[pp.to_string_lossy().into(), outdir.to_string_lossy().into(), mesh_name.clone(), if official { "glb".into() } else { "mesh".into() }], work)?;
@@ -189,7 +205,7 @@ pub fn export(p: &Value, schema: &Value, blender_bin: Option<&Path>, outdir: &Pa
         if ok && official {
             // the developers' own packer: the GLB becomes the .mesh, with the checks the game makes of it
             let tools = env.tools.clone().unwrap();
-            std::fs::write(outdir.join("mod.toml"), tomlw::emit_mod(&p["mod"], &[(id.clone(), format!("{}.toml", id))])).map_err(|e| e.to_string())?; // mod_build.py works on a mod folder
+            std::fs::write(outdir.join("mod.toml"), tomlw::emit_mod(&p["mod"], &(if env.items.is_empty() { vec![(id.clone(), format!("{}.toml", id))] } else { env.items.clone() }))).map_err(|e| e.to_string())?; // mod_build.py works on a mod folder
             let pr = blender::run(bb, None, "pack", &[tools.to_string_lossy().into(), outdir.to_string_lossy().into()], work)?;
             let res = pr.result.clone().unwrap_or(json!({"ok": false, "msg": blender::tail(&pr.log, 8), "out": ""}));
             if p["export"]["keep_glb"] != true { let _ = std::fs::remove_file(outdir.join(format!("{}.glb", mesh_name))); }
@@ -284,7 +300,7 @@ pub fn export(p: &Value, schema: &Value, blender_bin: Option<&Path>, outdir: &Pa
     if ok {
         let comment = format!("{}, written by Dirt Town Vehicle Studio (mod format 2).\nFrame: x = left, y = up, z = forward. In-game behaviour is untested until the game loads it.", item["name"].as_str().unwrap_or(&id));
         std::fs::write(outdir.join(format!("{}.toml", id)), tomlw::emit(&item, schema, &comment)).map_err(|e| e.to_string())?;
-        std::fs::write(outdir.join("mod.toml"), tomlw::emit_mod(&p["mod"], &[(id.clone(), format!("{}.toml", id))])).map_err(|e| e.to_string())?;
+        std::fs::write(outdir.join("mod.toml"), tomlw::emit_mod(&p["mod"], &(if env.items.is_empty() { vec![(id.clone(), format!("{}.toml", id))] } else { env.items.clone() }))).map_err(|e| e.to_string())?;
         files.push(format!("{}.toml", id));
         files.push("mod.toml".into());
         // the developers' far copy and walk surface: made from the finished folder, then named in [model]

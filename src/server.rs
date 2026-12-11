@@ -14,6 +14,8 @@ const THREE: &str = include_str!("../web/vendor/three.module.min.js");
 const SCHEMA: &str = include_str!("../schema.json");
 
 pub struct State {
+    pub slots: Vec<Slot>,
+    pub active: usize,
     pub project: Value,
     pub path: Option<PathBuf>,
     pub scene: Value,
@@ -32,14 +34,19 @@ fn err_reply(code: u16, m: &str) -> Reply { (code, "application/json", serde_jso
 pub fn schema() -> Value { serde_json::from_str(SCHEMA).expect("schema.json") }
 
 pub fn findings(st: &State) -> Vec<Value> {
-    let p = &st.project;
+    let mut f = findings_of(&st.project, &st.mesh_info);
+    f.extend(mod_findings(st));
+    f
+}
+
+pub fn findings_of(p: &Value, mesh_info: &Value) -> Vec<Value> {
     let schema = schema();
     let mut files: HashMap<String, PathBuf> = HashMap::new();
     for (k, v) in p["files"].as_object().cloned().unwrap_or_default() { if let Some(s) = v.as_str() { files.insert(k, s.into()); } }
     let mod_dir = if p["source"]["kind"] == "mesh" { p["source"]["path"].as_str().map(PathBuf::from) } else { None };
     let parts: Vec<check::PartInfo> = p["parts"].as_array().cloned().unwrap_or_default().iter().filter_map(|x| x["name"].as_str().map(|n| check::PartInfo { name: n.to_string(), parent: x["parent"].as_str().map(String::from) })).collect();
     let areas: Option<Vec<String>> = match p["source"]["kind"].as_str() {
-        Some("mesh") => st.mesh_info["areas"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()),
+        Some("mesh") => mesh_info["areas"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()),
         Some("blend") => { let mut v: Vec<String> = vec![]; for a in p["areas"].as_object().map(|m| m.values().filter_map(|x| x.as_str()).collect::<Vec<_>>()).unwrap_or_default() { if !a.is_empty() && !v.iter().any(|x| x == a) { v.push(a.to_string()); } } Some(v) }
         _ => None,
     };
@@ -79,7 +86,83 @@ fn scan(st: &mut State) -> Result<Value, String> {
     Ok(r.result.unwrap())
 }
 
-fn open_path(st: &mut State, path: &str, item: Option<&str>) -> Result<Value, String> {
+// ---------------------------------------------------------------- a mod holds several items
+/// One item's data. The active item lives in `State`'s own fields (project, scene, geom ...); every other item is parked here.
+#[derive(Default, Clone)]
+pub struct Slot { pub project: Value, pub scene: Value, pub geom: Vec<u8>, pub mesh_info: Value, pub rig: Value }
+
+/// Move the active item from `State`'s fields into its slot (the fields are left empty).
+fn park(st: &mut State) {
+    if st.slots.is_empty() { st.slots.push(Slot::default()); }
+    let a = st.active.min(st.slots.len() - 1);
+    st.slots[a] = Slot { project: std::mem::take(&mut st.project), scene: std::mem::take(&mut st.scene), geom: std::mem::take(&mut st.geom), mesh_info: std::mem::take(&mut st.mesh_info), rig: std::mem::take(&mut st.rig) };
+}
+/// Make slot `i` the active item: its data moves into `State`'s fields.
+fn unpark(st: &mut State, i: usize) {
+    let i = i.min(st.slots.len().saturating_sub(1));
+    let s = std::mem::take(&mut st.slots[i]);
+    st.project = s.project; st.scene = s.scene; st.geom = s.geom; st.mesh_info = s.mesh_info; st.rig = s.rig; st.active = i;
+}
+fn empty_scene() -> Value { json!({"frame": "game", "objects": [], "materials": [], "empties": []}) }
+fn id_of(p: &Value) -> String { p["itemId"].as_str().unwrap_or("").to_string() }
+/// The projects of every item, the active one first-hand from `State`'s fields.
+fn all_projects(st: &State) -> Vec<Value> { st.slots.iter().enumerate().map(|(i, s)| if i == st.active { st.project.clone() } else { s.project.clone() }).collect() }
+fn items_json(st: &State) -> Value {
+    json!(st.slots.iter().enumerate().map(|(i, s)| { let p = if i == st.active { &st.project } else { &s.project };
+        json!({"id": p["itemId"], "name": p["item"]["name"], "kind": p["source"]["kind"]}) }).collect::<Vec<_>>())
+}
+/// Every item shares the mod's own details (id, name, author, version): copy the active item's to the others.
+fn sync_mod(st: &mut State) {
+    let m = st.project["mod"].clone(); let a = st.active;
+    for (i, s) in st.slots.iter_mut().enumerate() { if i != a && s.project.is_object() { s.project["mod"] = m.clone(); } }
+}
+/// Give an item an id no other item in `taken` has (suffix _2, _3 ...), renaming its default mesh with it.
+fn uniquify(taken: &[String], p: &mut Value) {
+    let old = id_of(p); let mut id = old.clone(); let mut k = 2;
+    while taken.contains(&id) { id = format!("{}_{}", old.trim_end_matches(|c: char| c == '_' || c.is_ascii_digit()).to_string().chars().take(26).collect::<String>().trim_end_matches('_'), k); k += 1; }
+    if id == old { return; }
+    p["itemId"] = json!(id);
+    if p["item"]["model"]["file"].as_str() == Some(&format!("{}.mesh", old)) { p["item"]["model"]["file"] = json!(format!("{}.mesh", id)); }
+}
+/// An item's scene and geometry from its project (a .blend is read by Blender, an opened mod is read from its folder). Uses `st`'s fields as scratch.
+fn slot_for(st: &mut State, proj: Value) -> Result<Slot, String> {
+    match proj["source"]["kind"].as_str() {
+        Some("blend") => { st.project = proj; scan(st)?; Ok(Slot { project: std::mem::take(&mut st.project), scene: std::mem::take(&mut st.scene), geom: std::mem::take(&mut st.geom), mesh_info: Value::Null, rig: Value::Null }) }
+        Some("mesh") => {
+            let dir = PathBuf::from(proj["source"]["path"].as_str().unwrap_or(""));
+            let (_, geom, extra) = project::import_mod(&dir, proj["itemId"].as_str())?;
+            Ok(Slot { project: proj, scene: extra["scene"].clone(), geom, mesh_info: extra["mesh"].clone(), rig: extra["rig"].clone() })
+        }
+        _ => Ok(Slot { project: proj, scene: empty_scene(), geom: vec![], mesh_info: Value::Null, rig: Value::Null }),
+    }
+}
+fn blend_slot(st: &mut State, p: &Path) -> Result<(Slot, Vec<String>), String> {
+    st.project = project::new_from_blend(p, "vehicle");
+    let r = scan(st)?;
+    let (proj, n) = auto::auto_setup(&st.scene, &st.project, "");
+    st.project = proj;
+    let mut notes = vec![format!("Read {} mesh objects and {} materials from the .blend.", r["objects"], r["materials"])];
+    notes.extend(n);
+    Ok((Slot { project: std::mem::take(&mut st.project), scene: std::mem::take(&mut st.scene), geom: std::mem::take(&mut st.geom), mesh_info: Value::Null, rig: Value::Null }, notes))
+}
+/// Every item of a mod folder, and which one to start on (`want`, else the first).
+fn mod_slots(dir: &Path, want: Option<&str>) -> Result<(Vec<Slot>, usize), String> {
+    let (first, geom, extra) = project::import_mod(dir, want)?;
+    let ids: Vec<String> = first["source"]["items"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+    let (mut slots, mut active) = (vec![], 0);
+    let first_id = id_of(&first);
+    let mut first_slot = Some(Slot { project: first, scene: extra["scene"].clone(), geom, mesh_info: extra["mesh"].clone(), rig: extra["rig"].clone() });
+    if ids.len() <= 1 { return Ok((vec![first_slot.take().unwrap()], 0)); }
+    for (i, id) in ids.iter().enumerate() {
+        if *id == first_id { active = i; slots.push(first_slot.take().unwrap()); continue; }
+        let (proj, geom, extra) = project::import_mod(dir, Some(id))?;
+        slots.push(Slot { project: proj, scene: extra["scene"].clone(), geom, mesh_info: extra["mesh"].clone(), rig: extra["rig"].clone() });
+    }
+    Ok((slots, active))
+}
+pub fn load_mod_dir(st: &mut State, dir: &Path) -> Result<(), String> { let (slots, a) = mod_slots(dir, None)?; st.slots = slots; unpark(st, a); Ok(()) }
+/// What opening a path gives: the items, which is active, notes for the user, and the project file it came from. `st` must be parked (its fields are scratch).
+fn slots_from_path(st: &mut State, path: &str, item: Option<&str>) -> Result<(Vec<Slot>, usize, Vec<String>, Option<PathBuf>), String> {
     let p = PathBuf::from(path);
     let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     let mut notes: Vec<String> = vec![];
@@ -91,42 +174,31 @@ fn open_path(st: &mut State, path: &str, item: Option<&str>) -> Result<Value, St
     } else { None };
     if unzipped.is_some() || p.is_dir() || ext == "toml" || ext == "mesh" {
         let dir = unzipped.clone().unwrap_or_else(|| if p.is_dir() { p.clone() } else { p.parent().unwrap().to_path_buf() });
-        let (proj, geom, extra) = project::import_mod(&dir, item)?;
-        st.project = proj;
-        st.scene = extra["scene"].clone();
-        st.geom = geom;
-        st.mesh_info = extra["mesh"].clone();
-        st.rig = extra["rig"].clone();
-        st.path = None;
-        notes.push(format!("Opened the mod in {}. Saving writes a .dtproj; Export writes a mod folder.", dir.display()));
+        let (slots, active) = mod_slots(&dir, item)?;
+        notes.push(format!("Opened the mod in {} ({} item{}). Saving writes a .dtproj; Export writes a mod folder.", dir.display(), slots.len(), if slots.len() == 1 { "" } else { "s" }));
+        Ok((slots, active, notes, None))
     } else if ext == "blend" {
-        st.project = project::new_from_blend(&p, "vehicle");
-        let r = scan(st)?;
-        let (proj, n) = auto::auto_setup(&st.scene, &st.project, "");
-        st.project = proj;
-        st.mesh_info = Value::Null;
-        st.rig = Value::Null;
-        st.path = None;
-        notes.push(format!("Read {} mesh objects and {} materials from the .blend.", r["objects"], r["materials"]));
-        notes.extend(n);
+        let (slot, n) = blend_slot(st, &p)?; notes.extend(n);
+        Ok((vec![slot], 0, notes, None))
     } else if ext == "dtproj" {
-        st.project = serde_json::from_slice(&std::fs::read(&p).map_err(|e| e.to_string())?).map_err(|e| format!("{}: {}", p.display(), e))?;
-        st.path = Some(p.clone());
-        st.mesh_info = Value::Null;
-        st.rig = Value::Null;
-        match st.project["source"]["kind"].as_str() {
-            Some("blend") => { scan(st)?; }
-            Some("mesh") => {
-                let dir = PathBuf::from(st.project["source"]["path"].as_str().unwrap_or(""));
-                let (_, geom, extra) = project::import_mod(&dir, st.project["itemId"].as_str())?;
-                st.scene = extra["scene"].clone();
-                st.geom = geom;
-                st.mesh_info = extra["mesh"].clone();
-                st.rig = extra["rig"].clone();
-            }
-            _ => { st.scene = json!({"frame": "game", "objects": [], "materials": [], "empties": []}); st.geom.clear(); }
-        }
-    } else { return Err(format!("don't know how to open '{}': pick a .blend, a .dtproj, or a mod folder", path)); }
+        let doc: Value = serde_json::from_slice(&std::fs::read(&p).map_err(|e| e.to_string())?).map_err(|e| format!("{}: {}", p.display(), e))?;
+        let (projs, active) = project::split_doc(doc);
+        let mut slots = vec![];
+        for pr in projs { slots.push(slot_for(st, pr)?); }
+        Ok((slots, active, notes, Some(p)))
+    } else { Err(format!("don't know how to open '{}': pick a .blend, a .dtproj, or a mod folder", path)) }
+}
+
+fn open_path(st: &mut State, path: &str, item: Option<&str>) -> Result<Value, String> {
+    let p = PathBuf::from(path);
+    let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    park(st);
+    let res = slots_from_path(st, path, item);
+    let notes = match res {
+        Ok((slots, active, notes, proj_path)) => { st.slots = slots; unpark(st, active); st.path = proj_path; notes }
+        Err(e) => { let a = st.active; unpark(st, a); return Err(e); }
+    };
+    sync_mod(st);
     st.settings.last_dir = p.parent().map(|d| d.to_string_lossy().to_string());
     {
         let kind = if ext == "blend" { "blend" } else if ext == "dtproj" { "project" } else if ext == "zip" { "zip" } else { "mod" };
@@ -135,6 +207,53 @@ fn open_path(st: &mut State, path: &str, item: Option<&str>) -> Result<Value, St
     }
     st.settings.save();
     Ok(json!({"notes": notes}))
+}
+/// Add item(s) to the mod: those of `path` (a .blend, a mod folder/zip, a .dtproj), or one blank item. The first one added becomes active.
+fn add_items(st: &mut State, path: Option<&str>) -> Result<Vec<String>, String> {
+    let m = st.project["mod"].clone();
+    park(st);
+    let res = match path.filter(|p| !p.is_empty()) {
+        Some(p) => slots_from_path(st, p, None).map(|(s, _, n, _)| (s, n)),
+        None => Ok((vec![Slot { project: project::blank("New item"), scene: empty_scene(), geom: vec![], mesh_info: Value::Null, rig: Value::Null }], vec!["Added a blank item: open a model into it with File → New vehicle, or build it in the other tabs.".to_string()])),
+    };
+    match res {
+        Ok((new, notes)) => {
+            let first = st.slots.len();
+            for mut s in new {
+                let ids: Vec<String> = st.slots.iter().map(|x| id_of(&x.project)).collect();
+                uniquify(&ids, &mut s.project); s.project["mod"] = m.clone();
+                st.slots.push(s);
+            }
+            unpark(st, first); Ok(notes)
+        }
+        Err(e) => { let a = st.active; unpark(st, a); Err(e) }
+    }
+}
+fn switch_item(st: &mut State, i: usize) -> Result<(), String> {
+    if i >= st.slots.len() { return Err(format!("no item {}", i)); }
+    let m = st.project["mod"].clone();
+    park(st); unpark(st, i); st.project["mod"] = m; Ok(())
+}
+fn remove_item(st: &mut State, i: usize) -> Result<(), String> {
+    if st.slots.len() <= 1 { return Err("a mod needs at least one item".into()); }
+    if i >= st.slots.len() { return Err(format!("no item {}", i)); }
+    park(st);
+    st.slots.remove(i);
+    let a = if i < st.active { st.active - 1 } else if i == st.active { i.min(st.slots.len() - 1) } else { st.active };
+    unpark(st, a); Ok(())
+}
+/// Errors about the mod as a whole: two items with the same id.
+pub fn mod_level_findings(st: &State) -> Vec<Value> { mod_findings(st) }
+fn mod_findings(st: &State) -> Vec<Value> {
+    let ids: Vec<String> = all_projects(st).iter().map(id_of).collect();
+    let mut f = vec![];
+    for (i, id) in ids.iter().enumerate() { if ids[..i].contains(id) { f.push(json!({"level": "error", "where": "mod", "msg": format!("two items are called '{}': item ids are unique in a mod", id)})); } }
+    f
+}
+/// Findings for every item (for the command line): (item id, findings, mesh error).
+pub fn all_findings(st: &State) -> Vec<(String, Vec<Value>, Option<String>)> {
+    st.slots.iter().enumerate().map(|(i, s)| { let (p, m) = if i == st.active { (&st.project, &st.mesh_info) } else { (&s.project, &s.mesh_info) };
+        (id_of(p), findings_of(p, m), m["error"].as_str().map(String::from)) }).collect()
 }
 
 /// The file a sound request means: a full path, or a plain name the way the checker finds it (the project's file map, then the mod's folder).
@@ -148,7 +267,7 @@ fn audio_path(st: &State, b: &Value) -> Result<PathBuf, String> {
 }
 
 fn state_json(st: &State) -> Value {
-    json!({"project": st.project, "path": st.path.as_ref().map(|p| p.to_string_lossy().to_string()), "findings": findings(st),
+    json!({"project": st.project, "items": items_json(st), "activeItem": st.active, "path": st.path.as_ref().map(|p| p.to_string_lossy().to_string()), "findings": findings(st),
            "mesh": st.mesh_info, "rig": st.rig, "hasScene": st.scene["objects"].as_array().map(|a| !a.is_empty()).unwrap_or(false),
            "blender": blender::find(st.settings.blender.as_deref()).map(|p| p.to_string_lossy().to_string()),
            "official": {"tools": official::find_tools(st.settings.official_tools.as_deref()).map(|p| p.to_string_lossy().to_string()), "uv": official::find_uv().map(|p| p.to_string_lossy().to_string())},
@@ -186,7 +305,10 @@ pub fn handle(st: &Mutex<State>, method: &Method, url: &str, body: &[u8]) -> Rep
         (Method::Get, "/api/scene") => json_reply(s.scene.clone()),
         (Method::Get, "/api/geom") => (200, "application/octet-stream", s.geom.clone()),
         (Method::Get, "/api/fs") => json_reply(list_dir(q.get("path").map(|x| x.as_str()).unwrap_or(""), &s)),
-        (Method::Post, "/api/project") => { s.project = b; if let Some(p) = &s.path { let _ = p; } json_reply(json!({"findings": findings(&s)})) }
+        (Method::Post, "/api/project") => { s.project = b; sync_mod(&mut s); json_reply(json!({"findings": findings(&s)})) }
+        (Method::Post, "/api/item/switch") => { switch_item(&mut s, b["index"].as_u64().unwrap_or(u64::MAX) as usize)?; json_reply(state_json(&s)) }
+        (Method::Post, "/api/item/add") => { let n = add_items(&mut s, b["path"].as_str())?; let mut v = state_json(&s); v["notes"] = json!(n); json_reply(v) }
+        (Method::Post, "/api/item/remove") => { remove_item(&mut s, b["index"].as_u64().unwrap_or(u64::MAX) as usize)?; json_reply(state_json(&s)) }
         (Method::Post, "/api/open") => {
             let n = open_path(&mut s, b["path"].as_str().unwrap_or(""), b["item"].as_str())?;
             let mut v = state_json(&s);
@@ -239,7 +361,8 @@ pub fn handle(st: &Mutex<State>, method: &Method, url: &str, body: &[u8]) -> Rep
         (Method::Post, "/api/save") => {
             let target = b["path"].as_str().map(PathBuf::from).or_else(|| s.path.clone()).ok_or("no path to save to")?;
             let target = if target.extension().is_none() { target.with_extension("dtproj") } else { target };
-            std::fs::write(&target, serde_json::to_vec_pretty(&s.project).unwrap()).map_err(|e| format!("{}: {}", target.display(), e))?;
+            let doc = project::make_doc(all_projects(&s), s.active);
+            std::fs::write(&target, serde_json::to_vec_pretty(&doc).unwrap()).map_err(|e| format!("{}: {}", target.display(), e))?;
             s.path = Some(target.clone());
             let nm = s.project["item"]["name"].as_str().unwrap_or("").to_string();
             s.settings.add_recent(&target.to_string_lossy(), &nm, "project");
@@ -248,13 +371,25 @@ pub fn handle(st: &Mutex<State>, method: &Method, url: &str, body: &[u8]) -> Rep
         }
         (Method::Post, "/api/export") => {
             let out = PathBuf::from(b["outdir"].as_str().ok_or("no output folder")?);
-            let f = findings(&s);
+            // every item of the mod goes into the one folder, and one mod.toml names them all
+            let projects = all_projects(&s);
+            let multi = projects.len() > 1;
+            let mut f = findings(&s);
+            for (i, sl) in s.slots.iter().enumerate() { if i != s.active { let mut x = findings_of(&sl.project, &sl.mesh_info); for m in x.iter_mut() { m["where"] = json!(format!("{}: {}", id_of(&sl.project), m["where"].as_str().unwrap_or(""))); } f.extend(x); } }
             let errs: Vec<&Value> = f.iter().filter(|x| x["level"] == "error").collect();
             if !errs.is_empty() && b["force"] != true { return Ok(json_reply(json!({"ok": false, "log": [format!("{} problems must be fixed first (see Check)", errs.len())], "findings": f}))); }
             let bb = blender::find(s.settings.blender.as_deref());
-            let r = project::export(&s.project, &schema(), bb.as_deref(), &out, &s.work, &project::Env { tools: official::find_tools(s.settings.official_tools.as_deref()), uv: official::find_uv() })?;
-            if r.ok { s.project["item"] = r.item.clone(); }
-            json_reply(json!({"ok": r.ok, "log": r.log, "files": r.files, "findings": findings(&s), "project": s.project}))
+            let env = project::Env { tools: official::find_tools(s.settings.official_tools.as_deref()), uv: official::find_uv(), items: project::item_list(&projects) };
+            let (mut ok, mut log, mut files) = (true, vec![], vec![]);
+            for (i, p) in projects.iter().enumerate() {
+                let r = project::export(p, &schema(), bb.as_deref(), &out, &s.work, &env)?;
+                let tag = if multi { format!("[{}] ", id_of(p)) } else { String::new() };
+                for l in &r.log { log.push(format!("{}{}", tag, l)); }
+                for fl in &r.files { if !files.contains(fl) { files.push(fl.clone()); } }
+                ok &= r.ok;
+                if r.ok { if i == s.active { s.project["item"] = r.item.clone(); } else { s.slots[i].project["item"] = r.item.clone(); } }
+            }
+            json_reply(json!({"ok": ok, "log": log, "files": files, "findings": findings(&s), "project": s.project}))
         }
         _ => err_reply(404, "not found"),
     }))();

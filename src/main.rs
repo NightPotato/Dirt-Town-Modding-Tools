@@ -19,7 +19,7 @@ fn open_browser(url: &str) {
 
 pub fn new_state() -> server::State {
     let work = std::env::temp_dir().join(format!("dt-studio-{}", std::process::id()));
-    server::State { project: project::blank("New vehicle"), path: None, scene: serde_json::json!({"frame": "game", "objects": [], "materials": [], "empties": []}),
+    server::State { slots: vec![server::Slot::default()], active: 0, project: project::blank("New vehicle"), path: None, scene: serde_json::json!({"frame": "game", "objects": [], "materials": [], "empties": []}),
         geom: vec![], mesh_info: Value::Null, rig: Value::Null, settings: settings::Settings::load(), work }
 }
 
@@ -45,25 +45,34 @@ fn main() {
         Some("check") => {
             let mut st = new_state();
             let dir = args.get(1).cloned().unwrap_or_default();
-            if let Err(e) = (|| -> Result<(), String> {
-                let (p, geom, extra) = project::import_mod(&PathBuf::from(&dir), None)?;
-                st.project = p; st.geom = geom; st.mesh_info = extra["mesh"].clone();
-                Ok(())
-            })() { eprintln!("{}", e); std::process::exit(2); }
-            if let Some(e) = st.mesh_info["error"].as_str() { println!("ERROR: [mesh] {}", e); }
-            let bad = print_findings(&server::findings(&st)) || st.mesh_info["error"].is_string();
+            if let Err(e) = server::load_mod_dir(&mut st, &PathBuf::from(&dir)) { eprintln!("{}", e); std::process::exit(2); }
+            let all = server::all_findings(&st);
+            let multi = all.len() > 1;
+            let mut bad = false;
+            for (id, f, mesh_err) in &all {
+                if multi { println!("item {}:", id); }
+                if let Some(e) = mesh_err { println!("ERROR: [mesh] {}", e); bad = true; }
+                bad |= print_findings(f);
+            }
+            bad |= print_findings(&server::mod_level_findings(&st));
             println!("{}", if bad { "FAILED" } else { "OK" });
             std::process::exit(bad as i32);
         }
         Some("export") => {
             let (Some(pf), Some(out)) = (args.get(1), args.get(2)) else { return usage() };
             let st = new_state();
-            let p: Value = match std::fs::read(pf).ok().and_then(|b| serde_json::from_slice(&b).ok()) { Some(v) => v, None => { eprintln!("cannot read {}", pf); std::process::exit(2) } };
+            let doc: Value = match std::fs::read(pf).ok().and_then(|b| serde_json::from_slice(&b).ok()) { Some(v) => v, None => { eprintln!("cannot read {}", pf); std::process::exit(2) } };
+            let (projects, _) = project::split_doc(doc);
             let bb = blender::find(st.settings.blender.as_deref());
-            match project::export(&p, &server::schema(), bb.as_deref(), &PathBuf::from(out), &st.work, &project::Env { tools: official::find_tools(st.settings.official_tools.as_deref()), uv: official::find_uv() }) {
-                Ok(r) => { for l in &r.log { println!("{}", l); } std::process::exit(if r.ok { 0 } else { 1 }) }
-                Err(e) => { eprintln!("{}", e); std::process::exit(2) }
+            let env = project::Env { tools: official::find_tools(st.settings.official_tools.as_deref()), uv: official::find_uv(), items: project::item_list(&projects) };
+            let mut ok = true;
+            for p in &projects {
+                match project::export(p, &server::schema(), bb.as_deref(), &PathBuf::from(out), &st.work, &env) {
+                    Ok(r) => { for l in &r.log { println!("{}", l); } ok &= r.ok; }
+                    Err(e) => { eprintln!("{}", e); std::process::exit(2) }
+                }
             }
+            std::process::exit(if ok { 0 } else { 1 })
         }
         _ => {}
     }
