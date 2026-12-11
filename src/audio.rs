@@ -54,6 +54,23 @@ pub fn base64(d: &[u8]) -> String {
     o
 }
 
+/// The bytes to play in the editor: the file itself when the game would take it as it is (mono, 16-bit, up to 4 MB), otherwise a light copy:
+/// mono, 16-bit, at most 48 kHz and at most 30 s (the game plays no more than 30 s of a sound). Returns the WAV and whether it was cut short.
+pub fn preview_wav(p: &Path) -> Result<(Vec<u8>, bool), String> {
+    let w = rd(p)?;
+    if w.ch == 1 && w.bits == 16 && !w.float && w.bytes <= 4_000_000 { return Ok((std::fs::read(p).map_err(|e| e.to_string())?, false)); }
+    let mut m = mono(&w); let mut rate = w.rate.max(1);
+    while rate > 48000 { m = m.iter().step_by(2).cloned().collect(); rate /= 2; }
+    let max = rate as usize * 30; let cut = m.len() > max; m.truncate(max);
+    let data: Vec<u8> = m.iter().flat_map(|v| ((v.clamp(-1.0, 1.0) * 32767.0).round() as i16).to_le_bytes()).collect();
+    let mut o = Vec::with_capacity(44 + data.len());
+    o.extend_from_slice(b"RIFF"); o.extend_from_slice(&(36 + data.len() as u32).to_le_bytes()); o.extend_from_slice(b"WAVEfmt ");
+    o.extend_from_slice(&16u32.to_le_bytes()); o.extend_from_slice(&1u16.to_le_bytes()); o.extend_from_slice(&1u16.to_le_bytes());
+    o.extend_from_slice(&rate.to_le_bytes()); o.extend_from_slice(&(rate * 2).to_le_bytes()); o.extend_from_slice(&2u16.to_le_bytes()); o.extend_from_slice(&16u16.to_le_bytes());
+    o.extend_from_slice(b"data"); o.extend_from_slice(&(data.len() as u32).to_le_bytes()); o.extend_from_slice(&data);
+    Ok((o, cut))
+}
+
 /// What the game would say about this file, plus a waveform of 160 peaks (0 to 1). `with_data` adds the file's bytes (base64) for playback.
 pub fn analyze(p: &Path, with_data: bool) -> Value {
     let w = match rd(p) { Ok(w) => w, Err(e) => return json!({"ok": false, "error": e, "problems": [e.clone()]}) };
@@ -69,7 +86,16 @@ pub fn analyze(p: &Path, with_data: bool) -> Value {
     let wave: Vec<f32> = (0..n).map(|i| { let (a, b) = (i * m.len() / n, ((i + 1) * m.len() / n).max(i * m.len() / n + 1).min(m.len())); m[a.min(m.len())..b].iter().fold(0.0f32, |x, v| x.max(v.abs())) }).collect();
     let peak = m.iter().fold(0.0f32, |x, v| x.max(v.abs()));
     let mut v = json!({"ok": true, "bytes": w.bytes, "rate": w.rate, "channels": w.ch, "bits": w.bits, "float": w.float, "secs": secs, "peak": peak, "problems": problems, "wave": wave});
-    if with_data { if let Ok(d) = std::fs::read(p) { v["data"] = json!(base64(&d)); } }
+    if with_data {
+        match preview_wav(p) {
+            Ok((d, cut)) => {
+                v["data"] = json!(base64(&d));
+                if cut { v["previewNote"] = json!("Playing the first 30 s as mono 16-bit: the game plays no more than 30 s of a sound."); }
+                else if d.len() as u64 != w.bytes { v["previewNote"] = json!("Playing a mono 16-bit copy of this file; the game takes a mono 16-bit one."); }
+            }
+            Err(e) => v["previewError"] = json!(e),
+        }
+    }
     v
 }
 
@@ -118,5 +144,26 @@ mod tests {
         assert!((r["secs"].as_f64().unwrap() - 0.1).abs() < 0.001);
         assert_eq!(base64(b"Man"), "TWFu"); assert_eq!(base64(b"Ma"), "TWE="); assert_eq!(base64(b"M"), "TQ==");
         let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+    fn wav24(path: &Path, ch: u16, rate: u32, secs: f64) {
+        let n = (rate as f64 * secs) as usize; let mut d = vec![]; for i in 0..n { let v = ((i as f32 * 0.05).sin() * 4_000_000.0) as i32; for _ in 0..ch { d.extend_from_slice(&v.to_le_bytes()[..3]); } }
+        let mut o = vec![]; o.extend_from_slice(b"RIFF"); o.extend_from_slice(&(36 + d.len() as u32).to_le_bytes()); o.extend_from_slice(b"WAVEfmt "); o.extend_from_slice(&16u32.to_le_bytes());
+        o.extend_from_slice(&1u16.to_le_bytes()); o.extend_from_slice(&ch.to_le_bytes()); o.extend_from_slice(&rate.to_le_bytes()); o.extend_from_slice(&(rate * ch as u32 * 3).to_le_bytes()); o.extend_from_slice(&(ch * 3).to_le_bytes()); o.extend_from_slice(&24u16.to_le_bytes());
+        o.extend_from_slice(b"data"); o.extend_from_slice(&(d.len() as u32).to_le_bytes()); o.extend_from_slice(&d); std::fs::write(path, o).unwrap();
+    }
+    #[test] fn a_long_studio_file_gets_a_light_preview() {
+        let p = std::env::temp_dir().join("dt_preview_long.wav"); wav24(&p, 2, 96000, 45.0);
+        let (d, cut) = preview_wav(&p).unwrap(); let _ = std::fs::remove_file(&p);
+        assert!(cut, "45 s is cut to 30"); assert!(d.len() < 3_000_000, "preview is {} bytes", d.len());
+        assert_eq!(&d[..4], b"RIFF"); assert_eq!(u16::from_le_bytes([d[22], d[23]]), 1, "mono"); assert_eq!(u32::from_le_bytes([d[24], d[25], d[26], d[27]]), 48000, "96 kHz halved to 48 kHz");
+    }
+    #[test] fn a_game_ready_file_is_sent_as_it_is() {
+        let p = std::env::temp_dir().join("dt_preview_ok.wav"); wav24(&p, 1, 22050, 0.5);
+        let (_, cut) = preview_wav(&p).unwrap(); assert!(!cut); let _ = std::fs::remove_file(&p);
     }
 }

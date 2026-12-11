@@ -1482,13 +1482,28 @@ function assignSound(slot, fullPath) {
   slot.set(use); changed(); renderPanel(true);
 }
 let playing = null;
+// base64 to bytes in slices with a plain loop: a per-byte callback is many times slower and froze the page on a long file
+function b64bytes(b64) {
+  const out = new Uint8Array(Math.floor(b64.length * 3 / 4) - (b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0)); let o = 0;
+  for (let i = 0; i < b64.length; i += 65536) { const bin = atob(b64.slice(i, i + 65536)); for (let j = 0; j < bin.length; j++) out[o++] = bin.charCodeAt(j); }
+  return out;
+}
+let playLoading = false;
+function stopPlaying() { if (!playing) return; playing.audio.pause(); playing.btn.textContent = "▶"; URL.revokeObjectURL(playing.url); playing = null; }
 async function playSound(name, btn) {
-  if (playing) { playing.audio.pause(); playing.btn.textContent = "▶"; const same = playing.name === name; playing = null; if (same) return; }
-  const r = await api("audio", { name, data: true });
-  if (!r.data) { toast(r.error || "Cannot play that.", true); return; }
-  const bytes = Uint8Array.from(atob(r.data), (c) => c.charCodeAt(0)), a = new Audio(URL.createObjectURL(new Blob([bytes], { type: "audio/wav" })));
-  playing = { audio: a, btn, name }; btn.textContent = "■";
-  a.onended = () => { btn.textContent = "▶"; playing = null; }; a.play().catch((e) => toast(e.message, true));
+  if (playLoading) return;
+  if (playing) { const same = playing.name === name; stopPlaying(); if (same) return; }
+  playLoading = true; const label = btn.textContent; btn.textContent = "…";
+  try {
+    const r = await api("audio", { name, data: true });
+    if (!r.data) { btn.textContent = label; toast(r.previewError || r.error || "Cannot play that.", true); return; }
+    if (r.previewNote) toast(r.previewNote);
+    const url = URL.createObjectURL(new Blob([b64bytes(r.data)], { type: "audio/wav" })), a = new Audio(url);
+    playing = { audio: a, btn, name, url }; btn.textContent = "■";
+    a.onended = () => { if (playing && playing.audio === a) stopPlaying(); else btn.textContent = "▶"; };
+    a.onerror = () => { btn.textContent = "▶"; if (playing && playing.audio === a) playing = null; toast("This system could not play the sound.", true); };
+    await a.play().catch((e) => { stopPlaying(); toast("Playback failed: " + (e.message || e), true); });
+  } catch (e) { btn.textContent = label; toast(e.message, true); } finally { playLoading = false; }
 }
 function waveCanvas(wave, bad) {
   const c = el("canvas", { width: 160, height: 26, class: "wave" }), g = c.getContext("2d");
@@ -4031,3 +4046,17 @@ if (new URLSearchParams(location.search).has("scripttest")) {
     }, 800);
   }, 200);
 }
+// test hook: ?audiotest&file=<path> times the page's part of playing a sound (the request, the decode) and that the page stays responsive
+if (new URLSearchParams(location.search).has("audiotest")) setTimeout(async () => {
+  const out = [], errs = [];
+  try {
+    const path = new URLSearchParams(location.search).get("file"); let ticks = 0; const iv = setInterval(() => ticks++, 10);
+    const t0 = performance.now(); const r = await api("audio", { path, data: true }); const t1 = performance.now();
+    const bytes = b64bytes(r.data); const t2 = performance.now(); clearInterval(iv);
+    out.push(`request ${Math.round(t1 - t0)} ms, reply ${(r.data.length / 1e6).toFixed(1)} MB of base64; decode ${Math.round(t2 - t1)} ms to ${bytes.length} bytes`);
+    out.push(`RIFF header ok: ${String.fromCharCode(...bytes.slice(0, 4))} ${String.fromCharCode(...bytes.slice(8, 12))}, channels ${new DataView(bytes.buffer).getUint16(22, true)}, rate ${new DataView(bytes.buffer).getUint32(24, true)}`);
+    out.push(`note: ${r.previewNote}; page timer ticked ${ticks} times meanwhile (a frozen page would tick ~0)`);
+    const a = new Audio(URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }))); await new Promise((res) => { a.onloadedmetadata = res; a.onerror = res; setTimeout(res, 3000); }); out.push(`audio element reads it: duration ${a.duration}`);
+  } catch (e) { errs.push(e.stack || String(e)); }
+  const pre = document.createElement("pre"); pre.id = "audiotest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
+}, 1500);
