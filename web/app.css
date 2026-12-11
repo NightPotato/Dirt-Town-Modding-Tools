@@ -326,3 +326,10 @@ canvas.wave{background:#101116;border-radius:4px;width:160px;height:26px}
 #welcome .start-card .lib{display:flex;flex-direction:column;min-height:0}
 #welcome .start-card .lib .recent{max-height:none;overflow:visible}
 .fwin.dragging{will-change:transform;box-shadow:0 4px 14px #000a;transition:none}.fwin.dragging .fb{pointer-events:none}
+/* Luau colouring: a pre under a textarea whose text is transparent (the caret and selection stay the textarea's own) */
+.ed .edw{position:relative;flex:1;min-width:0;overflow:hidden}
+.ed .edw pre.hl,.ed .edw textarea.code{position:absolute;inset:0;margin:0;width:100%;height:100%;box-sizing:border-box;padding:8px 10px;font:12.5px/1.5 ui-monospace,"JetBrains Mono",Consolas,monospace;white-space:pre;tab-size:2;letter-spacing:0;word-spacing:0}
+.ed .edw pre.hl{overflow:hidden;pointer-events:none;color:var(--fg);background:transparent}
+.ed .edw textarea.code{color:transparent;caret-color:var(--fg);background:transparent;overflow:auto;flex:none}
+.ed .edw textarea.code::selection{background:#3b5b8c99;color:transparent}
+.t-c{color:#6b7385;font-style:italic}.t-s{color:#9ccc8a}.t-n{color:#f2a76b}.t-k{color:#c58af0}.t-k2{color:#f08a7e}.t-g{color:#6fb3f2}.t-f{color:#e9d27a}.t-fd{color:#e9d27a;font-weight:600}

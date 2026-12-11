@@ -1985,6 +1985,47 @@ async function loadScriptText(file) {
   const r = await api("script", { name: file });
   return { text: r.text || "", from: r.exists ? "file" : "new" };
 }
+// ---- Luau syntax colouring: returns HTML for the text, drawn under the (transparent-text) editor
+const LUAU_KW = new Set("and break continue do else elseif end export for function if in local not or repeat return then type until while".split(" "));
+const LUAU_CONST = new Set(["true", "false", "nil"]);
+const LUAU_GLOBAL = new Set("machine math string table bit32 utf8 os buffer vector print warn error assert pcall xpcall ipairs pairs select next tostring tonumber type typeof rawget rawset rawequal rawlen setmetatable getmetatable unpack require".split(" "));
+function luauHighlight(src) {
+  const n = src.length; let out = "", i = 0, prev = "";
+  const esc = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const put = (cls, t) => { out += cls ? `<span class="t-${cls}">${esc(t)}</span>` : esc(t); };
+  const NUM = /(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[eE][+-]?\d+)?)/y, ID = /[A-Za-z_][A-Za-z0-9_]*/y;
+  const longEnd = (from, eq) => { const close = "]" + eq + "]", j = src.indexOf(close, from); return j < 0 ? n : j + close.length; };
+  while (i < n) {
+    const ch = src[i];
+    if (ch === "-" && src[i + 1] === "-") {
+      const m = /^--\[(=*)\[/.exec(src.slice(i, i + 40));
+      let j; if (m) j = longEnd(i + m[0].length, m[1]); else { j = src.indexOf("\n", i); if (j < 0) j = n; }
+      put("c", src.slice(i, j)); i = j; continue;
+    }
+    if (ch === "[") { const m = /^\[(=*)\[/.exec(src.slice(i, i + 40)); if (m) { const j = longEnd(i + m[0].length, m[1]); put("s", src.slice(i, j)); i = j; prev = "str"; continue; } }
+    if (ch === '"' || ch === "'") {
+      let j = i + 1; while (j < n && src[j] !== ch && src[j] !== "\n") { if (src[j] === "\\") j++; j++; }
+      j = Math.min(n, j + (src[j] === ch ? 1 : 0)); put("s", src.slice(i, j)); i = j; prev = "str"; continue;
+    }
+    if (ch === "`") { let j = i + 1; while (j < n && src[j] !== "`") { if (src[j] === "\\") j++; j++; } j = Math.min(n, j + 1); put("s", src.slice(i, j)); i = j; prev = "str"; continue; }
+    if (/[0-9]/.test(ch) || (ch === "." && /[0-9]/.test(src[i + 1] || ""))) { NUM.lastIndex = i; const m = NUM.exec(src); if (m) { put("n", m[0]); i += m[0].length; prev = "num"; continue; } }
+    if (/[A-Za-z_]/.test(ch)) {
+      ID.lastIndex = i; const w = ID.exec(src)[0]; i += w.length;
+      let k = i; while (k < n && (src[k] === " " || src[k] === "\t")) k++;
+      const call = src[k] === "(" || src[k] === '"' || src[k] === "'";
+      const afterDot = prev === "." || prev === ":";
+      let cls = "";
+      if (!afterDot && LUAU_CONST.has(w)) cls = "k2";
+      else if (!afterDot && LUAU_KW.has(w)) cls = "k";
+      else if (prev === "function") cls = "fd";
+      else if (!afterDot && LUAU_GLOBAL.has(w)) cls = "g";
+      else if (call) cls = "f";
+      put(cls, w); prev = w; continue;
+    }
+    put("", ch); if (ch !== " " && ch !== "\t" && ch !== "\n") prev = ch; i++;
+  }
+  return out;
+}
 function scriptSig() { return JSON.stringify(item().scripts || {}); }
 function openScripts(slot) {
   const w = openFloat("scripts", "Scripts", { w: 780, h: 540 }, renderScripts, refreshScripts);
@@ -2011,7 +2052,7 @@ function renderScripts(body, w) {
     return;
   }
   const status = el("span", { class: "sst" }), hint = el("span", { class: "sh" });
-  const gut = el("pre", { class: "gut" }, "1"), ta = el("textarea", { class: "code", spellcheck: false, wrap: "off" });
+  const gut = el("pre", { class: "gut" }, "1"), hl = el("pre", { class: "hl", "aria-hidden": "true" }), ta = el("textarea", { class: "code", spellcheck: false, wrap: "off" });
   const fileIn = el("input", { type: "text", value: file, style: "width:240px", title: "The script's file name beside the item file" });
   fileIn.addEventListener("change", () => {
     const n = fileIn.value.trim(); if (n === file) return;
@@ -2022,11 +2063,12 @@ function renderScripts(body, w) {
   const tools = el("div", { class: "row stool" }, el("span", { class: "dim" }, "file"), fileIn, el("span", { class: "sp" }), status,
     el("button", { class: "small", title: "Drop the edits and read the file again", onclick: async () => { if (S.project.scriptsText) delete S.project.scriptsText[file]; changed(); w.render(); } }, "Reload from file"),
     el("button", { class: "small danger", title: "Stop using this script (the file is not touched)", onclick: () => { delete item().scripts[k]; if (!Object.keys(item().scripts).length) delete item().scripts; if (S.project.scriptsText) delete S.project.scriptsText[file]; changed(); w.render(); renderPanel(true); } }, "Remove"));
-  body.append(tools, el("div", { class: "ed" }, gut, ta), el("div", { class: "sbar" }, hint));
+  body.append(tools, el("div", { class: "ed" }, gut, el("div", { class: "edw" }, hl, ta)), el("div", { class: "sbar" }, hint));
   const ENTRY = { step: /^\s*function\s+step\s*\(/m, cab: /^\s*function\s+cab\s*\(/m, render: /^\s*function\s+render\s*\(/m };
   const update = () => {
     const v = ta.value, n = v.split("\n").length, bytes = new Blob([v]).size, pos = ta.selectionStart, before = v.slice(0, pos), ln = before.split("\n").length, col = pos - before.lastIndexOf("\n");
     gut.textContent = Array.from({ length: n }, (_, i) => i + 1).join("\n");
+    hl.innerHTML = luauHighlight(v) + "\n"; hl.scrollTop = ta.scrollTop; hl.scrollLeft = ta.scrollLeft;
     status.textContent = `Ln ${ln}, Col ${col} · ${bytes.toLocaleString()} of 65,536 bytes`; status.classList.toggle("bad", bytes > 65536);
     const others = Object.keys(ENTRY).filter((x) => x !== k && ENTRY[x].test(v));
     hint.textContent = !ENTRY[k].test(v) ? `Heads up: no “function ${k}(…)” found: the game stops a ${k} script with no ${k} function.` : others.length ? `Heads up: this ${k} script also defines ${others.join(", ")}: the game stops it.` : `Defines ${k}(…).`;
@@ -2035,7 +2077,7 @@ function renderScripts(body, w) {
   let timer = 0;
   ta.addEventListener("input", () => { update(); (S.project.scriptsText ||= {})[file] = ta.value; clearTimeout(timer); timer = setTimeout(() => changed(false), 250); }); // the text is stored at once, so an export right after typing has it
   ta.addEventListener("keyup", update); ta.addEventListener("click", update);
-  ta.addEventListener("scroll", () => { gut.scrollTop = ta.scrollTop; });
+  ta.addEventListener("scroll", () => { gut.scrollTop = ta.scrollTop; hl.scrollTop = ta.scrollTop; hl.scrollLeft = ta.scrollLeft; });
   ta.addEventListener("keydown", (e) => { if (e.key === "Tab" && !e.ctrlKey && !e.altKey) { e.preventDefault(); const a = ta.selectionStart, b = ta.selectionEnd; ta.setRangeText("  ", a, b, "end"); ta.dispatchEvent(new Event("input")); } });
   loadScriptText(file).then((r) => { ta.value = r.text; update(); if (r.from === "new") hint.textContent = `${file} was not found beside the item: saving writes it into the mod.`; });
 }
@@ -3405,7 +3447,7 @@ if (new URLSearchParams(location.search).has("floattest")) {
   }, 200);
 }
 // test hook: ?openwin=controls|scripts opens that window once the model is loaded
-{ const q = new URLSearchParams(location.search).get("openwin"); if (q) { const t = setInterval(() => { if (!S.scene || !S.project) return; clearInterval(t); setTimeout(() => { if (q === "controls") openControls(); else openScripts("render"); }, 600); }, 200); } }
+{ const q = new URLSearchParams(location.search).get("openwin"); if (q) { const t = setInterval(() => { if (!S.scene || !S.project) return; clearInterval(t); setTimeout(() => { if (q === "controls") openControls(); else openScripts(q.includes(":") ? q.split(":")[1] : "render"); }, 600); }, 200); } }
 
 // a quiet check for a newer release a moment after start-up (not in the test pages, which have a query string)
 if (!location.search) setTimeout(() => checkForUpdates(false), 3000);
