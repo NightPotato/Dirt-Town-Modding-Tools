@@ -1,0 +1,971 @@
+//! Offline checker for a format-2 item, written from the developers' mod README for format 2 (the source of truth): key names and
+//! ranges from the schema, signals between unit rows, "what the rows need of each other", bodies, joints and gimbals, the model's
+//! binding rules, and the voices' WAV files. A pass is no guarantee: the game has rules this does not know and reports one problem a launch.
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+pub struct PartInfo { pub name: String, pub parent: Option<String> }
+
+pub struct Ctx<'a> {
+    pub schema: &'a Value,
+    pub parts: Vec<PartInfo>,
+    /// paint area names the model has, when known
+    pub areas: Option<Vec<String>>,
+    pub mod_dir: Option<&'a Path>,
+    /// extra files by plain name (sounds, scripts) -> source path, for projects not yet exported
+    pub files: &'a HashMap<String, PathBuf>,
+}
+
+struct Out(Vec<Value>);
+impl Out {
+    fn err(&mut self, w: &str, m: String) { self.0.push(json!({"level": "error", "where": w, "msg": m})); }
+    fn warn(&mut self, w: &str, m: String) { self.0.push(json!({"level": "warn", "where": w, "msg": m})); }
+}
+
+fn nums(v: &Value) -> Vec<f64> { match v { Value::Array(a) => a.iter().filter_map(|x| x.as_f64()).collect(), Value::Number(n) => vec![n.as_f64().unwrap()], _ => vec![] } }
+fn len3(v: &Value) -> f64 { nums(v).iter().map(|x| x * x).sum::<f64>().sqrt() }
+fn s<'a>(v: &'a Value, k: &str) -> &'a str { v[k].as_str().unwrap_or("") }
+fn arr<'a>(v: &'a Value, k: &str) -> &'a [Value] { v[k].as_array().map(|a| a.as_slice()).unwrap_or(&[]) }
+
+/// An id: 1 to 32 of a-z 0-9 _, starting with a letter, not ending in _ and digits.
+pub fn id_ok(id: &str) -> bool {
+    let b = id.as_bytes();
+    if b.is_empty() || b.len() > 32 || !b[0].is_ascii_lowercase() || !b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'_') { return false; }
+    !id.rsplit_once('_').map(|(_, t)| !t.is_empty() && t.bytes().all(|c| c.is_ascii_digit())).unwrap_or(false)
+}
+const RESERVED_ITEM_IDS: [&str; 6] = ["dozer", "bucket", "none", "planing", "rock", "excavator"];
+
+fn check_table(o: &mut Out, spec: &Value, d: &Value, path: &str, tname: &str) {
+    let Some(m) = d.as_object() else { o.err(path, format!("[{}] must be a table", tname)); return };
+    if spec["free"] == true { return; }
+    let fields = spec["fields"].as_array().cloned().unwrap_or_default();
+    let kids = spec["children"].as_object().cloned().unwrap_or_default();
+    let open = spec["open"] == true;
+    for (k, v) in m {
+        if let Some(c) = kids.get(k) {
+            if c["array"] == true {
+                let items = v.as_array().cloned().unwrap_or_default();
+                let (mn, mx) = (c["min"].as_u64().unwrap_or(0), c["max"].as_u64().unwrap_or(1000));
+                if !v.is_array() || (items.len() as u64) < mn || items.len() as u64 > mx { o.err(path, format!("{} {}: {} to {} of them", items.len(), k, mn, mx)); }
+                for (i, e) in items.iter().enumerate() { check_table(o, c, e, &format!("{}.{}[{}]", path, k, i + 1), &format!("{}.{}", tname, k)); }
+            } else { check_table(o, c, v, &format!("{}.{}", path, k), &format!("{}.{}", tname, k)); }
+            continue;
+        }
+        let Some(f) = fields.iter().find(|f| f["key"] == *k) else {
+            if !open { o.err(path, format!("unknown key '{}' in {}", k, tname)); }
+            continue;
+        };
+        let ty = s(f, "type");
+        let (lo, hi) = (f["min"].as_f64(), f["max"].as_f64());
+        match ty {
+            "num" | "int" | "vec3" => {
+                let vals = nums(v);
+                let ok_shape = if ty == "vec3" { v.as_array().map(|a| a.len() == 3).unwrap_or(false) && vals.len() == 3 } else { v.is_number() };
+                if !ok_shape { o.err(path, format!("{} must be {}", k, if ty == "vec3" { "an array of 3 numbers" } else { "a number" })); continue; }
+                if ty == "int" && vals[0].fract() != 0.0 { o.err(path, format!("{} must be a whole number", k)); }
+                for x in vals {
+                    if let (Some(l), Some(h)) = (lo, hi) { if x < l || x > h { o.err(path, format!("{} {} = {} is outside {}..{}", tname, k, x, l, h)); break; } }
+                }
+            }
+            "signal" => if !v.is_string() && !v.is_number() { o.err(path, format!("{} must be a signal \"unit.output\" or a number", k)); },
+            "id" => match v.as_str() {
+                None => o.err(path, format!("{} must be a string", k)),
+                Some(t) => if !id_ok(t) { o.err(path, format!("{} '{}' is not an id: 1 to 32 characters of a-z, 0-9 and _, starting with a letter, not ending in _ and digits", k, t)); },
+            },
+            "str" | "ref" => match v.as_str() {
+                None => o.err(path, format!("{} must be a string", k)),
+                Some(t) => {
+                    let mx = f["max"].as_u64().unwrap_or(64);
+                    if t.is_empty() || t.len() as u64 > mx { o.err(path, format!("{} must be 1 to {} bytes", k, mx)); }
+                }
+            },
+            "bool" => if !v.is_boolean() { o.err(path, format!("{} must be true or false", k)); },
+            "enum" => if !f["enum"].as_array().map(|e| e.iter().any(|x| x == v)).unwrap_or(true) { o.err(path, format!("{} = {} is none of {}", k, v, f["enum"])); },
+            "strs2" => if !v.as_array().map(|a| a.len() == 2 && a.iter().all(|x| x.as_str().map(|t| !t.is_empty() && t.len() <= 64).unwrap_or(false))).unwrap_or(false) { o.err(path, format!("{} must be two texts of 1 to 64 bytes", k)); },
+            _ => {}
+        }
+    }
+    for f in &fields {
+        if f["req"] == true && !m.contains_key(s(f, "key")) { o.err(path, format!("{} {} is missing", tname, s(f, "key"))); }
+    }
+}
+
+/// (rate Hz, channels, bits, seconds, bytes)
+fn wav_info(p: &Path) -> Result<(u32, u16, u16, f64, u64), String> {
+    let d = std::fs::read(p).map_err(|e| e.to_string())?;
+    if d.len() < 44 || &d[..4] != b"RIFF" || &d[8..12] != b"WAVE" { return Err("not a RIFF/WAVE file".into()); }
+    let (mut o, mut fmt, mut data) = (12, None, None);
+    while o + 8 <= d.len() {
+        let id = &d[o..o + 4];
+        let n = u32::from_le_bytes(d[o + 4..o + 8].try_into().unwrap()) as usize;
+        if id == b"fmt " && o + 24 <= d.len() {
+            let r = |k: usize| u16::from_le_bytes(d[o + 8 + k..o + 10 + k].try_into().unwrap());
+            fmt = Some((r(0), r(2), u32::from_le_bytes(d[o + 12..o + 16].try_into().unwrap()), r(14)));
+        } else if id == b"data" { data = Some(n.min(d.len() - o - 8)); }
+        o += 8 + n + (n & 1);
+    }
+    let (tag, ch, rate, bits) = fmt.ok_or("no fmt chunk")?;
+    if tag != 1 { return Err("not uncompressed PCM".into()); }
+    let n = data.ok_or("no data chunk")?;
+    let secs = n as f64 / (ch.max(1) as f64 * (bits as f64 / 8.0).max(1.0)) / rate.max(1) as f64;
+    Ok((rate, ch, bits, secs, d.len() as u64))
+}
+
+/// A baseline JPEG's size, or why it is not shown.
+pub fn jpeg_problem(p: &Path) -> Option<String> {
+    let d = std::fs::read(p).ok()?;
+    if d.len() as u64 > 2 * 1024 * 1024 { return Some("is over 2 MB".into()); }
+    if d.len() < 4 || d[0] != 0xFF || d[1] != 0xD8 { return Some("is not a JPEG".into()); }
+    let mut i = 2;
+    while i + 9 < d.len() {
+        if d[i] != 0xFF { i += 1; continue; }
+        let m = d[i + 1];
+        if m == 0xFF { i += 1; continue; }
+        let len = u16::from_be_bytes([d[i + 2], d[i + 3]]) as usize;
+        if (0xC0..=0xCF).contains(&m) && m != 0xC4 && m != 0xC8 && m != 0xCC {
+            if m != 0xC0 && m != 0xC1 { return Some("is a progressive JPEG: save it baseline".into()); }
+            let (h, w) = (u16::from_be_bytes([d[i + 5], d[i + 6]]), u16::from_be_bytes([d[i + 7], d[i + 8]]));
+            if h > 2048 || w > 2048 { return Some(format!("is {}x{}: at most 2048 pixels a side", w, h)); }
+            return None;
+        }
+        i += 2 + len;
+    }
+    None
+}
+
+/// Unit rows by name -> the table they are in; a signal "unit.output" resolves against this.
+struct Units { by_name: HashMap<String, String>, schema: Value, select: Option<String> }
+impl Units {
+    fn signal(&self, o: &mut Out, w: &str, key: &str, v: &Value, lo: f64, hi: f64) {
+        match v {
+            Value::Number(n) => { let x = n.as_f64().unwrap_or(0.0); if x < lo || x > hi { o.err(w, format!("{} = {} is outside {}..{}", key, x, lo, hi)); } }
+            Value::String(t) => {
+                let Some((u, out)) = t.split_once('.') else { o.err(w, format!("{} = '{}' is not a signal: write \"<unit>.<output>\" or a number", key, t)); return };
+                let Some(tab) = self.by_name.get(u) else { o.err(w, format!("{} = '{}' names no unit: no unit row is called '{}'", key, t, u)); return };
+                let mut outs: Vec<String> = self.schema["outputs"][tab.as_str()].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+                if self.select.as_deref() == Some(u) { outs.push("position".into()); }
+                if outs.is_empty() { o.err(w, format!("{} = '{}' names no output of {} '{}': it has none", key, t, tab, u)); }
+                else if !outs.iter().any(|x| x == out) { o.err(w, format!("{} = '{}' names no output of {} '{}': its outputs are {}", key, t, tab, u, outs.join(", "))); }
+            }
+            _ => o.err(w, format!("{} must be a signal or a number", key)),
+        }
+    }
+}
+
+const AXES: [(&str, [f64; 3]); 6] = [("left", [1.0, 0.0, 0.0]), ("right", [-1.0, 0.0, 0.0]), ("up", [0.0, 1.0, 0.0]), ("down", [0.0, -1.0, 0.0]), ("forward", [0.0, 0.0, 1.0]), ("back", [0.0, 0.0, -1.0])];
+
+pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Value> {
+    let mut o = Out(vec![]);
+    let schema = ctx.schema;
+    // ---- mod.toml and ids
+    let mid = s(mod_info, "id");
+    if !id_ok(mid) { o.err("mod", format!("mod id '{}' is not an id (1 to 32 of a-z 0-9 _, a letter first, not ending in _ and digits)", mid)); }
+    let mname = s(mod_info, "name");
+    if mname.is_empty() || mname.len() > 64 { o.err("mod", "mod name must be 1 to 64 bytes".into()); }
+    if s(mod_info, "author").len() > 64 { o.err("mod", "author is over 64 bytes".into()); }
+    match mod_info["version"].as_i64() { Some(v) if (0..=2147483647).contains(&v) => {}, _ => o.err("mod", "version must be a whole number, 0 to 2147483647".into()) }
+    if !id_ok(item_id) { o.err("mod", format!("item id '{}' is not an id (1 to 32 of a-z 0-9 _, a letter first, not ending in _ and digits)", item_id)); }
+    if RESERVED_ITEM_IDS.contains(&item_id) { o.err("mod", format!("item id '{}' is the game's own", item_id)); }
+    match item["name"].as_str() { None => o.err("item", "name is missing".into()), Some(n) if n.is_empty() || n.len() > 64 => o.err("item", "name must be 1 to 64 bytes".into()), _ => {} }
+
+    // ---- keys and ranges
+    let Some(top) = item.as_object() else { return o.0 };
+    let tables = &schema["tables"];
+    let top_ok: Vec<&str> = schema["order"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect();
+    for (t, v) in top {
+        if t == "name" { continue; }
+        if !top_ok.contains(&t.as_str()) { o.err("item", format!("unknown key '{}': an item reads name, {}", t, top_ok.iter().map(|x| format!("[{}]", x)).collect::<Vec<_>>().join(", "))); continue; }
+        let spec = &tables[t];
+        if spec["array"] == true {
+            let items = v.as_array().cloned().unwrap_or_default();
+            let mx = spec["max"].as_u64().unwrap_or(1000);
+            if items.len() as u64 > mx { o.err(t, format!("{} [[{}]] rows: a machine has at most {}", items.len(), t, mx)); }
+            for (i, e) in items.iter().enumerate() { check_table(&mut o, spec, e, &format!("{}[{}]", t, i + 1), t); }
+        } else { check_table(&mut o, spec, v, t, t); }
+    }
+
+    let has = |t: &str| top.get(t).map(|v| !v.is_null() && v != &json!([]) && v != &json!({})).unwrap_or(false);
+    let bodies = arr(item, "body");
+    let bnames: Vec<&str> = bodies.iter().map(|b| s(b, "name")).collect();
+    let joints = arr(item, "joint");
+    let controls = arr(item, "control");
+    let has_model = has("model");
+    let seats = arr(item, "seat");
+    let engines = arr(item, "engine");
+    let pumps = arr(item, "pump");
+    let rams = arr(item, "ram");
+    let pairs = arr(item, "track_pair");
+    let drives = arr(item, "hydrostatic_drive");
+    let holds = arr(item, "grade_hold");
+    let scripts = &item["scripts"];
+    let has_step = scripts["step"].is_string();
+    let part_names: Vec<&str> = ctx.parts.iter().map(|p| p.name.as_str()).collect();
+    let part_known = |n: &str| ctx.parts.is_empty() || part_names.contains(&n);
+
+    // ---- unit rows: names are unique across every unit row; signals resolve against them
+    let mut by_name: HashMap<String, String> = HashMap::new();
+    for t in schema["unitTables"].as_array().unwrap().iter().filter_map(|x| x.as_str()) {
+        for (i, r) in arr(item, t).iter().enumerate() {
+            let n = s(r, "name");
+            if n.is_empty() { continue; }
+            if by_name.contains_key(n) { o.err(&format!("{}[{}]", t, i + 1), format!("unit name '{}' is taken: every unit row of an item has a name no other unit row has", n)); }
+            by_name.insert(n.to_string(), t.to_string());
+        }
+    }
+    let selects: Vec<&Value> = controls.iter().filter(|c| s(c, "kind") == "select").collect();
+    let units = Units { by_name, schema: schema.clone(), select: selects.first().map(|c| s(c, "name").to_string()) };
+    let cnames: Vec<&str> = controls.iter().map(|c| s(c, "name")).collect();
+    let ckind = |n: &str| controls.iter().find(|c| s(c, "name") == n).map(|c| s(c, "kind")).unwrap_or("");
+
+    // ---- bodies
+    if bodies.is_empty() { o.err("body", "a machine needs at least one [[body]]; the first is the root".into()); }
+    for (i, n) in bnames.iter().enumerate() { if bnames[..i].contains(n) { o.err("body", format!("duplicate body name '{}'", n)); } }
+    let mut faces = 0;
+    for (bi, b) in bodies.iter().enumerate() {
+        let w = format!("body[{}]", bi + 1);
+        let bn = s(b, "name");
+        if bi == 0 && b.get("origin").is_some() { o.err(&w, "the first body, the root, has no origin: its frame is the item's".into()); }
+        let shapes = arr(b, "shape");
+        if shapes.is_empty() { o.err(&w, format!("body '{}' has no shape: 1 or more boxes or profiles", bn)); }
+        let mut boxes = 0;
+        for (si, sh) in shapes.iter().enumerate() {
+            let sw = format!("{} shape[{}]", w, si + 1);
+            let is_box = sh.get("box").is_some();
+            let is_prof = sh.get("profile").is_some();
+            let is_hop = sh.get("hopper").is_some();
+            if (is_box as u8 + is_prof as u8 + is_hop as u8) != 1 { o.err(&sw, "a shape is a box (box + at), a profile (profile + width + thickness) or a hopper, only one of them".into()); continue; }
+            if is_hop {
+                boxes += 1;
+                let h = &sh["hopper"];
+                let rng = |k: &str, lo: f64, hi: f64| h[k].as_f64().map(|x| x >= lo && x <= hi).unwrap_or(false);
+                let ok = ["floor_half_width", "rail_half_width"].iter().all(|k| rng(k, 0.05, 10.0)) && ["floor_y", "knee_y", "rail_y", "front_z", "chute_z", "lip_z"].iter().all(|k| rng(k, -20.0, 20.0))
+                    && rng("lip_rise", 0.0, 5.0) && rng("front_lean_deg", -45.0, 45.0) && rng("thickness", 0.04, 1.0) && h.as_object().map(|m| m.len() == 11).unwrap_or(false);
+                if !ok { o.err(&sw, "a hopper has all of floor_half_width, rail_half_width (0.05..10), floor_y, knee_y, rail_y, front_z, chute_z, lip_z (-20..20), lip_rise (0..5), front_lean_deg (-45..45), thickness (0.04..1) and nothing else".into()); }
+                else {
+                    let g = |k: &str| h[k].as_f64().unwrap();
+                    if g("floor_half_width") > g("rail_half_width") { o.err(&sw, "a hopper's floor is the narrower: floor_half_width is at most rail_half_width".into()); }
+                    if !(g("floor_y") < g("knee_y") && g("knee_y") < g("rail_y")) { o.err(&sw, "a hopper's floor_y, knee_y and rail_y each stand over the one before".into()); }
+                    if !(g("front_z") > g("chute_z") && g("chute_z") > g("lip_z")) { o.err(&sw, "a hopper's front_z, chute_z and lip_z each lie behind the one before".into()); }
+                }
+            }
+            else if is_box { boxes += 1; if sh.get("at").is_none() { o.err(&sw, "a box needs at".into()); } }
+            else {
+                boxes += 1;
+                match sh["profile"].as_array() {
+                    Some(p) if (2..=17).contains(&p.len()) && p.iter().all(|x| nums(x).len() == 2 && nums(x).iter().all(|c| c.abs() <= 20.0)) => {}
+                    _ => o.err(&sw, "profile is 2 to 17 [height, depth] points, each -20 to 20 m".into()),
+                }
+                for k in ["width", "thickness"] { if sh.get(k).is_none() { o.err(&sw, format!("a profile needs {}", k)); } }
+            }
+        }
+        if boxes > 32 { o.err(&w, format!("{} boxes: at most 32 a body", boxes)); }
+        if b.get("inertia_box").is_some() && b.get("inertia").is_some() { o.err(&w, "inertia_box is not beside inertia".into()); }
+        // inertia_box: half extents, or 1 to 32 { box, at }
+        if let Some(ib) = b.get("inertia_box") {
+            let single = nums(ib).len() == 3 && ib.is_array() && nums(ib).iter().all(|x| (0.01..=20.0).contains(x));
+            let list = ib.as_array().map(|a| !a.is_empty() && a.len() <= 32 && a.iter().all(|x| x.is_object() && nums(&x["box"]).len() == 3 && nums(&x["box"]).iter().all(|c| (0.01..=20.0).contains(c)) && nums(&x["at"]).len() == 3)).unwrap_or(false);
+            if !single && !list { o.err(&w, "inertia_box is three half extents (0.01..20), or 1 to 32 boxes { box = [x,y,z], at = [x,y,z] }".into()); }
+        }
+        let bears = b["bears"] == true;
+        if bears {
+            if b.get("cut").is_some() { o.err(&w, "bears is not with cut".into()); }
+            if b["hull"] == true { o.err(&w, "a hull does not bear: hull is not on a body that cuts, bears or meets no ground".into()); }
+            for k in ["friction", "damping", "sleeps", "solver"] { if b.get(k).is_some() { o.err(&w, format!("a bearing body has no {}: it is built as the game's soil tools are", k)); } }
+            for sh in shapes { if let Some(bx) = sh.get("box") { if nums(bx).iter().cloned().fold(f64::MAX, f64::min) < 0.02 { o.err(&w, format!("body '{}' bears: every box half size is at least 0.02", bn)); break; } } }
+        }
+        if let Some(nz) = b.get("nose") {
+            let ok = nz.as_object().map(|m| m.len() == 2).unwrap_or(false) && nz["run"].as_f64().map(|x| (0.01..=10.0).contains(&x)).unwrap_or(false) && nz["rise"].as_f64().map(|x| (0.01..=10.0).contains(&x)).unwrap_or(false);
+            if !ok { o.err(&w, "nose is { run = 0.01..10, rise = 0.01..10 }, both required".into()); }
+            else {
+                if b["hull"] != true { o.err(&w, "a nose is a hull's: set hull = true".into()); }
+                match shapes.first() {
+                    Some(f) if f.get("box").is_some() && f.get("rot_deg").is_none() => {
+                        let hb = nums(&f["box"]);
+                        if hb.len() == 3 && (nz["run"].as_f64().unwrap() > 2.0 * hb[2] || nz["rise"].as_f64().unwrap() > 2.0 * hb[1]) { o.err(&w, "the nose's run is within the first box's length and its rise within its height".into()); }
+                    }
+                    _ => o.err(&w, "the nose is cut on the body's first shape, which must be a box with no rot_deg".into()),
+                }
+            }
+        }
+        if b["grains"] == true && shapes.iter().any(|x| x.get("grains").is_some()) { o.err(&w, "a body's grains is not beside a shape's own grains".into()); }
+        if let Some(i) = b.get("inertia") {
+            let ok = i == "shapes" || (nums(i).len() == 3 && nums(i).iter().all(|x| (0.01..=1e7).contains(x)));
+            if !ok { o.err(&w, "inertia is \"shapes\" or three moments each 0.01 to 10000000".into()); }
+        }
+        if let Some(d) = b["damping"].as_object() { for (k, v) in d { if !["linear", "angular"].contains(&k.as_str()) || !v.as_f64().map(|x| (0.0..=2.0).contains(&x)).unwrap_or(false) { o.err(&w, "damping is { linear = 0..2, angular = 0..2 }".into()); break; } } }
+        if let Some(sv) = b["solver"].as_object() {
+            let ok = ["velocity_steps", "position_steps"].iter().all(|k| sv.get(*k).and_then(|x| x.as_i64()).map(|x| (1..=255).contains(&x)).unwrap_or(false)) && sv.len() == 2;
+            if !ok { o.err(&w, "solver is { velocity_steps = 1..255, position_steps = 1..255 }, both required".into()); }
+        }
+        // ground: a body that does not cut meets the ground with all its shapes or none
+        let cut = b.get("cut");
+        if cut.is_none() && !bears {
+            let g: Vec<bool> = shapes.iter().map(|x| x["ground"].as_bool().unwrap_or(true)).collect();
+            if g.iter().any(|x| *x) && g.iter().any(|x| !*x) { o.err(&w, format!("body '{}': a body that does not cut meets the ground with all its shapes or none: its shapes' ground must agree", bn)); }
+        }
+        if let Some(c) = cut {
+            if bi == 0 { o.err(&w, "the root does not cut".into()); }
+            match c["sharpness"].as_f64() { Some(x) if (0.005..=0.3).contains(&x) => {}, _ => o.err(&w, "cut.sharpness is required, 0.005 to 0.3 m".into()) }
+            if let Some(f) = c.get("face") {
+                faces += 1;
+                let ok = f["width"].as_f64().map(|x| (0.02..=40.0).contains(&x)).unwrap_or(false) && f["height"].as_f64().map(|x| (0.02..=20.0).contains(&x)).unwrap_or(false)
+                    && f["thickness"].as_f64().map(|x| (0.01..=2.0).contains(&x)).unwrap_or(false) && nums(&f["at"]).len() == 3;
+                if !ok { o.err(&w, "cut.face is { width 0.02..40, height 0.02..20, thickness 0.01..2, at [x,y,z] }, all required".into()); }
+            }
+            for sh in shapes { if let Some(bx) = sh.get("box") { if nums(bx).iter().cloned().fold(f64::MAX, f64::min) < 0.02 { o.err(&w, format!("body '{}' cuts: every box half size is at least 0.02", bn)); break; } } }
+            if b["hull"] == true { o.err(&w, "a cutting body is not a hull".into()); }
+            for k in ["friction", "damping", "sleeps", "solver"] { if b.get(k).is_some() { o.err(&w, format!("a cutting body has no {}: it is built as the game's soil tools are", k)); } }
+        } else if b["hull"] == true && false { }
+        if let Some(p) = b["part"].as_str() {
+            if !has_model { o.err(&w, format!("body '{}' has a part but the item has no [model]", bn)); }
+            else if !part_known(p) { o.err(&w, format!("body '{}' part = '{}' names no part of the model (its parts: {})", bn, p, part_names.join(", "))); }
+        }
+    }
+    if faces > 1 { o.err("body", "one body of an item has a cut face at most".into()); }
+    // ---- joints
+    let mut seen: Vec<&str> = bnames.first().cloned().into_iter().collect();
+    let mut child_of: HashMap<&str, usize> = HashMap::new();
+    let mut axes_total = 0;
+    let mut ram_axis_names: Vec<String> = vec![];
+    let mut set_axes = 0;
+    let mut motored: Vec<String> = vec![];
+    let mut free_axes: Vec<String> = vec![];
+    let mut jn: Vec<&str> = vec![];
+    for j in joints {
+        let name = s(j, "name");
+        let w = format!("joint {}", name);
+        if jn.contains(&name) { o.err("joint", format!("duplicate joint name '{}'", name)); }
+        jn.push(name);
+        for k in ["parent", "child"] { if !bnames.contains(&s(j, k)) { o.err(&w, format!("{} '{}' names no body", k, s(j, k))); } }
+        if s(j, "child") == bnames.first().cloned().unwrap_or("") { o.err(&w, "the child may not be the first body".into()); }
+        if !seen.contains(&s(j, "parent")) { o.err(&w, format!("parent '{}' is neither the root nor the child of a [[joint]] written before this one", s(j, "parent"))); }
+        seen.push(s(j, "child"));
+        *child_of.entry(s(j, "child")).or_default() += 1;
+        let kind = s(j, "kind");
+        if kind == "gimbal" {
+            let axes = arr(j, "axes");
+            if axes.is_empty() { o.err(&w, "a gimbal needs 1 to 4 axes".into()); }
+            for k in ["axis", "min_deg", "max_deg", "min", "max"] { if j.get(k).is_some() { o.err(&w, format!("{} is not a gimbal's: its axes carry the lines and stops", k)); } }
+            let mut names: Vec<&str> = vec![];
+            let mut seen_ram = false;
+            let mut turned: Vec<usize> = vec![];
+            let mut order_ok = true;
+            let mut last_rank = -1i32;
+            for a in axes {
+                let an = s(a, "name");
+                if names.contains(&an) { o.err(&w, format!("duplicate axis name '{}'", an)); }
+                names.push(an);
+                let ax = nums(&a["axis"]);
+                let idx = ax.iter().position(|x| x.abs() > 0.5);
+                let unit = ax.len() == 3 && ax.iter().filter(|x| x.abs() == 1.0).count() == 1 && ax.iter().filter(|x| **x == 0.0).count() == 2;
+                if !unit { o.err(&w, format!("axis '{}' is exactly [1,0,0], [0,1,0] or [0,0,1], or one negated", an)); }
+                if a["set"] == true {
+                    set_axes += 1;
+                    if seen_ram { o.err(&w, "set axes come first".into()); }
+                    match a["reads"].as_str() {
+                        None => o.err(&w, format!("set axis '{}' needs reads: a hinge's name", an)),
+                        Some(r) => match joints.iter().position(|x| s(x, "name") == r) {
+                            Some(p) if s(&joints[p], "kind") == "hinge" && joints[p] != *j => {}
+                            _ => o.err(&w, format!("axis '{}' reads '{}': a hinge, written before this joint", an, r)),
+                        },
+                    }
+                    if !has_step { o.err(&w, format!("axis '{}' is set = true and the item has no [scripts] step: a set axis stands where the step script sets it", an)); }
+                    if a.get("min_deg").is_some() || a.get("max_deg").is_some() { }
+                } else {
+                    seen_ram = true;
+                    axes_total += 1;
+                    ram_axis_names.push(format!("{}.{}", name, an));
+                    match (a["min_deg"].as_f64(), a["max_deg"].as_f64()) {
+                        (Some(l), Some(h)) if l <= 0.0 && 0.0 <= h && l < h => {}
+                        (Some(_), Some(_)) => o.err(&w, format!("axis '{}' stops must satisfy min_deg <= 0 <= max_deg and min_deg under max_deg", an)),
+                        _ => o.err(&w, format!("ram axis '{}' needs min_deg and max_deg", an)),
+                    }
+                    if let Some(i) = idx {
+                        if turned.contains(&i) { o.err(&w, format!("each of x, y and z is turned by one ram axis at most ('{}')", an)); }
+                        turned.push(i);
+                        let rank = match i { 1 => 0, 2 => 1, _ => 2 };
+                        if rank < last_rank { order_ok = false; }
+                        last_rank = rank;
+                    }
+                }
+                if let Some(p) = a["part"].as_str() { if !has_model { o.err(&w, "a part needs [model]".into()); } else if !part_known(p) { o.err(&w, format!("axis '{}' part '{}' names no part of the model", an, p)); } }
+            }
+            if !order_ok { o.err(&w, "the ram axes follow in the order y, z, x, any left out".into()); }
+            if axes.iter().all(|a| a["set"] == true) && !axes.is_empty() { o.err(&w, "a gimbal has at least one ram axis".into()); }
+        } else if kind == "articulation" {
+            axes_total += 2;
+            for k in ["axis", "min_deg", "max_deg", "min", "max"] { if j.get(k).is_some() { o.err(&w, format!("{} is not an articulation's: its two axes carry the lines and stops", k)); } }
+            let axes = arr(j, "axes");
+            if axes.len() != 2 { o.err(&w, "an articulation has exactly two axes".into()); }
+            let mut names: Vec<&str> = vec![];
+            let mut dirs: Vec<Vec<f64>> = vec![];
+            for a in axes {
+                let an = s(a, "name");
+                if names.contains(&an) { o.err(&w, format!("duplicate axis name '{}'", an)); }
+                names.push(an);
+                if nums(&a["axis"]).len() != 3 || (len3(&a["axis"]) - 1.0).abs() > 0.01 { o.err(&w, format!("axis '{}' must have length 1 within 1%", an)); }
+                dirs.push(nums(&a["axis"]));
+                match (a["min_deg"].as_f64(), a["max_deg"].as_f64()) {
+                    (Some(l), Some(h)) if l <= 0.0 && 0.0 <= h && l < h => {}
+                    _ => o.err(&w, format!("axis '{}' needs min_deg <= 0 <= max_deg with min_deg under max_deg", an)),
+                }
+                for k in ["set", "reads", "part"] { if a.get(k).is_some() { o.err(&w, format!("{} is a gimbal axis's, not an articulation's", k)); } }
+                if a.get("hz").is_some() { if a.get("damping").is_none() { o.err(&w, format!("axis '{}' has hz and needs damping", an)); } motored.push(format!("{}.{}", name, an)); }
+                else { if a.get("damping").is_some() { o.err(&w, format!("axis '{}' has damping and needs hz: only a motored axis has either", an)); } free_axes.push(format!("{}.{}", name, an)); }
+            }
+            if dirs.len() == 2 && dirs[0].len() == 3 && dirs[1].len() == 3 && (0..3).map(|i| dirs[0][i] * dirs[1][i]).sum::<f64>().abs() > 0.02 { o.err(&w, "an articulation's two axes are square to each other".into()); }
+        } else {
+            axes_total += 1;
+            if j.get("axes").is_some() { o.err(&w, "axes belong to a gimbal or an articulation".into()); }
+            match j.get("axis") { None => o.err(&w, format!("a {} needs axis", kind)), Some(a) => if (len3(a) - 1.0).abs() > 0.01 { o.err(&w, "axis must have length 1 within 1%".into()); } }
+            let hinge = kind == "hinge";
+            let (lo, hi) = if hinge { (j["min_deg"].as_f64(), j["max_deg"].as_f64()) } else { (j["min"].as_f64(), j["max"].as_f64()) };
+            if lo.is_none() || hi.is_none() { o.err(&w, if hinge { "a hinge needs min_deg and max_deg".into() } else { "a slider needs min and max".into() }); }
+            if hinge && (j.get("min").is_some() || j.get("max").is_some()) { o.err(&w, "min and max are a slider's".into()); }
+            if !hinge && (j.get("min_deg").is_some() || j.get("max_deg").is_some()) { o.err(&w, "min_deg and max_deg are a hinge's".into()); }
+            if let (Some(l), Some(h)) = (lo, hi) { if !(l <= 0.0 && 0.0 <= h && l < h) { o.err(&w, "the stops must satisfy min <= 0 <= max and min under max: 0 is the pose the file draws".into()); } }
+        }
+    }
+    if axes_total > 32 { o.err("joint", format!("{} joint axes: a machine has at most 32", axes_total)); }
+    for b in bnames.iter().skip(1) {
+        match child_of.get(b).copied().unwrap_or(0) {
+            0 => o.err("body", format!("body '{}' is no [[joint]]'s child: every body but the first hangs from one joint", b)),
+            1 => {}
+            _ => o.err("body", format!("body '{}' is the child of more than one joint", b)),
+        }
+    }
+    // ---- rams
+    let mut ram_on: Vec<String> = vec![];
+    for (i, r) in rams.iter().enumerate() {
+        let w = format!("ram[{}]", i + 1);
+        let target = s(r, "joint");
+        let jt = target.split('.').next().unwrap_or("");
+        let found = joints.iter().find(|j| s(j, "name") == jt);
+        let mut hinge_like = true;
+        match found {
+            None => o.err(&w, format!("joint '{}' names no [[joint]]", target)),
+            Some(j) => {
+                if s(j, "kind") == "gimbal" {
+                    if !ram_axis_names.iter().any(|n| n == target) { o.err(&w, format!("'{}' names no ram axis of the gimbal (use <joint>.<axis>; a set axis has no ram)", target)); }
+                } else {
+                    if target.contains('.') { o.err(&w, format!("'{}': only a gimbal's axes are named <joint>.<axis>", target)); }
+                    hinge_like = s(j, "kind") == "hinge";
+                }
+            }
+        }
+        if ram_on.iter().any(|x| x == target) { o.err(&w, format!("one ram a joint axis: '{}' has two", target)); }
+        ram_on.push(target.to_string());
+        if hinge_like { if r.get("rate_deg").is_none() { o.err(&w, "a hinge or gimbal-axis ram needs rate_deg".into()); } if r.get("rate").is_some() { o.err(&w, "rate is a slider ram's".into()); } }
+        else { if r.get("rate").is_none() { o.err(&w, "a slider ram needs rate".into()); } if r.get("rate_deg").is_some() { o.err(&w, "rate_deg is a hinge ram's".into()); } if r.get("lever").is_some() { o.err(&w, "force and lever are a hinge's".into()); } }
+        if r.get("relief").is_some() && (r.get("force").is_some() || r.get("lever").is_some()) { o.err(&w, "relief is not beside force and lever".into()); }
+        if r.get("force").is_some() != r.get("lever").is_some() { o.err(&w, "force and lever go together: the relief is their product".into()); }
+        if let Some(p) = r["pump"].as_str() { if !pumps.iter().any(|x| s(x, "name") == p) { o.err(&w, format!("pump '{}' names no [[pump]]", p)); } }
+        if let Some(a) = r.get("ask") { if r.get("pump").is_none() { o.err(&w, "has an ask and no pump: a ram is asked through the pump it draws on".into()); } units.signal(&mut o, &w, "ask", a, -1.0, 1.0); }
+    }
+    for n in &ram_axis_names { if !ram_on.iter().any(|x| x == n) { o.err("ram", format!("gimbal axis '{}' is a ram axis and has no [[ram]]", n)); } }
+    // ---- controls
+    let mut chan = 0;
+    for (i, c) in controls.iter().enumerate() {
+        let w = format!("control[{}]", i + 1);
+        let kind = s(c, "kind");
+        if kind != "select" {
+            chan += 1;
+            if c.get("label").is_none() { o.err(&w, format!("control '{}' needs a label", s(c, "name"))); }
+            if c.get("positions").is_some() || c.get("start").is_some() { o.err(&w, "positions and start are a select's".into()); }
+        } else {
+            if c.get("label").is_some() || c.get("ends").is_some() || c.get("key").is_some() || c.get("pad").is_some() || c.get("stick").is_some() { o.err(&w, "a select takes no label, ends or bindings: it is the game's own Speed range rows".into()); }
+            match c["positions"].as_array() {
+                Some(p) if (1..=9).contains(&p.len()) && p.iter().all(|x| x.as_f64().map(|v| v > 0.0 && v <= 1.0).unwrap_or(false)) => {
+                    if let Some(st) = c["start"].as_i64() { if st < 0 || st as usize >= p.len() { o.err(&w, "start is an index of positions".into()); } }
+                }
+                _ => o.err(&w, "a select needs positions: 1 to 9 shares, each over 0 and up to 1".into()),
+            }
+        }
+        if c.get("ends").is_some() && kind != "axis" { o.err(&w, "only an axis has ends".into()); }
+        for k in ["key", "pad", "stick"] {
+            if let Some(v) = c.get(k) {
+                let ok = v.as_str().map(|t| !t.is_empty() && t.len() <= 64).unwrap_or(false) || v.as_array().map(|a| a.len() == 2 && a.iter().all(|x| x.as_str().map(|t| !t.is_empty() && t.len() <= 64).unwrap_or(false))).unwrap_or(false);
+                if !ok { o.err(&w, format!("{} is a text of 1 to 64 bytes, or two", k)); }
+            }
+        }
+    }
+    if chan > 32 { o.err("control", format!("{} controls: at most 32 and one select", chan)); }
+    if selects.len() > 1 { o.err("control", "one select a machine".into()); }
+    // ---- seat, engine, pump, tracks, drive
+    let seat_name = seats.first().map(|x| s(x, "name")).unwrap_or("");
+    if !seats.is_empty() {
+        let st = &seats[0];
+        if engines.is_empty() { o.err("seat", format!("[[seat]] '{}' with no [[engine]]: every seat has its engine", seat_name)); }
+        if pairs.is_empty() && arr(item, "wheel_drive").is_empty() { o.err("seat", format!("[[seat]] '{}' on a machine with neither a [[track_pair]] nor a [[wheel_drive]]: a seat stands on tracks or on a wheel drive", seat_name)); }
+        if !bnames.contains(&s(st, "body")) { o.err("seat", format!("body '{}' names no [[body]]", s(st, "body"))); }
+        if st.get("part").is_some() && st.get("spring").is_none() { o.err("seat", "the seat's part needs spring".into()); }
+        if st.get("part").is_some() && !has_model { o.err("seat", "the seat's part needs [model]".into()); }
+        if let Some(sp) = st.get("spring") {
+            let ok = sp["hz"].as_f64().map(|x| (0.1..=20.0).contains(&x)).unwrap_or(false) && sp["damping"].as_f64().map(|x| (0.0..=5.0).contains(&x)).unwrap_or(false) && sp["travel"].as_f64().map(|x| (0.0..=0.5).contains(&x)).unwrap_or(false);
+            if !ok { o.err("seat", "spring is { hz 0.1..20, damping 0..5, travel 0..0.5 }, all three required".into()); }
+        }
+        if let Some(f) = st["float"].as_str() { if ckind(f) != "toggle" { o.err("seat", format!("float = '{}' names no toggle control", f)); } }
+        if let Some(cf) = st.get("chase_focus") { if !cf["body"].is_string() || nums(&cf["at"]).len() != 3 { o.err("seat", "chase_focus is { body, at = [x,y,z], up }; body and at required".into()); } }
+    } else {
+        if !engines.is_empty() { o.err("engine", "an engine needs the seat: it is cranked when a player takes it".into()); }
+        if !controls.is_empty() { o.err("control", "controls need a [[seat]]".into()); }
+        if has("hitch") { o.err("hitch", "a hitch needs a seat".into()); }
+        for t in ["engine_voice", "pump_voice", "track_voice", "klonk", "horn"] { if has(t) { o.err(t, format!("[[{}]] needs a seat: voices all need one", t)); } }
+    }
+    for e in engines {
+        if !seats.iter().any(|x| s(x, "name") == s(e, "seat")) { o.err("engine", format!("seat '{}' names no [[seat]]", s(e, "seat"))); }
+        let (idle, rated) = (e["idle_rpm"].as_f64().unwrap_or(900.0), e["rated_rpm"].as_f64().unwrap_or(2200.0));
+        if idle >= rated { o.err("engine", "idle_rpm must be under rated_rpm".into()); }
+        if let Some(g) = e.get("governor") {
+            match g["range"].as_str() {
+                Some(r) => {
+                    units.signal(&mut o, "engine", "governor.range", &json!(r), 0.0, 8.0);
+                    let sel = selects.first();
+                    if r.split_once('.').map(|(u, out)| Some(u) != sel.map(|c| s(c, "name")) || out != "position").unwrap_or(true) { o.err("engine", "a governor's range is a select's position".into()); }
+                    if let (Some(c), Some(rr)) = (sel, g["range_rpm"].as_array()) {
+                        if arr(c, "positions").len() != rr.len() { o.err("engine", "range_rpm has one figure a select position".into()); }
+                        if rr.iter().any(|x| !x.as_f64().map(|v| v >= idle && v <= rated).unwrap_or(false)) { o.err("engine", "each range_rpm figure lies between idle_rpm and rated_rpm".into()); }
+                    } else if g.get("range_rpm").is_none() { o.err("engine", "a governor needs range_rpm".into()); }
+                }
+                None => o.err("engine", "a governor needs range, a select's position".into()),
+            }
+            if let Some(d) = g.get("demand") { units.signal(&mut o, "engine", "governor.demand", d, 0.0, 2.0); }
+            else if ["load_rpm", "demand_free", "demand_full"].iter().any(|k| g.get(*k).is_some()) { o.err("engine", "load_rpm, demand_free and demand_full need demand".into()); }
+        }
+    }
+    for p in pumps { if !engines.iter().any(|x| s(x, "name") == s(p, "engine")) { o.err("pump", format!("engine '{}' names no [[engine]]", s(p, "engine"))); } }
+    for f in arr(item, "filter") { units.signal(&mut o, "filter", "throttle", &f["throttle"], -1.0, 1.0); units.signal(&mut o, "filter", "steer", &f["steer"], -1.0, 1.0); }
+    for t in pairs {
+        if drives.is_empty() { o.err("track_pair", format!("[[track_pair]] '{}' with no [[hydrostatic_drive]]: every track pair has its drive", s(t, "name"))); }
+        if bodies.first().map(|b| b.get("cut").is_some()).unwrap_or(false) { o.err("track_pair", "the root does not cut".into()); }
+        if let (Some(r), Some(w)) = (t["radius"].as_f64(), t["flat_length"].as_f64()) { let _ = (r, w); }
+    }
+    for d in drives {
+        if !engines.iter().any(|x| s(x, "name") == s(d, "engine")) { o.err("hydrostatic_drive", format!("engine '{}' names no [[engine]]", s(d, "engine"))); }
+        if !pairs.iter().any(|x| s(x, "name") == s(d, "tracks")) { o.err("hydrostatic_drive", format!("tracks '{}' names no [[track_pair]]", s(d, "tracks"))); }
+        units.signal(&mut o, "hydrostatic_drive", "left", &d["left"], -1.0, 1.0);
+        units.signal(&mut o, "hydrostatic_drive", "right", &d["right"], -1.0, 1.0);
+        if let Some(b) = d.get("brake") { units.signal(&mut o, "hydrostatic_drive", "brake", b, 0.0, 1.0); }
+        if let Some(r) = d.get("range") { match r.get("share") { Some(sh) if r.as_object().map(|m| m.len() == 1).unwrap_or(false) => units.signal(&mut o, "hydrostatic_drive", "range.share", sh, 0.01, 1.0), _ => o.err("hydrostatic_drive", "range is { share = a signal 0.01..1 }".into()) } }
+    }
+    if !drives.is_empty() && pairs.is_empty() { o.err("hydrostatic_drive", "a drive is on the track pair, which it needs".into()); }
+    // ---- articulations: every motored axis has a steer, a roll spring is on a free one
+    let steers = arr(item, "steer");
+    let springs = arr(item, "roll_spring");
+    let axles = arr(item, "axle");
+    let bogies = arr(item, "bogie");
+    let wdrives = arr(item, "wheel_drive");
+    let containers = arr(item, "container");
+    let gates = arr(item, "tailgate");
+    let mut steered: Vec<&str> = vec![];
+    for (i, st) in steers.iter().enumerate() {
+        let w = format!("steer[{}]", i + 1);
+        let jt = s(st, "joint");
+        if !motored.iter().any(|m| m == jt) { o.err(&w, format!("joint '{}' names no motored axis of an articulation (<joint>.<axis> with hz)", jt)); }
+        if steered.contains(&jt) { o.err(&w, format!("one steer a motored axis: '{}' has two", jt)); }
+        steered.push(jt);
+        if let Some(e) = st["engine"].as_str() { if !engines.iter().any(|x| s(x, "name") == e) { o.err(&w, format!("engine '{}' names no [[engine]]", e)); } }
+        if st.get("ask").is_some() {
+            if st.get("engine").is_none() { o.err(&w, "an ask needs the engine whose running it steers on".into()); }
+            units.signal(&mut o, &w, "ask", &st["ask"], -1.0, 1.0);
+        }
+        if st["held"] == true {
+            let ok = st["ask"].as_str().and_then(|a| a.strip_suffix(".value")).map(|c| ckind(c) == "axis").unwrap_or(false);
+            if !ok { o.err(&w, "held needs an ask that is an axis control's value".into()); }
+        }
+    }
+    for m in &motored { if !steered.contains(&m.as_str()) { o.err("joint", format!("motored axis '{}' has no [[steer]]", m)); } }
+    let mut sprung: Vec<&str> = vec![];
+    for (i, sp) in springs.iter().enumerate() {
+        let w = format!("roll_spring[{}]", i + 1);
+        let jt = s(sp, "joint");
+        if !free_axes.iter().any(|m| m == jt) { o.err(&w, format!("joint '{}' names no free axis of an articulation (<joint>.<axis> without hz)", jt)); }
+        if sprung.contains(&jt) { o.err(&w, format!("one roll spring an axis: '{}' has two", jt)); }
+        sprung.push(jt);
+        if !bnames.contains(&s(sp, "body")) { o.err(&w, format!("body '{}' names no [[body]]", s(sp, "body"))); }
+        if !axles.iter().any(|a| s(a, "name") == s(sp, "axle")) { o.err(&w, format!("axle '{}' names no [[axle]]", s(sp, "axle"))); }
+        if let (Some(f), Some(t)) = (sp["from_deg"].as_f64(), sp["to_deg"].as_f64()) { if t <= f { o.err(&w, "to_deg is past from_deg".into()); } }
+    }
+    // ---- wheels: [wheels], [[axle]] and [[bogie]]; a machine runs on tracks or axles, and a wheel drive turns the axles
+    let has_wheels = has("wheels");
+    if !axles.is_empty() || has_wheels {
+        if axles.is_empty() { o.warn("wheels", "[wheels] without an [[axle]]: the shared figures stand for no wheels".into()); }
+        if !axles.is_empty() && !has_wheels { o.err("axle", "an [[axle]] needs [wheels]: the figures every wheel shares".into()); }
+        if !pairs.is_empty() && !axles.is_empty() { o.err("axle", "a machine rolls on its tracks or on its axles, not both".into()); }
+        let w = &item["wheels"];
+        if let (Some(r), rim) = (w["radius"].as_f64(), w["rim_radius"].as_f64().unwrap_or(0.3)) { if rim >= r { o.err("wheels", format!("rim_radius {} must be under radius {}: set rim_radius", rim, r)); } }
+        if w["suspension_min"].as_f64().unwrap_or(0.05) > w["suspension_max"].as_f64().unwrap_or(0.35) { o.err("wheels", "suspension_min is not over suspension_max".into()); }
+        if w.get("color").is_some() && item["model"].get("station_color").is_some() { o.err("wheels", "color is not beside [model] station_color".into()); }
+    }
+    let mut an: Vec<&str> = vec![];
+    for (i, a) in axles.iter().enumerate() {
+        let w = format!("axle[{}]", i + 1);
+        let n = s(a, "name");
+        if an.contains(&n) { o.err(&w, format!("duplicate axle name '{}'", n)); }
+        an.push(n);
+        match bodies.iter().find(|b| s(b, "name") == s(a, "body")) {
+            None => o.err(&w, format!("body '{}' names no [[body]]", s(a, "body"))),
+            Some(b) => if b.get("cut").is_some() || b["bears"] == true { o.err(&w, "an axle is never on a body that cuts or bears".into()); },
+        }
+    }
+    let mut in_bogie: Vec<&str> = vec![];
+    for (i, bg) in bogies.iter().enumerate() {
+        let w = format!("bogie[{}]", i + 1);
+        let names: Vec<&str> = bg["axles"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect()).unwrap_or_default();
+        if names.len() != 2 { o.err(&w, "a bogie names two axles, the front first".into()); continue; }
+        let idx: Vec<Option<usize>> = names.iter().map(|n| axles.iter().position(|a| s(a, "name") == *n)).collect();
+        if idx.iter().any(|x| x.is_none()) { o.err(&w, format!("axles {:?} name no [[axle]]", names)); continue; }
+        let (a0, a1) = (idx[0].unwrap(), idx[1].unwrap());
+        if a1 != a0 + 1 { o.err(&w, "a bogie's axles are neighbouring [[axle]] rows, the front one first".into()); }
+        let (x, y) = (&axles[a0], &axles[a1]);
+        if s(x, "body") != s(y, "body") { o.err(&w, "a bogie's axles are on one body".into()); }
+        if x["y"] != y["y"] || x["track"] != y["track"] || x["mount"].as_str().unwrap_or("strut") != y["mount"].as_str().unwrap_or("strut") { o.err(&w, "a bogie's axles are alike in y, track and mount".into()); }
+        if x["z"].as_f64().unwrap_or(0.0) <= y["z"].as_f64().unwrap_or(0.0) { o.err(&w, "the front axle (the greater z) comes first".into()); }
+        for n in &names { if in_bogie.contains(n) { o.err(&w, format!("axle '{}' is on another bogie", n)); } in_bogie.push(n); }
+    }
+    if !axles.is_empty() {
+        let lines = axles.iter().filter(|a| !in_bogie.contains(&s(a, "name"))).count() + bogies.len();
+        if lines != 2 { o.err("axle", format!("a machine on axles has exactly two axle lines (each axle that is no bogie's is one, each bogie one): this has {}", lines)); }
+    }
+    for sp in springs {
+        // on the first axle line: the first axle row, or its bogie's other axle
+        if let Some(first) = axles.first() {
+            let f = s(first, "name"); let a = s(sp, "axle");
+            let mate = bogies.iter().find(|b| b["axles"].as_array().map(|l| l.iter().any(|x| x == f)).unwrap_or(false)).and_then(|b| b["axles"].as_array()).map(|l| l.iter().any(|x| x == a)).unwrap_or(false);
+            if a != f && !mate && axles.iter().any(|x| s(x, "name") == a) { o.err("roll_spring", format!("axle '{}' is not on the first axle line", a)); }
+        }
+    }
+    for (i, d) in wdrives.iter().enumerate() {
+        let w = format!("wheel_drive[{}]", i + 1);
+        if !drives.is_empty() { o.err(&w, "a wheel drive is never beside a hydrostatic drive".into()); }
+        match engines.iter().find(|x| s(x, "name") == s(d, "engine")) {
+            None => o.err(&w, format!("engine '{}' names no [[engine]]", s(d, "engine"))),
+            Some(e) => {
+                if e.get("governor").is_some() { o.err(&w, "a wheel drive's engine has no governor: its revs are read off the gears".into()); }
+                if let Some(sr) = d["stall_rpm"].as_f64() { let (a, b) = (e["idle_rpm"].as_f64().unwrap_or(900.0), e["rated_rpm"].as_f64().unwrap_or(2200.0)); if sr != 0.0 && !(a..=b).contains(&sr) { o.err(&w, "stall_rpm is 0, or between the engine's idle_rpm and rated_rpm".into()); } }
+            }
+        }
+        let names: Vec<&str> = d["axles"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect()).unwrap_or_default();
+        if names.is_empty() { o.err(&w, "axles names the axles it drives".into()); }
+        let idx: Vec<usize> = names.iter().filter_map(|n| axles.iter().position(|a| s(a, "name") == *n)).collect();
+        if idx.len() != names.len() { o.err(&w, "axles names an [[axle]] that does not exist".into()); }
+        else if idx.windows(2).any(|p| p[1] != p[0] + 1) { o.err(&w, "the driven axles come one after another in the file's order, every one on one shaft".into()); }
+        for k in ["throttle"] { units.signal(&mut o, &w, k, &d[k], -1.0, 1.0); }
+        for (k, lo) in [("brake", 0.0), ("park", 0.0)] { if let Some(v) = d.get(k) { units.signal(&mut o, &w, k, v, lo, 1.0); } }
+        for (k, lo, hi, neg) in [("gear_ratios", 0.01, 100.0, false), ("reverse_ratios", -100.0, -0.01, true)] {
+            if let Some(g) = d.get(k) { let v = nums(g); if v.is_empty() || v.len() > 9 || v.iter().any(|x| *x < lo || *x > hi || (neg && *x >= 0.0)) { o.err(&w, format!("{} is 1 to 9 numbers from {} to {}", k, lo, hi)); } }
+        }
+    }
+    if !axles.is_empty() && wdrives.is_empty() && !seats.is_empty() { o.err("axle", "a seat on axles needs a [[wheel_drive]]".into()); }
+    // ---- container and tailgate: a bed's load
+    for (i, c) in containers.iter().enumerate() {
+        let w = format!("container[{}]", i + 1);
+        let body = bodies.iter().find(|b| s(b, "name") == s(c, "body"));
+        match body {
+            None => o.err(&w, format!("body '{}' names no [[body]]", s(c, "body"))),
+            Some(b) => if arr(b, "shape").iter().filter(|x| x.get("hopper").is_some()).count() != 1 { o.err(&w, "the container's body has exactly one hopper shape".into()); },
+        }
+        if let Some(t) = c["tip"].as_str() {
+            match joints.iter().find(|j| s(j, "name") == t) {
+                Some(j) if s(j, "kind") == "hinge" => if s(j, "child") != s(c, "body") { o.err(&w, "the tip hinge's child must be the container's body".into()); },
+                _ => o.err(&w, format!("tip '{}' names no hinge", t)),
+            }
+        }
+    }
+    for g in gates {
+        let w = "tailgate";
+        let Some(c) = containers.iter().find(|c| s(c, "name") == s(g, "container")) else { o.err(w, format!("container '{}' names no [[container]]", s(g, "container"))); continue };
+        let b = bodies.iter().find(|b| s(b, "name") == s(c, "body"));
+        if let Some(b) = b {
+            if b.get("cut").is_none() && b["bears"] != true { o.err(w, "the container's body must bear or cut (its plates are built again as the gate turns)".into()); }
+            if b.get("center_of_mass").is_some() { o.err(w, "the container's body states no center_of_mass".into()); }
+            if b.get("inertia").is_some() && b["inertia"] != "shapes" { o.err(w, "the container's body states its inertia as \"shapes\" or not at all".into()); }
+            if b["grains"] != true { o.err(w, "the container's body meets the grains whole: set grains = true on the body".into()); }
+        }
+        if let Some(t) = c["tip"].as_str() {
+            match joints.iter().find(|j| s(j, "name") == t) {
+                Some(j) => { if nums(&j["axis"]) != [-1.0, 0.0, 0.0] { o.err(w, "the container's tip hinge turns about -x, [-1, 0, 0]".into()); }
+                             if let Some(bd) = b { if nums(&bd["origin"]) != nums(&j["at"]) { o.err(w, "the container's body origin is the tip hinge's at".into()); } }
+                             if !(g["chain_anchor"]["body"].as_str() == Some(s(j, "parent"))) { o.err(w, "chain_anchor's body is the tip hinge's other body".into()); } }
+                None => {}
+            }
+        } else { o.err(w, "the container needs a tip hinge for a tailgate".into()); }
+        if nums(&g["chain_eye"]).first().map(|x| *x <= 0.0).unwrap_or(true) { o.err(w, "chain_eye's x is over 0".into()); }
+        if nums(&g["chain_anchor"]["at"]).first().map(|x| *x <= 0.0).unwrap_or(true) { o.err(w, "chain_anchor's at has x over 0".into()); }
+        if let Some(p) = g["part"].as_str() { if !has_model { o.err(w, "a part needs [model]".into()); } else if !part_known(p) { o.err(w, format!("part '{}' names no part of the model", p)); } }
+    }
+    for (i, r) in rams.iter().enumerate() {
+        let w = format!("ram[{}]", i + 1);
+        if let Some(l) = r.get("load") {
+            let ok = l["container"].as_str().map(|c| containers.iter().any(|x| s(x, "name") == c)).unwrap_or(false) && l["reach"].as_f64().map(|x| (0.01..=20.0).contains(&x)).unwrap_or(false);
+            if !ok { o.err(&w, "load is { container = a [[container]]'s name, reach = 0.01..20 }".into()); }
+        }
+        if let Some(rv) = r.get("revs") {
+            let ok = ["rise", "strain"].iter().all(|k| rv[*k].as_f64().map(|x| (0.0..=1.0).contains(&x)).unwrap_or(false));
+            if !ok { o.err(&w, "revs is { rise, strain }, each 0..1".into()); }
+            if r.get("pump").is_none() || wdrives.is_empty() { o.err(&w, "revs needs a pump and a wheel drive".into()); }
+        }
+    }
+    for v in arr(item, "bed_voice") {
+        match containers.iter().find(|c| s(c, "name") == s(v, "container")) {
+            None => o.err("bed_voice", format!("container '{}' names no [[container]]", s(v, "container"))),
+            Some(c) => if !c["tip"].as_str().map(|t| rams.iter().any(|r| s(r, "joint") == t)).unwrap_or(false) { o.err("bed_voice", "the container tips on a ram's hinge".into()); },
+        }
+    }
+    for v in arr(item, "jolt_voice") {
+        let names: Vec<&str> = v["bodies"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect()).unwrap_or_default();
+        if names.is_empty() || names.len() > 4 || names.iter().any(|n| !bnames.contains(n)) { o.err("jolt_voice", "bodies is 1 to 4 names of bodies".into()); }
+        if has("klonk") { o.err("jolt_voice", "a jolt voice and a [[klonk]] are never both on a machine".into()); }
+    }
+    for (t, m) in [("warning_light", "[warning_light]"), ("tell_tale", "[[tell_tale]]")] { if has(t) && !has_model { o.err(t, format!("{} needs [model]", m)); } }
+    for t in arr(item, "tell_tale") { if let Some(p) = t["part"].as_str() { if !ctx.parts.is_empty() && !part_names.iter().any(|n| n.starts_with(p)) { o.err("tell_tale", format!("part '{}' must begin some part's name", p)); } } }
+    // ---- grade hold
+    for h in holds {
+        if !has_step { o.err("grade_hold", "a grade hold needs a step script: the hold measures, the script moves the rams".into()); }
+        if !bnames.contains(&s(h, "body")) { o.err("grade_hold", format!("body '{}' names no [[body]]", s(h, "body"))); }
+        if !engines.iter().any(|x| s(x, "name") == s(h, "engine")) { o.err("grade_hold", format!("engine '{}' names no [[engine]]", s(h, "engine"))); }
+        let e = &h["edge"];
+        let ok = e["body"].as_str().map(|b| bnames.contains(&b)).unwrap_or(false) && (nums(&e["across"]) == [1.0, 0.0, 0.0] || nums(&e["across"]) == [-1.0, 0.0, 0.0]) && e["width"].as_f64().map(|x| (0.1..=20.0).contains(&x)).unwrap_or(false);
+        if !ok { o.err("grade_hold", "edge is { body (a body), across = [1,0,0] or [-1,0,0], width = 0.1..20 }, all required".into()); }
+        if let Some(r) = h["releases"].as_str() { if ckind(r) != "toggle" { o.err("grade_hold", format!("releases = '{}' names no toggle control", r)); } }
+    }
+    // ---- hitch, recovery
+    for h in arr(item, "hitch") {
+        if !bnames.contains(&s(h, "body")) { o.err("hitch", format!("body '{}' names no [[body]]", s(h, "body"))); }
+        units.signal(&mut o, "hitch", "couple", &h["couple"], 0.0, 1.0);
+        units.signal(&mut o, "hitch", "brake", &h["brake"], 0.0, 1.0);
+        if h["keep_reach"].as_f64().unwrap_or(8.0) < h["ask_reach"].as_f64().unwrap_or(4.0) { o.err("hitch", "keep_reach is at least ask_reach".into()); }
+    }
+    for (i, r) in arr(item, "recovery").iter().enumerate() {
+        let w = format!("recovery[{}]", i + 1);
+        if r.get("body").is_some() && !bnames.contains(&s(r, "body")) { o.err(&w, format!("body '{}' names no [[body]]", s(r, "body"))); }
+        if let Some(f) = r.get("through") { if (len3(f) - 1.0).abs() > 0.01 { o.err(&w, "through must have length 1 within 1%".into()); } }
+    }
+    // ---- model
+    let m = &item["model"];
+    if has_model {
+        if let Some(a) = m["axes"].as_array() {
+            let v: Vec<[f64; 3]> = a.iter().filter_map(|x| x.as_str().and_then(|n| AXES.iter().find(|(k, _)| *k == n).map(|(_, v)| *v))).collect();
+            if v.len() != 3 || a.len() != 3 { o.err("model", "axes is three of forward, back, left, right, up, down".into()); }
+            else {
+                let c = [v[0][1] * v[1][2] - v[0][2] * v[1][1], v[0][2] * v[1][0] - v[0][0] * v[1][2], v[0][0] * v[1][1] - v[0][1] * v[1][0]];
+                if (0..3).any(|i| (c[i] - v[2][i]).abs() > 1e-9) { o.err("model", "axes must be a right-handed turn, never a mirror: +x across +y must be +z".into()); }
+            }
+        }
+        for k in ["rig", "walk"] { if let Some(f) = m[k].as_str() { plain_file(&mut o, ctx, "model", f, ".toml", true); } }
+        if let Some(f) = m["coarse"].as_str() { plain_file(&mut o, ctx, "model", f, ".coarse", true); }
+        if let Some(f) = m["file"].as_str() { plain_file(&mut o, ctx, "model", f, ".mesh", true); }
+        for k in ["inside", "lit"] {
+            if let Some(l) = m[k].as_array() {
+                if l.is_empty() || l.len() > 64 { o.err("model", format!("{} is 1 to 64 part names or name beginnings", k)); }
+                for e in l { match e.as_str() { Some(t) => if !ctx.parts.is_empty() && !part_names.iter().any(|p| p.starts_with(t)) { o.err("model", format!("{} entry '{}' must begin some part's name", k, t)); }, None => o.err("model", format!("{} entries are texts", k)) } }
+            }
+        }
+        if let Some(pt) = m["paint"].as_object() {
+            for (k, c) in pt {
+                let ok = c.as_array().map(|a| a.len() == 3 && a.iter().all(|x| x.as_f64().map(|f| (0.0..=1.0).contains(&f)).unwrap_or(false))).unwrap_or(false);
+                if !ok { o.err("model.paint", format!("{} is not a colour [r, g, b] in 0..1", k)); }
+                if k.is_empty() || k.len() > 31 { o.err("model.paint", format!("key '{}' must be 1 to 31 bytes", k)); }
+                if let Some(areas) = &ctx.areas { if !areas.contains(k) { o.err("model.paint", format!("[model.paint] {} names no paint area of the model (its areas: {})", k, if areas.is_empty() { "none".into() } else { areas.join(", ") })); } }
+            }
+        }
+        // parts named by one row at most; at least one names a part
+        let mut named: Vec<(&str, String)> = vec![];
+        for b in bodies { if let Some(p) = b["part"].as_str() { named.push((p, format!("body '{}'", s(b, "name")))); } }
+        for j in joints { for a in arr(j, "axes") { if let Some(p) = a["part"].as_str() { named.push((p, format!("axis '{}'", s(a, "name")))); } } }
+        for st in seats { if let Some(p) = st["part"].as_str() { named.push((p, "the seat".into())); } }
+        for (i, (p, who)) in named.iter().enumerate() { if named[..i].iter().any(|(q, _)| q == p) { o.err("parts", format!("part '{}' is named by more than one row ({})", p, who)); } }
+        if named.is_empty() { o.warn("model", "no body or gimbal axis names a part: the model is not drawn and the machine is drawn as its boxes".into()); }
+        for l in arr(item, "lamp") { if let Some(p) = l["part"].as_str() { if !part_known(p) { o.err("lamp", format!("part '{}' names no part of the model", p)); } } }
+    } else {
+        for t in ["lamp", "wipers", "exhaust", "key_fob", "driver", "screen"] { if has(t) { o.err(t, format!("[{}] needs [model]", t)); } }
+    }
+    if has("driver") && seats.is_empty() { o.err("driver", "a driver needs the seat".into()); }
+    if has("screen") && holds.is_empty() { o.err("screen", "a screen needs the grade hold".into()); }
+    if has("light_bar") && !has("screen") { o.err("light_bar", "a light bar needs the screen".into()); }
+    for v in arr(item, "engine_voice") { if !engines.iter().any(|x| s(x, "name") == s(v, "engine")) { o.err("engine_voice", format!("engine '{}' names no [[engine]]", s(v, "engine"))); } }
+    for v in arr(item, "pump_voice") { if !pumps.iter().any(|x| s(x, "name") == s(v, "pump")) { o.err("pump_voice", format!("pump '{}' names no [[pump]]", s(v, "pump"))); } }
+    for v in arr(item, "horn") { if let Some(c) = v["control"].as_str() { if ckind(c) != "hold" { o.err("horn", format!("control '{}' names no hold control", c)); } } }
+    for v in arr(item, "track_voice") {
+        for k in ["left", "right"] { match v["speeds"].get(k) { Some(x) if x.is_string() => units.signal(&mut o, "track_voice", &format!("speeds.{}", k), x, 0.0, 0.0), _ => o.err("track_voice", "speeds is { left = a signal, right = a signal }: both required, not numbers".into()) } }
+    }
+    let _ = cnames;
+    // ---- scripts
+    if let Some(sc) = scripts.as_object() {
+        if sc.is_empty() { o.err("scripts", "[scripts] names at least one script".into()); }
+        for (k, v) in sc { if let Some(f) = v.as_str() { if plain_file(&mut o, ctx, &format!("scripts.{}", k), f, ".luau", true) { if let Some(p) = find_file(ctx, f) { if std::fs::metadata(&p).map(|m| m.len() > 64 * 1024).unwrap_or(false) { o.err("scripts", format!("{} is over 64 KB", f)); } } } } }
+    }
+    // ---- sounds the voice rows name
+    let mut files: Vec<String> = vec![];
+    let mut push = |v: &Value| if let Some(f) = v.as_str() { if !files.iter().any(|x| x == f) { files.push(f.to_string()); } };
+    for v in arr(item, "engine_voice") { for sm in arr(v, "samples") { push(&sm["file"]); } push(&v["start"]["file"]); }
+    for v in arr(item, "pump_voice") { push(&v["relief"]["file"]); }
+    for v in arr(item, "track_voice") { for h in arr(v, "hits") { push(h); } for b in arr(v, "beds") { push(&b["file"]); } }
+    for v in arr(item, "klonk") { for f in arr(v, "files") { push(f); } }
+    for v in arr(item, "horn") { push(&v["file"]); }
+    for v in arr(item, "bed_voice") { for k in ["bed_down", "bed_up"] { for f in arr(v, k) { push(f); } } push(&v["hydraulic_raise"]); push(&v["hydraulic_lower"]); }
+    for v in arr(item, "jolt_voice") { for f in arr(v, "jolt_klonks") { push(f); } }
+    for v in arr(item, "drive_voice") { for k in ["brake_hiss", "park_brake", "ground_asphalt", "ground_dirt", "ground_grass", "ground_gravel", "ground_mud", "ground_snow"] { push(&v[k]); } }
+    if files.len() > 64 { o.err("sound", format!("the voice rows name {} WAV files: an item's voices have at most 64", files.len())); }
+    let mut total = 0u64;
+    for f in &files {
+        if !plain_file(&mut o, ctx, "sound", f, ".wav", true) { continue; }
+        match find_file(ctx, f).as_deref().map(wav_info) {
+            Some(Ok((rate, ch, bits, secs, bytes))) => {
+                if ch != 1 { o.err("sound", format!("{}: {} channels: a mod's sound is mono", f, ch)); }
+                if bits != 16 { o.err("sound", format!("{}: {}-bit: a mod's sound is 16-bit PCM", f, bits)); }
+                if !(8000..=96000).contains(&rate) { o.err("sound", format!("{}: {} Hz is outside 8000 to 96000", f, rate)); }
+                if !(0.05..=30.0).contains(&secs) { o.err("sound", format!("{}: {:.2} s is outside 0.05 to 30 s", f, secs)); }
+                if bytes > 4_000_000 { o.err("sound", format!("{}: {} bytes: at most 4 MB", f, bytes)); }
+                total += bytes;
+            }
+            Some(Err(e)) => o.err("sound", format!("{}: {}", f, e)),
+            None => {}
+        }
+    }
+    if total > 16_000_000 { o.err("sound", format!("the voices' WAV files total {} bytes: at most 16 MB", total)); }
+    o.0
+}
+
+fn find_file(ctx: &Ctx, f: &str) -> Option<PathBuf> {
+    ctx.files.get(f).cloned().or_else(|| ctx.mod_dir.map(|d| d.join(f))).filter(|p| p.is_file())
+}
+
+/// A plain file name beside the item; `must_exist` for the files a mod cannot do without (the .mesh is made by the export itself).
+fn plain_file(o: &mut Out, ctx: &Ctx, w: &str, f: &str, ext: &str, must_exist: bool) -> bool {
+    if f.is_empty() || f.len() > 64 { o.err(w, "file must be 1 to 64 bytes".into()); return false; }
+    if f.contains('/') || f.contains('\\') || !f.ends_with(ext) { o.err(w, format!("file '{}' must be a plain {} file name beside the item file", f, ext)); return false; }
+    if must_exist && ext != ".mesh" && find_file(ctx, f).is_none() { o.err(w, format!("file '{}' was not found", f)); return false; }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EX: &str = "/home/devon/Downloads/dirt-town-mods/examples/crawler_dozer";
+
+    fn load() -> Option<(Value, Value, String)> {
+        let dir = Path::new(EX);
+        let mt: toml::Value = std::fs::read_to_string(dir.join("mod.toml")).ok()?.parse().ok()?;
+        let mt = serde_json::to_value(&mt).unwrap();
+        let id = mt["item"][0]["id"].as_str()?.to_string();
+        let file = mt["item"][0]["file"].as_str()?.to_string();
+        let t: toml::Value = std::fs::read_to_string(dir.join(file)).ok()?.parse().ok()?;
+        Some((serde_json::to_value(&t).unwrap(), mt, id))
+    }
+
+    fn run(item: &Value, m: &Value, id: &str) -> Vec<String> {
+        let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap();
+        let files = HashMap::new();
+        let dir = Path::new(EX);
+        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files };
+        check(item, m, id, &ctx).iter().filter(|f| f["level"] == "error").map(|f| f["msg"].as_str().unwrap().to_string()).collect()
+    }
+
+    fn mutated(f: impl Fn(&mut Value)) -> Vec<String> {
+        let Some((mut item, m, id)) = load() else { eprintln!("skip: example not found"); return vec!["SKIP".into()] };
+        f(&mut item);
+        run(&item, &m, &id)
+    }
+    fn has(errs: &[String], needle: &str) -> bool { errs == ["SKIP"] || errs.iter().any(|e| e.contains(needle)) }
+
+    #[test]
+    fn official_example_passes() {
+        if let Some((item, m, id)) = load() { let e = run(&item, &m, &id); assert!(e.is_empty(), "{:?}", e); }
+    }
+    #[test]
+    fn misspelt_key() { assert!(has(&mutated(|i| i["track_pair"][0]["radiu"] = json!(0.4)), "unknown key 'radiu'")); }
+    #[test]
+    fn range() { assert!(has(&mutated(|i| i["track_pair"][0]["radius"] = json!(3)), "outside 0.05..1.5")); }
+    #[test]
+    fn missing_mass() { assert!(has(&mutated(|i| { i["body"][0].as_object_mut().unwrap().remove("mass"); }), "mass is missing")); }
+    #[test]
+    fn misspelt_signal_unit() { assert!(has(&mutated(|i| i["ram"][0]["ask"] = json!("blade_lif.value")), "names no unit")); }
+    #[test]
+    fn wrong_output() { assert!(has(&mutated(|i| i["ram"][0]["ask"] = json!("blade_lift.val")), "its outputs are value")); }
+    #[test]
+    fn ram_ask_without_pump() { assert!(has(&mutated(|i| { i["ram"][0].as_object_mut().unwrap().remove("pump"); }), "an ask and no pump")); }
+    #[test]
+    fn seat_without_engine() { assert!(has(&mutated(|i| { i.as_object_mut().unwrap().remove("engine"); }), "with no [[engine]]")); }
+    #[test]
+    fn seat_without_tracks() { assert!(has(&mutated(|i| { i.as_object_mut().unwrap().remove("track_pair"); }), "no [[track_pair]]")); }
+    #[test]
+    fn tracks_without_drive() { assert!(has(&mutated(|i| { i.as_object_mut().unwrap().remove("hydrostatic_drive"); }), "with no [[hydrostatic_drive]]")); }
+    #[test]
+    fn body_without_joint() { assert!(has(&mutated(|i| { i.as_object_mut().unwrap().remove("joint"); }), "is no [[joint]]'s child")); }
+    #[test]
+    fn set_axis_without_step() { assert!(has(&mutated(|i| { i["scripts"].as_object_mut().unwrap().remove("step"); }), "no [scripts] step")); }
+    #[test]
+    fn format_in_item() { assert!(has(&mutated(|i| i["format"] = json!(2)), "unknown key 'format'")); }
+    #[test]
+    fn ids() { assert!(id_ok("m1070") && id_ok("crawler_dozer") && !id_ok("kind_2") && !id_ok("Bad") && !id_ok("1x") && !id_ok("")); }
+    #[test]
+    fn bad_item_id() { let Some((item, m, _)) = load() else { return }; assert!(has(&run(&item, &m, "kind_2"), "not an id")); }
+}
+
+#[cfg(test)]
+mod wheel_tests {
+    use super::*;
+
+    const EX: &str = "../../Ref/official/examples_f2/articulated_hauler";
+
+    fn load() -> Option<(Value, Value, String)> {
+        let dir = Path::new(EX);
+        let mt: toml::Value = std::fs::read_to_string(dir.join("mod.toml")).ok()?.parse().ok()?;
+        let mt = serde_json::to_value(&mt).unwrap();
+        let id = mt["item"][0]["id"].as_str()?.to_string();
+        let t: toml::Value = std::fs::read_to_string(dir.join(mt["item"][0]["file"].as_str()?)).ok()?.parse().ok()?;
+        Some((serde_json::to_value(&t).unwrap(), mt, id))
+    }
+    fn run(item: &Value, m: &Value, id: &str) -> Vec<String> {
+        let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap();
+        let files = HashMap::new();
+        let dir = Path::new(EX);
+        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files };
+        check(item, m, id, &ctx).iter().filter(|f| f["level"] == "error").map(|f| f["msg"].as_str().unwrap().to_string()).collect()
+    }
+    fn mutated(f: impl Fn(&mut Value)) -> Vec<String> {
+        let Some((mut item, m, id)) = load() else { eprintln!("skip: hauler example not found"); return vec!["SKIP".into()] };
+        f(&mut item);
+        run(&item, &m, &id)
+    }
+    fn has(errs: &[String], needle: &str) -> bool { errs == ["SKIP"] || errs.iter().any(|e| e.contains(needle)) }
+
+    #[test]
+    fn hauler_passes() { if let Some((i, m, id)) = load() { let e = run(&i, &m, &id); assert!(e.is_empty(), "{:?}", e); } }
+    #[test]
+    fn axles_need_wheels() { assert!(has(&mutated(|i| { i.as_object_mut().unwrap().remove("wheels"); }), "needs [wheels]")); }
+    #[test]
+    fn two_lines_exactly() { assert!(has(&mutated(|i| { i.as_object_mut().unwrap().remove("bogie"); }), "exactly two axle lines")); }
+    #[test]
+    fn bogie_needs_neighbours() { assert!(has(&mutated(|i| i["bogie"][0]["axles"] = json!(["front_axle", "rear_axle"])), "neighbouring")); }
+    #[test]
+    fn seat_on_axles_needs_a_drive() { assert!(has(&mutated(|i| { i.as_object_mut().unwrap().remove("wheel_drive"); }), "neither a [[track_pair]] nor a [[wheel_drive]]")); }
+    #[test]
+    fn motored_axis_needs_a_steer() { assert!(has(&mutated(|i| { i.as_object_mut().unwrap().remove("steer"); }), "has no [[steer]]")); }
+    #[test]
+    fn roll_spring_on_a_free_axis() { assert!(has(&mutated(|i| i["roll_spring"][0]["joint"] = json!("hitch.steer")), "names no free axis")); }
+    #[test]
+    fn no_wheel_drive_on_a_governed_engine() { assert!(has(&mutated(|i| i["engine"][0]["governor"] = json!({"range": "x.position", "range_rpm": [1000]})), "no governor")); }
+    #[test]
+    fn tracks_and_axles_not_both() { assert!(has(&mutated(|i| i["track_pair"] = json!([{"name": "t", "x": 1, "axle_y": 0.4, "stations": 3, "spacing": 0.5, "radius": 0.3, "width": 0.5}])), "not both")); }
+    #[test]
+    fn tailgate_needs_a_bearing_body() { assert!(has(&mutated(|i| { i["body"][2].as_object_mut().unwrap().remove("bears"); }), "must bear or cut")); }
+    #[test]
+    fn hopper_keys_in_order() { assert!(has(&mutated(|i| i["body"][2]["shape"][0]["hopper"]["knee_y"] = json!(0.1)), "each stand over the one before")); }
+    #[test]
+    fn writer_round_trips_the_hauler() {
+        let Some((item, _, _)) = load() else { return };
+        let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap();
+        let text = crate::tomlw::emit(&item, &schema, "t");
+        let back: Value = serde_json::to_value(text.parse::<toml::Value>().unwrap_or_else(|e| panic!("{}\n{}", e, text))).unwrap();
+        let norm = |v: &Value| serde_json::to_string(v).unwrap().replace(".0,", ",").replace(".0]", "]").replace(".0}", "}");
+        let ks = |v: &Value| { let mut k: Vec<String> = v.as_object().unwrap().keys().cloned().collect(); k.sort(); k };
+        assert_eq!(ks(&item), ks(&back));
+        for k in ks(&item) { assert_eq!(norm(&item[&k]).len() > 0, norm(&back[&k]).len() > 0, "{}", k); }
+        assert_eq!(item["axle"].as_array().unwrap().len(), back["axle"].as_array().unwrap().len());
+        assert_eq!(item["body"][2]["shape"][0]["hopper"]["thickness"], back["body"][2]["shape"][0]["hopper"]["thickness"]);
+    }
+}

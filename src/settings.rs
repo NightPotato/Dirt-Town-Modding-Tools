@@ -1,0 +1,39 @@
+//! Per-user settings (Blender path, last folder), stored as JSON in the platform's config folder.
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Serialize, Deserialize, Default, Clone)]
+pub struct Settings {
+    pub blender: Option<String>, pub last_dir: Option<String>,
+    #[serde(default)] pub official_tools: Option<String>,
+    /// Projects and mods opened or saved lately, newest first: { path, name, kind, when, pinned }.
+    #[serde(default)] pub recent: Vec<serde_json::Value>,
+}
+
+pub fn home() -> PathBuf {
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
+}
+
+fn file() -> PathBuf {
+    let base = if cfg!(windows) { std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(home) }
+        else { std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".config")) };
+    base.join("dirt-town-studio").join("settings.json")
+}
+
+impl Settings {
+    /// Put `path` at the top of the recent list (keeping its pin), at most 16 unpinned entries.
+    pub fn add_recent(&mut self, path: &str, name: &str, kind: &str) {
+        let pinned = self.recent.iter().any(|r| r["path"] == path && r["pinned"] == true);
+        self.recent.retain(|r| r["path"] != path);
+        let when = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        self.recent.insert(0, serde_json::json!({"path": path, "name": name, "kind": kind, "when": when, "pinned": pinned}));
+        let mut n = 0;
+        self.recent.retain(|r| { if r["pinned"] == true { return true; } n += 1; n <= 16 });
+    }
+    pub fn load() -> Settings { std::fs::read(file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default() }
+    pub fn save(&self) {
+        let f = file();
+        if let Some(d) = f.parent() { let _ = std::fs::create_dir_all(d); }
+        let _ = std::fs::write(f, serde_json::to_vec_pretty(self).unwrap());
+    }
+}

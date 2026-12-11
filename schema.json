@@ -1,0 +1,2648 @@
+{
+  "_source": "the developers' Dirt Town mod README for mod format 2 (vehicle-api-research/official/README_format2.md); ranges are theirs. Format 1 is not supported.",
+  "format": 2,
+  "order": [
+    "scripts",
+    "tune",
+    "body",
+    "joint",
+    "seat",
+    "engine",
+    "control",
+    "filter",
+    "pump",
+    "ram",
+    "steer",
+    "roll_spring",
+    "track_pair",
+    "wheels",
+    "axle",
+    "bogie",
+    "hydrostatic_drive",
+    "wheel_drive",
+    "grade_hold",
+    "hitch",
+    "container",
+    "tailgate",
+    "recovery",
+    "model",
+    "lamp",
+    "wipers",
+    "exhaust",
+    "warning_light",
+    "tell_tale",
+    "key_fob",
+    "driver",
+    "screen",
+    "light_bar",
+    "engine_voice",
+    "pump_voice",
+    "track_voice",
+    "klonk",
+    "horn",
+    "bed_voice",
+    "jolt_voice",
+    "drive_voice"
+  ],
+  "slots": [
+    "paint",
+    "trim",
+    "rubber",
+    "steel",
+    "dark",
+    "glass",
+    "lamp",
+    "beacon",
+    "bark",
+    "leaf",
+    "baked",
+    "mirror"
+  ],
+  "machineSlots": [
+    "paint",
+    "trim",
+    "rubber",
+    "steel",
+    "dark",
+    "glass",
+    "lamp",
+    "beacon",
+    "baked",
+    "mirror"
+  ],
+  "unitTables": [
+    "ram",
+    "track_pair",
+    "seat",
+    "control",
+    "filter",
+    "engine",
+    "pump",
+    "hydrostatic_drive",
+    "wheel_drive",
+    "grade_hold",
+    "hitch",
+    "container",
+    "tailgate"
+  ],
+  "outputs": {
+    "control": [
+      "value"
+    ],
+    "filter": [
+      "left",
+      "right"
+    ],
+    "pump": [
+      "ask",
+      "stall"
+    ],
+    "engine": [
+      "rpm",
+      "running"
+    ],
+    "hydrostatic_drive": [
+      "left_speed",
+      "right_speed",
+      "speed",
+      "push",
+      "load",
+      "brake",
+      "pedal"
+    ],
+    "hitch": [
+      "coupled"
+    ],
+    "wheel_drive": [
+      "speed",
+      "load",
+      "brake",
+      "pedal"
+    ]
+  },
+  "tables": {
+    "scripts": {
+      "title": "Scripts",
+      "array": false,
+      "fields": [
+        {
+          "key": "step",
+          "type": "str",
+          "max": 64,
+          "help": "step(dt): on the game that simulates the machine (a plain .luau name)"
+        },
+        {
+          "key": "render",
+          "type": "str",
+          "max": 64,
+          "help": "render(dt): on every game that has the machine (voices, parts drawn outside the cab)"
+        },
+        {
+          "key": "cab",
+          "type": "str",
+          "max": 64,
+          "help": "cab(dt, fresh): only where the eye is in this cab"
+        }
+      ]
+    },
+    "tune": {
+      "title": "Tuning figures",
+      "array": false,
+      "free": true,
+      "help": "name = { value, min, max } read by scripts as tune.<name>",
+      "fields": []
+    },
+    "body": {
+      "title": "Bodies",
+      "array": true,
+      "max": 33,
+      "fields": [
+        {
+          "key": "name",
+          "type": "id",
+          "req": true,
+          "help": "what every other row names the body by"
+        },
+        {
+          "key": "mass",
+          "type": "num",
+          "min": 5,
+          "max": 100000,
+          "step": 100,
+          "default": 1000,
+          "req": true,
+          "unit": "kg"
+        },
+        {
+          "key": "part",
+          "type": "ref",
+          "ref": "part",
+          "help": "the model part that draws this body (1 to 64 bytes); needs [model]"
+        },
+        {
+          "key": "origin",
+          "type": "vec3",
+          "min": -20,
+          "max": 20,
+          "step": 0.05,
+          "unit": "m",
+          "help": "where the body's own frame stands (not on the first body)"
+        },
+        {
+          "key": "center_of_mass",
+          "type": "vec3",
+          "min": -20,
+          "max": 20,
+          "step": 0.05,
+          "unit": "m",
+          "help": "left out: the shapes' volume-weighted middle"
+        },
+        {
+          "key": "inertia_box",
+          "type": "any",
+          "help": "[x,y,z] half extents (0.01..20), or 1 to 32 boxes { box = [x,y,z], at = [x,y,z] }; not beside inertia"
+        },
+        {
+          "key": "inertia",
+          "type": "any",
+          "help": "\"shapes\" or [ix, iy, iz] each 0.01..10000000"
+        },
+        {
+          "key": "friction",
+          "type": "num",
+          "min": 0,
+          "max": 2,
+          "step": 0.05,
+          "help": "default 0.6"
+        },
+        {
+          "key": "damping",
+          "type": "any",
+          "help": "{ linear = 0..2, angular = 0..2 }, default 0.05 each"
+        },
+        {
+          "key": "sleeps",
+          "type": "bool",
+          "help": "may sleep at rest (default true)"
+        },
+        {
+          "key": "solver",
+          "type": "any",
+          "help": "{ velocity_steps = 1..255, position_steps = 1..255 }"
+        },
+        {
+          "key": "hull",
+          "type": "bool",
+          "help": "bears on the soil as a machine's hull does"
+        },
+        {
+          "key": "cut",
+          "type": "any",
+          "help": "{ sharpness = 0.005..0.3, face = { width, height, thickness, at } }: a soil tool (blade, bucket)"
+        },
+        {
+          "key": "nose",
+          "type": "any",
+          "help": "a hull's chamfered nose: { run = 0.01..10, rise = 0.01..10 }, cut on the first shape (a box with no rot_deg)"
+        },
+        {
+          "key": "bears",
+          "type": "bool",
+          "help": "a soil tool that cuts nothing: it bears on what it lies on (a hauler's bed). Not with cut or hull"
+        },
+        {
+          "key": "grains",
+          "type": "bool",
+          "help": "every part of the body meets loose dirt, gravel and snow"
+        }
+      ],
+      "children": {
+        "shape": {
+          "title": "Shapes",
+          "array": true,
+          "inline": true,
+          "min": 1,
+          "max": 32,
+          "fields": [
+            {
+              "key": "box",
+              "type": "vec3",
+              "min": 0.01,
+              "max": 20,
+              "step": 0.05,
+              "unit": "m",
+              "help": "half extents (a box); at least 0.02 on a cutting body"
+            },
+            {
+              "key": "at",
+              "type": "vec3",
+              "min": -20,
+              "max": 20,
+              "step": 0.05,
+              "default": [
+                0,
+                1,
+                0
+              ],
+              "unit": "m",
+              "help": "centre, in the item's frame"
+            },
+            {
+              "key": "rot_deg",
+              "type": "vec3",
+              "min": -360,
+              "max": 360,
+              "step": 5
+            },
+            {
+              "key": "ground",
+              "type": "bool",
+              "help": "meets the ground (default true)"
+            },
+            {
+              "key": "grains",
+              "type": "bool",
+              "help": "loose dirt, gravel and snow rest on it and are pushed by it"
+            },
+            {
+              "key": "profile",
+              "type": "any",
+              "help": "a curved plate instead of a box: 2..17 [height, depth] points"
+            },
+            {
+              "key": "width",
+              "type": "num",
+              "min": 0.02,
+              "max": 40,
+              "step": 0.05,
+              "help": "profile only"
+            },
+            {
+              "key": "thickness",
+              "type": "num",
+              "min": 0.02,
+              "max": 2,
+              "step": 0.01,
+              "help": "profile only"
+            },
+            {
+              "key": "hopper",
+              "type": "any",
+              "help": "a bed: { floor_half_width, rail_half_width, floor_y, knee_y, rail_y, front_z, chute_z, lip_z, lip_rise, front_lean_deg, thickness } all required"
+            }
+          ]
+        }
+      }
+    },
+    "joint": {
+      "title": "Joints",
+      "array": true,
+      "max": 32,
+      "fields": [
+        {
+          "key": "name",
+          "type": "id",
+          "req": true
+        },
+        {
+          "key": "kind",
+          "type": "enum",
+          "enum": [
+            "hinge",
+            "slider",
+            "gimbal",
+            "articulation"
+          ],
+          "default": "hinge",
+          "req": true
+        },
+        {
+          "key": "parent",
+          "type": "ref",
+          "ref": "body",
+          "req": true,
+          "help": "the first body or the child of an earlier joint"
+        },
+        {
+          "key": "child",
+          "type": "ref",
+          "ref": "body",
+          "req": true,
+          "help": "never the first body"
+        },
+        {
+          "key": "at",
+          "type": "vec3",
+          "min": -20,
+          "max": 20,
+          "step": 0.05,
+          "default": [
+            0,
+            1,
+            0
+          ],
+          "req": true,
+          "unit": "m",
+          "help": "a hinge's pivot, a gimbal's pivot, a slider's anchor"
+        },
+        {
+          "key": "axis",
+          "type": "vec3",
+          "min": -1,
+          "max": 1,
+          "step": 0.1,
+          "default": [
+            1,
+            0,
+            0
+          ],
+          "help": "hinge or slider: length 1 within 1%"
+        },
+        {
+          "key": "min_deg",
+          "type": "num",
+          "min": -175,
+          "max": 175,
+          "step": 1,
+          "help": "hinge: <= 0, under max_deg"
+        },
+        {
+          "key": "max_deg",
+          "type": "num",
+          "min": -175,
+          "max": 175,
+          "step": 1,
+          "help": "hinge: >= 0"
+        },
+        {
+          "key": "min",
+          "type": "num",
+          "min": -20,
+          "max": 20,
+          "step": 0.05,
+          "unit": "m",
+          "help": "slider"
+        },
+        {
+          "key": "max",
+          "type": "num",
+          "min": -20,
+          "max": 20,
+          "step": 0.05,
+          "unit": "m",
+          "help": "slider"
+        }
+      ],
+      "children": {
+        "axes": {
+          "title": "Gimbal / articulation axes",
+          "array": true,
+          "inline": true,
+          "min": 1,
+          "max": 4,
+          "fields": [
+            {
+              "key": "name",
+              "type": "id",
+              "req": true,
+              "help": "the joint axis is named <joint>.<axis>"
+            },
+            {
+              "key": "axis",
+              "type": "vec3",
+              "min": -1,
+              "max": 1,
+              "step": 1,
+              "default": [
+                1,
+                0,
+                0
+              ],
+              "req": true,
+              "help": "exactly +-x, +-y or +-z"
+            },
+            {
+              "key": "min_deg",
+              "type": "num",
+              "min": -175,
+              "max": 175,
+              "step": 1,
+              "help": "required on a ram axis"
+            },
+            {
+              "key": "max_deg",
+              "type": "num",
+              "min": -175,
+              "max": 175,
+              "step": 1
+            },
+            {
+              "key": "set",
+              "type": "bool",
+              "help": "no ram: stands where the step script sets it"
+            },
+            {
+              "key": "reads",
+              "type": "str",
+              "help": "a hinge's name (required on a set axis)"
+            },
+            {
+              "key": "part",
+              "type": "ref",
+              "ref": "part",
+              "help": "the model part drawn in the frame this axis turns"
+            },
+            {
+              "key": "hz",
+              "type": "num",
+              "min": 0.1,
+              "max": 100,
+              "step": 0.1,
+              "help": "articulation: a motored axis, held by a motor at this frequency where its [[steer]] asks; without it the axis turns free"
+            },
+            {
+              "key": "damping",
+              "type": "num",
+              "min": 0,
+              "max": 10,
+              "step": 0.1,
+              "help": "articulation: the motor's damping, 1 critical; required with hz"
+            }
+          ]
+        }
+      }
+    },
+    "seat": {
+      "title": "Seat",
+      "array": true,
+      "max": 1,
+      "fields": [
+        {
+          "key": "name",
+          "type": "id",
+          "req": true
+        },
+        {
+          "key": "body",
+          "type": "ref",
+          "ref": "body",
+          "req": true,
+          "help": "the body the seat rides"
+        },
+        {
+          "key": "eye",
+          "type": "vec3",
+          "min": -20,
+          "max": 20,
+          "step": 0.05,
+          "default": [
+            0.4,
+            2,
+            1
+          ],
+          "req": true,
+          "unit": "m",
+          "help": "the driver's eye"
+        },
+        {
+          "key": "spring",
+          "type": "any",
+          "help": "{ hz = 0.1..20, damping = 0..5, travel = 0..0.5 } all three"
+        },
+        {
+          "key": "part",
+          "type": "ref",
+          "ref": "part",
+          "help": "the seat part the spring slides (needs spring and [model])"
+        },
+        {
+          "key": "fov_deg",
+          "type": "num",
+          "min": 20,
+          "max": 120,
+          "step": 1
+        },
+        {
+          "key": "chase_focus",
+          "type": "any",
+          "help": "{ body, at = [x,y,z], up = -5..5 }"
+        },
+        {
+          "key": "float",
+          "type": "ref",
+          "ref": "toggle",
+          "help": "a toggle control's name"
+        }
+      ]
+    },
+    "engine": {
+      "title": "Engine",
+      "array": true,
+      "max": 1,
+      "fields": [
+        {
+          "key": "name",
+          "type": "id",
+          "req": true
+        },
+        {
+          "key": "seat",
+          "type": "ref",
+          "ref": "seat",
+          "req": true
+        },
+        {
+          "key": "power",
+          "type": "num",
+          "min": 1000,
+          "max": 2000000,
+          "step": 1000,
+          "default": 150000,
+          "req": true,
+          "unit": "W",
+          "help": "the engine's power at the tracks"
+        },
+        {
+          "key": "start_s",
+          "type": "num",
+          "min": 0,
+          "max": 5,
+          "step": 0.05,
+          "unit": "s",
+          "help": "default 0.45"
+        },
+        {
+          "key": "idle_rpm",
+          "type": "num",
+          "min": 300,
+          "max": 5000,
+          "step": 50,
+          "unit": "rpm",
+          "help": "default 900"
+        },
+        {
+          "key": "rated_rpm",
+          "type": "num",
+          "min": 500,
+          "max": 10000,
+          "step": 50,
+          "unit": "rpm",
+          "help": "default 2200"
+        },
+        {
+          "key": "governor",
+          "type": "any",
+          "help": "{ range = \"select.position\", range_rpm = [...], demand = \"drive.push\", load_rpm, demand_free, demand_full }"
+        }
+      ]
+    },
+    "control": {
+      "title": "Controls",
+      "array": true,
+      "max": 33,
+      "fields": [
+        {
+          "key": "name",
+          "type": "id",
+          "req": true,
+          "help": "what signals and scripts name it by; its output is <name>.value"
+        },
+        {
+          "key": "kind",
+          "type": "enum",
+          "enum": [
+            "axis",
+            "hold",
+            "press",
+            "toggle",
+            "select"
+          ],
+          "default": "axis",
+          "req": true,
+          "help": "axis -1..1, hold 0..1, press (one tick), toggle (latched), select (speed range, one a machine)"
+        },
+        {
+          "key": "label",
+          "type": "str",
+          "max": 64,
+          "help": "what the Controls page shows (not on a select)"
+        },
+        {
+          "key": "ends",
+          "type": "strs2",
+          "help": "axis only: negative end, positive end"
+        },
+        {
+          "key": "key",
+          "type": "any",
+          "help": "keyboard binding text, e.g. \"W / S\"; or two texts"
+        },
+        {
+          "key": "pad",
+          "type": "any",
+          "help": "gamepad binding, e.g. \"-LS y\""
+        },
+        {
+          "key": "stick",
+          "type": "any",
+          "help": "joystick or wheel binding, e.g. \"-left y\""
+        },
+        {
+          "key": "positions",
+          "type": "any",
+          "help": "select: 1..9 shares, each over 0 and up to 1 of the drive's top_speed"
+        },
+        {
+          "key": "start",
+          "type": "int",
+          "min": 0,
+          "max": 8,
+          "step": 1,
+          "help": "select: the range a fresh machine starts in"
+        }
+      ]
+    },
+    "filter": {
+      "title": "Travel mix",
+      "array": true,
+      "fields": [
+        {
+          "key": "name",
+          "type": "id",
+          "req": true,
+          "help": "outputs left and right"
+        },
+        {
+          "key": "throttle",
+          "type": "signal",
+          "min": -1,
+          "max": 1,
+          "req": true,
+          "help": "e.g. throttle.value"
+        },
+        {
+          "key": "steer",
+          "type": "signal",
+          "min": -1,
+          "max": 1,
+          "req": true
+        }
+      ]
+    },
+    "pump": {
+      "title": "Pump",
+      "array": true,
+      "max": 1,
+      "fields": [
+        {
+          "key": "name",
+          "type": "id",
+          "req": true,
+          "help": "outputs ask and stall"
+        },
+        {
+          "key": "engine",
+          "type": "ref",
+          "ref": "engine",
+          "req": true
+        }
+      ]
+    },
+    "ram": {
+      "title": "Rams",
+      "array": true,
+      "fields": [
+        {
+          "key": "name",
+          "type": "id",
+          "req": true
+        },
+        {
+          "key": "joint",
+          "type": "str",
+          "req": true,
+          "help": "a hinge's or slider's name, or <joint>.<axis> of a gimbal's ram axis"
+        },
+        {
+          "key": "pump",
+          "type": "ref",
+          "ref": "pump"
+        },
+        {
+          "key": "ask",
+          "type": "signal",
+          "min": -1,
+          "max": 1,
+          "help": "how hard the ram is asked; needs a pump"
+        },
+        {
+          "key": "rate_deg",
+          "type": "num",
+          "min": 0.1,
+          "max": 360,
+          "step": 1,
+          "help": "hinge or gimbal axis: degrees a second"
+        },
+        {
+          "key": "rate",
+          "type": "num",
+          "min": 0.001,
+          "max": 10,
+          "step": 0.01,
+          "help": "slider: m/s"
+        },
+        {
+          "key": "relief",
+          "type": "num",
+          "min": 1,
+          "max": 10000000,
+          "step": 1000,
+          "help": "N m (N on a slider); none = a hold"
+        },
+        {
+          "key": "force",
+          "type": "num",
+          "min": 1,
+          "max": 10000000,
+          "step": 1000,
+          "help": "with lever: relief = force x lever (hinge)"
+        },
+        {
+          "key": "lever",
+          "type": "num",
+          "min": 0.01,
+          "max": 20,
+          "step": 0.05,
+          "unit": "m"
+        },
+        {
+          "key": "inertia",
+          "type": "num",
+          "min": 0.01,
+          "max": 10000000,
+          "step": 100
+        },
+        {
+          "key": "float_relief",
+          "type": "num",
+          "min": 1,
+          "max": 10000000,
+          "step": 1000
+        },
+        {
+          "key": "revs",
+          "type": "any",
+          "help": "{ rise, strain } each 0..1: the engine readout's revs while the ram is raised (needs a pump and a wheel drive)"
+        },
+        {
+          "key": "load",
+          "type": "any",
+          "help": "{ container, reach }: the container's load carried in the ram's inertia, reach 0.01..20 m from the hinge"
+        }
+      ]
+    },
+    "track_pair": {
+      "title": "Tracks",
+      "array": true,
+      "max": 1,
+      "fields": [
+        {
+          "key": "name",
+          "type": "id",
+          "req": true
+        },
+        {
+          "key": "x",
+          "type": "num",
+          "min": 0.1,
+          "max": 5,
+          "step": 0.05,
+          "default": 1,
+          "req": true,
+          "unit": "m",
+          "help": "left track's middle; the right is at -x"
+        },
+        {
+          "key": "axle_y",
+          "type": "num",
+          "min": -20,
+          "max": 20,
+          "step": 0.05,
+          "default": 0.4,
+          "req": true,
+          "unit": "m",
+          "help": "the station hubs' height"
+        },
+        {
+          "key": "stations",
+          "type": "int",
+          "min": 2,
+          "max": 16,
+          "step": 1,
+          "default": 5,
+          "req": true,
+          "help": "a track, standing spacing apart about z = 0"
+        },
+        {
+          "key": "spacing",
+          "type": "num",
+          "min": 0.05,
+          "max": 3,
+          "step": 0.05,
+          "default": 0.5,
+          "req": true,
+          "unit": "m"
+        },
+        {
+          "key": "radius",
+          "type": "num",
+          "min": 0.05,
+          "max": 1.5,
+          "step": 0.01,
+          "default": 0.3,
+          "req": true,
+          "unit": "m"
+        },
+        {
+          "key": "width",
+          "type": "num",
+          "min": 0.05,
+          "max": 2,
+          "step": 0.01,
+          "default": 0.5,
+          "req": true,
+          "unit": "m"
+        },
+        {
+          "key": "seat",
+          "type": "num",
+          "min": 0.0005,
+          "max": 0.02,
+          "step": 0.0005,
+          "help": "default 0.002"
+        },
+        {
+          "key": "friction",
+          "type": "num",
+          "min": 0.1,
+          "max": 3,
+          "step": 0.1,
+          "help": "default 1"
+        },
+        {
+          "key": "keyed",
+          "type": "num",
+          "min": 0,
+          "max": 1,
+          "step": 0.1,
+          "help": "0 rubber pad .. 1 steel grousers"
+        },
+        {
+          "key": "shear_gain",
+          "type": "num",
+          "min": 0.1,
+          "max": 10,
+          "step": 0.1
+        },
+        {
+          "key": "wear",
+          "type": "int",
+          "min": 0,
+          "max": 7,
+          "step": 1,
+          "help": "default 3"
+        },
+        {
+          "key": "flat_length",
+          "type": "num",
+          "min": 0.05,
+          "max": 3,
+          "step": 0.05
+        },
+        {
+          "key": "longitudinal_friction",
+          "type": "num",
+          "min": 0.1,
+          "max": 5,
+          "step": 0.1,
+          "help": "default 1.5"
+        },
+        {
+          "key": "lateral_friction",
+          "type": "num",
+          "min": 0.1,
+          "max": 5,
+          "step": 0.1,
+          "help": "default 0.75"
+        },
+        {
+          "key": "rolling_resistance",
+          "type": "num",
+          "min": 0,
+          "max": 0.3,
+          "step": 0.01,
+          "help": "default 0.05"
+        },
+        {
+          "key": "compact_depth",
+          "type": "num",
+          "min": 0.02,
+          "max": 2,
+          "step": 0.05,
+          "help": "default 0.6"
+        }
+      ]
+    },
+    "hydrostatic_drive": {
+      "title": "Hydrostatic drive",
+      "array": true,
+      "max": 1,
+      "fields": [
+        {
+          "key": "name",
+          "type": "id",
+          "req": true,
+          "help": "outputs left_speed right_speed speed push load brake pedal"
+        },
+        {
+          "key": "engine",
+          "type": "ref",
+          "ref": "engine",
+          "req": true
+        },
+        {
+          "key": "tracks",
+          "type": "ref",
+          "ref": "track_pair",
+          "req": true
+        },
+        {
+          "key": "left",
+          "type": "signal",
+          "min": -1,
+          "max": 1,
+          "req": true,
+          "help": "the left (+x) belt's lever, e.g. travel.left"
+        },
+        {
+          "key": "right",
+          "type": "signal",
+          "min": -1,
+          "max": 1,
+          "req": true
+        },
+        {
+          "key": "brake",
+          "type": "signal",
+          "min": 0,
+          "max": 1,
+          "help": "e.g. brake.value; none = no brake"
+        },
+        {
+          "key": "range",
+          "type": "any",
+          "help": "{ share = signal 0.01..1 }, normally a select's value"
+        },
+        {
+          "key": "rimpull",
+          "type": "num",
+          "min": 1000,
+          "max": 2000000,
+          "step": 1000,
+          "default": 100000,
+          "req": true,
+          "unit": "N",
+          "help": "both belts' push at a stall"
+        },
+        {
+          "key": "top_speed",
+          "type": "num",
+          "min": 0.1,
+          "max": 20,
+          "step": 0.5,
+          "default": 5,
+          "req": true,
+          "unit": "m/s"
+        },
+        {
+          "key": "stroke_s",
+          "type": "num",
+          "min": 0,
+          "max": 5,
+          "step": 0.05
+        },
+        {
+          "key": "brake_rise_s",
+          "type": "num",
+          "min": 0,
+          "max": 5,
+          "step": 0.05
+        },
+        {
+          "key": "pivot_speed",
+          "type": "num",
+          "min": 0.05,
+          "max": 1,
+          "step": 0.05
+        },
+        {
+          "key": "turn_speed",
+          "type": "num",
+          "min": 0.05,
+          "max": 1,
+          "step": 0.05
+        },
+        {
+          "key": "load_sense",
+          "type": "num",
+          "min": 0,
+          "max": 1,
+          "step": 0.1
+        }
+      ]
+    },
+    "grade_hold": {
+      "title": "Grade hold",
+      "array": true,
+      "max": 1,
+      "fields": [
+        {
+          "key": "name",
+          "type": "id",
+          "req": true
+        },
+        {
+          "key": "body",
+          "type": "ref",
+          "ref": "body",
+          "req": true
+        },
+        {
+          "key": "edge",
+          "type": "any",
+          "req": true,
+          "help": "{ body, across = [1,0,0] or [-1,0,0], width = 0.1..20 }"
+        },
+        {
+          "key": "engine",
+          "type": "ref",
+          "ref": "engine",
+          "req": true
+        },
+        {
+          "key": "tilt_lock",
+          "type": "bool"
+        },
+        {
+          "key": "step",
+          "type": "num",
+          "min": 0.005,
+          "max": 0.1,
+          "step": 0.005
+        },
+        {
+          "key": "offset_max",
+          "type": "num",
+          "min": 0.1,
+          "max": 5,
+          "step": 0.1
+        },
+        {
+          "key": "releases",
+          "type": "ref",
+          "ref": "toggle"
+        }
+      ]
+    },
+    "hitch": {
+      "title": "Pin hitch",
+      "array": true,
+      "max": 1,
+      "fields": [
+        {
+          "key": "name",
+          "type": "id",
+          "req": true,
+          "help": "output coupled"
+        },
+        {
+          "key": "body",
+          "type": "ref",
+          "ref": "body",
+          "req": true
+        },
+        {
+          "key": "at",
+          "type": "vec3",
+          "min": -20,
+          "max": 20,
+          "step": 0.05,
+          "default": [
+            0,
+            0.6,
+            -2
+          ],
+          "req": true,
+          "unit": "m",
+          "help": "the pin"
+        },
+        {
+          "key": "couple",
+          "type": "signal",
+          "min": 0,
+          "max": 1,
+          "req": true,
+          "help": "its rise past 0.5 couples or sets down a trailer, e.g. attach.value"
+        },
+        {
+          "key": "brake",
+          "type": "signal",
+          "min": 0,
+          "max": 1,
+          "req": true,
+          "help": "how hard the trailer is braked, e.g. drive.brake"
+        },
+        {
+          "key": "ask_reach",
+          "type": "num",
+          "min": 0.5,
+          "max": 50,
+          "step": 0.5,
+          "help": "default 4"
+        },
+        {
+          "key": "keep_reach",
+          "type": "num",
+          "min": 0.5,
+          "max": 100,
+          "step": 0.5,
+          "help": "default 8, at least ask_reach"
+        },
+        {
+          "key": "unseated",
+          "type": "enum",
+          "enum": [
+            "whole",
+            "brake"
+          ],
+          "help": "with the seat empty, the trailer braked whole (default) or by brake"
+        },
+        {
+          "key": "outlet",
+          "type": "signal",
+          "min": -1,
+          "max": 1,
+          "help": "the rear outlets' spool a coupled tipping trailer's ram works off"
+        },
+        {
+          "key": "takes",
+          "type": "any",
+          "help": "trailer, bale_trailer, forward_station, wheeled_crusher, screener (default the first three)"
+        }
+      ]
+    },
+    "recovery": {
+      "title": "Recovery / tow points",
+      "array": true,
+      "max": 16,
+      "fields": [
+        {
+          "key": "body",
+          "type": "ref",
+          "ref": "body",
+          "req": true
+        },
+        {
+          "key": "side",
+          "type": "enum",
+          "enum": [
+            "front",
+            "rear",
+            "left",
+            "right"
+          ],
+          "default": "front",
+          "req": true,
+          "help": "the way the drawn tow eye faces"
+        },
+        {
+          "key": "at",
+          "type": "vec3",
+          "min": -20,
+          "max": 20,
+          "step": 0.05,
+          "default": [
+            0,
+            0.6,
+            0
+          ],
+          "req": true,
+          "unit": "m"
+        },
+        {
+          "key": "through",
+          "type": "vec3",
+          "min": -1,
+          "max": 1,
+          "step": 0.1,
+          "help": "unit vector: the way a hook passes through it"
+        },
+        {
+          "key": "drawn",
+          "type": "bool",
+          "help": "the game draws a tow eye (default true)"
+        },
+        {
+          "key": "face",
+          "type": "vec3",
+          "min": -1,
+          "max": 1,
+          "step": 0.1,
+          "help": "unit vector: the way the point faces out of the machine (default its side's)"
+        }
+      ]
+    },
+    "model": {
+      "title": "Model",
+      "array": false,
+      "fields": [
+        {
+          "key": "file",
+          "type": "str",
+          "req": true,
+          "max": 64,
+          "help": "the packed .mesh beside the item"
+        },
+        {
+          "key": "axes",
+          "type": "any",
+          "help": "what the model's +x +y +z are in the item's frame; default [\"left\",\"up\",\"forward\"]"
+        },
+        {
+          "key": "offset",
+          "type": "vec3",
+          "min": -1000,
+          "max": 1000,
+          "step": 0.05,
+          "unit": "m",
+          "help": "where the model's origin stands in the item's frame"
+        },
+        {
+          "key": "rig",
+          "type": "str",
+          "max": 64,
+          "help": "rig file (.toml): drawn belt shoes, wheels, cylinders, hoses"
+        },
+        {
+          "key": "walk",
+          "type": "str",
+          "max": 64,
+          "help": "walk surface (.toml)"
+        },
+        {
+          "key": "coarse",
+          "type": "str",
+          "max": 64,
+          "help": "far copy (.coarse) of this exact .mesh"
+        },
+        {
+          "key": "inside",
+          "type": "any",
+          "help": "parts drawn only in the cab view (names or name beginnings)"
+        },
+        {
+          "key": "lit",
+          "type": "any",
+          "help": "parts drawn self-lit"
+        },
+        {
+          "key": "color",
+          "type": "vec3",
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "help": "body colour: the paint slot"
+        },
+        {
+          "key": "trim",
+          "type": "vec3",
+          "min": 0,
+          "max": 1,
+          "step": 0.01
+        },
+        {
+          "key": "station_color",
+          "type": "vec3",
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "help": "colour of the game's plain tracks where no rig draws any"
+        },
+        {
+          "key": "frames",
+          "type": "any",
+          "help": "1..64 frames the rig file names by number: { body, at } or { tailgate }"
+        },
+        {
+          "key": "see",
+          "type": "bool",
+          "help": "the model's glass drawn so the driver shows through it from outside; needs inside"
+        }
+      ],
+      "children": {
+        "paint": {
+          "title": "Paint areas",
+          "array": false,
+          "free": true,
+          "fields": []
+        }
+      }
+    },
+    "lamp": {
+      "title": "Lamps",
+      "array": true,
+      "max": 64,
+      "fields": [
+        {
+          "key": "part",
+          "type": "ref",
+          "ref": "part",
+          "req": true
+        },
+        {
+          "key": "kind",
+          "type": "enum",
+          "enum": [
+            "tail",
+            "marker",
+            "backup"
+          ],
+          "help": "default: a headlight"
+        },
+        {
+          "key": "at",
+          "type": "vec3",
+          "min": -1000,
+          "max": 1000,
+          "step": 0.01,
+          "req": true,
+          "help": "in that part's frame"
+        },
+        {
+          "key": "aim",
+          "type": "vec3",
+          "min": -1000,
+          "max": 1000,
+          "step": 0.1,
+          "req": true
+        }
+      ]
+    },
+    "wipers": {
+      "title": "Wipers",
+      "array": false,
+      "fields": [
+        {
+          "key": "sweep_deg",
+          "type": "num",
+          "min": 1,
+          "max": 180,
+          "step": 1,
+          "req": true
+        },
+        {
+          "key": "period_s",
+          "type": "num",
+          "min": 0.1,
+          "max": 10,
+          "step": 0.1,
+          "req": true
+        }
+      ]
+    },
+    "exhaust": {
+      "title": "Exhaust",
+      "array": false,
+      "fields": [
+        {
+          "key": "part",
+          "type": "ref",
+          "ref": "part",
+          "req": true
+        },
+        {
+          "key": "at",
+          "type": "vec3",
+          "min": -1000,
+          "max": 1000,
+          "step": 0.01,
+          "req": true
+        },
+        {
+          "key": "aim",
+          "type": "vec3",
+          "min": -1000,
+          "max": 1000,
+          "step": 0.1,
+          "req": true
+        }
+      ]
+    },
+    "key_fob": {
+      "title": "Key fob",
+      "array": true,
+      "max": 1,
+      "fields": [
+        {
+          "key": "part",
+          "type": "ref",
+          "ref": "part",
+          "req": true
+        },
+        {
+          "key": "length",
+          "type": "num",
+          "min": 0.005,
+          "max": 0.5,
+          "step": 0.005,
+          "req": true
+        },
+        {
+          "key": "damping",
+          "type": "num",
+          "min": 0,
+          "max": 2,
+          "step": 0.01,
+          "req": true
+        },
+        {
+          "key": "max_deg",
+          "type": "num",
+          "min": 1,
+          "max": 180,
+          "step": 1,
+          "req": true
+        }
+      ]
+    },
+    "driver": {
+      "title": "Driver",
+      "array": true,
+      "max": 1,
+      "open": true,
+      "fields": [
+        {
+          "key": "seat",
+          "type": "ref",
+          "ref": "seat",
+          "req": true
+        },
+        {
+          "key": "clip",
+          "type": "str",
+          "max": 64,
+          "req": true
+        },
+        {
+          "key": "on",
+          "type": "ref",
+          "ref": "part",
+          "req": true
+        },
+        {
+          "key": "hands",
+          "type": "any",
+          "req": true
+        },
+        {
+          "key": "feet",
+          "type": "any",
+          "req": true
+        }
+      ]
+    },
+    "screen": {
+      "title": "Grade screen",
+      "array": true,
+      "max": 1,
+      "open": true,
+      "fields": [
+        {
+          "key": "name",
+          "type": "id",
+          "req": true
+        },
+        {
+          "key": "anchor",
+          "type": "ref",
+          "ref": "part",
+          "req": true
+        },
+        {
+          "key": "needle",
+          "type": "ref",
+          "ref": "part",
+          "req": true
+        },
+        {
+          "key": "from_needle",
+          "type": "vec3",
+          "min": -0.3,
+          "max": 0.3,
+          "step": 0.001,
+          "req": true
+        },
+        {
+          "key": "half",
+          "type": "any",
+          "req": true
+        },
+        {
+          "key": "hold",
+          "type": "ref",
+          "ref": "grade_hold",
+          "req": true
+        },
+        {
+          "key": "rev",
+          "type": "signal",
+          "min": 0,
+          "max": 20000,
+          "req": true
+        },
+        {
+          "key": "rev_full",
+          "type": "num",
+          "min": 1000,
+          "max": 20000,
+          "step": 100,
+          "req": true
+        },
+        {
+          "key": "gauge_s",
+          "type": "num",
+          "min": 0.001,
+          "max": 5,
+          "step": 0.01,
+          "req": true
+        }
+      ]
+    },
+    "light_bar": {
+      "title": "Light bars",
+      "array": true,
+      "max": 16,
+      "fields": [
+        {
+          "key": "screen",
+          "type": "ref",
+          "ref": "screen",
+          "req": true
+        },
+        {
+          "key": "hold",
+          "type": "ref",
+          "ref": "grade_hold",
+          "req": true
+        },
+        {
+          "key": "end",
+          "type": "enum",
+          "enum": [
+            "left",
+            "right"
+          ],
+          "req": true
+        },
+        {
+          "key": "at",
+          "type": "vec3",
+          "min": -0.6,
+          "max": 0.6,
+          "step": 0.01,
+          "req": true
+        },
+        {
+          "key": "turn_deg",
+          "type": "num",
+          "min": -60,
+          "max": 60,
+          "step": 1,
+          "req": true
+        },
+        {
+          "key": "height",
+          "type": "num",
+          "min": 0.02,
+          "max": 0.4,
+          "step": 0.01,
+          "req": true
+        },
+        {
+          "key": "width",
+          "type": "num",
+          "min": 0.01,
+          "max": 0.1,
+          "step": 0.01,
+          "req": true
+        },
+        {
+          "key": "step",
+          "type": "num",
+          "min": 0.005,
+          "max": 0.3,
+          "step": 0.005,
+          "req": true
+        }
+      ]
+    },
+    "engine_voice": {
+      "title": "Engine voice",
+      "array": true,
+      "max": 1,
+      "open": true,
+      "fields": [
+        {
+          "key": "name",
+          "type": "id",
+          "req": true
+        },
+        {
+          "key": "engine",
+          "type": "ref",
+          "ref": "engine",
+          "req": true
+        },
+        {
+          "key": "gain",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05
+        },
+        {
+          "key": "cylinders",
+          "type": "int",
+          "min": 1,
+          "max": 8,
+          "step": 1
+        },
+        {
+          "key": "strokes",
+          "type": "int",
+          "min": 2,
+          "max": 4,
+          "step": 2
+        },
+        {
+          "key": "ignition",
+          "type": "enum",
+          "enum": [
+            "spark",
+            "compression"
+          ]
+        },
+        {
+          "key": "samples",
+          "type": "any",
+          "help": "1..8 loops: { file, rpm = 1..20000, at_rpm }"
+        },
+        {
+          "key": "sample_gain",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05
+        },
+        {
+          "key": "start",
+          "type": "any",
+          "help": "{ file, gain, fade_s, rpm, settle_s }"
+        }
+      ]
+    },
+    "pump_voice": {
+      "title": "Pump voice",
+      "array": true,
+      "max": 1,
+      "open": true,
+      "fields": [
+        {
+          "key": "pump",
+          "type": "ref",
+          "ref": "pump",
+          "req": true
+        },
+        {
+          "key": "relief",
+          "type": "any",
+          "help": "{ file, gain, pitch }"
+        },
+        {
+          "key": "whine",
+          "type": "bool",
+          "help": "false hears the relief valve alone"
+        }
+      ]
+    },
+    "track_voice": {
+      "title": "Track voice",
+      "array": true,
+      "max": 1,
+      "open": true,
+      "fields": [
+        {
+          "key": "speeds",
+          "type": "any",
+          "req": true,
+          "help": "{ left = \"drive.left_speed\", right = \"drive.right_speed\" }"
+        },
+        {
+          "key": "hits",
+          "type": "any",
+          "req": true,
+          "help": "1..64 WAV names, softest to hardest"
+        },
+        {
+          "key": "beds",
+          "type": "any",
+          "help": "up to 8: { file, speed }"
+        }
+      ]
+    },
+    "klonk": {
+      "title": "Klonk voice",
+      "array": true,
+      "max": 1,
+      "open": true,
+      "fields": [
+        {
+          "key": "name",
+          "type": "id",
+          "req": true
+        },
+        {
+          "key": "files",
+          "type": "any",
+          "req": true,
+          "help": "1..16 WAV names, softest first"
+        },
+        {
+          "key": "gain",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05
+        }
+      ]
+    },
+    "horn": {
+      "title": "Horn",
+      "array": true,
+      "max": 1,
+      "open": true,
+      "fields": [
+        {
+          "key": "control",
+          "type": "ref",
+          "ref": "hold",
+          "help": "a hold control's name; none: the game's own Horn binding"
+        },
+        {
+          "key": "file",
+          "type": "str",
+          "max": 64,
+          "req": true,
+          "help": "the horn's WAV"
+        },
+        {
+          "key": "release_s",
+          "type": "num",
+          "min": 0.05,
+          "max": 30,
+          "step": 0.05,
+          "req": true,
+          "help": "where the take's own release begins, before its end"
+        },
+        {
+          "key": "pitch",
+          "type": "num",
+          "min": 0.5,
+          "max": 2,
+          "step": 0.01
+        }
+      ]
+    },
+    "steer": {
+      "title": "Steers",
+      "array": true,
+      "fields": [
+        {
+          "key": "name",
+          "type": "id",
+          "req": true
+        },
+        {
+          "key": "joint",
+          "type": "str",
+          "req": true,
+          "help": "<joint>.<axis> of an articulation's motored axis"
+        },
+        {
+          "key": "torque",
+          "type": "num",
+          "min": 1,
+          "max": 100000000,
+          "step": 1000,
+          "default": 100000,
+          "req": true,
+          "unit": "N m"
+        },
+        {
+          "key": "rate_deg",
+          "type": "num",
+          "min": 0.1,
+          "max": 360,
+          "step": 1,
+          "default": 30,
+          "req": true
+        },
+        {
+          "key": "engine",
+          "type": "ref",
+          "ref": "engine",
+          "help": "the engine whose running it steers on; none: it holds"
+        },
+        {
+          "key": "ask",
+          "type": "signal",
+          "min": -1,
+          "max": 1,
+          "help": "how far the target goes, a share of the stop; needs engine"
+        },
+        {
+          "key": "held",
+          "type": "bool",
+          "help": "the seat holds the steer as the game's articulated machines do; needs an ask that is an axis control's value"
+        }
+      ]
+    },
+    "roll_spring": {
+      "title": "Roll springs",
+      "array": true,
+      "fields": [
+        {
+          "key": "name",
+          "type": "id",
+          "req": true
+        },
+        {
+          "key": "joint",
+          "type": "str",
+          "req": true,
+          "help": "<joint>.<axis> of an articulation's free axis"
+        },
+        {
+          "key": "body",
+          "type": "ref",
+          "ref": "body",
+          "req": true,
+          "help": "the body it rights"
+        },
+        {
+          "key": "axle",
+          "type": "ref",
+          "ref": "axle",
+          "req": true,
+          "help": "an axle on the first axle line"
+        },
+        {
+          "key": "k",
+          "type": "num",
+          "min": 0,
+          "max": 1000,
+          "step": 0.5,
+          "default": 10,
+          "req": true
+        },
+        {
+          "key": "from_deg",
+          "type": "num",
+          "min": 0,
+          "max": 90,
+          "step": 0.1,
+          "default": 0.5,
+          "req": true
+        },
+        {
+          "key": "to_deg",
+          "type": "num",
+          "min": 0,
+          "max": 90,
+          "step": 0.1,
+          "default": 3,
+          "req": true
+        },
+        {
+          "key": "max",
+          "type": "num",
+          "min": 0,
+          "max": 10,
+          "step": 0.05,
+          "default": 0.3,
+          "req": true
+        }
+      ]
+    },
+    "wheels": {
+      "title": "Wheels (shared figures)",
+      "array": false,
+      "fields": [
+        {
+          "key": "radius",
+          "type": "num",
+          "min": 0.05,
+          "max": 3,
+          "step": 0.01,
+          "default": 0.8,
+          "req": true,
+          "unit": "m"
+        },
+        {
+          "key": "width",
+          "type": "num",
+          "min": 0.05,
+          "max": 3,
+          "step": 0.01,
+          "default": 0.5,
+          "req": true,
+          "unit": "m"
+        },
+        {
+          "key": "mass",
+          "type": "num",
+          "min": 1,
+          "max": 10000,
+          "step": 10,
+          "unit": "kg",
+          "help": "default 200"
+        },
+        {
+          "key": "suspension_min",
+          "type": "num",
+          "min": 0,
+          "max": 2,
+          "step": 0.01
+        },
+        {
+          "key": "suspension_max",
+          "type": "num",
+          "min": 0,
+          "max": 2,
+          "step": 0.01,
+          "help": "default 0.35"
+        },
+        {
+          "key": "suspension_freq",
+          "type": "num",
+          "min": 0.1,
+          "max": 20,
+          "step": 0.1,
+          "help": "default 2"
+        },
+        {
+          "key": "suspension_damping",
+          "type": "num",
+          "min": 0,
+          "max": 5,
+          "step": 0.1,
+          "help": "default 0.6"
+        },
+        {
+          "key": "tyre_freq",
+          "type": "num",
+          "min": 0.1,
+          "max": 20,
+          "step": 0.1
+        },
+        {
+          "key": "tyre_damping",
+          "type": "num",
+          "min": 0,
+          "max": 5,
+          "step": 0.1
+        },
+        {
+          "key": "rim_radius",
+          "type": "num",
+          "min": 0.01,
+          "max": 3,
+          "step": 0.01,
+          "help": "under radius; default 0.3"
+        },
+        {
+          "key": "friction",
+          "type": "num",
+          "min": 0.1,
+          "max": 3,
+          "step": 0.1
+        },
+        {
+          "key": "wear",
+          "type": "int",
+          "min": 0,
+          "max": 7,
+          "step": 1
+        },
+        {
+          "key": "tyre_pressure",
+          "type": "num",
+          "min": 10,
+          "max": 2000,
+          "step": 10,
+          "unit": "kPa",
+          "help": "default 300"
+        },
+        {
+          "key": "shear_gain",
+          "type": "num",
+          "min": 0.1,
+          "max": 10,
+          "step": 0.1,
+          "help": "default 5"
+        },
+        {
+          "key": "color",
+          "type": "vec3",
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "help": "the tyres' colour (the model's tyre slot); not with [model] station_color"
+        },
+        {
+          "key": "rolling_resistance",
+          "type": "num",
+          "min": 0,
+          "max": 0.3,
+          "step": 0.01,
+          "help": "default 0.03"
+        },
+        {
+          "key": "compact_depth",
+          "type": "num",
+          "min": 0.02,
+          "max": 2,
+          "step": 0.05,
+          "help": "default 0.3"
+        }
+      ]
+    },
+    "axle": {
+      "title": "Axles",
+      "array": true,
+      "max": 16,
+      "fields": [
+        {
+          "key": "name",
+          "type": "id",
+          "req": true,
+          "help": "what a bogie names the axle by"
+        },
+        {
+          "key": "body",
+          "type": "ref",
+          "ref": "body",
+          "req": true,
+          "help": "not a body that cuts or bears"
+        },
+        {
+          "key": "z",
+          "type": "num",
+          "min": -20,
+          "max": 20,
+          "step": 0.05,
+          "default": 0,
+          "req": true,
+          "unit": "m",
+          "help": "the axle's middle along the item's frame at rest"
+        },
+        {
+          "key": "y",
+          "type": "num",
+          "min": -20,
+          "max": 20,
+          "step": 0.05,
+          "default": 0.8,
+          "req": true,
+          "unit": "m",
+          "help": "and up"
+        },
+        {
+          "key": "track",
+          "type": "num",
+          "min": 0.2,
+          "max": 10,
+          "step": 0.05,
+          "default": 2,
+          "req": true,
+          "unit": "m",
+          "help": "one wheel's middle to the other's; the first axle's is the machine's track"
+        },
+        {
+          "key": "mount",
+          "type": "enum",
+          "enum": [
+            "strut",
+            "tyre"
+          ],
+          "help": "strut (default): the wheel slides on a spring under the axle; tyre: the hub is fixed and the tyre's give is the spring"
+        }
+      ]
+    },
+    "bogie": {
+      "title": "Bogies (walking beams)",
+      "array": true,
+      "max": 8,
+      "fields": [
+        {
+          "key": "name",
+          "type": "id",
+          "req": true
+        },
+        {
+          "key": "axles",
+          "type": "any",
+          "req": true,
+          "help": "two axle names, the front first: neighbouring rows of one body, alike in y, track and mount"
+        },
+        {
+          "key": "pitch_max_deg",
+          "type": "num",
+          "min": 0,
+          "max": 60,
+          "step": 1,
+          "default": 20,
+          "req": true
+        },
+        {
+          "key": "rate",
+          "type": "num",
+          "min": 0.01,
+          "max": 10,
+          "step": 0.05,
+          "default": 0.6,
+          "req": true,
+          "unit": "rad/s"
+        }
+      ]
+    },
+    "wheel_drive": {
+      "title": "Wheel drive",
+      "array": true,
+      "max": 1,
+      "fields": [
+        {
+          "key": "name",
+          "type": "id",
+          "req": true,
+          "help": "outputs speed, load, brake, pedal"
+        },
+        {
+          "key": "engine",
+          "type": "ref",
+          "ref": "engine",
+          "req": true,
+          "help": "an engine with no governor"
+        },
+        {
+          "key": "axles",
+          "type": "any",
+          "req": true,
+          "help": "the axles it drives, every one on one shaft: their wheels come one after another"
+        },
+        {
+          "key": "throttle",
+          "type": "signal",
+          "min": -1,
+          "max": 1,
+          "req": true,
+          "help": "the pedal, reverse below 0"
+        },
+        {
+          "key": "brake",
+          "type": "signal",
+          "min": 0,
+          "max": 1,
+          "help": "the service brake"
+        },
+        {
+          "key": "park",
+          "type": "signal",
+          "min": 0,
+          "max": 1,
+          "help": "the parking brake's press"
+        },
+        {
+          "key": "rimpull",
+          "type": "num",
+          "min": 1000,
+          "max": 2000000,
+          "step": 1000,
+          "default": 100000,
+          "req": true,
+          "unit": "N"
+        },
+        {
+          "key": "top_speed",
+          "type": "num",
+          "min": 0.1,
+          "max": 60,
+          "step": 0.5,
+          "default": 12,
+          "req": true,
+          "unit": "m/s"
+        },
+        {
+          "key": "rise_s",
+          "type": "num",
+          "min": 0,
+          "max": 5,
+          "step": 0.05
+        },
+        {
+          "key": "brake_rise_s",
+          "type": "num",
+          "min": 0,
+          "max": 5,
+          "step": 0.05
+        },
+        {
+          "key": "climb_boost",
+          "type": "num",
+          "min": 0,
+          "max": 10,
+          "step": 0.1
+        },
+        {
+          "key": "engine_brake",
+          "type": "num",
+          "min": 0,
+          "max": 1,
+          "step": 0.05
+        },
+        {
+          "key": "engine_drag",
+          "type": "num",
+          "min": 0,
+          "max": 2000000,
+          "step": 1000
+        },
+        {
+          "key": "engine_drag_speed",
+          "type": "num",
+          "min": 0.01,
+          "max": 20,
+          "step": 0.1
+        },
+        {
+          "key": "engine_drag_downshift",
+          "type": "num",
+          "min": 0.01,
+          "max": 1,
+          "step": 0.05
+        },
+        {
+          "key": "shuttle_brake",
+          "type": "num",
+          "min": 0,
+          "max": 1,
+          "step": 0.05
+        },
+        {
+          "key": "stall_rpm",
+          "type": "num",
+          "min": 0,
+          "max": 10000,
+          "step": 50,
+          "help": "0, or between the engine's idle and rated"
+        },
+        {
+          "key": "gear_ratios",
+          "type": "any",
+          "help": "1..9 forward gears, 0.01..100, lowest first (default [1.8])"
+        },
+        {
+          "key": "reverse_ratios",
+          "type": "any",
+          "help": "1..9 reverse gears, -100..-0.01 (default [-1.8])"
+        },
+        {
+          "key": "differential_ratio",
+          "type": "num",
+          "min": 0.1,
+          "max": 200,
+          "step": 0.5,
+          "help": "default 25"
+        }
+      ]
+    },
+    "container": {
+      "title": "Container (a bed's load)",
+      "array": true,
+      "max": 1,
+      "fields": [
+        {
+          "key": "name",
+          "type": "id",
+          "req": true,
+          "help": "what a ram's load names it by"
+        },
+        {
+          "key": "body",
+          "type": "ref",
+          "ref": "body",
+          "req": true,
+          "help": "the body with the hopper shape"
+        },
+        {
+          "key": "crown",
+          "type": "num",
+          "min": 0,
+          "max": 5,
+          "step": 0.01,
+          "default": 1,
+          "req": true,
+          "unit": "m",
+          "help": "how high over the rails the load heaps before it sheds"
+        },
+        {
+          "key": "load_rise",
+          "type": "num",
+          "min": 0,
+          "max": 5,
+          "step": 0.01,
+          "default": 0.5,
+          "req": true,
+          "unit": "m"
+        },
+        {
+          "key": "metal",
+          "type": "bool"
+        },
+        {
+          "key": "tip",
+          "type": "ref",
+          "ref": "joint",
+          "help": "the hinge the body tips on; its child must be the container's body"
+        },
+        {
+          "key": "sells",
+          "type": "bool",
+          "help": "the load sells at a selling point off the map"
+        }
+      ]
+    },
+    "tailgate": {
+      "title": "Tailgate",
+      "array": true,
+      "max": 1,
+      "fields": [
+        {
+          "key": "name",
+          "type": "id",
+          "req": true
+        },
+        {
+          "key": "container",
+          "type": "ref",
+          "ref": "container",
+          "req": true
+        },
+        {
+          "key": "pivot",
+          "type": "vec3",
+          "min": -20,
+          "max": 20,
+          "step": 0.05,
+          "req": true
+        },
+        {
+          "key": "foot",
+          "type": "vec3",
+          "min": -20,
+          "max": 20,
+          "step": 0.05,
+          "req": true
+        },
+        {
+          "key": "bend",
+          "type": "vec3",
+          "min": -20,
+          "max": 20,
+          "step": 0.05,
+          "req": true
+        },
+        {
+          "key": "top",
+          "type": "vec3",
+          "min": -20,
+          "max": 20,
+          "step": 0.05,
+          "req": true
+        },
+        {
+          "key": "half_width",
+          "type": "num",
+          "min": 0.05,
+          "max": 10,
+          "step": 0.05,
+          "req": true
+        },
+        {
+          "key": "thickness",
+          "type": "num",
+          "min": 0.04,
+          "max": 1,
+          "step": 0.01,
+          "req": true
+        },
+        {
+          "key": "open_deg",
+          "type": "num",
+          "min": 0,
+          "max": 90,
+          "step": 1
+        },
+        {
+          "key": "chain_eye",
+          "type": "vec3",
+          "min": -20,
+          "max": 20,
+          "step": 0.05,
+          "req": true,
+          "help": "x over 0"
+        },
+        {
+          "key": "chain_slack",
+          "type": "num",
+          "min": 0,
+          "max": 5,
+          "step": 0.05,
+          "req": true
+        },
+        {
+          "key": "chain_anchor",
+          "type": "any",
+          "req": true,
+          "help": "{ body, at = [x,y,z] } with x over 0"
+        },
+        {
+          "key": "removable",
+          "type": "bool"
+        },
+        {
+          "key": "part",
+          "type": "ref",
+          "ref": "part",
+          "help": "the model part that draws the gate"
+        }
+      ]
+    },
+    "warning_light": {
+      "title": "Warning light",
+      "array": false,
+      "fields": [
+        {
+          "key": "part",
+          "type": "ref",
+          "ref": "part",
+          "req": true
+        },
+        {
+          "key": "at",
+          "type": "vec3",
+          "min": -1000,
+          "max": 1000,
+          "step": 0.01,
+          "req": true
+        }
+      ]
+    },
+    "tell_tale": {
+      "title": "Tell-tales",
+      "array": true,
+      "max": 64,
+      "fields": [
+        {
+          "key": "part",
+          "type": "str",
+          "max": 64,
+          "req": true,
+          "help": "a part name or name beginning"
+        },
+        {
+          "key": "when",
+          "type": "enum",
+          "enum": [
+            "park_brake",
+            "warning_light"
+          ],
+          "req": true
+        }
+      ]
+    },
+    "bed_voice": {
+      "title": "Bed voice",
+      "array": true,
+      "max": 1,
+      "open": true,
+      "fields": [
+        {
+          "key": "container",
+          "type": "ref",
+          "ref": "container",
+          "req": true
+        },
+        {
+          "key": "bed_down",
+          "type": "any",
+          "req": true,
+          "help": "1..16 WAV names"
+        },
+        {
+          "key": "bed_up",
+          "type": "any",
+          "req": true,
+          "help": "1..16 WAV names"
+        }
+      ]
+    },
+    "jolt_voice": {
+      "title": "Jolt voice",
+      "array": true,
+      "max": 1,
+      "open": true,
+      "fields": [
+        {
+          "key": "bodies",
+          "type": "any",
+          "req": true,
+          "help": "1 to 4 body names"
+        },
+        {
+          "key": "jolt_klonks",
+          "type": "any",
+          "req": true,
+          "help": "1..16 WAV names"
+        }
+      ]
+    },
+    "drive_voice": {
+      "title": "Drive voice",
+      "array": true,
+      "max": 1,
+      "open": true,
+      "fields": []
+    }
+  }
+}

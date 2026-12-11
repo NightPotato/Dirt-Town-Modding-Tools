@@ -1,0 +1,2469 @@
+// Dirt Town Vehicle Studio: UI. Game frame everywhere: x = left, y = up, z = forward, metres.
+import * as THREE from "/vendor/three.module.min.js";
+
+// append() would print the word "null" for an empty slot: skip null and false children everywhere
+const _append = Element.prototype.append;
+Element.prototype.append = function (...kids) { return _append.apply(this, kids.filter((k) => k != null && k !== false)); };
+const $ = (s, r = document) => r.querySelector(s);
+const el = (tag, props = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k === "class") e.className = v; else if (k === "style") e.style.cssText = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (v === true) e.setAttribute(k, ""); else if (v !== false && v != null) e.setAttribute(k, v);
+  }
+  for (const c of kids.flat()) if (c != null) e.append(c.nodeType ? c : document.createTextNode(c));
+  return e;
+};
+const TOKEN = $('meta[name="dt-token"]').content;
+const clone = (x) => JSON.parse(JSON.stringify(x));
+const r3 = (x) => Math.round(x * 1000) / 1000;
+
+const TAURI = window.__TAURI__?.core;
+async function api(path, body, raw) {
+  if (TAURI) {
+    try {
+      if (raw) return await TAURI.invoke("geom");
+      return await TAURI.invoke("api", { path, body: body === undefined ? null : body });
+    } catch (e) { throw new Error(typeof e === "string" ? e : e?.message || "request failed"); }
+  }
+  const r = await fetch("/api/" + path, { method: body === undefined ? "GET" : "POST", headers: { "X-DT-Token": TOKEN }, body: body === undefined ? undefined : JSON.stringify(body) });
+  if (raw) return r.arrayBuffer();
+  const j = await r.json().catch(() => ({ error: "bad reply" }));
+  if (!r.ok || j.error) throw new Error(j.error || "request failed");
+  return j;
+}
+function toast(msg, err) {
+  const t = el("div", { class: "toast" + (err ? " err" : "") }, msg);
+  $("#toasts").append(t);
+  setTimeout(() => t.remove(), err ? 9000 : 4500);
+}
+async function busy(msg, fn) {
+  const b = el("div", { class: "busy" }, msg);
+  document.body.append(b);
+  try { return await fn(); } finally { b.remove(); }
+}
+
+// ---------------------------------------------------------------- state
+const S = { schema: null, project: null, path: null, findings: [], mesh: null, blender: null, settings: {}, scene: null, tab: "model", sel: new Set(), selOverlay: null,
+            colorMode: "colours", showExcluded: false, showOverlays: true, pick: null, notes: [] };
+let saveTimer = null, dirty = false;
+
+function changed(rebuild = true) {
+  // the model's axes or offset moved: draw its geometry again where they put it
+  { const sig = JSON.stringify([item().model?.axes, item().model?.offset]);
+    if (S.scene && S.project && S.modelSig !== sig) { S.modelSig = sig; clearTimeout(S.reloadT); S.reloadT = setTimeout(() => loadScene().then(() => { buildOverlays(); applyObjectStyles(); }), 200); } }
+  dirty = true; $("#vt-dirty").hidden = false;
+  $("#status").textContent = "unsaved changes";
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(pushProject, 350);
+  if (rebuild) { buildOverlays(); applyObjectStyles(); }
+}
+async function pushProject() {
+  try {
+    const r = await api("project", S.project);
+    S.findings = r.findings;
+    renderTabs();
+    if (S.dock === "check") renderDock(true);
+  } catch (e) { toast(e.message, true); }
+}
+function applyState(st) {
+  S.rig = st.rig || null; S.project = st.project; S.path = st.path; S.findings = st.findings; S.mesh = st.mesh; S.blender = st.blender; S.official = st.official || {}; S.settings = st.settings;
+  $("#status").textContent = S.path ? S.path.split(/[\\/]/).pop() : "not saved";
+}
+const item = () => S.project.item;
+const tbl = (name) => item()[name];
+const bodies = () => (item().body || []);
+const joints = () => (item().joint || []);
+const partNames = () => (S.project.parts || []).map((p) => p.name);
+
+// ---------------------------------------------------------------- 3D viewer
+const view = $("#view");
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: location.search.includes("shot") });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setClearColor(0x121318);
+view.prepend(renderer.domElement);
+const scene3 = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(45, 1, 0.05, 2000);
+scene3.add(new THREE.HemisphereLight(0xffffff, 0x445066, 1.1));
+const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(-6, 12, -8); scene3.add(sun);
+const grid = new THREE.GridHelper(60, 60, 0x3b3f4b, 0x23252d); scene3.add(grid);
+const axes = new THREE.Group(); scene3.add(axes);
+for (const [c, d] of [[0xff5555, [1, 0, 0]], [0x55dd66, [0, 1, 0]], [0x5599ff, [0, 0, 1]]]) {
+  axes.add(new THREE.ArrowHelper(new THREE.Vector3(...d), new THREE.Vector3(0, 0.01, 0), 1.5, c, 0.3, 0.15));
+}
+const modelGroup = new THREE.Group(); scene3.add(modelGroup);
+const overlayGroup = new THREE.Group(); scene3.add(overlayGroup);
+const gizmo = new THREE.Group(); scene3.add(gizmo);
+
+const instanced = new Set(); // (kept for the style pass; format 2 has no wheel instancing)
+const orbit = { target: new THREE.Vector3(0, 1.5, 0), dist: 14, yaw: Math.PI * 0.85, pitch: 0.35 };
+function placeCamera() {
+  const cp = Math.cos(orbit.pitch);
+  camera.position.set(orbit.target.x + orbit.dist * cp * Math.sin(orbit.yaw), orbit.target.y + orbit.dist * Math.sin(orbit.pitch), orbit.target.z + orbit.dist * cp * Math.cos(orbit.yaw));
+  camera.lookAt(orbit.target);
+}
+function resize() {
+  const w = view.clientWidth, h = view.clientHeight;
+  if (w < 2 || h < 2) return;
+  renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+  redraw();
+}
+new ResizeObserver(resize).observe(view);
+let needsRender = true;
+function loop() {
+  if (!needsRender) return;
+  needsRender = false;
+  placeCamera();
+  const s = orbit.dist * 0.12;
+  gizmo.children.forEach((g) => g.scale.setScalar(s));
+  renderer.render(scene3, camera);
+}
+const redraw = () => { needsRender = true; requestAnimationFrame(loop); setTimeout(loop, 120); };
+redraw();
+
+const objMeshes = new Map(); // blender/part object name -> THREE.Mesh
+let sceneBounds = new THREE.Box3();
+const PALETTE = [0xe6a23c, 0x5aa7ff, 0x6fcf8f, 0xc678dd, 0xff6b6b, 0x56d4dd, 0xd0d05a, 0xff8fb1];
+function partColor(name) {
+  const i = Math.max(0, partNames().indexOf(name));
+  return PALETTE[i % PALETTE.length];
+}
+function fwdVec(f) { return { POS_Y: [0, 1], NEG_X: [-1, 0], POS_X: [1, 0] }[f] || [0, -1]; }
+function toGame(x, y, z, f, k, sh) {
+  const [fx, fy] = fwdVec(f), lx = -fy, ly = fx;
+  return [(x * lx + y * ly) * k + sh[0], z * k + sh[1], (x * fx + y * fy) * k + sh[2]];
+}
+
+// [model] axes and offset: where the model's own x, y and z point in the item's frame, and where its origin stands there
+const AXIS_VEC = { left: [1, 0, 0], right: [-1, 0, 0], up: [0, 1, 0], down: [0, -1, 0], forward: [0, 0, 1], back: [0, 0, -1] };
+function modelXform() {
+  const m = (S.project && item().model) || {};
+  const ax = Array.isArray(m.axes) && m.axes.length === 3 && m.axes.every((a) => AXIS_VEC[a]) ? m.axes.map((a) => AXIS_VEC[a]) : [AXIS_VEC.left, AXIS_VEC.up, AXIS_VEC.forward];
+  const off = Array.isArray(m.offset) && m.offset.length === 3 ? m.offset.map(Number) : [0, 0, 0];
+  const ident = ax[0].join() === "1,0,0" && ax[1].join() === "0,1,0" && ax[2].join() === "0,0,1" && off.every((v) => !v);
+  return ident ? null : { ax, off };
+}
+async function loadScene() {
+  const [sc, buf] = await Promise.all([api("scene"), api("geom", undefined, true)]);
+  S.scene = sc;
+  modelGroup.clear(); objMeshes.clear();
+  S.modelSig = JSON.stringify([item().model?.axes, item().model?.offset]);
+  const src = S.project.source;
+  const mats = (sc.materials || []).map((m) => {
+    const c = new THREE.Color(); c.setRGB(m.color[0], m.color[1], m.color[2], THREE.SRGBColorSpace);
+    return new THREE.MeshStandardMaterial({ color: c, roughness: 0.75, metalness: 0.05, side: THREE.DoubleSide });
+  });
+  const grey = new THREE.MeshStandardMaterial({ color: 0x888888, roughness: 0.8, side: THREE.DoubleSide });
+  sceneBounds = new THREE.Box3();
+  for (const o of sc.objects) {
+    const nv = o.v[1], pos = new Float32Array(buf, o.v[0], nv * 3);
+    let g;
+    if (sc.frame === "blender") {
+      g = new Float32Array(nv * 3);
+      const sh = src.shift || [0, 0, 0];
+      for (let i = 0; i < nv; i++) { const r = toGame(pos[3 * i], pos[3 * i + 1], pos[3 * i + 2], src.forward, src.scale || 1, sh); g[3 * i] = r[0]; g[3 * i + 1] = r[1]; g[3 * i + 2] = r[2]; }
+    } else g = pos.slice();
+    const T = modelXform();
+    if (T) for (let i = 0; i < nv; i++) { const x = g[3 * i], y = g[3 * i + 1], z = g[3 * i + 2]; for (let c = 0; c < 3; c++) g[3 * i + c] = x * T.ax[0][c] + y * T.ax[1][c] + z * T.ax[2][c] + T.off[c]; }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(g, 3));
+    geo.setIndex(new THREE.BufferAttribute(new Uint32Array(buf.slice(o.i[0], o.i[0] + o.i[1] * 4)), 1));
+    for (const gr of o.groups) geo.addGroup(gr[0], gr[1], gr[2] < 0 ? mats.length : gr[2]);
+    geo.computeVertexNormals(); geo.computeBoundingBox();
+    const m = new THREE.Mesh(geo, [...mats.map((x) => x.clone()), grey.clone()]);
+    m.userData = { name: o.name, hidden: !!o.hidden };
+    m.matrixAutoUpdate = false;
+    modelGroup.add(m); objMeshes.set(o.name, m);
+    if (!o.hidden) sceneBounds.union(geo.boundingBox);
+  }
+  applyObjectStyles();
+  buildOverlays();
+  redraw();
+}
+
+// what part an object belongs to, and whether it is left out
+function assignOf(name) {
+  const a = (S.project.assign || {})[name];
+  if (S.project.source.kind === "mesh") return { part: name, exclude: false };
+  return a || { part: null, exclude: true };
+}
+function applyObjectStyles() {
+  for (const [name, m] of objMeshes) {
+    const a = assignOf(name);
+    const out = a.exclude || !a.part;
+    m.visible = (S.showExcluded || !out) && !instanced.has(name);
+    const selected = S.sel.has(name);
+    const mats = m.material;
+    const matInfo = S.scene.materials;
+    mats.forEach((mt, i) => {
+      const info = matInfo[i];
+      const base = new THREE.Color();
+      if (S.colorMode === "part") base.setHex(a.part ? partColor(a.part) : 0x666666);
+      else if (info) { const c = S.colorMode === "original" ? info.color : effColor(info); base.setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace); }
+      else base.setHex(0x888888);
+      mt.color.copy(base);
+      mt.transparent = out; mt.opacity = out ? 0.18 : 1; mt.depthWrite = !out;
+      mt.emissive.setHex(selected ? 0x7a4a00 : 0x000000);
+    });
+  }
+  redraw();
+}
+function frameAll() {
+  const b = sceneBounds.isEmpty() ? new THREE.Box3(new THREE.Vector3(-3, 0, -5), new THREE.Vector3(3, 3, 5)) : sceneBounds;
+  const c = b.getCenter(new THREE.Vector3()), s = b.getSize(new THREE.Vector3());
+  orbit.target.copy(c); orbit.dist = Math.max(3, s.length() * 0.9); redraw();
+}
+function frameBox(b) {
+  if (!b || b.isEmpty()) return;
+  const c = b.getCenter(new THREE.Vector3()), s = b.getSize(new THREE.Vector3());
+  orbit.target.copy(c); orbit.dist = Math.max(1.5, s.length() * 1.3); redraw();
+}
+function selectionBox() {
+  const b = new THREE.Box3();
+  for (const n of S.sel) { const m = objMeshes.get(n); if (m) b.union(m.geometry.boundingBox); }
+  return b;
+}
+
+// ---------------------------------------------------------------- overlays (collision boxes, axles, seat ...)
+const olPick = []; // pickable overlay meshes
+const matLine = (c) => new THREE.LineBasicMaterial({ color: c, depthTest: false, transparent: true, opacity: 0.95 });
+const BODY_COLORS = [0x6fcf8f, 0x5aa7ff, 0xf2a33a, 0xc678dd, 0xff6b6b, 0x56d4dd, 0xd0d05a, 0xff8fb1, 0xaaaaaa, 0x88ddaa, 0xddaa88];
+function isSel(table, index, sub, si) { const s = S.selOverlay; return !!s && s.table === table && s.index === index && (sub === undefined || (s.sub === sub && s.si === si)); }
+function mkBox(at, half, color, ud, selected, rot) {
+  const geo = new THREE.BoxGeometry(half[0] * 2, half[1] * 2, half[2] * 2);
+  const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: selected ? 0.28 : 0.1, depthWrite: false }));
+  m.position.set(...at);
+  if (Array.isArray(rot) && rot.length === 3) m.rotation.set(...rot.map((d) => d * Math.PI / 180));
+  m.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), matLine(selected ? 0xffffff : color)));
+  m.userData = ud; olPick.push(m);
+  return m;
+}
+function mkSphere(at, color, r, ud, selected) {
+  const m = new THREE.Mesh(new THREE.SphereGeometry(r, 16, 12), new THREE.MeshBasicMaterial({ color: selected ? 0xffffff : color, depthTest: false, transparent: true, opacity: 0.95 }));
+  m.position.set(...at); m.userData = ud; m.renderOrder = 5; olPick.push(m);
+  return m;
+}
+function mkCyl(at, rad, width, color, ud, selected) {
+  const g = new THREE.CylinderGeometry(rad, rad, width, 28, 1, true); g.rotateZ(Math.PI / 2);
+  const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: selected ? 0.35 : 0.14, side: THREE.DoubleSide, depthWrite: false }));
+  m.add(new THREE.LineSegments(new THREE.EdgesGeometry(g, 30), matLine(selected ? 0xffffff : color)));
+  m.position.set(...at); m.userData = ud; olPick.push(m);
+  return m;
+}
+// ---- pose preview: bodies moved by their joints, so a point on a moving part is placed on the part and checked as it swings
+S.pose = {};
+const isPosed = () => Object.values(S.pose).some((v) => Math.abs(v) > 1e-9);
+function rotAbout(axis, deg, at) {
+  const a = new THREE.Vector3(...axis).normalize(), p = new THREE.Vector3(...at);
+  return new THREE.Matrix4().makeTranslation(p.x, p.y, p.z).multiply(new THREE.Matrix4().makeRotationAxis(a, (deg * Math.PI) / 180)).multiply(new THREE.Matrix4().makeTranslation(-p.x, -p.y, -p.z));
+}
+// every body's pose in the item's frame: a child stands where its parent stands, moved by the joint (a positive angle is right-handed about the axis)
+function computePose() {
+  const mats = new Map(), it = item(), bs = it.body || [];
+  if (!bs.length) return mats;
+  mats.set(bs[0].name, new THREE.Matrix4());
+  for (const j of it.joint || []) {
+    const pm = mats.get(j.parent); if (!pm) continue;
+    let M = new THREE.Matrix4();
+    if (j.kind === "hinge" && j.axis && j.at) M = rotAbout(j.axis, S.pose[j.name] || 0, j.at);
+    else if (j.kind === "slider" && j.axis) { const a = new THREE.Vector3(...j.axis).normalize().multiplyScalar(S.pose[j.name] || 0); M = new THREE.Matrix4().makeTranslation(a.x, a.y, a.z); }
+    else if ((j.kind === "gimbal" || j.kind === "articulation") && j.at) for (const ax of j.axes || []) if (!ax.set) M = M.multiply(rotAbout(ax.axis, S.pose[`${j.name}.${ax.name}`] || 0, j.at));
+    mats.set(j.child, pm.clone().multiply(M));
+  }
+  return mats;
+}
+const bodyMat = (name) => S.poseMats?.get(name) || new THREE.Matrix4();
+// which body a rig file poses each part on: a numbered frame is a body's frame (or a tailgate's, which rides its container's body); a road wheel is the hub of an axle
+function rigBindings() {
+  const map = new Map(), rig = S.rig, it = item(), frames = it.model?.frames;
+  if (!rig || !Array.isArray(frames)) return map;
+  const frameBody = (k) => {
+    const f = frames[k]; if (!f) return null;
+    if (f.body) return f.body;
+    if (f.tailgate) { const g = (it.tailgate || []).find((t) => t.name === f.tailgate); return (it.container || []).find((c) => c.name === g?.container)?.body || null; }
+    return null;
+  };
+  const set = (part, body) => { if (part && body) map.set(part, body); };
+  for (const t of ["posed", "rigid_axle", "beam", "chain"]) for (const r of rig[t] || []) set(r.part, frameBody(r.frame));
+  for (const r of rig.pinned_ram || []) for (const k of ["barrel", "rod", "sleeve"]) set(r[k], frameBody(r.frame));
+  const hubs = []; // a track pair's stations first, then each body's axles in the bodies' order: the right wheel of each pair, then the left
+  for (const t of it.track_pair || []) for (let i = 0; i < 2 * (t.stations || 0); i++) hubs.push(null);
+  for (const b of it.body || []) for (const a of (it.axle || []).filter((x) => x.body === b.name)) hubs.push(b.name, b.name);
+  for (const r of rig.road_wheel || []) set(r.part, hubs[r.wheel]);
+  for (const r of rig.cylinder || []) { set(r.barrel, bindOf(r.base).body); set(r.shaft, bindOf(r.end).body); }
+  return map;
+}
+// which body carries a model object, and why: a manual binding, the rig file, a body's `part`, a gimbal axis's part, a parent part's binding, or by default the first body
+function bindOf(name) {
+  const it = item(), bs = it.body || [];
+  if (!bs.length) return { body: null, src: "none" };
+  const blend = S.project.source.kind === "blend";
+  const start = blend ? assignOf(name).part : name;
+  const parentOf = (p) => (blend ? S.project.parts.find((x) => x.name === p)?.parent : S.scene.objects.find((o) => o.name === p)?.parent);
+  let part = start;
+  for (let g = 0; part && g < 100; g++) {
+    const via = part === start ? "" : ` (through ${part})`;
+    const man = S.project.bind?.[part]; if (man && bs.some((b) => b.name === man)) return { body: man, src: "manual" + via };
+    const rb = S.rigMap?.get(part); if (rb) return { body: rb, src: "rig file" + via };
+    const b = bs.find((x) => x.part === part); if (b) return { body: b.name, src: `the body's part` + via };
+    for (const j of it.joint || []) for (const a of j.axes || []) if (a.part === part) return { body: j.child, src: "a gimbal axis's part" + via };
+    part = parentOf(part);
+  }
+  return { body: bs[0].name, src: "default (first body)" };
+}
+const objBody = (name) => bindOf(name).body;
+
+function restPoint(p, objName) {
+  const b = objBody(objName); if (!b) return new THREE.Vector3(...p);
+  return new THREE.Vector3(...p).applyMatrix4(bodyMat(b).clone().invert());
+}
+// a rig [[cylinder]] row as the game draws it: the barrel stands at the base part's origin aimed at the end part's, the shaft at the end's aimed back and
+// stretched to span the rest. The parts are modelled off to one side, so each is carried from its own origin to the pin by a turn from the way it points
+// (from its origin toward its box's middle) to the way it must aim, and the shaft is scaled along its length.
+// a link between two bodies (a rig cylinder whose base rides an intermediate part of one body and whose end rides another body) holds its rest length: the
+// intermediate part (a rocker) turns about the hinge of the body the link ends on until the link's pins are that far apart again. This is what such a mod's
+// own render script does each frame; the preview does it by geometry (the branch nearest the rest pose).
+function computeRockers() {
+  const out = new Map(), rows = S.rig?.cylinder;
+  if (!Array.isArray(rows) || !S.scene || !isPosed()) return out;
+  const it = item(), objs = S.scene.objects, byName = (n) => objs.find((o) => o.name === n);
+  const bodyOfPart = (b) => (it.body || []).find((x) => x.name === b)?.part;
+  for (const r of rows) {
+    const P = byName(r.base), Q = byName(r.end); if (!P?.origin || !Q?.origin) continue;
+    const bp = bindOf(r.base).body, bq = bindOf(r.end).body;
+    if (!bp || !bq || bp === bq) continue;
+    // the intermediate part: an ancestor of the base that is not the body's own part
+    let a = P.parent, A = null;
+    while (a) { if (a === bodyOfPart(bp)) break; const o = byName(a); if (!o) break; if (bindOf(a).body === bp) { A = o; break; } a = o.parent; }
+    if (!A || out.has(A.name)) continue;
+    const j = (it.joint || []).find((x) => x.child === bq && x.kind === "hinge" && x.axis); if (!j) continue;
+    const axis = new THREE.Vector3(...j.axis).normalize();
+    const Mp = bodyMat(bp), c = new THREE.Vector3(...A.origin), P0 = new THREE.Vector3(...P.origin);
+    const Qw = new THREE.Vector3(...Q.origin).applyMatrix4(bodyMat(bq));
+    const L0 = P0.distanceTo(new THREE.Vector3(...Q.origin));
+    // work in the first body's frame, where the rocker's hinge is fixed
+    const Qb = Qw.clone().applyMatrix4(Mp.clone().invert());
+    const f = (deg) => P0.clone().sub(c).applyAxisAngle(axis, (deg * Math.PI) / 180).add(c).distanceTo(Qb) - L0;
+    // the link closes in two ways (the rocker's mirror image); take the one the model rests on, as the mod's own script does with its SIDE:
+    // the branch where the link's length crosses L0 the same way it does at rest. Roots over the whole turn, then the one nearest 0.
+    const f0 = (deg) => P0.clone().sub(c).applyAxisAngle(axis, (deg * Math.PI) / 180).add(c).distanceTo(new THREE.Vector3(...Q.origin)) - L0;
+    const dir0 = Math.sign(f0(0.25) - f0(-0.25)) || 1;
+    let best = null, near = null;
+    for (let x = -180; x < 180; x += 0.25) {
+      const a = f(x), b = f(x + 0.25);
+      if (near === null || Math.abs(a) < near.v) near = { x, v: Math.abs(a) };
+      if (a === 0 || a * b < 0) {
+        if ((Math.sign(b - a) || dir0) !== dir0) continue;
+        let lo = x, hi = x + 0.25; for (let k = 0; k < 40; k++) { const m = (lo + hi) / 2; if (f(lo) * f(m) <= 0) hi = m; else lo = m; }
+        const r = (lo + hi) / 2; if (best === null || Math.abs(r) < Math.abs(best)) best = r;
+      }
+    }
+    if (best === null && near) best = near.x; // out of reach: hold the closest angle, as the script does
+    if (best === null) continue;
+    const M = Mp.clone().multiply(rotAbout([axis.x, axis.y, axis.z], best, [c.x, c.y, c.z]));
+    const under = (o) => { for (let p = o.name, g = 0; p && g < 64; g++) { if (p === A.name) return true; p = byName(p)?.parent; } return false; };
+    for (const o of objs) if (under(o)) out.set(o.name, M);
+  }
+  return out;
+}
+const objMat = (name) => (isPosed() ? S.rockerMats?.get(name) || bodyMat(objBody(name)) : new THREE.Matrix4());
+function cylinderMats() {
+  const out = new Map(), rows = S.rig?.cylinder;
+  if (!Array.isArray(rows) || !S.scene) return out;
+  const obj = (n) => S.scene.objects.find((o) => o.name === n);
+  const pin = (n) => { const o = obj(n); if (!o?.origin) return null; return new THREE.Vector3(...o.origin).applyMatrix4(objMat(n)); };
+  const aim = (o) => {
+    const org = new THREE.Vector3(...o.origin);
+    if (o.rot && o.lbox) {
+      // the game aims a part along its own +z: that axis turned by the part's rotation, and the part's length is its extent along it
+      const R = o.rot, a = new THREE.Vector3(R[2], R[5], R[8]).normalize(), lz = o.lbox[1][2] - o.lbox[0][2];
+      return { a, len: Number.isFinite(lz) && lz > 0 ? lz : 0, org };
+    }
+    const lo = new THREE.Vector3(...o.bbox[0]), hi = new THREE.Vector3(...o.bbox[1]);
+    const sz = hi.clone().sub(lo), c = lo.clone().add(hi).multiplyScalar(0.5).sub(org);
+    let a = c.clone();
+    if (a.length() < 0.2 * Math.max(sz.x, sz.y, sz.z, 1e-6)) { a = new THREE.Vector3(); const k = sz.x >= sz.y && sz.x >= sz.z ? "x" : sz.y >= sz.z ? "y" : "z"; a[k] = 1; }
+    a.normalize();
+    return { a, len: Math.abs(a.x) * sz.x + Math.abs(a.y) * sz.y + Math.abs(a.z) * sz.z, org };
+  };
+  for (const r of rows) {
+    const B = pin(r.base), E = pin(r.end), bo = obj(r.barrel), so = obj(r.shaft);
+    const has = (o) => o?.bbox && o.bbox[0][0] < 1e8; // a part with nothing drawn (a link that is only a barrel) has an empty box
+    if (!B || !E || (!has(bo) && !has(so))) continue;
+    const d = E.clone().sub(B), dist = d.length(); if (dist < 1e-6) continue; d.normalize();
+    const place = (o, P, dir, k) => {
+      const { a, org } = aim(o);
+      const R = new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion().setFromUnitVectors(a, dir));
+      const Sx = new THREE.Matrix4().set(1 + (k - 1) * a.x * a.x, (k - 1) * a.x * a.y, (k - 1) * a.x * a.z, 0, (k - 1) * a.y * a.x, 1 + (k - 1) * a.y * a.y, (k - 1) * a.y * a.z, 0, (k - 1) * a.z * a.x, (k - 1) * a.z * a.y, 1 + (k - 1) * a.z * a.z, 0, 0, 0, 0, 1);
+      return new THREE.Matrix4().makeTranslation(P.x, P.y, P.z).multiply(R).multiply(Sx).multiply(new THREE.Matrix4().makeTranslation(-org.x, -org.y, -org.z));
+    };
+    if (has(bo)) out.set(r.barrel, place(bo, B, d, 1));
+    if (has(so)) { const sa = aim(so), want = dist - (r.barrel_length_m || 0); out.set(r.shaft, place(so, E, d.clone().negate(), sa.len > 1e-6 && want > 0 ? Math.min(5, Math.max(0.2, want / sa.len)) : 1)); }
+  }
+  return out;
+}
+function poseModel() {
+  const I = new THREE.Matrix4();
+  for (const [name, m] of objMeshes) { m.matrix.copy(objMat(name) || I); m.matrixWorldNeedsUpdate = true; }
+  for (const [name, M] of cylinderMats()) { const m = objMeshes.get(name); if (m) { m.matrix.copy(M); m.matrixWorldNeedsUpdate = true; } }
+}
+// a tow eye as the game draws it: a ring the hook passes through (its axis is `through`, upright by default) on a shank that runs back into the machine
+function mkEye(at, side, through, drawn, ud, selected) {
+  const out = new THREE.Vector3(...({ front: [0, 0, 1], rear: [0, 0, -1], left: [1, 0, 0], right: [-1, 0, 0] }[side] || [0, 0, 1]));
+  const n = new THREE.Vector3(...(through || [0, 1, 0])).normalize();
+  const mat = new THREE.MeshBasicMaterial({ color: selected ? 0xffffff : 0xff9f43, transparent: true, opacity: drawn === false ? 0.4 : 0.95, depthTest: false });
+  const g = new THREE.Group(); g.position.set(...at); g.renderOrder = 5;
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.03, 10, 24), mat);
+  ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
+  const shank = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.24, 10), mat);
+  shank.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), out);
+  shank.position.copy(out).multiplyScalar(-0.22);
+  const tip = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.1, 10), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8, depthTest: false })); // the way the hook passes through
+  tip.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), n); tip.position.copy(n).multiplyScalar(0.16);
+  for (const m of [ring, shank, tip]) { m.userData = ud; m.renderOrder = 5; olPick.push(m); g.add(m); }
+  return g;
+}
+// ---- joint motion drawn in the viewport: a hinge's arc between its stops, a slider's travel line, each gimbal axis's arc; the pose marker shows where it stands
+function arcPoints(at, axis, u, r, a0, a1) {
+  const pts = [], ax = new THREE.Vector3(...axis).normalize(), c = new THREE.Vector3(...at);
+  const n = Math.max(2, Math.ceil(Math.abs(a1 - a0) / 4));
+  for (let i = 0; i <= n; i++) pts.push(u.clone().multiplyScalar(r).applyAxisAngle(ax, ((a0 + ((a1 - a0) * i) / n) * Math.PI) / 180).add(c));
+  return pts;
+}
+function perpTo(axis) {
+  const a = new THREE.Vector3(...axis).normalize();
+  const t = Math.abs(a.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+  return new THREE.Vector3().crossVectors(a, t).normalize();
+}
+function addJointMotion(j, parentGroup) {
+  if (!j.at) return;
+  const line = (pts, col, op = 0.95) => new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: col, depthTest: false, transparent: true, opacity: op }));
+  const AXIS_COL = [0xff5555, 0x55dd66, 0x5599ff];
+  const spoke = (pts) => line([new THREE.Vector3(...j.at), pts], 0xc678dd, 0.5);
+  if (j.kind === "hinge" && j.axis && Number.isFinite(j.min_deg) && Number.isFinite(j.max_deg)) {
+    const u = perpTo(j.axis), R = 0.75, pts = arcPoints(j.at, j.axis, u, R, j.min_deg, j.max_deg);
+    parentGroup.add(line(pts, 0xc678dd), spoke(pts[0]), spoke(pts[pts.length - 1]));
+    const zero = arcPoints(j.at, j.axis, u, R * 1.12, 0, 0); parentGroup.add(line([new THREE.Vector3(...j.at), zero[0]], 0xffffff, 0.35)); // the pose the file draws
+    const cur = S.pose[j.name] || 0;
+    if (cur) parentGroup.add(line([new THREE.Vector3(...j.at), arcPoints(j.at, j.axis, u, R * 1.2, cur, cur)[0]], 0xffffff, 1));
+  } else if (j.kind === "slider" && j.axis && Number.isFinite(j.min) && Number.isFinite(j.max)) {
+    const a = new THREE.Vector3(...j.axis).normalize(), c = new THREE.Vector3(...j.at);
+    parentGroup.add(line([c.clone().addScaledVector(a, j.min), c.clone().addScaledVector(a, j.max)], 0xc678dd));
+    const cur = S.pose[j.name] || 0;
+    if (cur) parentGroup.add(mkSphere(c.clone().addScaledVector(a, cur).toArray(), 0xffffff, 0.06, {}, false));
+  } else if (j.kind === "gimbal" || j.kind === "articulation") {
+    (j.axes || []).forEach((a, i) => {
+      if (a.set || !Number.isFinite(a.min_deg) || !Number.isFinite(a.max_deg)) return;
+      const u = perpTo(a.axis), idx = a.axis.findIndex((x) => Math.abs(x) > 0.5), r = 0.45 + 0.14 * i;
+      const sign = a.axis[idx] < 0 ? -1 : 1; // the arc is drawn about the axis as written
+      const pts = arcPoints(j.at, a.axis, u, r, a.min_deg, a.max_deg);
+      parentGroup.add(line(pts, AXIS_COL[idx] ?? 0xc678dd));
+      const cur = S.pose[`${j.name}.${a.name}`] || 0;
+      if (cur) parentGroup.add(line([new THREE.Vector3(...j.at), arcPoints(j.at, a.axis, u, r * 1.15, cur, cur)[0]], 0xffffff, 1));
+      void sign;
+    });
+  }
+}
+
+// a table of what each joint axis does and the ram that drives it
+function ramTable() {
+  const it = item(), rams = it.ram || [];
+  const wrap = el("div", { class: "ramtab" });
+  const rows = [];
+  joints().forEach((j, ji) => {
+    const axes = (j.kind === "gimbal" || j.kind === "articulation") ? (j.axes || []).map((a) => ({ key: `${j.name}.${a.name}`, lo: a.min_deg, hi: a.max_deg, unit: "°", set: a.set, reads: a.reads }))
+      : [{ key: j.name, lo: j.kind === "hinge" ? j.min_deg : j.min, hi: j.kind === "hinge" ? j.max_deg : j.max, unit: j.kind === "hinge" ? "°" : " m" }];
+    for (const a of axes) {
+      let r = a.set ? null : rams.find((r) => r.joint === a.key);
+      if (j.kind === "articulation") { const st = (it.steer || []).find((x) => x.joint === a.key), sp = (it.roll_spring || []).find((x) => x.joint === a.key); r = st ? { name: `${st.name} (steer)`, ask: st.ask, rate_deg: st.rate_deg, relief: st.torque } : sp ? { name: `${sp.name} (roll spring)` } : null; }
+      rows.push({ ji, j, a, r });
+    }
+  });
+  if (!rows.length) return el("div", { class: "help" }, "No joints yet.");
+  const t = el("table", {}, el("tr", {}, ...["axis", "range", "ram", "asked by", "rate", "full stroke", "relief"].map((h) => el("th", {}, h))));
+  for (const { ji, j, a, r } of rows) {
+    const rate = r?.rate_deg ?? r?.rate, span = a.hi != null && a.lo != null ? a.hi - a.lo : null;
+    const relief = r ? (r.relief ?? (r.force && r.lever ? r.force * r.lever : null)) : null;
+    const rt = el("tr", { style: "cursor:pointer", onclick: () => { selectOverlay({ table: "joint", index: ji, field: "at", label: `${j.kind} ${j.name}` }); } },
+      el("td", {}, a.key), el("td", {}, span == null ? "—" : `${a.lo} … ${a.hi}${a.unit}`),
+      el("td", { class: a.set ? "dim" : !r ? "bad-t" : "" }, a.set ? `set by script (reads ${a.reads || "?"})` : r ? r.name : "none: free"),
+      el("td", { class: "dim" }, r?.ask === undefined ? "—" : String(r.ask)), el("td", {}, rate == null ? "—" : `${rate}${a.unit === "°" ? "°/s" : " m/s"}`),
+      el("td", {}, rate && span ? `${(span / rate).toFixed(1)} s` : "—"), el("td", {}, r ? (relief ? `${relief >= 1e6 ? (relief / 1e6).toFixed(2) + " M" : Math.round(relief)}${a.unit === "°" ? " N m" : " N"}` : "hold") : "—"));
+    t.append(rt);
+  }
+  wrap.append(t, el("div", { class: "help" }, "Full stroke = the joint's travel at the ram's full rate. A joint with no ram swings free between its stops. Click a row to select the joint; its arc is drawn in the viewport (white lines: the rest pose and the current pose)."));
+  return wrap;
+}
+
+function buildOverlays() {
+  overlayGroup.clear(); olPick.length = 0;
+  S.poseMats = S.project ? computePose() : new Map();
+  S.rigMap = S.project ? rigBindings() : new Map();
+  S.rockerMats = S.project ? computeRockers() : new Map();
+  if (S.scene) poseModel();
+  if (!S.project || !S.showOverlays) { buildGizmo(); redraw(); return; }
+  { const it0 = item(); void it0; }
+  const it = item(), bs = it.body || [];
+  // overlays ride the body they belong to, so they swing with it
+  const groups = new Map();
+  const G = (name) => {
+    const key = bs.some((b) => b.name === name) ? name : bs[0]?.name;
+    if (!groups.has(key)) { const g = new THREE.Group(); g.matrixAutoUpdate = false; g.matrix.copy(bodyMat(key)); g.matrixWorldNeedsUpdate = true; overlayGroup.add(g); groups.set(key, g); }
+    return groups.get(key);
+  };
+  // rig cylinders: the pins the game aims each one between (green = base, red = end) and the line joining them, in the pose shown
+  for (const r of S.rig?.cylinder || []) {
+    const pin = (n) => { const o = S.scene?.objects.find((x) => x.name === n); return o?.origin ? new THREE.Vector3(...o.origin).applyMatrix4(objMat(n)) : null; };
+    const B = pin(r.base), E = pin(r.end); if (!B || !E) continue;
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([B, E]), new THREE.LineBasicMaterial({ color: 0xffe14d, depthTest: false, transparent: true, opacity: 0.9 })); line.renderOrder = 9;
+    overlayGroup.add(line);
+    for (const [P, c] of [[B, 0x4dff88], [E, 0xff4d4d]]) { const s = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), new THREE.MeshBasicMaterial({ color: c, depthTest: false })); s.position.copy(P); s.renderOrder = 10; overlayGroup.add(s); }
+  }
+  bs.forEach((b, bi) => {
+    const col = BODY_COLORS[bi % BODY_COLORS.length];
+    (b.shape || []).forEach((sh, xi) => {
+      const at = sh.at || [0, 0, 0];
+      // a profile (a curved blade face) is drawn as the box that holds it: width along x, its points along y and z
+      let half = sh.box;
+      if (!half && Array.isArray(sh.profile) && sh.profile.length) {
+        const hs = sh.profile.map((p) => p[0]), ds = sh.profile.map((p) => p[1]);
+        half = [(sh.width || 1) / 2, (Math.max(...hs) - Math.min(...hs)) / 2 + 0.01, (Math.max(...ds) - Math.min(...ds)) / 2 + 0.01];
+      }
+      if (!half) return;
+      G(b.name).add(mkBox(at, half, col, { table: "body", index: bi, sub: "shape", si: xi, field: "at", label: `${b.name} shape ${xi + 1}` }, isSel("body", bi, "shape", xi), sh.rot_deg));
+    });
+    if (b.center_of_mass) G(b.name).add(mkSphere(b.center_of_mass, 0xff4fa0, 0.12, { table: "body", index: bi, field: "center_of_mass", label: `${b.name} centre of mass` }, isSel("body", bi) && S.selOverlay.field === "center_of_mass"));
+    const f = b.cut?.face;
+    if (f?.at) G(b.name).add(mkSphere(f.at, 0xffd34d, 0.09, { table: "body", index: -1, field: null, label: `${b.name} cut face` }, false));
+  });
+  // the track pair stands under the root: a row of stations each side, about z = 0
+  (it.track_pair || []).forEach((t, ti) => {
+    const n = Math.max(2, Math.round(t.stations || 2)), sp = t.spacing || 0.5, sel = isSel("track_pair", ti), y = t.axle_y ?? 0.4, r = t.radius || 0.3;
+    for (const sx of [1, -1]) for (let i = 0; i < n; i++) G(bs[0]?.name).add(mkCyl([sx * (t.x || 1), y, (i - (n - 1) / 2) * sp], r, t.width || 0.5, 0x56d4dd, { table: "track_pair", index: ti, field: null, label: `${t.name} (${n} stations a side)` }, sel));
+    const z0 = -((n - 1) / 2) * sp - r, z1 = ((n - 1) / 2) * sp + r;
+    for (const sx of [1, -1]) G(bs[0]?.name).add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(sx * (t.x || 1), y - r, z0), new THREE.Vector3(sx * (t.x || 1), y - r, z1)]), matLine(0x56d4dd)));
+  });
+  // wheels: a mirrored pair on each axle, standing on the body the axle is fixed to
+  { const wh = it.wheels || {}; (it.axle || []).forEach((a, ai) => { const tr = (a.track ?? 2) / 2, sel = isSel("axle", ai); for (const sx of [1, -1]) G(a.body).add(mkCyl([sx * tr, a.y ?? 0.5, a.z ?? 0], wh.radius ?? 0.5, wh.width ?? 0.3, 0x4fb89a, { table: "axle", index: ai, field: null, label: `axle ${a.name} on ${a.body}` }, sel)); }); }
+  (it.seat || []).forEach((st, i) => { if (st.eye) G(st.body).add(mkSphere(st.eye, 0xffe066, 0.16, { table: "seat", index: i, field: "eye", label: "driver's eye" }, isSel("seat", i))); });
+  (it.hitch || []).forEach((h, i) => { if (h.at) G(h.body).add(mkSphere(h.at, 0x66e0a3, 0.13, { table: "hitch", index: i, field: "at", label: `hitch pin ${h.name || ""}` }, isSel("hitch", i))); });
+  (it.recovery || []).forEach((r, i) => { if (r.at) G(r.body).add(mkEye(r.at, r.side, r.through, r.drawn, { table: "recovery", index: i, field: "at", label: `tow point ${i + 1} (${r.side}) on ${r.body}` }, isSel("recovery", i))); });
+  (it.joint || []).forEach((j, i) => {
+    if (!j.at) return;
+    if (j.axis) G(j.parent).add(new THREE.ArrowHelper(new THREE.Vector3(...j.axis).normalize(), new THREE.Vector3(...j.at), 0.8, 0xc678dd, 0.2, 0.12));
+    addJointMotion(j, G(j.parent));
+    G(j.parent).add(mkSphere(j.at, 0xc678dd, 0.1, { table: "joint", index: i, field: "at", label: `${j.kind || "joint"} ${j.name}` }, isSel("joint", i)));
+  });
+  buildGizmo(); redraw();
+}
+
+// translate gizmo for the selected overlay's point
+function targetOf(sel) {
+  if (!sel) return null;
+  const it = item(); let obj;
+  if (sel.sub === "shape") obj = it.body?.[sel.index]?.shape?.[sel.si];
+  else obj = it[sel.table]?.[sel.index];
+  if (!obj || !sel.field || !Array.isArray(obj[sel.field])) return null;
+  return { obj, field: sel.field };
+}
+// gizmo for the selected overlay: arrows to move a point; on a box shape also handles to size it (a cube on each face) and rotate it (a ring per axis)
+S.gizmoMode = "move";
+const boxRot = (sh) => new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(...(Array.isArray(sh.rot_deg) ? sh.rot_deg : [0, 0, 0]).map((d) => (d * Math.PI) / 180)));
+function shapeIsBox(t) { return t && Array.isArray(t.obj.box) && t.field === "at"; }
+function buildGizmo() {
+  gizmo.clear();
+  if (isPosed()) { $("#hud").textContent = "posed: reset the pose to move points with the arrows"; return; }
+  const t = targetOf(S.selOverlay);
+  if (!t) return;
+  gizmo.position.set(...t.obj[t.field]);
+  const mode = shapeIsBox(t) ? S.gizmoMode : "move";
+  const COL = [0xff5555, 0x55dd66, 0x5599ff], AX = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  if (mode === "move") {
+    AX.forEach((d, i) => {
+      const g = new THREE.Group();
+      const mat = new THREE.MeshBasicMaterial({ color: COL[i], depthTest: false, transparent: true });
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1, 8), mat); shaft.position.y = 0.5;
+      const head = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.28, 12), mat); head.position.y = 1.14;
+      g.add(shaft, head);
+      g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(...d));
+      g.traverse((m) => { m.renderOrder = 10; m.userData = { kind: "move", axis: i }; });
+      gizmo.add(g);
+    });
+  } else if (mode === "size") {
+    const R = boxRot(t.obj);
+    for (let i = 0; i < 3; i++) for (const sign of [1, -1]) {
+      const dir = new THREE.Vector3(...AX[i]).applyMatrix4(R).multiplyScalar(sign);
+      const g = new THREE.Group();
+      g.position.copy(dir.clone().multiplyScalar(t.obj.box[i]));
+      const m = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.22, 0.22), new THREE.MeshBasicMaterial({ color: COL[i], depthTest: false, transparent: true, opacity: 0.95 }));
+      m.renderOrder = 10; m.userData = { kind: "size", axis: i, sign };
+      g.add(m); gizmo.add(g);
+    }
+  } else if (mode === "rot") {
+    AX.forEach((d, i) => {
+      const g = new THREE.Group();
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(1.2, 0.035, 8, 64), new THREE.MeshBasicMaterial({ color: COL[i], depthTest: false, transparent: true, opacity: 0.9 }));
+      g.add(ring);
+      g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(...d));
+      ring.renderOrder = 10; ring.userData = { kind: "rot", axis: i };
+      gizmo.add(g);
+    });
+  }
+  $("#hud").textContent = mode === "move" ? "" : mode === "size" ? "drag a cube to move that face" : "drag a ring to turn the box about that axis";
+}
+
+// ---------------------------------------------------------------- pointer interaction
+const ray = new THREE.Raycaster();
+const ndc = new THREE.Vector2();
+function setRay(ev) {
+  const r = renderer.domElement.getBoundingClientRect();
+  ndc.set(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
+  ray.setFromCamera(ndc, camera);
+}
+let drag = null;
+const cv = renderer.domElement;
+cv.addEventListener("contextmenu", (e) => e.preventDefault());
+cv.addEventListener("pointerdown", (ev) => {
+  cv.setPointerCapture(ev.pointerId);
+  setRay(ev);
+  if (ev.button === 0 && gizmo.children.length) {
+    const hit = ray.intersectObjects(gizmo.children, true)[0];
+    if (hit) { startGizmoDrag(hit.object.userData); return; }
+  }
+  drag = { x: ev.clientX, y: ev.clientY, moved: false, mode: ev.button === 0 && !ev.shiftKey ? "orbit" : "pan", btn: ev.button, ctrl: ev.ctrlKey || ev.metaKey };
+});
+cv.addEventListener("pointermove", (ev) => {
+  if (gdrag) { moveGizmoDrag(ev); return; }
+  if (!drag) return;
+  const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+  if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+  drag.x = ev.clientX; drag.y = ev.clientY;
+  if (drag.mode === "orbit") { orbit.yaw -= dx * 0.006; orbit.pitch = Math.max(-1.5, Math.min(1.5, orbit.pitch + dy * 0.006)); }
+  else {
+    const k = orbit.dist * 0.0016;
+    const right = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 0), up = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 1);
+    orbit.target.addScaledVector(right, -dx * k).addScaledVector(up, dy * k);
+  }
+  redraw();
+});
+cv.addEventListener("pointerup", (ev) => {
+  if (gdrag) { gdrag = null; changed(false); renderPanel(true); return; }
+  const d = drag; drag = null;
+  if (d && !d.moved && d.btn === 0) { setRay(ev); clickAt(d.ctrl); }
+});
+cv.addEventListener("wheel", (ev) => { ev.preventDefault(); orbit.dist = Math.max(0.5, Math.min(400, orbit.dist * Math.exp(ev.deltaY * 0.0012))); redraw(); }, { passive: false });
+addEventListener("keydown", (ev) => {
+  if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || "")) return;
+  if (!ev.ctrlKey && !ev.metaKey && !ev.altKey) { const m = { w: "move", e: "size", r: "rot" }[ev.key.toLowerCase()]; if (m && shapeIsBox(targetOf(S.selOverlay))) { setGizmoMode(m); return; } }
+  if (ev.key === "f" || ev.key === "F") { S.sel.size ? frameBox(selectionBox()) : frameAll(); }
+  if (ev.key === "Escape") { cancelPick(); S.selOverlay = null; S.sel.clear(); applyObjectStyles(); buildOverlays(); renderPanel(true); }
+});
+
+function clickAt(additive) {
+  if (S.pick) {
+    const hit = ray.intersectObjects([...objMeshes.values()].filter((m) => m.visible), false)[0];
+    if (!hit) return;
+    const p = [r3(hit.point.x), r3(hit.point.y), r3(hit.point.z)];
+    const nrm = hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : null;
+    const pk = S.pick; cancelPick(); pk.cb(p, hit.object.userData.name, nrm); return;
+  }
+  const o = ray.intersectObjects(olPick, false)[0];
+  if (o) { selectOverlay(o.object.userData); return; }
+  const m = ray.intersectObjects([...objMeshes.values()].filter((x) => x.visible), false)[0];
+  if (m) {
+    const n = m.object.userData.name;
+    showHit(n, hitMaterial(m));
+    if (additive) { S.sel.has(n) ? S.sel.delete(n) : S.sel.add(n); } else { S.sel = new Set([n]); }
+    S.selOverlay = null;
+  } else if (!additive) { S.sel.clear(); S.selOverlay = null; }
+  applyObjectStyles(); buildOverlays(); renderPanel(true);
+}
+function selectOverlay(ud) {
+  S.selOverlay = { table: ud.table, index: ud.index, sub: ud.sub, si: ud.si, field: ud.field };
+  S.osel = { table: ud.table, index: ud.index };
+  S.sel.clear(); applyObjectStyles();
+  buildOverlays(); renderTabs(); renderPanel();
+  setTimeout(() => $("#panel .card.sel")?.scrollIntoView({ block: "nearest" }), 0);
+  $("#hud").textContent = ud.label || "";
+}
+let gdrag = null;
+function startGizmoDrag(ud) {
+  const t = targetOf(S.selOverlay); if (!t) return;
+  const kind = ud.kind || "move", axis = ud.axis, AX = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  if (kind === "move") {
+    gdrag = { kind, axis, dir: new THREE.Vector3(...AX[axis]), start: new THREE.Vector3(...t.obj[t.field]), t0: null, t };
+    gdrag.t0 = axisParam(gdrag, ray);
+  } else if (kind === "size") {
+    const R = boxRot(t.obj), dir = new THREE.Vector3(...AX[axis]).applyMatrix4(R).multiplyScalar(ud.sign);
+    const at0 = new THREE.Vector3(...t.obj.at), half0 = t.obj.box[axis];
+    gdrag = { kind, axis, sign: ud.sign, dir, start: at0.clone().addScaledVector(dir, half0), at0, half0, t0: null, t };
+    gdrag.t0 = axisParam(gdrag, ray);
+  } else {
+    const c = new THREE.Vector3(...t.obj.at), n = new THREE.Vector3(...AX[axis]);
+    const a = new THREE.Vector3(...AX[(axis + 1) % 3]), b = new THREE.Vector3(...AX[(axis + 2) % 3]);
+    gdrag = { kind, axis, c, n, a, b, rot0: [...(t.obj.rot_deg || [0, 0, 0])], ang0: null, t };
+    gdrag.ang0 = ringAngle(gdrag, ray);
+  }
+}
+function ringAngle(g, rr) {
+  const pl = new THREE.Plane().setFromNormalAndCoplanarPoint(g.n, g.c), p = new THREE.Vector3();
+  if (!rr.ray.intersectPlane(pl, p)) return g.ang0 ?? 0;
+  const v = p.sub(g.c);
+  return Math.atan2(v.dot(g.b), v.dot(g.a));
+}
+function axisParam(g, rr) {
+  // parameter along the axis line of the point closest to the mouse ray
+  const d = g.dir, o = g.start, r0 = rr.ray.origin, rd = rr.ray.direction;
+  const w = new THREE.Vector3().subVectors(o, r0);
+  const b = d.dot(rd), dd = d.dot(w), e = rd.dot(w);
+  const den = 1 - b * b;
+  return Math.abs(den) < 1e-6 ? 0 : (b * e - dd) / den;
+}
+function moveGizmoDrag(ev) {
+  setRay(ev);
+  const g = gdrag, obj = g.t.obj, lbl = $("#hud");
+  if (g.kind === "move") {
+    const delta = axisParam(g, ray) - g.t0;
+    const v = g.start.clone().addScaledVector(g.dir, delta);
+    const snap = ev.shiftKey ? 0.1 : 0.005, q = (x) => r3(Math.round(x / snap) * snap);
+    const arr = obj[g.t.field];
+    arr[0] = q(v.x); arr[1] = q(v.y); arr[2] = q(v.z);
+    gizmo.position.set(arr[0], arr[1], arr[2]);
+    lbl.textContent = `${arr.join(", ")}`;
+  } else if (g.kind === "size") {
+    const snap = ev.shiftKey ? 0.1 : 0.005, delta = axisParam(g, ray) - g.t0;
+    // the dragged face moves; the opposite face stays where it was
+    const half = Math.min(20, Math.max(0.01, r3(Math.round((g.half0 + delta / 2) / snap) * snap)));
+    const shift = (half - g.half0);
+    const at = g.at0.clone().addScaledVector(g.dir, shift);
+    obj.box[g.axis] = r3(half); obj.at = [r3(at.x), r3(at.y), r3(at.z)];
+    lbl.textContent = `box ${obj.box.join(" × ")} at ${obj.at.join(", ")}`;
+  } else {
+    const snap = ev.shiftKey ? 15 : 1;
+    let d = ((ringAngle(g, ray) - g.ang0) * 180) / Math.PI;
+    const rot = [...g.rot0]; rot[g.axis] = Math.round(((g.rot0[g.axis] || 0) + d) / snap) * snap;
+    rot[g.axis] = ((((rot[g.axis] + 360) % 720) + 720) % 720) - 360; // keep within -360..360
+    obj.rot_deg = rot.map((x) => r3(x));
+    if (obj.rot_deg.every((x) => x === 0)) delete obj.rot_deg;
+    lbl.textContent = `rot_deg ${(obj.rot_deg || [0, 0, 0]).join(", ")}`;
+  }
+  buildOverlays();
+  if (g.kind !== "move") buildGizmoKeep();
+}
+// the size and rotate handles follow the box as it changes: rebuild them without losing the drag
+function buildGizmoKeep() { const keep = gdrag; buildGizmo(); gdrag = keep; }
+function cancelPick() { S.pick = null; $("#pickhint").hidden = true; cv.style.cursor = ""; }
+function startPick(label, cb) {
+  S.pick = { cb }; $("#pickhint").hidden = false; $("#pickhint").textContent = `Click the model to place: ${label} (Esc cancels)`; cv.style.cursor = "crosshair";
+}
+
+// ---------------------------------------------------------------- generic forms from the schema
+const specOf = (table, child) => child ? S.schema.tables[table].children[child] : S.schema.tables[table];
+// every unit row of the item by name (what a signal "unit.output" names), and the table it is in
+function unitRows() {
+  const out = [];
+  for (const t of S.schema.unitTables) for (const r of item()[t] || []) if (r.name) out.push({ table: t, name: r.name, row: r });
+  return out;
+}
+function signalList() {
+  const sigs = [];
+  for (const u of unitRows()) {
+    const outs = [...(S.schema.outputs[u.table] || [])];
+    if (u.table === "control" && u.row.kind === "select") outs.push("position");
+    for (const o of outs) sigs.push(`${u.name}.${o}`);
+  }
+  return sigs;
+}
+function defaults(spec) {
+  const o = {};
+  for (const f of spec.fields) {
+    if (!f.req) continue;
+    if (f.default !== undefined) o[f.key] = clone(f.default);
+    else if (f.type === "ref") { const opts = refOptions(f.ref); if (opts.length) o[f.key] = opts[0]; else o[f.key] = ""; }
+    else if (f.type === "str" || f.type === "id") o[f.key] = "";
+    else if (f.type === "signal") o[f.key] = signalList().find((s) => s.endsWith(".value")) || 0;
+    else if (f.type === "num" || f.type === "int") o[f.key] = f.min ?? 0;
+    else if (f.type === "vec3") o[f.key] = [0, 0, 0];
+  }
+  return o;
+}
+function uniqueId(base, taken) {
+  const stem = String(base).replace(/_?\d+$/, "") || "item";
+  for (let n = 2; ; n++) if (!taken.includes(stem + n)) return stem + n;
+}
+const takenNames = () => unitRows().map((u) => u.name);
+function refOptions(kind) {
+  const names = (t, f) => (item()[t] || []).filter(f || (() => true)).map((x) => x.name);
+  switch (kind) {
+    case "body": return bodies().map((b) => b.name);
+    case "part": return partNames();
+    case "seat": case "engine": case "pump": case "track_pair": case "grade_hold": case "screen": return names(kind);
+    case "axle": case "container": return names(kind);
+    case "joint": return (item().joint || []).map((j) => j.name);
+    case "toggle": return names("control", (c) => c.kind === "toggle");
+    case "hold": return names("control", (c) => c.kind === "hold");
+    default: return [];
+  }
+}
+let dlN = 0;
+function range(f, v) {
+  if (typeof v !== "number") return true;
+  if (f.min !== undefined && v < f.min) return false;
+  if (f.max !== undefined && v > f.max) return false;
+  return true;
+}
+function fieldRow(f, obj, onChange, ctx = {}) {
+  const opt = !f.req;
+  const lab = el("label", { class: f.req ? "req" : "", title: f.help || "" }, f.key);
+  const row = el("div", { class: "row" }, lab);
+  const set = (v) => { if (v === undefined) delete obj[f.key]; else obj[f.key] = v; onChange(f.key); };
+  const cur = obj[f.key];
+  const wrap = el("div", { class: "f" });
+  const num = (v, i) => {
+    const inp = el("input", { type: "number", step: f.step || "any", value: v ?? "", placeholder: f.type === "vec3" ? "xyz"[i] : f.default !== undefined && !Array.isArray(f.default) ? String(f.default) : "" });
+    if (v !== undefined && v !== "" && !range(f, v)) inp.classList.add("bad");
+    return inp;
+  };
+  if (f.type === "num" || f.type === "int") {
+    const inp = num(cur);
+    inp.addEventListener("input", () => { const v = inp.value === "" ? undefined : Number(inp.value); inp.classList.toggle("bad", v !== undefined && !range(f, v)); set(f.type === "int" && v !== undefined ? Math.round(v) : v); });
+    wrap.append(inp);
+  } else if (f.type === "vec3") {
+    const vals = Array.isArray(cur) ? cur : [undefined, undefined, undefined];
+    const ins = [0, 1, 2].map((i) => num(vals[i], i));
+    ins.forEach((inp, i) => inp.addEventListener("input", () => {
+      const a = Array.isArray(obj[f.key]) ? obj[f.key].slice() : [0, 0, 0];
+      a[i] = inp.value === "" ? 0 : Number(inp.value);
+      inp.classList.toggle("bad", !range(f, a[i]));
+      set(a);
+    }));
+    wrap.append(...ins);
+    // a click on the model: the point in the item's rest frame, the body that carries the part you clicked, and for a tow point the side the surface faces
+    const placed = (p, objName, nrm) => {
+      let q = p;
+      if ((f.key === "at" || f.key === "eye") && typeof obj.body === "string" && objName) {
+        const b = objBody(objName);
+        if (b) { obj.body = b; const v = restPoint(p, objName); q = [r3(v.x), r3(v.y), r3(v.z)]; }
+        if (ctx.table === "recovery" && nrm) {
+          const inv = bodyMat(b).clone().invert(), n = nrm.clone().transformDirection(inv);
+          if (Math.max(Math.abs(n.x), Math.abs(n.z)) > 0.4) obj.side = Math.abs(n.z) >= Math.abs(n.x) ? (n.z > 0 ? "front" : "rear") : (n.x > 0 ? "left" : "right");
+        }
+      }
+      set(q); renderPanel(true);
+    };
+    if (ctx.pick !== false) wrap.append(el("button", { class: "small", title: "Click a point on the model", onclick: () => startPick(`${ctx.label || f.key}`, (p, objName, nrm) => placed(p, objName, nrm)) }, "⌖"));
+  } else if (f.type === "bool") {
+    const cb = el("input", { type: "checkbox", checked: cur === true || (cur === undefined && f.default === true) });
+    cb.addEventListener("change", () => set(cb.checked ? true : (f.default === true ? false : undefined)));
+    wrap.append(cb);
+  } else if (f.type === "enum") {
+    const sel = el("select", {}, el("option", { value: "" }, opt ? "(default)" : ""), ...f.enum.map((o) => el("option", { value: o, selected: cur === o }, o)));
+    sel.addEventListener("change", () => set(sel.value === "" ? undefined : sel.value));
+    wrap.append(sel);
+  } else if (f.type === "ref") {
+    const opts = refOptions(f.ref);
+    const list = cur && !opts.includes(cur) ? [cur, ...opts] : opts;
+    const sel = el("select", {}, el("option", { value: "" }, opt ? "(none)" : "—"), ...list.map((o) => el("option", { value: o, selected: cur === o }, o)));
+    if (cur && !opts.includes(cur)) sel.classList.add("bad");
+    sel.addEventListener("change", () => set(sel.value === "" ? undefined : sel.value));
+    wrap.append(sel);
+  } else if (f.type === "strs2") {
+    const a = Array.isArray(cur) ? cur : ["", ""];
+    const i0 = el("input", { type: "text", value: a[0] }), i1 = el("input", { type: "text", value: a[1] });
+    const up = () => set(i0.value || i1.value ? [i0.value, i1.value] : undefined);
+    i0.addEventListener("input", up); i1.addEventListener("input", up);
+    wrap.append(i0, i1);
+  } else if (f.type === "any") {
+    const inp = el("input", { type: "text", value: cur === undefined ? "" : JSON.stringify(cur), placeholder: "JSON" });
+    inp.addEventListener("change", () => { try { set(inp.value === "" ? undefined : JSON.parse(inp.value)); inp.classList.remove("bad"); } catch { inp.classList.add("bad"); } });
+    wrap.append(inp);
+  } else if (f.type === "signal") {
+    const id = "dl" + ++dlN;
+    const inp = el("input", { type: "text", value: cur ?? "", list: id, placeholder: "unit.output or a number" });
+    inp.addEventListener("input", () => { const t = inp.value.trim(); set(t === "" ? undefined : (isFinite(Number(t)) ? Number(t) : t)); inp.classList.toggle("bad", typeof obj[f.key] === "string" && !signalList().includes(obj[f.key])); });
+    if (typeof cur === "string" && !signalList().includes(cur)) inp.classList.add("bad");
+    wrap.append(inp, el("datalist", { id }, ...signalList().map((o) => el("option", { value: o }))));
+  } else { // str
+    const inp = el("input", { type: "text", value: cur ?? "" });
+    inp.addEventListener("input", () => set(inp.value === "" && opt ? undefined : inp.value));
+    wrap.append(inp);
+  }
+  row.append(wrap, el("span", { class: "u" }, f.unit || ""));
+  if (opt && cur !== undefined && !ctx.noRemove) row.append(el("button", { class: "small", title: "Remove this key", onclick: () => { delete obj[f.key]; onChange(f.key); renderPanel(true); } }, "×"));
+  return row;
+}
+// show required + set keys; the rest behind an "add key" selector
+function formFor(spec, obj, onChange, ctx = {}) {
+  const box = el("div");
+  const fields = spec.fields;
+  const shown = fields.filter((f) => f.req || obj[f.key] !== undefined);
+  for (const f of shown) box.append(fieldRow(f, obj, onChange, ctx), f.help && f.req ? el("div", { class: "help" }, f.help) : null);
+  const rest = fields.filter((f) => !shown.includes(f));
+  if (rest.length) {
+    const sel = el("select", {}, el("option", { value: "" }, "+ add key…"), ...rest.map((f) => el("option", { value: f.key }, f.key + (f.help ? ` — ${f.help}` : ""))));
+    sel.addEventListener("change", () => {
+      const f = fields.find((x) => x.key === sel.value); if (!f) return;
+      obj[f.key] = f.default !== undefined ? clone(f.default) : f.type === "bool" ? true : f.type === "vec3" ? [0, 0, 0] : f.type === "str" ? "" : f.type === "enum" ? f.enum[0] : f.type === "strs2" ? ["", ""] : f.type === "any" ? {} : 0;
+      onChange(f.key); renderPanel(true);
+    });
+    box.append(el("div", { class: "row" }, sel));
+  }
+  return box;
+}
+function card(title, bodyEl, { sel, onSelect, actions = [], collapsed } = {}) {
+  const hd = el("div", { class: "hd", onclick: (e) => { if (e.target.closest("button")) return; onSelect && onSelect(); c.classList.toggle("collapsed"); } }, el("span", { class: "t" }, title), ...actions);
+  const c = el("div", { class: "card" + (sel ? " sel" : "") + (collapsed ? " collapsed" : "") }, hd, el("div", { class: "bd" }, bodyEl));
+  return c;
+}
+function arraySection(table, { child, parentObj, parentIndex, titleOf, extra, only } = {}) {
+  const spec = specOf(table, child);
+  const arr = child ? parentObj[child] || [] : item()[table] || []; // not stored until a row is added: an empty list is not a valid value
+  const root = el("div");
+  const head = el("h3", {}, spec.title, el("span", { class: "sp" }), el("button", { class: "small", onclick: () => {
+    const o = defaults(spec);
+    const bn = bodies();
+    const uname = (base) => uniqueId(base, takenNames());
+    if (table === "body" && !child) { o.name = uniqueId("body", arr.map((x) => x.name)); o.mass = 1000; o.center_of_mass = [0, 1, 0]; o.shape = [{ box: [1, 1, 1], at: [0, 1, 0] }]; if (arr.length) delete o.origin; }
+    if (child === "shape") { o.box = [1, 0.5, 1]; o.at = clone(parentObj.center_of_mass || [0, 1, 0]); }
+    if (child === "axes") { o.name = uniqueId("axis", arr.map((x) => x.name)); o.axis = [0, 1, 0]; o.min_deg = -20; o.max_deg = 20; }
+    if (table === "joint") { o.name = uniqueId("joint", joints().map((x) => x.name)); o.kind = "hinge"; o.parent = bn[0]?.name; o.child = bn.find((b) => !joints().some((j) => j.child === b.name) && b !== bn[0])?.name || bn[1]?.name; o.at = [0, 1, 0]; o.axis = [1, 0, 0]; o.min_deg = -30; o.max_deg = 30; }
+    if (table === "seat") { o.name = "seat"; o.body = bn[0]?.name; o.eye = [0.4, 2, 1]; }
+    if (table === "engine") { o.name = "engine"; o.seat = item().seat?.[0]?.name || ""; o.power = 150000; }
+    if (table === "pump") { o.name = "pump"; o.engine = item().engine?.[0]?.name || ""; }
+    if (table === "ram") { o.name = uname("ram"); o.joint = joints()[0]?.name || ""; o.rate_deg = 20; o.relief = 100000; }
+    if (table === "track_pair") { o.name = "tracks"; o.x = 1; o.axle_y = 0.4; o.stations = 5; o.spacing = 0.5; o.radius = 0.3; o.width = 0.5; }
+    if (table === "hydrostatic_drive") { o.name = "drive"; o.engine = item().engine?.[0]?.name || ""; o.tracks = item().track_pair?.[0]?.name || ""; o.left = "travel.left"; o.right = "travel.right"; o.rimpull = 100000; o.top_speed = 5; }
+    if (table === "filter") { o.name = uname("travel"); o.throttle = "throttle.value"; o.steer = "steer.value"; }
+    if (table === "control") { o.name = uname("ctrl"); o.label = "Control"; o.kind = "axis"; }
+    if (table === "axle") { const last = arr[arr.length - 1]; o.name = uniqueId("axle", arr.map((x) => x.name)); o.body = last?.body || bn[0]?.name; o.z = last ? r3(last.z - 1.5) : 0; o.y = last?.y ?? 0.8; o.track = last?.track ?? 2; if (last?.mount) o.mount = last.mount; }
+    if (table === "bogie") { const ax = item().axle || []; o.name = uniqueId("bogie", arr.map((x) => x.name)); o.axles = ax.slice(-2).map((a) => a.name); o.pitch_max_deg = 20; o.rate = 0.6; }
+    if (table === "wheel_drive") { o.name = "drive"; o.engine = item().engine?.[0]?.name || ""; o.axles = (item().axle || []).map((a) => a.name); o.throttle = "throttle.value"; o.brake = signalList().find((s) => s === "brake.value") || undefined; o.rimpull = 100000; o.top_speed = 12; if (o.brake === undefined) delete o.brake; }
+    if (table === "steer") { const j = joints().find((x) => x.kind === "articulation"); const m = (j?.axes || []).find((a) => a.hz); o.name = uniqueId("steering", arr.map((x) => x.name)); o.joint = j && m ? `${j.name}.${m.name}` : ""; o.engine = item().engine?.[0]?.name; o.ask = signalList().find((s) => s === "steer.value"); if (!o.ask) delete o.ask; o.torque = 250000; o.rate_deg = 30; }
+    if (table === "roll_spring") { const j = joints().find((x) => x.kind === "articulation"); const f = (j?.axes || []).find((a) => !a.hz); o.name = uniqueId("roll_spring", arr.map((x) => x.name)); o.joint = j && f ? `${j.name}.${f.name}` : ""; o.body = bn[0]?.name; o.axle = item().axle?.[0]?.name || ""; o.k = 10; o.from_deg = 0.5; o.to_deg = 3; o.max = 0.3; }
+    if (table === "container") { o.name = "bed"; o.body = bn.find((b) => (b.shape || []).some((s) => s.hopper))?.name || bn[0]?.name; o.crown = 1; o.load_rise = 0.5; }
+    if (table === "tailgate") { o.name = "tailgate"; o.container = item().container?.[0]?.name || ""; o.pivot = [0, 1, -3]; o.foot = [0, 0.5, -4]; o.bend = [0, 0.8, -4]; o.top = [0, 1.4, -3.7]; o.half_width = 1; o.thickness = 0.06; o.chain_eye = [1, 1, -3]; o.chain_slack = 0.3; o.chain_anchor = { body: bn[0]?.name, at: [0.6, 0.2, -2.5] }; }
+    if (table === "joint" && false) {}
+    if (table === "hitch") { o.name = "hitch"; o.body = bn[0]?.name; o.at = [0, 0.6, -2]; o.couple = (item().control || []).find((c) => c.kind === "press") ? item().control.find((c) => c.kind === "press").name + ".value" : 0; o.brake = signalList().find((s) => s.endsWith(".brake")) || 0; }
+    if (table === "recovery") { o.body = bn[0]?.name; o.side = "front"; o.at = [0, 0.6, 0]; }
+    if (table === "grade_hold") { o.name = "hold"; o.body = bn[0]?.name; o.edge = { body: bn[0]?.name, across: [1, 0, 0], width: 2 }; o.engine = item().engine?.[0]?.name || ""; }
+    if (child) { if (!parentObj[child]) parentObj[child] = arr; } else if (!item()[table]) item()[table] = arr;
+    arr.push(o); changed(); renderPanel(true);
+  } }, "+ Add"));
+  if (only == null) root.append(head);
+  if (extra) root.append(extra);
+  arr.forEach((e, i) => {
+    if (only != null && i !== only) return;
+    const sub = child ? { sub: child, si: i } : {};
+    const selected = S.selOverlay && S.selOverlay.table === table && S.selOverlay.index === (child ? parentIndex : i) && (child ? S.selOverlay.sub === child && S.selOverlay.si === i : true);
+    const body = el("div");
+    body.append(formFor(spec, e, () => changed(), { label: `${table} ${i + 1}`, table }));
+    for (const ck of Object.keys(spec.children || {})) {
+      if (spec.children[ck].array) body.append(arraySection(table, { child: ck, parentObj: e, parentIndex: i }));
+      else {
+        const cs = spec.children[ck];
+        if (e[ck]) body.append(el("h3", {}, cs.title, el("span", { class: "sp" }), el("button", { class: "small danger", onclick: () => { delete e[ck]; changed(); renderPanel(true); } }, "remove")), formFor(cs, e[ck], () => changed()));
+        else body.append(el("div", { class: "row" }, el("button", { class: "small", onclick: () => { e[ck] = defaults(cs); changed(); renderPanel(true); } }, "+ " + cs.title)));
+      }
+    }
+    const title = (titleOf ? titleOf(e, i) : e.name || e.id || `${spec.title} ${i + 1}`);
+    arr.length;
+    root.append(card(title, body, {
+      sel: selected,
+      collapsed: only == null && arr.length > 3 && !selected,
+      onSelect: () => { S.selOverlay = { table, index: child ? parentIndex : i, ...sub, field: child ? "at" : ({ body: "center_of_mass", seat: "eye" }[table] || "at") }; buildOverlays(); },
+      actions: [
+        el("button", { class: "small", title: "Duplicate", onclick: () => { const c = clone(e); for (const k of ["name", "id"]) if (c[k]) c[k] = uniqueId(c[k], arr.map((x) => x[k])); arr.splice(i + 1, 0, c); changed(); renderPanel(true); } }, "⧉"),
+        el("button", { class: "small danger", title: "Remove", onclick: () => { arr.splice(i, 1); if (!arr.length) { if (child) delete parentObj[child]; else delete item()[table]; } S.selOverlay = null; changed(); renderPanel(true); } }, "✕"),
+      ],
+    }));
+  });
+  if (!arr.length && only == null) root.append(el("div", { class: "help" }, "none yet"));
+  return root;
+}
+function singleSection(table, label) {
+  const spec = specOf(table), root = el("div");
+  const o = item()[table];
+  root.append(el("h3", {}, label || spec.title, el("span", { class: "sp" }),
+    o ? el("button", { class: "small danger", onclick: () => { delete item()[table]; changed(); renderPanel(true); } }, "remove") : el("button", { class: "small", onclick: () => {
+      const d = defaults(spec);
+      if (table === "model") d.file = (S.project.itemId || "vehicle") + ".mesh";
+      if (table === "wipers") Object.assign(d, { sweep_deg: 60, period_s: 1.3 });
+      if (table === "exhaust") Object.assign(d, { part: partNames()[0] || "", at: [0, 0, 0], aim: [0, 1, 0] });
+      item()[table] = d; changed(); renderPanel(true);
+    } }, "+ Add")));
+  if (!o) { root.append(el("div", { class: "help" }, spec.help || "not used")); return root; }
+  if (spec.free) {
+    const ta = el("textarea", { rows: 6, style: "width:100%;font:12px ui-monospace,monospace" }, JSON.stringify(o, null, 2));
+    ta.addEventListener("change", () => { try { const v = JSON.parse(ta.value); item()[table] = v; ta.classList.remove("bad"); changed(); } catch { ta.classList.add("bad"); } });
+    root.append(ta, el("div", { class: "help" }, spec.help || ""));
+  } else root.append(formFor(spec, o, () => changed(), { label: spec.title, table }));
+  return root;
+}
+
+// ---------------------------------------------------------------- signal graph: which unit feeds which
+const GRAPH_COL = { control: 0, filter: 1, hydrostatic_drive: 2, wheel_drive: 2, steer: 2, roll_spring: 3, container: 3, tailgate: 3, bed_voice: 4, jolt_voice: 4, drive_voice: 4, ram: 2, hitch: 2, grade_hold: 2, joint: 3, pump: 3, engine: 3, seat: 3, track_pair: 3,
+                    engine_voice: 4, pump_voice: 4, track_voice: 4, klonk: 4, horn: 4, screen: 4, light_bar: 4, driver: 4 };
+const GRAPH_COLOR = { control: "#5aa7ff", wheel_drive: "#4fb89a", steer: "#e08f5f", roll_spring: "#b0a070", container: "#c9a066", tailgate: "#c9a066", filter: "#56d4dd", hydrostatic_drive: "#6fcf8f", ram: "#c678dd", hitch: "#66e0a3", grade_hold: "#d0d05a", joint: "#8a7aa8", pump: "#f2a33a", engine: "#ff6b6b", seat: "#ffe066", track_pair: "#4fb89a" };
+const GRAPH_TAB = { control: "controls", filter: "controls", wheel_drive: "drive", steer: "joints", roll_spring: "joints", container: "extras", tailgate: "extras", joint: "joints", ram: "joints", pump: "joints", seat: "drive", engine: "drive", track_pair: "drive", hydrostatic_drive: "drive", hitch: "drive", grade_hold: "drive" };
+// every connection the item makes: [source node key, target node key, label, kind]; kind is "signal" (a unit.output read), "ref" (a named link), or "bad" (names nothing)
+function graphModel() {
+  const it = item(), sch = S.schema;
+  const nodes = new Map(), edges = [], problems = [];
+  const addNode = (table, name, label, i) => { const key = `${table}:${name}`; if (!nodes.has(key)) nodes.set(key, { key, table, name, label: label || name, col: GRAPH_COL[table] ?? 4, order: i ?? 0 }); return key; };
+  const unitKeys = new Map(); // unit name -> node key
+  let ord = 0;
+  for (const t of Object.keys(GRAPH_COL)) {
+    if (t === "joint") { (it.joint || []).forEach((j) => addNode("joint", j.name, `${j.name} (${j.kind})`, ord++)); continue; }
+    (it[t] || []).forEach((r, i) => { const n = r.name || (t + (i ? i + 1 : "")); const k = addNode(t, n, r.name ? `${n}` : t, ord++); if (sch.unitTables.includes(t) && r.name) unitKeys.set(r.name, k); });
+  }
+  const sigFrom = (sig, targetKey, label) => {
+    if (typeof sig !== "string") return;
+    const [u, o] = sig.split(".");
+    const src = unitKeys.get(u);
+    const tab = src && nodes.get(src).table;
+    let outs = src ? [...(sch.outputs[tab] || [])] : [];
+    if (tab === "control" && (item().control || []).find((c) => c.name === u)?.kind === "select") outs.push("position");
+    if (!src) { const g = addNode("missing", u || sig, `${u || sig}?`, 999); nodes.get(g).col = 0; edges.push([g, targetKey, `${o || "?"} → ${label}`, "bad"]); problems.push(`${label} = "${sig}": no unit is called '${u}'`); return; }
+    if (!outs.includes(o)) { edges.push([src, targetKey, `${o || "?"} → ${label}`, "bad"]); problems.push(`${label} = "${sig}": ${nodes.get(src).name} has no output '${o}' (it has ${outs.join(", ") || "none"})`); return; }
+    edges.push([src, targetKey, `${o} → ${label}`, "signal"]);
+  };
+  const refTo = (name, targetKey, label, tables) => { if (!name) return; const src = [...nodes.values()].find((n) => tables.includes(n.table) && n.name === name); if (src) edges.push([src.key, targetKey, label, "ref"]); else { problems.push(`${label} = "${name}" names nothing`); } };
+  for (const t of Object.keys(GRAPH_COL)) {
+    if (t === "joint") continue;
+    const spec = sch.tables[t];
+    (it[t] || []).forEach((r, i) => {
+      const me = `${t}:${r.name || (t + (i ? i + 1 : ""))}`;
+      for (const f of spec.fields) {
+        const v = r[f.key]; if (v === undefined) continue;
+        if (f.type === "signal") sigFrom(v, me, f.key);
+        else if (f.type === "ref") {
+          if (["seat", "engine", "pump", "track_pair", "grade_hold", "screen", "container"].includes(f.ref)) refTo(v, me, f.key, [f.ref]);
+          else if (f.ref === "toggle" || f.ref === "hold") refTo(v, me, f.key, ["control"]);
+        } else if (t === "ram" && f.key === "joint") {
+          const jn = String(v).split(".")[0]; const jk = `joint:${jn}`;
+          if (nodes.has(jk)) edges.push([jk, me, "moved by", "ref"]); else problems.push(`ram ${r.name}: joint "${v}" names no joint`);
+        }
+      }
+      if (t === "engine" && r.governor) { sigFrom(r.governor.range, me, "governor.range"); sigFrom(r.governor.demand, me, "governor.demand"); }
+      if (t === "hydrostatic_drive" && r.range) sigFrom(r.range.share, me, "range.share");
+      if (t === "track_voice" && r.speeds) { sigFrom(r.speeds.left, me, "speeds.left"); sigFrom(r.speeds.right, me, "speeds.right"); }
+      if (t === "light_bar") refTo(r.screen, me, "screen", ["screen"]);
+    });
+  }
+  return { nodes: [...nodes.values()], edges, problems };
+}
+function svgEl(tag, attrs = {}, ...kids) {
+  const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  for (const c of kids) if (c != null) e.append(c.nodeType ? c : document.createTextNode(c));
+  return e;
+}
+function drawGraph(host) {
+  host.textContent = "";
+  const g = graphModel();
+  if (!g.nodes.length) { host.append(el("div", { class: "help", style: "padding:20px" }, "Nothing to connect yet: add a seat, engine and controls on the Drive and Controls tabs.")); return g; }
+  const W = 170, H = 36, GX = 250, GY = 50, PAD = 30;
+  const cols = [[], [], [], [], []];
+  for (const n of g.nodes) cols[Math.min(4, n.col)].push(n);
+  for (const c of cols) c.sort((a, b) => a.order - b.order);
+  const used = cols.map((c, i) => [i, c]).filter(([, c]) => c.length);
+  const pos = new Map();
+  used.forEach(([ci, c], xi) => c.forEach((n, yi) => pos.set(n.key, { x: PAD + xi * GX, y: PAD + 26 + yi * GY, col: xi, n })));
+  const width = PAD * 2 + used.length * GX, height = PAD * 2 + 30 + Math.max(...used.map(([, c]) => c.length)) * GY;
+  void width; void height;
+  const svg = svgEl("svg", { width: "100%", height: "100%", style: "display:block" });
+  const pan = (S.graphPan ||= { x: 0, y: 0, k: 1 }); pan.k ||= 1;
+  const minor = svgEl("pattern", { id: "ggrid", width: 25, height: 25, patternUnits: "userSpaceOnUse" }, svgEl("path", { d: "M 25 0 L 0 0 0 25", fill: "none", stroke: "#1c1e25", "stroke-width": 1 }));
+  const major = svgEl("pattern", { id: "ggrid5", width: 125, height: 125, patternUnits: "userSpaceOnUse" }, svgEl("path", { d: "M 125 0 L 0 0 0 125", fill: "none", stroke: "#272a33", "stroke-width": 1.2 }));
+  const world = svgEl("g");
+  svg.append(svgEl("defs", {}, minor, major), svgEl("rect", { width: "100%", height: "100%", fill: "url(#ggrid)" }), svgEl("rect", { width: "100%", height: "100%", fill: "url(#ggrid5)" }), world);
+  const applyPan = () => { const t = `translate(${pan.x} ${pan.y}) scale(${pan.k})`; const zl = host.querySelector(".zoomlbl"); if (zl) zl.textContent = Math.round(pan.k * 100) + "%"; world.setAttribute("transform", t); minor.setAttribute("patternTransform", t); major.setAttribute("patternTransform", t); };
+  applyPan(); host._applyPan = applyPan;
+  const titles = ["Controls", "Travel mix", "Drive, rams, hitch", "Skeleton, engine, pump", "Voices and screens"];
+  used.forEach(([ci], xi) => world.append(svgEl("text", { x: PAD + xi * GX, y: PAD, fill: "#7f8490", "font-size": 11 }, titles[ci])));
+  const edgeEls = [];
+  g.edges.forEach(([a, b, label, kind], ei) => {
+    const pa = pos.get(a), pb = pos.get(b); if (!pa || !pb) return;
+    const TICK = { control: 0, filter: 1, ram: 2, pump: 2.5, hydrostatic_drive: 3, engine: 4, hitch: 5 };
+    const back = kind === "signal" && (TICK[pa.n.table] ?? 9) > (TICK[pb.n.table] ?? 9); // read before it is written this tick: it reads last tick's value
+    const left = pb.col < pa.col; // the target is to the left: leave by the source's left side, arrive at the target's right side
+    const x1 = left ? pa.x : pa.x + W, y1 = pa.y + H / 2, x2 = left ? pb.x + W : pb.x, y2 = pb.y + H / 2;
+    const d = `M ${x1} ${y1} C ${x1 + (left ? -70 : 70)} ${y1}, ${x2 + (left ? 70 : -70)} ${y2}, ${x2} ${y2}`;
+    const col = kind === "bad" ? "#ff6b6b" : back ? "#f0c040" : kind === "ref" ? "#586070" : "#7fb3ff";
+    const p = svgEl("path", { d, fill: "none", stroke: col, "stroke-width": kind === "signal" ? 1.8 : 1.3, "stroke-dasharray": kind === "ref" ? "5 4" : back ? "2 3" : "", "marker-end": "url(#arr)", opacity: 0.9 });
+    const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+    const lab = svgEl("text", { x: mx, y: my - 3, fill: col, "font-size": 10.5, "text-anchor": "middle", style: "paint-order:stroke;stroke:#121318;stroke-width:3px" }, label);
+    p.dataset.a = a; p.dataset.b = b; lab.dataset.a = a; lab.dataset.b = b;
+    world.append(p, lab); edgeEls.push(p, lab);
+  });
+  svg.querySelector("defs").append(svgEl("marker", { id: "arr", viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" }, svgEl("path", { d: "M 0 0 L 10 5 L 0 10 z", fill: "#9aa6b8" })));
+  const dim = (key) => edgeEls.forEach((e) => { e.style.opacity = !key || e.dataset.a === key || e.dataset.b === key ? "" : "0.12"; });
+  for (const { x, y, n } of pos.values()) {
+    const col = GRAPH_COLOR[n.table] || "#a33";
+    const grp = svgEl("g", { style: "cursor:pointer" },
+      svgEl("rect", { x, y, width: W, height: H, rx: 6, fill: "#1d1e24", stroke: n.table === "missing" ? "#ff6b6b" : col, "stroke-width": 1.6, "stroke-dasharray": n.table === "missing" ? "4 3" : "" }),
+      svgEl("rect", { x, y, width: 5, height: H, rx: 2, fill: n.table === "missing" ? "#ff6b6b" : col }),
+      svgEl("text", { x: x + 12, y: y + 15, fill: "#d3d6dd", "font-size": 12.5, "font-weight": 600 }, n.label.length > 22 ? n.label.slice(0, 21) + "…" : n.label),
+      svgEl("text", { x: x + 12, y: y + 29, fill: "#7f8490", "font-size": 10.5 }, n.table === "missing" ? "no such unit" : n.table.replace("_", " ")));
+    grp.addEventListener("mouseenter", () => dim(n.key)); grp.addEventListener("mouseleave", () => dim(null));
+    grp.addEventListener("click", () => { if (n.name && item()[n.table]) selectUnit(n.table, n.name); });
+    world.append(grp);
+  }
+  host.append(svg, el("button", { class: "small", style: "position:absolute;right:14px;top:10px", title: "Back to the start of the diagram", onclick: () => { pan.x = 0; pan.y = 0; pan.k = 1; applyPan(); } }, "Reset view"),
+    el("div", { style: "position:absolute;right:104px;top:10px;display:flex;gap:4px;align-items:center" }, el("button", { class: "small", title: "Zoom out", onclick: () => zoomGraph(host, 1 / 1.25) }, "−"), el("span", { class: "zoomlbl dim", style: "min-width:38px;text-align:center" }, "100%"), el("button", { class: "small", title: "Zoom in", onclick: () => zoomGraph(host, 1.25) }, "+")),
+    el("div", { class: "help", style: "position:absolute;left:14px;bottom:8px;margin:0" }, "Wheel to zoom · middle-drag to pan"));
+  applyPan();
+  return g;
+}
+// zoom the diagram about a point of the view (the centre when none is given), keeping that point still
+function zoomGraph(host, factor, mx, my) {
+  const p = (S.graphPan ||= { x: 0, y: 0, k: 1 }), r = host.getBoundingClientRect();
+  const k0 = p.k || 1, k1 = Math.max(0.2, Math.min(3, k0 * factor));
+  if (mx === undefined) { mx = r.width / 2; my = r.height / 2; }
+  p.x = mx - ((mx - p.x) * k1) / k0; p.y = my - ((my - p.y) * k1) / k0; p.k = k1;
+  host._applyPan?.();
+}
+let GRAPH_EL = null;
+function graphHost() {
+  let h = GRAPH_EL;
+  if (!h) {
+    h = GRAPH_EL = el("div", { id: "graph" });
+    // pan with the middle mouse button (or the wheel); the grid moves with the diagram
+    let drag = null;
+    h.addEventListener("mousedown", (e) => { if (e.button !== 1) return; e.preventDefault(); drag = { x: e.clientX, y: e.clientY }; h.classList.add("panning"); });
+    addEventListener("mousemove", (e) => { if (!drag) return; const p = (S.graphPan ||= { x: 0, y: 0, k: 1 }); p.x += e.clientX - drag.x; p.y += e.clientY - drag.y; drag = { x: e.clientX, y: e.clientY }; h._applyPan?.(); });
+    addEventListener("mouseup", (e) => { if (e.button === 1) { drag = null; h.classList.remove("panning"); } });
+    h.addEventListener("auxclick", (e) => e.preventDefault());
+    h.addEventListener("wheel", (e) => { e.preventDefault(); const r = h.getBoundingClientRect(); zoomGraph(h, Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top); }, { passive: false });
+  }
+  return h;
+}
+// ---- add a moving body: its model parts, boxes, joint, ram and control, wired together in one go
+function uniqueName(base, taken) { let n = base.replace(/[^A-Za-z0-9_]/g, "_").slice(0, 28) || "part", k = n, i = 2; while (taken.includes(k)) k = n + i++; return k; }
+function addMover(o) {
+  const it = item(), names = (t) => (it[t] || []).map((x) => x.name);
+  const parent = bodies().find((b) => b.name === o.parent); if (!parent) { toast("Pick the body it hangs from.", true); return null; }
+  const bname = uniqueName(o.name, names("body")), jname = uniqueName(bname + "_j", names("joint"));
+  // where the parts are: boxes, pivot (the end of the parts nearest the parent), mass
+  const pts = S.sel.size && !isPosed() ? selectedPoints(60000) : [];
+  let shapes = [], pivot = null, mass = 200;
+  const pc = (() => { const s0 = parent.shape?.[0]; return s0?.at ? new THREE.Vector3(...s0.at) : new THREE.Vector3(); })();
+  if (pts.length >= 16) {
+    shapes = fitBoxes(pts, Math.max(1, o.boxes | 0), o.kind === "hinge" ? o.axisIx : 0, 0.06);
+    const lo = new THREE.Vector3(1e9, 1e9, 1e9), hi = new THREE.Vector3(-1e9, -1e9, -1e9);
+    for (const p of pts) { lo.min(p); hi.max(p); }
+    const mid = lo.clone().add(hi).multiplyScalar(0.5), sz = hi.clone().sub(lo);
+    // the long direction across the hinge axis: the pivot sits at the end nearer the parent
+    const plane = [[1, 2], [0, 2], [0, 1]][o.axisIx], la = sz.getComponent(plane[0]) >= sz.getComponent(plane[1]) ? plane[0] : plane[1];
+    pivot = mid.clone();
+    pivot.setComponent(la, Math.abs(lo.getComponent(la) - pc.getComponent(la)) <= Math.abs(hi.getComponent(la) - pc.getComponent(la)) ? lo.getComponent(la) : hi.getComponent(la));
+    mass = Math.round(Math.min(100000, Math.max(5, shapes.reduce((s, b) => s + 8 * b.box[0] * b.box[1] * b.box[2], 0) * 250)));
+  } else {
+    pivot = pc.clone(); shapes = [{ box: [0.3, 0.3, 0.3], at: [r3(pc.x), r3(pc.y), r3(pc.z + 0.6)] }];
+    toast("No parts selected: a small box was added at the parent. Select the model parts first to fit it to them.");
+  }
+  const at = [r3(pivot.x), r3(pivot.y), r3(pivot.z)];
+  const body = { name: bname, mass, shape: shapes };
+  if (S.project.source.kind !== "blend" && S.sel.size) body.part = [...S.sel][0]; // a .blend body gets its part made (hung at the joint) when the objects are bound
+  (it.body ||= []).push(body);
+  const AX = [[1, 0, 0], [0, 1, 0], [0, 0, 1]][o.axisIx].map((v) => v * o.sign);
+  const joint = { name: jname, kind: o.kind, parent: parent.name, child: bname, at, axis: AX };
+  if (o.kind === "hinge") { joint.min_deg = -45; joint.max_deg = 45; } else { joint.min = 0; joint.max = 1; }
+  (it.joint ||= []).push(joint);
+  const out = [`body ${bname}`, `${o.kind} ${jname}`];
+  if (o.control) {
+    const cname = uniqueName(o.control, names("control"));
+    const ctrl = { name: cname, label: o.label || cname, kind: "axis", ends: [o.endA || "Down", o.endB || "Up"] };
+    if (o.key) ctrl.key = o.key; if (o.pad) ctrl.pad = o.pad;
+    (it.control ||= []).push(ctrl);
+    out.push(`control ${cname}`);
+    let pump = (it.pump || [])[0];
+    if (!pump && (it.engine || []).length) { pump = { name: "pump", engine: it.engine[0].name }; (it.pump ||= []).push(pump); out.push("pump pump"); }
+    if (pump) {
+      const rname = uniqueName(bname + "_ram", names("ram"));
+      (it.ram ||= []).push(o.kind === "hinge" ? { name: rname, joint: jname, pump: pump.name, ask: `${cname}.value`, rate_deg: 10, relief: 6000000 } : { name: rname, joint: jname, pump: pump.name, ask: `${cname}.value`, rate: 0.3, relief: 6000000 });
+      out.push(`ram ${rname}`);
+    } else out.push("no engine, so no pump or ram yet: add an engine under Drive");
+  }
+  if (S.sel.size) bindToBody(new Set(S.sel), bname);
+  S.selOverlay = { table: "joint", index: it.joint.length - 1, field: "at" }; S.osel = { table: "body", index: it.body.length - 1 }; S.sel = new Set();
+  changed(); buildOverlays(); renderPanel(true);
+  toast("Added " + out.join(", ") + ". Drag the joint point in the viewport to fine-tune it.");
+  return { bname, jname };
+}
+function moverWizard(opts = {}) {
+  const f = (label, node, help) => el("div", { class: "row" }, el("label", { title: help || "" }, label), el("div", { class: "f" }, node));
+  const name = el("input", { type: "text", value: opts.name || "arm", placeholder: "e.g. boom" });
+  const parent = el("select", {}, ...bodies().map((b) => el("option", { value: b.name }, b.name)));
+  const kind = el("select", {}, el("option", { value: "hinge" }, "hinge (swings)"), el("option", { value: "slider" }, "slider (slides)"));
+  const axis = el("select", {}, ...[["0", 1, "x (side to side): pitches up and down"], ["1", 1, "y (up): swings left and right"], ["2", 1, "z (forward): rolls"]].map(([v, , l]) => el("option", { value: v }, l)));
+  const sign = el("select", {}, el("option", { value: 1 }, "+"), el("option", { value: -1 }, "−"));
+  const boxes = el("input", { type: "number", min: 1, max: 12, value: 2, style: "width:56px" });
+  const ctl = el("input", { type: "checkbox" }); ctl.checked = opts.control !== false;
+  const cname = el("input", { type: "text", value: "arm_lift" });
+  const ends = el("input", { type: "text", value: "Lower, Raise", title: "the two ends of the lever, negative first" });
+  const key = el("input", { type: "text", value: "", placeholder: "keyboard, e.g. Up / Down" });
+  if (opts.parent) parent.value = opts.parent;
+  name.addEventListener("input", () => { cname.value = (name.value || "arm") + "_move"; });
+  const go = () => {
+    const [a, b] = ends.value.split(",").map((s) => s.trim());
+    const r = addMover({ name: name.value || "arm", parent: parent.value, kind: kind.value, axisIx: Number(axis.value), sign: Number(sign.value), boxes: Number(boxes.value) || 1,
+      control: ctl.checked ? cname.value || "move" : null, endA: a, endB: b, key: key.value, label: name.value });
+    if (r && opts.onDone) opts.onDone();
+  };
+  return el("div", { class: "card" }, el("div", { class: "help" }, "Select the model parts that move together (click them in the viewport), then add them as a body: it gets fitted boxes, a joint at the end of the parts nearest its parent, a control and a ram on the pump, all wired together. Fine-tune the pivot by dragging it afterwards."),
+    f("name", name), f("hangs from", parent), f("motion", kind), f("about", axis, "hinge axis, or slide direction"), f("direction", sign), f("boxes", boxes), 
+    el("div", { class: "row" }, el("label", {}, el("span", {}, "control + ram "), ctl), el("div", { class: "f" }, cname)), f("lever ends", ends), f("key", key),
+    el("div", { class: "row" }, el("button", { class: "primary", onclick: go }, "Add moving body"), el("span", { class: "dim" }, `${S.sel.size} part${S.sel.size === 1 ? "" : "s"} selected`)));
+}
+function panelSignals(p) {
+  const host = graphHost(); host.hidden = false;
+  const tools = el("div", { class: "dock-tools" }), wrap = el("div", { class: "graphwrap" });
+  p.append(tools, wrap); wrap.append(host);
+  const g = drawGraph(host);
+  const lg = (c, t) => el("span", { class: "lg", title: t }, el("span", { class: "sw", style: "background:" + c }), t.split(":")[0]);
+  tools.append(lg("#7fb3ff", "signal: a value one row reads from another"), lg("#586070", "link: a named link, such as an engine's seat or a ram's joint"), lg("#f0c040", "last tick: a row reading a unit that comes later in the tick"), lg("#ff6b6b", "broken: a name that matches nothing"),
+    el("span", { class: "sp" }),
+    g.problems.length ? el("span", { class: "bad", title: g.problems.join("\n") }, g.problems.length + " broken connection" + (g.problems.length > 1 ? "s" : "")) : el("span", { class: "good" }, g.nodes.length ? "every connection resolves" : "no units yet"),
+    el("button", { class: "small", title: "Select the model parts first, then add them as a body with its joint, ram and control", onclick: () => modal("Add a moving body", moverWizard(), [{ label: "Close" }]) }, "+ Moving body…"),
+    el("button", { class: "small", title: "Every signal a row can read", onclick: () => { const sigs = signalList(); modal("Available signals", el("div", {}, el("div", { class: "help" }, "Click one to copy it. Hover a box in the graph to follow its connections; click a box to open its tab."), el("div", { class: "chips" }, ...sigs.map((s) => el("span", { class: "chip", onclick: () => { navigator.clipboard?.writeText(s); toast("Copied " + s); } }, s)))), [{ label: "Close" }]); } }, "Signals…"));
+}
+// ---------------------------------------------------------------- audio: every sound a voice row names, with its state, a preview, and an easy way to assign or fix one
+S.audio = S.audio || {}; // name -> analysis (or a promise of it)
+function audioInfo(name, force) {
+  if (!force && S.audio[name]) return S.audio[name];
+  S.audio[name] = api("audio", { name }).catch((e) => ({ ok: false, error: e.message, problems: [e.message] }));
+  return S.audio[name];
+}
+// the places a voice row holds a sound, grouped by row: { title, slots: [{label, get, set, clear}], adds: [{label, add}] }
+function audioSlots() {
+  const it = item(), G = [], A = (x) => (Array.isArray(x) ? x : []), O = (x) => (x && typeof x === "object" && !Array.isArray(x) ? x : null);
+  const grp = (title) => { const g = { title, slots: [], adds: [] }; G.push(g); return g; };
+  const one = (g, label, obj, key, optional) => g.slots.push({ label, get: () => obj[key], set: (n) => { obj[key] = n; }, clear: optional ? () => { delete obj[key]; } : null });
+  const lst = (g, label, holder, key, addLabel) => {
+    A(holder[key]).forEach((_, i) => g.slots.push({ label: `${label} ${i + 1}`, get: () => holder[key][i], set: (n) => { holder[key][i] = n; }, clear: () => { holder[key].splice(i, 1); if (!holder[key].length) delete holder[key]; } }));
+    g.adds.push({ label: addLabel || `+ ${label}`, add: (n) => { if (!Array.isArray(holder[key])) holder[key] = []; holder[key].push(n); } });
+  };
+  for (const v of A(it.engine_voice).filter(O)) { const g = grp(`Engine voice “${v.name}”`); A(v.samples).filter(O).forEach((s, j) => one(g, `loop ${j + 1}`, s, "file")); if (O(v.start)) one(g, "start", v.start, "file"); }
+  for (const v of A(it.pump_voice).filter(O)) { const g = grp(`Pump voice “${v.name || v.pump}”`); if (O(v.relief)) one(g, "relief valve", v.relief, "file"); }
+  for (const v of A(it.track_voice).filter(O)) { const g = grp(`Track voice “${v.name || ""}”`); lst(g, "hit", v, "hits", "+ hit take (soft to hard)"); A(v.beds).filter(O).forEach((b, j) => one(g, `bed ${j + 1}`, b, "file")); }
+  for (const v of A(it.klonk).filter(O)) { const g = grp(`Klonk “${v.name}”`); lst(g, "take", v, "files", "+ take (soft to hard)"); }
+  for (const v of A(it.horn).filter(O)) { const g = grp(`Horn “${v.name || ""}”`); one(g, "horn", v, "file"); }
+  for (const v of A(it.bed_voice).filter(O)) { const g = grp(`Bed voice “${v.name || v.container}”`); lst(g, "lands on frame", v, "bed_down", "+ landing take"); lst(g, "lands at top", v, "bed_up", "+ top take"); for (const k of ["hydraulic_raise", "hydraulic_lower"]) one(g, k.replace("_", " "), v, k, true); }
+  for (const v of A(it.jolt_voice).filter(O)) { const g = grp(`Jolt voice “${v.name || ""}”`); lst(g, "jolt", v, "jolt_klonks", "+ jolt take"); }
+  for (const v of A(it.drive_voice).filter(O)) { const g = grp(`Drive voice “${v.name || ""}”`); for (const k of ["brake_hiss", "park_brake", "ground_asphalt", "ground_dirt", "ground_grass", "ground_gravel", "ground_mud", "ground_snow"]) one(g, k.replace(/_/g, " "), v, k, true); }
+  return G;
+}
+const plainWavName = (p) => { let n = p.split(/[\\/]/).pop().replace(/[^A-Za-z0-9_.\-]/g, "_"); if (!n.toLowerCase().endsWith(".wav")) n += ".wav"; return n.slice(-64); };
+// a sound's name -> its file: the project's own map, so export copies it
+function assignSound(slot, fullPath) {
+  const name = plainWavName(fullPath), files = (S.project.files ||= {});
+  let use = name, k = 2;
+  while (files[use] && files[use] !== fullPath) use = name.replace(/\.wav$/i, `_${k++}.wav`);
+  files[use] = fullPath; delete S.audio[use];
+  slot.set(use); changed(); renderPanel(true);
+}
+let playing = null;
+async function playSound(name, btn) {
+  if (playing) { playing.audio.pause(); playing.btn.textContent = "▶"; const same = playing.name === name; playing = null; if (same) return; }
+  const r = await api("audio", { name, data: true });
+  if (!r.data) { toast(r.error || "Cannot play that.", true); return; }
+  const bytes = Uint8Array.from(atob(r.data), (c) => c.charCodeAt(0)), a = new Audio(URL.createObjectURL(new Blob([bytes], { type: "audio/wav" })));
+  playing = { audio: a, btn, name }; btn.textContent = "■";
+  a.onended = () => { btn.textContent = "▶"; playing = null; }; a.play().catch((e) => toast(e.message, true));
+}
+function waveCanvas(wave, bad) {
+  const c = el("canvas", { width: 160, height: 26, class: "wave" }), g = c.getContext("2d");
+  g.fillStyle = bad ? "#ff6b6b" : "#5aa7ff";
+  (wave || []).forEach((v, i) => { const h = Math.max(1, v * 24); g.fillRect(i, 13 - h / 2, 1, h); });
+  return c;
+}
+function slotRow(slot) {
+  const raw = slot.get(), name = typeof raw === "string" && raw ? raw : "", row = el("div", { class: "arow" });
+  const info = el("div", { class: "ainfo" }, name ? el("span", { class: "dim" }, "checking…") : el("span", { class: "dim" }, "— no sound —"));
+  const play = el("button", { class: "small", title: "Play", disabled: !name, onclick: (e) => playSound(name, e.currentTarget) }, "▶");
+  const assign = el("button", { class: "small", onclick: () => pickFile("Pick a WAV for " + slot.label, [".wav"], (p) => assignSound(slot, p)) }, name ? "Replace…" : "Assign…");
+  const known = knownSounds();
+  const pick = known.length ? el("select", { class: "small", title: "Use a sound already in this mod", onchange: (e) => { if (e.target.value) { slot.set(e.target.value); changed(); renderPanel(true); } } }, el("option", { value: "" }, "this mod’s…"), ...known.map((k) => el("option", { value: k }, k))) : null;
+  row.append(el("div", { class: "alabel" }, slot.label), el("div", { class: "aname", title: name || "" }, name || "(none)"),
+    el("div", { class: "abtns" }, play, assign, pick, slot.clear ? el("button", { class: "small danger", title: "Remove", onclick: () => { slot.clear(); changed(); renderPanel(true); } }, "×") : null), info);
+  if (name) audioInfo(name).then((r) => {
+    info.textContent = "";
+    if (!r.ok) { info.append(el("span", { class: "bad" }, r.error || "missing")); return; }
+    info.append(waveCanvas(r.wave, r.problems.length), el("span", { class: "dim" }, `${r.secs.toFixed(2)} s · ${(r.bytes / 1024).toFixed(0)} KB`));
+    if (r.problems.length) {
+      info.append(el("div", { class: "bad" }, r.problems.join("; ")));
+      if (r.problems.some((p) => !/at most 4 MB|outside 0\.05/.test(p)) || true) info.append(el("button", { class: "small", title: "Writes a copy next to the original as mono 16-bit PCM", onclick: async () => {
+        try { const f = await api("audio", { name, fix: true }); S.project.files[f.name] = f.path; delete S.audio[f.name]; slot.set(f.name); changed(); renderPanel(true); toast(`Made ${f.name}: ${f.note}`); } catch (e) { toast(e.message, true); }
+      } }, "Convert to game format"));
+    }
+  });
+  return row;
+}
+function knownSounds() {
+  const set = new Set(Object.keys(S.project.files || {}).filter((n) => /\.wav$/i.test(n)));
+  for (const f of S.modFiles || []) if (/\.wav$/i.test(f)) set.add(f);
+  return [...set].sort();
+}
+async function loadModFiles() {
+  S.modFiles = [];
+  const d = S.project.source.kind === "mesh" ? S.project.source.path : "";
+  if (!d) return;
+  try { const r = await api("fs?path=" + encodeURIComponent(d)); S.modFiles = (r.entries || []).filter((e) => !e.dir).map((e) => e.name); } catch { /* the folder is gone */ }
+}
+function panelAudio(p) {
+  if (S.modFilesFor !== S.project.source.path) { S.modFilesFor = S.project.source.path; loadModFiles().then(() => { if (S.dock === "audio") renderDock(); }); }
+  p.append(el("div", { class: "help" }, "Every sound the machine's voices play. The game takes mono, 16-bit PCM WAV files of 0.05 to 30 s, up to 4 MB each, 64 files and 16 MB in all. A file that is not in that format gets a one-click converter; the converted copy is saved next to the original. The voices' other settings are under Extras."));
+  const groups = audioSlots();
+  if (!groups.length) p.append(el("div", { class: "note" }, "No voices yet. Add an engine voice, horn or klonk under Extras, then assign its sounds here."));
+  let n = 0; const seen = new Set();
+  for (const g of groups) {
+    p.append(el("h3", {}, g.title));
+    for (const s of g.slots) { p.append(slotRow(s)); const v = s.get(); if (v && !seen.has(v)) { seen.add(v); n++; } }
+    if (g.adds.length) p.append(el("div", { class: "row" }, ...g.adds.map((a) => el("button", { class: "small", onclick: () => pickFile("Pick a WAV", [".wav"], (path) => { const name = plainWavName(path), files = (S.project.files ||= {}); let use = name, k = 2; while (files[use] && files[use] !== path) use = name.replace(/\.wav$/i, `_${k++}.wav`); files[use] = path; delete S.audio[use]; a.add(use); changed(); renderPanel(true); }) }, a.label))));
+  }
+  p.append(el("h3", {}, "Totals"), el("div", { class: n > 64 ? "bad" : "dim" }, `${n} of 64 files`));
+  const tot = el("div", { class: "dim" }, "…"); p.append(tot);
+  Promise.all([...seen].map((f) => audioInfo(f))).then((rs) => { const b = rs.reduce((s, r) => s + (r.bytes || 0), 0); tot.textContent = `${(b / 1e6).toFixed(2)} MB of 16 MB`; if (b > 16e6) tot.className = "bad"; });
+}
+
+// ---------------------------------------------------------------- tabs and panels
+// ---------------------------------------------------------------- docked workspace: outliner + checks (left), viewport + bottom dock (centre), properties (right)
+const RIGHT_TABS = [];
+const DOCK_TABS = [["signals", "Signals"], ["audio", "Audio"], ["model", "Model"], ["parts", "Parts"], ["paint", "Paint"], ["joints", "Joints & rams"], ["drive", "Drive"], ["controls", "Controls"], ["extras", "Extras"], ["check", "Export"]];
+const TABS = [...RIGHT_TABS, ...DOCK_TABS];
+S.dock = "signals";
+const isDockTab = (id) => DOCK_TABS.some(([d]) => d === id);
+function goTab(id) {
+  if (id === "bodies") { if (bodies().length) selectItem("body", 0); return; }
+  if (!isDockTab(id)) id = "model";
+  S.dock = id; if (!L.bottom || L.bc) { L.bottom = true; L.bc = false; applyLayout(); }
+  renderTabs(); renderDock();
+}
+const LKEY = "dt-layout";
+const L = Object.assign({ lw: 250, rw: 400, bh: 330, lh: 220, left: true, right: true, bottom: true, bc: false }, (() => { try { return JSON.parse(localStorage.getItem(LKEY) || "{}"); } catch { return {}; } })());
+function applyLayout() {
+  const ws = $("#ws"), cc = $("#centercol"), lf = $("#left");
+  ws.style.gridTemplateColumns = `${L.left ? L.lw + "px 5px" : "0 0"} minmax(0,1fr) ${L.right ? "5px " + L.rw + "px" : "0 0"}`;
+  cc.style.gridTemplateRows = `30px minmax(0,1fr) ${L.bottom ? "5px " + (L.bc ? 30 : L.bh) + "px" : "0 0"}`;
+  lf.style.gridTemplateRows = `minmax(0,1fr) 5px ${L.lh}px`;
+  lf.hidden = $("#sp-l").hidden = !L.left; $("#side").hidden = $("#sp-r").hidden = !L.right; $("#sp-b").hidden = !L.bottom || !!L.bc; $("#d-bottom").hidden = !L.bottom; $("#dockbody").hidden = !!L.bc; $("#d-collapse").textContent = L.bc ? "▴" : "▾";
+  try { localStorage.setItem(LKEY, JSON.stringify(L)); } catch { /* storage is off */ }
+  redraw();
+}
+function splitter(id, key, axis, min, max, dir) {
+  const h = $(id);
+  h.addEventListener("mousedown", (e) => {
+    e.preventDefault(); h.classList.add("on");
+    const start = axis === "x" ? e.clientX : e.clientY, v0 = L[key];
+    const mv = (m) => { L[key] = Math.round(Math.max(min, Math.min(max, v0 + dir * ((axis === "x" ? m.clientX : m.clientY) - start)))); applyLayout(); };
+    const up = () => { h.classList.remove("on"); removeEventListener("mousemove", mv); removeEventListener("mouseup", up); };
+    addEventListener("mousemove", mv); addEventListener("mouseup", up);
+  });
+  h.addEventListener("dblclick", () => { const d = { lw: 250, rw: 400, bh: 330, lh: 220 }; L[key] = d[key]; applyLayout(); });
+}
+function initLayout() {
+  splitter("#sp-l", "lw", "x", 180, 520, 1); splitter("#sp-r", "rw", "x", 300, 760, -1); splitter("#sp-b", "bh", "y", 120, 720, -1); splitter("#sp-left", "lh", "y", 90, 520, -1);
+  $("#m-view").onclick = (e) => {
+    const t = (k, label) => ({ label: (L[k] ? "✓  " : "      ") + label, run: () => { L[k] = !L[k]; applyLayout(); } });
+    menu(e.currentTarget, [t("left", "Outliner and checks"), t("right", "Properties"), t("bottom", "Bottom panel"), "-",
+      { label: "Reset layout", run: () => { Object.assign(L, { lw: 250, rw: 400, bh: 330, lh: 220, left: true, right: true, bottom: true, bc: false }); applyLayout(); } }]);
+  };
+  $("#d-collapse").onclick = () => { L.bc = !L.bc; applyLayout(); if (!L.bc) renderDock(); };
+  $("#dhead").addEventListener("dblclick", (e) => { if (!e.target.closest("button")) { L.bc = !L.bc; applyLayout(); if (!L.bc) renderDock(); } });
+  $("#outl-add").onclick = () => newBodyDialog();
+  $("#outliner").addEventListener("contextmenu", (e) => outlinerMenu(e, null));
+  $("#outl-filter").addEventListener("input", () => renderOutliner());
+  applyLayout();
+}
+// ---------------------------------------------------------------- properties: what the outliner selected, edited on the right
+S.osel = null; // { table, index }: a row of the item (a body, a joint, a unit) chosen in the outliner or the viewport
+function selectItem(table, index) {
+  const field = { body: "center_of_mass", seat: "eye" }[table] || "at";
+  S.osel = { table, index }; S.sel = new Set(); S.selOverlay = { table, index, field };
+  applyObjectStyles(); buildOverlays(); renderPanel(); renderOutliner();
+}
+function selectUnit(table, name) { const i = (item()[table] || []).findIndex((r) => r.name === name); if (i >= 0) selectItem(table, i); else goTab("extras"); }
+// a finding's "where" (body[2], joint[1] ...) opens that row's properties; anything else opens the dock tab that holds it
+function goWhere(where) {
+  const m = /^([a-z_]+)\[(\d+)\]/.exec(where || "");
+  if (m && item()[m[1]]?.[Number(m[2]) - 1]) { selectItem(m[1], Number(m[2]) - 1); return; }
+  const t = tabOfWhere(where); if (t === "bodies") { if (bodies().length) selectItem("body", 0); return; } goTab(t);
+}
+function propTarget() {
+  if (S.sel.size) return { kind: "parts" };
+  const o = S.osel;
+  if (o && item()[o.table]?.[o.index]) return { kind: "item", table: o.table, index: o.index };
+  return { kind: "none" };
+}
+function panelProperties(p) {
+  const t = propTarget(), it = item(), title = $("#prop-title");
+  if (t.kind === "parts") {
+    title.textContent = `· ${S.sel.size} part${S.sel.size === 1 ? "" : "s"}`;
+    const names = [...S.sel];
+    p.append(el("h3", {}, "Selected parts"));
+    p.append(el("div", { class: "pparts" }, ...names.slice(0, 80).map((n) => { const b = bindOf(n); return el("div", { class: "pr" }, el("span", {}, n), el("span", {}, b.body ? `${b.body} · ${b.src}` : "no body")); })));
+    if (names.length > 80) p.append(el("div", { class: "help" }, `${names.length - 80} more`));
+    p.append(el("h3", {}, "Ride a body"), bindControls(S.sel));
+    if (S.project.source.kind === "blend") {
+      const parts = partNames(), to = el("select", {}, ...parts.map((x) => el("option", { value: x }, x)));
+      const apply = (f) => { for (const name of S.sel) (S.project.assign ||= {})[name] = f(S.project.assign[name]); changed(); renderPanel(true); };
+      p.append(el("h3", {}, "Model part"), el("div", { class: "row" }, el("div", { class: "f" }, to), el("button", { onclick: () => apply(() => ({ part: to.value })) }, "Assign to part"), el("button", { onclick: () => apply(() => ({ exclude: true })) }, "Leave out")));
+    }
+    p.append(el("h3", {}, "Actions"), el("div", { class: "row" }, el("button", { class: "primary", onclick: () => newBodyDialog() }, "New body from these parts…"), el("button", { onclick: () => frameBox(selectionBox()) }, "Frame (F)")));
+    return;
+  }
+  if (t.kind === "item") {
+    const { table, index } = t, row = it[table][index], spec = S.schema.tables[table];
+    title.textContent = `· ${table.replace(/_/g, " ")}${row.name ? " “" + row.name + "”" : ""}`;
+    p.append(arraySection(table, { only: index }));
+    if (table === "body") {
+      p.append(el("h3", {}, "Shapes"), modeButtons(), el("div", { class: "row" }, el("button", { title: "Set the selected shape to the bounding box of the selected objects", onclick: boxFromSelection }, "Selected shape ← selected objects")), fitTool());
+      const mine = (S.scene?.objects || []).map((o) => o.name).filter((n) => { const a = S.project.source.kind === "blend" ? assignOf(n) : { part: true }; return a.part && bindOf(n).body === row.name; });
+      p.append(el("h3", {}, "Parts on this body", el("span", { class: "sp" }), el("span", { class: "dim" }, mine.length)), el("div", { class: "pparts" }, ...mine.slice(0, 120).map((n) => el("div", { class: "pr", style: "cursor:pointer", onclick: () => outlinerPick(n, false) }, el("span", {}, n)))));
+    }
+    if (table === "joint") {
+      (it.ram || []).forEach((r, ri) => { if (r.joint === row.name) p.append(el("h3", {}, "Ram on this joint"), arraySection("ram", { only: ri })); });
+      p.append(el("h3", {}, "Pose preview"), poseControls());
+    }
+    return;
+  }
+  title.textContent = "";
+  const n = (k) => (it[k] || []).length;
+  p.append(el("h3", {}, "Nothing selected"), el("div", { class: "help" }, "Pick a body, a joint, a unit or some parts in the Outliner (or click them in the viewport) and edit them here. The other sections — model, parts, paint, joints and ram tables, drive, controls and extras — are the tabs of the panel along the bottom."),
+    el("div", { class: "help" }, `${n("body")} bodies · ${n("joint")} joints · ${n("ram")} rams · ${n("control")} controls · ${n("engine")} engines`),
+    el("div", { class: "row" }, el("button", { onclick: () => newBodyDialog() }, "New body…")));
+}
+// ---- new bodies, deleting them, moving parts between bodies
+function newBodyDialog(parent) {
+  if (!S.project || S.project.source.kind === "none") { toast("Open a model first.", true); return; }
+  if (!bodies().length) { addRootBody(); return; }
+  const close = modal("New body", moverWizard({ parent: parent || (S.osel?.table === "body" ? bodies()[S.osel.index]?.name : null), control: false, name: "body", onDone: () => close() }), [{ label: "Cancel" }]);
+}
+function addRootBody() {
+  const it = item(), name = uniqueName("hull", (it.body || []).map((b) => b.name));
+  const pts = S.sel.size && !isPosed() ? selectedPoints(60000) : [];
+  const shape = pts.length >= 16 ? fitBoxes(pts, 1, 0, 0.0) : [{ box: [1, 0.5, 2], at: [0, 1, 0] }];
+  const body = { name, mass: 1000, shape }; if (S.project.source.kind !== "blend" && S.sel.size) body.part = [...S.sel][0];
+  (it.body ||= []).push(body);
+  if (S.sel.size) bindToBody(new Set(S.sel), name);
+  changed(); selectItem("body", it.body.length - 1); toast(`Added the root body ${name}.`);
+}
+function deleteBody(i) {
+  const it = item(), b = it.body[i]; if (!b) return;
+  if (i === 0 && it.body.length > 1) { toast("The first body is the root: other bodies hang from it. Delete the others first.", true); return; }
+  const js = (it.joint || []).filter((j) => j.child === b.name || j.parent === b.name).map((j) => j.name);
+  it.body.splice(i, 1); if (!it.body.length) delete it.body;
+  if (js.length) { it.joint = (it.joint || []).filter((j) => !js.includes(j.name)); it.ram = (it.ram || []).filter((r) => !js.includes(r.joint)); if (!it.joint.length) delete it.joint; if (!it.ram.length) delete it.ram; }
+  for (const k of Object.keys(S.project.bind || {})) if (S.project.bind[k] === b.name) delete S.project.bind[k];
+  S.osel = null; S.selOverlay = null; changed(); renderPanel(); renderOutliner();
+  toast(`Deleted ${b.name}${js.length ? " and its joint" + (js.length > 1 ? "s" : "") + " " + js.join(", ") : ""}. Rows that still name it are listed under Checks.`);
+}
+function dropParts(names, bodyName) {
+  if (!names?.length) return;
+  if (bodyName) bindToBody(new Set(names), bodyName);
+  else if (S.project.source.kind === "blend") { for (const n of names) (S.project.assign ||= {})[n] = { exclude: true }; toast(`${names.length} object(s) left out.`); changed(); renderPanel(true); }
+  else bindToBody(new Set(names), "");
+  renderOutliner();
+}
+function outlinerMenu(ev, ctx) {
+  ev.preventDefault(); ev.stopPropagation();
+  const items = [];
+  const bs = bodies();
+  if (ctx?.part) {
+    const names = S.sel.has(ctx.part) ? [...S.sel] : [ctx.part];
+    items.push({ head: names.length > 1 ? `${names.length} parts` : ctx.part });
+    for (const b of bs) items.push({ label: "Move to " + b.name, run: () => dropParts(names, b.name) });
+    items.push("-", { label: "New body from these parts…", run: () => { S.sel = new Set(names); renderPanel(true); newBodyDialog(); } });
+  } else if (ctx?.body != null) {
+    const b = bs[ctx.body];
+    items.push({ head: b.name }, { label: "New child body…", run: () => newBodyDialog(b.name) });
+    if (S.sel.size) items.push({ label: `Move ${S.sel.size} selected part${S.sel.size > 1 ? "s" : ""} here`, run: () => dropParts([...S.sel], b.name) });
+    items.push("-", { label: "Delete body", run: () => deleteBody(ctx.body) });
+  } else {
+    items.push({ label: "New body…", run: () => newBodyDialog() });
+    if (S.sel.size) items.push({ label: "New body from the selected parts…", run: () => newBodyDialog() });
+  }
+  menu({ x: ev.clientX, y: ev.clientY }, items);
+}
+// ---- outliner: bodies with their joints and the model parts that ride them, then the machine's other units
+S.outOpen = new Set();
+function renderOutliner() {
+  const box = $("#outliner"); if (!box) return; const keepTop = box.scrollTop; box.textContent = "";
+  queueMicrotask(() => { box.scrollTop = keepTop; });
+  if (!S.project || S.project.source.kind === "none") { box.append(el("div", { class: "empty" }, "Nothing open yet. Use File → Project library.")); return; }
+  const it = item(), bs = it.body || [], blend = S.project.source.kind === "blend", filt = ($("#outl-filter").value || "").trim().toLowerCase();
+  const groups = new Map(bs.map((b) => [b.name, []])), left = [];
+  for (const o of S.scene?.objects || []) {
+    if (blend) { const a = assignOf(o.name); if (a.exclude || !a.part) { left.push(o.name); continue; } }
+    const b = bindOf(o.name).body; (groups.get(b) || left).push(o.name);
+  }
+  if (S.outOpenInit !== S.project.itemId + "|" + S.project.source.path) { S.outOpenInit = S.project.itemId + "|" + S.project.source.path; S.outOpen = new Set(bs[0] ? ["b:" + bs[0].name] : []); }
+  const row = (depth, o) => {
+    const r = el("div", { class: "tr" + (o.sel ? " sel" : "") + (o.sub ? " sub" : "") + (o.ex ? " ex" : ""), style: `--d:${depth}`, title: o.title || "", onclick: o.onclick },
+      el("span", { class: "ch", onclick: o.toggle ? (e) => { e.stopPropagation(); o.toggle(); } : null }, o.toggle ? (o.open ? "▼" : "▶") : ""),
+      o.color ? el("span", { class: "sw", style: `background:${o.color}` }) : null, el("span", { class: "nm" }, o.name), o.ct != null ? el("span", { class: "ct" }, o.ct) : null);
+    if (o.drag) { r.draggable = true; r.addEventListener("dragstart", (e) => { const names = S.sel.has(o.drag) ? [...S.sel] : [o.drag]; e.dataTransfer.setData("text/plain", JSON.stringify({ dt: "parts", names })); e.dataTransfer.effectAllowed = "move"; }); }
+    if (o.drop) {
+      r.addEventListener("dragover", (e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; r.classList.add("drop"); });
+      r.addEventListener("dragleave", () => r.classList.remove("drop"));
+      r.addEventListener("drop", (e) => { e.preventDefault(); r.classList.remove("drop"); try { const d = JSON.parse(e.dataTransfer.getData("text/plain")); if (d.dt === "parts") o.drop(d.names); } catch { /* not ours */ } });
+    }
+    if (o.ctx) r.addEventListener("contextmenu", (e) => outlinerMenu(e, o.ctx));
+    box.append(r);
+  };
+  const flip = (k) => () => { S.outOpen.has(k) ? S.outOpen.delete(k) : S.outOpen.add(k); renderOutliner(); };
+  const partRows = (names, depth, bodyName) => {
+    const shown = names.filter((n) => !filt || n.toLowerCase().includes(filt)).slice(0, 160);
+    for (const n of shown) row(depth, { name: n, sel: S.sel.has(n), sub: true, ex: blend && assignOf(n).exclude, drag: n, drop: bodyName ? (names) => dropParts(names, bodyName) : null, ctx: { part: n }, onclick: (e) => outlinerPick(n, e.ctrlKey || e.metaKey) });
+    const more = names.filter((n) => !filt || n.toLowerCase().includes(filt)).length - shown.length;
+    if (more > 0) row(depth, { name: `… ${more} more (use the filter)`, sub: true });
+  };
+  box.append(el("div", { class: "tgrp" }, "Bodies"));
+  bs.forEach((b, bi) => {
+    const parts = groups.get(b.name) || [], key = "b:" + b.name, open = S.outOpen.has(key) || (!!filt && parts.some((n) => n.toLowerCase().includes(filt)));
+    row(0, { name: b.name, color: "#" + BODY_COLORS[bi % BODY_COLORS.length].toString(16).padStart(6, "0"), ct: parts.length, open, toggle: flip(key), sel: S.osel?.table === "body" && S.osel.index === bi && !S.sel.size, drop: (names) => dropParts(names, b.name), ctx: { body: bi },
+      title: `${b.mass ?? "?"} kg, ${(b.shape || []).length} shape(s)`, onclick: () => selectItem("body", bi) });
+    if (open) {
+      joints().forEach((j, ji) => { if (j.child === b.name) row(1, { name: `${j.name}  (${j.kind} from ${j.parent})`, sub: true, sel: S.osel?.table === "joint" && S.osel.index === ji && !S.sel.size, onclick: () => selectItem("joint", ji) }); });
+      partRows(parts, 1, b.name);
+    }
+  });
+  if (left.length) { const open = S.outOpen.has("left") || !!filt; row(0, { name: blend ? "Left out of the model" : "Other parts", ct: left.length, open, toggle: flip("left"), onclick: flip("left"), drop: (names) => dropParts(names, "") }); if (open) partRows(left, 1, null); }
+  const units = unitRows();
+  if (units.length) {
+    box.append(el("div", { class: "tgrp" }, "Units"));
+    for (const u of units) { if (filt && !u.name.toLowerCase().includes(filt)) continue; row(0, { name: u.name, ct: u.table.replace(/_/g, " "), sel: S.osel?.table === u.table && item()[u.table]?.[S.osel.index]?.name === u.name && !S.sel.size, onclick: () => selectUnit(u.table, u.name) }); }
+  }
+}
+function outlinerPick(name, additive) {
+  if (additive) { S.sel.has(name) ? S.sel.delete(name) : S.sel.add(name); } else S.sel = new Set([name]);
+  S.selOverlay = null; S.osel = null; applyObjectStyles(); buildOverlays(); renderPanel(true); renderOutliner();
+}
+// ---- checks: the findings as a console
+function renderChecks() {
+  const box = $("#console"); if (!box) return; box.textContent = "";
+  const fs = S.findings || [], ne = fs.filter((f) => f.level === "error").length, nw = fs.length - ne;
+  const b = $("#chk-badge"); b.textContent = ""; if (ne) b.append(el("span", { class: "badge" }, ne)); if (nw) b.append(el("span", { class: "badge w" }, nw));
+  if (!S.project || S.project.source.kind === "none") return;
+  if (!fs.length) { box.append(el("div", { class: "empty ok" }, "All checks pass.")); return; }
+  for (const f of fs) box.append(el("div", { class: "find " + f.level, onclick: () => goWhere(f.where) }, el("span", { class: "l" }, f.level === "error" ? "ERROR" : "warn"), el("span", { class: "w", title: f.where }, f.where), el("span", {}, f.msg)));
+}
+function renderTabs() {
+  const badge = (id) => { const fs = S.findings.filter((f) => tabOfWhere(f.where) === id), ne = fs.filter((f) => f.level === "error").length, nw = fs.length - ne; return ne ? el("span", { class: "badge" }, ne) : nw ? el("span", { class: "badge w" }, nw) : null; };
+  const dt = $("#dtabs"); dt.textContent = "";
+  for (const [id, label] of DOCK_TABS) dt.append(el("button", { class: "dt" + (S.dock === id ? " on" : ""), onclick: () => goTab(id) }, label, badge(id)));
+  $("#vt-name").textContent = S.project?.item?.name || "Untitled";
+  renderOutliner(); renderChecks();
+}
+function renderDock(keepScroll) {
+  const p = $("#dockbody"); if (!p || !S.project || !L.bottom || L.bc) return;
+  const top = keepScroll ? p.scrollTop : 0;
+  p.textContent = ""; p.classList.toggle("sig", S.dock === "signals");
+  ({ signals: panelSignals, audio: panelAudio, model: panelModel, parts: panelParts, paint: panelPaint, joints: panelJoints, drive: panelDrive, controls: panelControls, extras: panelExtras, check: panelCheck })[S.dock](p);
+  if (keepScroll) p.scrollTop = top;
+}
+const WHERE_TAB = { sound: "audio", body: "bodies", wheels: "drive", axle: "drive", bogie: "drive", wheel_drive: "drive", steer: "joints", roll_spring: "joints", container: "extras", tailgate: "extras", parts: "parts", joint: "joints", ram: "joints", pump: "joints", seat: "drive", engine: "drive", track_pair: "drive", hydrostatic_drive: "drive", hitch: "drive", grade_hold: "drive", control: "controls", filter: "controls", mod: "extras", item: "extras", model: "extras", recovery: "extras" };
+const tabOfWhere = (w) => WHERE_TAB[(w || "").split(/[\[. ]/)[0]] || "extras";
+let panelScroll = 0;
+function renderPanel(keepScroll) {
+  const p = $("#panel");
+  if (keepScroll) panelScroll = p.scrollTop;
+  p.textContent = "";
+  if (!S.project) return;
+  panelProperties(p);
+  if (keepScroll) p.scrollTop = panelScroll;
+  $("#welcome").hidden = !!(S.scene && S.scene.objects.length) || S.project.source.kind !== "none";
+  renderDock(keepScroll); renderOutliner();
+}
+
+function panelModel(p) {
+  const src = S.project.source;
+  p.append(el("h3", {}, "Source"));
+  if (src.kind === "none") {
+    p.append(el("div", { class: "note" }, "No model loaded. Start from a .blend, or open a built mod (.zip or folder) to edit it."),
+      el("div", { class: "row" }, el("button", { class: "primary", onclick: libraryDialog }, "Project library…")));
+    return;
+  }
+  if (src.items && src.items.length > 1) {
+    const sel = el("select", {}, ...src.items.map((i) => el("option", { value: i, selected: i === S.project.itemId }, i)));
+    sel.onchange = () => openPath(src.path, sel.value);
+    p.append(el("div", { class: "row" }, el("label", {}, "item"), sel), el("div", { class: "help" }, "This mod holds several items; each opens on its own."));
+  }
+  p.append(el("div", { class: "row" }, el("label", {}, "kind"), el("span", {}, src.kind === "blend" ? "Blender file" : "Mod folder (mesh)")),
+    el("div", { class: "row" }, el("label", {}, "path"), el("span", { class: "dim", style: "word-break:break-all" }, src.path)));
+  if (S.notes.length) p.append(...S.notes.map((n) => el("div", { class: "note" }, n)));
+  if (src.kind === "blend") {
+    const fw = el("select", {}, ...[["NEG_Y", "−Y (Blender default front)"], ["POS_Y", "+Y"], ["NEG_X", "−X"], ["POS_X", "+X"]].map(([v, l]) => el("option", { value: v, selected: src.forward === v }, l)));
+    fw.addEventListener("change", () => { src.forward = fw.value; reloadSceneAfterFrameChange(); });
+    const sc = el("input", { type: "number", step: "0.01", value: src.scale ?? 1 });
+    sc.addEventListener("change", () => { src.scale = Number(sc.value) || 1; reloadSceneAfterFrameChange(); });
+    p.append(el("div", { class: "row" }, el("label", { title: "The Blender axis the front of the vehicle points along" }, "front faces"), el("div", { class: "f" }, fw)),
+      el("div", { class: "row" }, el("label", { title: "Multiplies the whole model" }, "scale"), el("div", { class: "f" }, sc)),
+      el("div", { class: "row" }, ...["x", "y", "z"].map((a, i) => { const inp = el("input", { type: "number", step: "0.05", value: src.shift?.[i] ?? 0 }); inp.addEventListener("change", () => { src.shift ||= [0, 0, 0]; src.shift[i] = Number(inp.value) || 0; reloadSceneAfterFrameChange(); }); return el("div", { class: "f" }, inp); }), el("span", { class: "dim" }, "shift (m)")),
+      el("div", { class: "row" },
+        el("button", { title: "Re-read the .blend (after you saved it in Blender)", onclick: rescan }, "Re-read .blend"),
+        el("button", { title: "Rebuild parts, body, tracks, seat, engine and drive from the model (replaces your current item)", onclick: autoSetup }, "Auto-setup…")));
+    p.append(el("div", { class: "help" }, "Shift moves the model so the origin sits on the ground at its centre, the frame working mods use."));
+  } else if (S.mesh) {
+    p.append(el("div", { class: "help" }, S.mesh.error ? "Mesh problem: " + S.mesh.error : `Mesh: ${(S.mesh.bytes / 1e6).toFixed(2)} MB, ${S.mesh.parts.length} parts, ${S.mesh.triangles} triangles, ${S.mesh.areas.length} paint areas. The mesh is kept as is; edit the item numbers in the other tabs.`));
+  }
+  if (src.kind !== "blend") { buildSceneInfo(p); return; }
+  // outliner
+  p.append(el("h3", {}, `Objects (${S.scene?.objects.length || 0})`));
+  const filt = el("input", { type: "text", placeholder: "filter…", value: S.filter || "" });
+  const list = el("div", { class: "ol" });
+  const fill = () => {
+    list.textContent = "";
+    const q = (S.filter || "").toLowerCase();
+    const objs = (S.scene?.objects || []).filter((o) => !q || o.name.toLowerCase().includes(q));
+    for (const o of objs.slice(0, 400)) {
+      const a = assignOf(o.name), out = a.exclude || !a.part;
+      list.append(el("div", { class: "it" + (S.sel.has(o.name) ? " sel" : "") + (out ? " ex" : ""), onclick: (e) => {
+        if (e.ctrlKey || e.metaKey) { S.sel.has(o.name) ? S.sel.delete(o.name) : S.sel.add(o.name); } else S.sel = new Set([o.name]);
+        S.selOverlay = null; applyObjectStyles(); buildOverlays(); fill(); selInfo.replaceWith(selInfo = mkSelInfo());
+      } }, el("span", { class: "sw", style: `background:#${(a.part ? partColor(a.part) : 0x555555).toString(16).padStart(6, "0")}` }), el("span", { class: "n", title: o.name }, o.name), el("span", { class: "p" }, a.exclude ? "left out" : a.part || "—")));
+    }
+    if (objs.length > 400) list.append(el("div", { class: "help", style: "padding:4px 8px" }, `${objs.length - 400} more: use the filter`));
+  };
+  filt.addEventListener("input", () => { S.filter = filt.value; fill(); });
+  const mkSelInfo = () => {
+    const n = S.sel.size, parts = partNames();
+    const to = el("select", {}, ...parts.map((x) => el("option", { value: x }, x)));
+    const apply = (f) => { for (const name of S.sel) (S.project.assign ||= {})[name] = f(S.project.assign[name]); changed(); renderPanel(true); };
+    return el("div", {}, el("div", { class: "help" }, n ? `${n} selected` : "Click objects in the viewport or the list (Ctrl adds)."),
+      bindControls(S.sel),
+      el("div", { class: "row" }, to, el("button", { disabled: !n, onclick: () => apply(() => ({ part: to.value })) }, "Assign to part"),
+        el("button", { disabled: !n, onclick: () => apply(() => ({ exclude: true })) }, "Leave out")),
+      el("div", { class: "row" }, el("button", { onclick: () => { S.sel = new Set((S.scene.objects).filter((o) => o.name.toLowerCase().includes((S.filter || "").toLowerCase())).map((o) => o.name)); applyObjectStyles(); renderPanel(true); } }, "Select filtered"),
+        el("button", { disabled: !n, onclick: () => frameBox(selectionBox()) }, "Frame (F)")));
+  };
+  let selInfo = mkSelInfo();
+  p.append(filt, list, selInfo);
+  fill();
+  p.append(el("div", { class: "help" }, "Objects hidden in Blender start out left out (a hidden parent does not hide its children, as in Blender). Left-out objects are drawn faint (View > show left-out)."));
+}
+// ---- binding model parts to the bodies they ride, by hand
+// A blend project: the objects move into the body's part (a part is made for the body if it has none, hung where its joint hangs it).
+// An opened mod: a manual binding, kept in the project, shown in the preview, and written into the mod's rig file as [[posed]] rows on export.
+function bindToBody(names, bodyName) {
+  const list = [...names]; if (!list.length) { toast("Select some parts first (click them in the viewport or the list).", true); return; }
+  if (S.project.source.kind === "blend") {
+    const b = bodies().find((x) => x.name === bodyName); if (!b) return;
+    if (!b.part) {
+      const j = joints().find((x) => x.child === b.name), parentBody = j && bodies().find((x) => x.name === j.parent);
+      let nm = b.name.slice(0, 31); for (let n = 2; S.project.parts.some((p) => p.name === nm); n++) nm = (b.name.slice(0, 28) + n);
+      S.project.parts.push({ name: nm, parent: parentBody?.part || S.project.parts[0]?.name || null, origin: j?.at ? clone(j.at) : [0, 0, 0], keep: false });
+      b.part = nm;
+    }
+    for (const n of list) (S.project.assign ||= {})[n] = { part: b.part };
+    toast(`${list.length} object(s) now ride ${bodyName}.`);
+  } else {
+    const m = (S.project.bind ||= {});
+    for (const n of list) { if (bodyName) m[n] = bodyName; else delete m[n]; }
+    toast(bodyName ? `${list.length} part(s) bound to ${bodyName}.` : `${list.length} part(s) back to automatic.`);
+  }
+  changed(); renderPanel(true); renderOutliner();
+}
+function bindControls(names) {
+  const sel = el("select", {}, ...bodies().map((b) => el("option", { value: b.name }, b.name)));
+  return el("div", { class: "row" }, el("label", { title: "The body the selected parts move with" }, "ride body"), el("div", { class: "f" }, sel),
+    el("button", { disabled: !names.size, onclick: () => bindToBody(names, sel.value) }, "Bind selected"),
+    S.project.source.kind === "blend" ? null : el("button", { disabled: !names.size, title: "Drop the manual binding: back to what the rig file, a body's part or the tree gives", onclick: () => bindToBody(names, "") }, "Auto"));
+}
+function buildSceneInfo(p) {
+  p.append(el("h3", {}, "Parts and the bodies they ride"));
+  p.append(el("div", { class: "help" }, "Click parts in the viewport or the list (Ctrl adds), choose the body they ride and press Bind. The pose preview moves each part with its body. For an opened mod the binding is written into its rig file as [[posed]] rows when you export. A part that is only on the first body by default is marked."));
+  p.append(bindControls(S.sel));
+  const list = el("div", { class: "ol", style: "max-height:420px" });
+  const multi = bodies().length > 1;
+  for (const o of S.scene.objects) {
+    const b = bindOf(o.name), manual = b.src.startsWith("manual");
+    const warn = multi && b.src.startsWith("default");
+    list.append(el("div", { class: "it" + (S.sel.has(o.name) ? " sel" : ""), onclick: (e) => {
+      if (e.ctrlKey || e.metaKey) { S.sel.has(o.name) ? S.sel.delete(o.name) : S.sel.add(o.name); } else S.sel = new Set([o.name]);
+      S.selOverlay = null; applyObjectStyles(); buildOverlays(); renderPanel(true);
+    } }, el("span", { class: "sw", style: `background:#${partColor(o.name).toString(16).padStart(6, "0")}` }), el("span", { class: "n", title: o.name }, o.name),
+      el("span", { class: "p", style: `max-width:170px;${manual ? "color:var(--acc)" : warn ? "color:var(--warn)" : ""}`, title: b.src }, `${b.body} · ${b.src.split(" (")[0]}`)));
+  }
+  p.append(list);
+  const manualN = Object.keys(S.project.bind || {}).length;
+  if (manualN) p.append(el("div", { class: "help" }, `${manualN} manual binding(s) in this project.`));
+}
+
+async function reloadSceneAfterFrameChange() {
+  changed(false); await loadScene(); frameAll(); renderPanel(true);
+}
+async function rescan() {
+  await busy("Reading the .blend in Blender…", async () => {
+    try { await api("rescan", { forward: S.project.source.forward, scale: S.project.source.scale || 1 }); await loadScene(); toast("Re-read the .blend."); } catch (e) { toast(e.message, true); }
+  });
+}
+async function autoSetup() {
+  let t;
+  try { await pushProjectNow(); t = await api("templates"); } catch (e) { toast(e.message, true); return; }
+  let pick = t.suggested;
+  const list = el("div", {}, ...t.templates.map((x) => {
+    const r = el("input", { type: "radio", name: "tpl", value: x.id, checked: x.id === pick });
+    r.addEventListener("change", () => { pick = x.id; });
+    return el("label", { class: "card", style: "display:block;padding:8px 10px;cursor:pointer" }, el("div", { style: "display:flex;gap:8px;align-items:center" }, r, el("b", {}, x.title), x.id === t.suggested ? el("span", { class: "dim" }, "(suggested for this model)") : null), el("div", { class: "help" }, x.desc));
+  }));
+  modal("Auto-setup: what kind of machine is this?", el("div", {}, el("div", { class: "help" }, "Builds the parts, body, tracks, seat, engine, controls and drive for that kind of machine from the model. Everything it makes is a guess to tune. This replaces the current parts and item."), list),
+    [{ label: "Cancel" }, { label: "Build it", primary: true, run: async (close) => {
+      close();
+      await busy("Setting up…", async () => {
+        try { const st = await api("auto", { template: pick }); applyState(st); S.notes = st.notes; await loadScene(); frameAll(); buildOverlays(); renderTabs(); renderPanel(); } catch (e) { toast(e.message, true); }
+      });
+    } }]);
+}
+
+async function pushProjectNow() { clearTimeout(saveTimer); const r = await api("project", S.project); S.findings = r.findings; }
+
+// -- parts
+function panelParts(p) {
+  const src = S.project.source;
+  p.append(el("h3", {}, "Mesh parts", el("span", { class: "sp" }), src.kind === "blend" ? el("button", { class: "small", onclick: () => { S.project.parts.push({ name: "part" + S.project.parts.length, parent: S.project.parts[0]?.name || null, origin: [0, 0, 0], keep: false }); changed(); renderPanel(true); } }, "+ Add") : null));
+  p.append(el("div", { class: "help" }, "A part is a piece of the mesh that a body (or a gimbal axis, or the seat) names with `part`; parts under it ride with it. Vertices are stored relative to the part's origin. Make one part per moving body, origin at its joint pivot; the first part is the root."));
+  if (src.kind !== "blend") { buildSceneInfo(p); return; }
+  const counts = {};
+  for (const [n, a] of Object.entries(S.project.assign || {})) if (a.part) counts[a.part] = (counts[a.part] || 0) + 1;
+  S.project.parts.forEach((pt, i) => {
+    const body = el("div");
+    const upd = () => changed();
+    body.append(
+      row("name", textInput(pt.name, (v) => { const old = pt.name; pt.name = v; for (const a of Object.values(S.project.assign)) if (a.part === old) a.part = v; for (const q of S.project.parts) if (q.parent === old) q.parent = v; renameRefs(old, v); upd(); })),
+      i === 0 ? el("div", { class: "help" }, "root part (origin is the model's origin)") : row("parent", select(["", ...S.project.parts.filter((q, j) => j < i).map((q) => q.name)], pt.parent || "", (v) => { pt.parent = v || null; upd(); })),
+      row("keep detail", checkbox(!!pt.keep, (v) => { pt.keep = v; upd(); }), "never decimate"));
+    body.append(fieldRow({ key: "origin", type: "vec3", step: 0.05, min: -20, max: 20 }, pt, upd, { label: `${pt.name} origin` }));
+    body.append(el("div", { class: "row" }, el("button", { class: "small", disabled: !S.sel.size, onclick: () => { const b = selectionBox(); const c = b.getCenter(new THREE.Vector3()); pt.origin = [r3(c.x), r3(c.y), r3(c.z)]; upd(); renderPanel(true); } }, "origin → selection centre"),
+      el("button", { class: "small", disabled: !S.sel.size, onclick: () => { for (const n of S.sel) S.project.assign[n] = { part: pt.name }; changed(); renderPanel(true); } }, "assign selection here"),
+      el("span", { class: "dim" }, `${counts[pt.name] || 0} objects`)));
+    p.append(card(pt.name + (i === 0 ? " (root)" : ""), body, { collapsed: S.project.parts.length > 3, actions: i === 0 ? [] : [el("button", { class: "small danger", onclick: () => { const old = pt.name; S.project.parts.splice(i, 1); for (const a of Object.values(S.project.assign)) if (a.part === old) a.part = S.project.parts[0].name; changed(); renderPanel(true); } }, "✕")] }));
+  });
+}
+function renameRefs(old, nw) {
+  const it = item();
+  for (const t of ["body", "seat", "lamp", "key_fob", "exhaust"]) for (const e of (Array.isArray(it[t]) ? it[t] : it[t] ? [it[t]] : [])) if (e.part === old) e.part = nw;
+  for (const j of it.joint || []) for (const a of j.axes || []) if (a.part === old) a.part = nw;
+}
+const row = (label, ctl, help) => el("div", { class: "row" }, el("label", {}, label), el("div", { class: "f" }, ctl), help ? el("span", { class: "dim", style: "font-size:11px" }, help) : null);
+const textInput = (v, cb) => { const i = el("input", { type: "text", value: v ?? "" }); i.addEventListener("change", () => cb(i.value)); return i; };
+const checkbox = (v, cb) => { const i = el("input", { type: "checkbox", checked: v }); i.addEventListener("change", () => cb(i.checked)); return i; };
+const select = (opts, v, cb) => { const s = el("select", {}, ...opts.map((o) => el("option", { value: o, selected: o === v }, o === "" ? "(none)" : o))); s.addEventListener("change", () => cb(s.value)); return s; };
+
+// [model.paint]: a colour for each paint area of the model
+function paintMap() { const m = (item().model ||= { file: (S.project.itemId || "vehicle") + ".mesh" }); return (m.paint ||= {}); }
+// -- paint: areas the player can repaint, and what slot each material is in
+const SLOT_HELP = { paint: "the body colour, repaintable through its area", trim: "plastic and trim", rubber: "rubber", steel: "bare metal", dark: "dark parts", glass: "glass", lamp: "lights", beacon: "beacon lights", baked: "baked", mirror: "mirrors (at most 4096 triangles)" };
+function panelPaint(p) {
+  const it = item();
+  const areas = Object.keys(paintMap());
+  const blend = S.project.source.kind === "blend";
+  p.append(el("h3", {}, `Paint areas (${areas.length} of 32)`, el("span", { class: "sp" }), blend ? el("button", { class: "small", onclick: () => { let n = 1; while (paintMap()["area" + n]) n++; paintMap()["area" + n] = [0.6, 0.6, 0.6]; changed(); renderPanel(true); } }, "+ Add") : null));
+  p.append(el("div", { class: "help" }, "The game has no textures. Each material goes in one of its slots; a paint area is a colour the player can repaint, and the model's other colours are vertex colours under their slot. A [paint] key must name an area of the model."));
+  const hex = (c) => "#" + c.map((x) => Math.round(Math.max(0, Math.min(1, x)) * 255).toString(16).padStart(2, "0")).join("");
+  const unhex = (h) => [1, 3, 5].map((i) => r3(parseInt(h.slice(i, i + 2), 16) / 255));
+  for (const a of areas) {
+    const uses = Object.entries(S.project.areas || {}).filter(([, v]) => v === a).length;
+    const col = el("input", { type: "color", value: hex(paintMap()[a]) });
+    col.addEventListener("input", () => { paintMap()[a] = unhex(col.value); changed(false); applyObjectStyles(); });
+    const nm = el("input", { type: "text", value: a, disabled: !blend });
+    nm.addEventListener("change", () => {
+      const v = nm.value.trim().toLowerCase().replace(/[^a-z0-9_]/g, "_").slice(0, 31);
+      if (!v || (v !== a && paintMap()[v])) { nm.value = a; return; }
+      const np = {}; for (const [k, c] of Object.entries(paintMap())) np[k === a ? v : k] = c; item().model.paint = np;
+      for (const [m, ar] of Object.entries(S.project.areas || {})) if (ar === a) S.project.areas[m] = v;
+      changed(); renderPanel(true);
+    });
+    p.append(el("div", { class: "row" }, col, nm, el("span", { class: "dim" }, uses ? `${uses} mat.` : ""), blend ? el("button", { class: "small danger", title: "Remove (its materials leave the area)", onclick: () => {
+      delete paintMap()[a]; for (const [m, ar] of Object.entries(S.project.areas || {})) if (ar === a) S.project.areas[m] = "";
+      changed(); renderPanel(true); } }, "✕") : null));
+  }
+  if (!blend) {
+    p.append(el("h3", {}, "Materials in the mesh"));
+    for (const m of S.scene?.materials || []) p.append(el("div", { class: "row" }, colorInput(m), el("span", {}, m.name), el("span", { class: "dim" }, SLOT_HELP[m.slot] || "")));
+    return;
+  }
+  p.append(el("h3", {}, "Colour under slots"));
+  const vc = S.project.export ||= {};
+  const vsel = select(["fixed", "all", "none"], vc.vertex_colors || "fixed", (v) => { vc.vertex_colors = v; changed(false); });
+  p.append(row("vertex colours", vsel), el("div", { class: "help" }, "fixed: every material outside a paint area keeps its Blender colour as vertex colour; all: areas too; none: white. How the game combines vertex colour with a paint colour is untested."));
+  p.append(el("h3", {}, `Materials (${S.scene?.materials.length || 0})`));
+  const slotNames = S.schema.machineSlots;
+  for (const m of S.scene?.materials || []) {
+    const slot = (S.project.slots ||= {})[m.name] || "paint";
+    const area = S.project.areas?.[m.name] ?? "";
+    const ss = select(slotNames, slot, (v) => {
+      S.project.slots[m.name] = v;
+      if (v === "paint" && !S.project.areas[m.name]) { const a = (m.name || "paint").toLowerCase().replace(/[^a-z0-9_]/g, "_").slice(0, 31) || "paint"; S.project.areas[m.name] = a; paintMap()[a] ||= m.color; }
+      if (v !== "paint") S.project.areas[m.name] = "";
+      changed(); renderPanel(true);
+    });
+    ss.title = SLOT_HELP[slot] || "";
+    const as = select(["", ...areas], area, (v) => { (S.project.areas ||= {})[m.name] = v; changed(); renderPanel(true); });
+    if (slot === "paint" && !area) as.classList.add("bad");
+    p.append(el("div", { class: "row" }, colorInput(m), el("span", { style: "flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap", title: m.name }, m.name),
+      el("div", { class: "f", style: "flex:none;width:96px" }, ss), el("div", { class: "f", style: "flex:none;width:120px" }, as)));
+  }
+}
+
+
+function panelDrive(p) {
+  p.append(el("div", { class: "help" }, "A machine you sit in stands on a pair of tracks (driven by a hydrostatic drive) or on wheels (driven by a wheel drive), never both. A seat needs an engine and one of those. Each unit row has a name, and rows talk through signals written \"unit.output\" (e.g. travel.left)."));
+  for (const t of ["seat", "engine", "track_pair", "hydrostatic_drive"]) p.append(arraySection(t));
+  p.append(el("h3", {}, "Wheels"), el("div", { class: "help" }, "Wheels are mirrored pairs on axles (a machine rolls on tracks or on axles, not both) and stand on exactly two axle lines: each axle that is no bogie's, and each bogie. A wheel does not steer: a wheeled machine steers by an articulation (Joints tab) with a steer row."), singleSection("wheels"), arraySection("axle", { titleOf: (a) => `${a.name || "axle"} on ${a.body || "?"}, z ${a.z ?? "?"}` }), arraySection("bogie"), arraySection("wheel_drive"));
+  for (const t of ["hitch", "grade_hold"]) p.append(arraySection(t));
+}
+// ---- handle mode and fitting boxes to a part
+function setGizmoMode(m) { S.gizmoMode = m; buildGizmo(); renderPanel(true); redraw(); }
+function modeButtons() {
+  const t = targetOf(S.selOverlay), ok = shapeIsBox(t);
+  const b = (m, label, key) => el("button", { class: "small" + (S.gizmoMode === m ? " primary" : ""), disabled: !ok && m !== "move", title: `${label} (${key})`, onclick: () => setGizmoMode(m) }, label);
+  return el("div", { class: "row" }, el("label", {}, "handles"), b("move", "Move", "W"), b("size", "Size", "E"), b("rot", "Rotate", "R"),
+    el("span", { class: "dim" }, ok ? "Shift snaps coarser" : "select a box shape to size or turn it"));
+}
+// the vertices of the selected model objects in the item's frame, at rest
+function selectedPoints(limit) {
+  const pts = [], v = new THREE.Vector3();
+  for (const n of S.sel) {
+    const m = objMeshes.get(n); if (!m) continue;
+    const a = m.geometry.attributes.position, step = Math.max(1, Math.floor((a.count * S.sel.size) / limit));
+    for (let i = 0; i < a.count; i += step) { v.fromBufferAttribute(a, i).applyMatrix4(modelGroup.matrix); pts.push(v.clone()); }
+  }
+  return pts;
+}
+// split the points along their long direction (in the plane across `axis`) into `n` slices; each slice becomes a box turned about `axis` to the slice's own direction
+function fitBoxes(pts, n, axis, overlap) {
+  const P = [[1, 2], [0, 2], [0, 1]][axis]; // the plane's two coordinates: x -> (y,z), y -> (x,z), z -> (x,y)
+  const get = (p) => [p.getComponent(P[0]), p.getComponent(P[1])];
+  const dirOf = (set) => {
+    let mx = 0, my = 0; for (const p of set) { const [a, b] = get(p); mx += a; my += b; } mx /= set.length; my /= set.length;
+    let sxx = 0, sxy = 0, syy = 0; for (const p of set) { const [a, b] = get(p); sxx += (a - mx) ** 2; sxy += (a - mx) * (b - my); syy += (b - my) ** 2; }
+    const th = 0.5 * Math.atan2(2 * sxy, sxx - syy); return [Math.cos(th), Math.sin(th)];
+  };
+  // the long direction u in the plane; keep it pointing to +second coordinate (forward or up) so slices run in order
+  let u = dirOf(pts); if (u[1] < 0 || (u[1] === 0 && u[0] < 0)) u = [-u[0], -u[1]];
+  const t = pts.map((p) => { const [a, b] = get(p); return a * u[0] + b * u[1]; });
+  const t0 = Math.min(...t), t1 = Math.max(...t), step = (t1 - t0) / n, boxes = [];
+  for (let k = 0; k < n; k++) {
+    const lo = t0 + k * step - overlap * step, hi = t0 + (k + 1) * step + overlap * step;
+    const set = pts.filter((_, i) => t[i] >= lo && t[i] <= hi); if (set.length < 8) continue;
+    let d = dirOf(set); if (d[1] < 0 || (d[1] === 0 && d[0] < 0)) d = [-d[0], -d[1]];
+    // the box's long local axis is z (about x or y) or y (about z); turn it onto d
+    const th = axis === 0 ? Math.atan2(-d[0], d[1]) : axis === 1 ? Math.atan2(d[0], d[1]) : Math.atan2(-d[0], d[1]);
+    const R = new THREE.Matrix4().makeRotationAxis(new THREE.Vector3(...[[1, 0, 0], [0, 1, 0], [0, 0, 1]][axis]), th), Ri = R.clone().invert();
+    const lo3 = new THREE.Vector3(1e9, 1e9, 1e9), hi3 = new THREE.Vector3(-1e9, -1e9, -1e9);
+    for (const p of set) { const q = p.clone().applyMatrix4(Ri); lo3.min(q); hi3.max(q); }
+    const mid = lo3.clone().add(hi3).multiplyScalar(0.5), half = hi3.clone().sub(lo3).multiplyScalar(0.5), c = mid.clone().applyMatrix4(R);
+    const deg = [0, 0, 0]; deg[axis] = (th * 180) / Math.PI;
+    const sh = { box: [r3(Math.max(0.01, half.x)), r3(Math.max(0.01, half.y)), r3(Math.max(0.01, half.z))], at: [r3(c.x), r3(c.y), r3(c.z)] };
+    if (Math.abs(deg[axis]) > 0.05) sh.rot_deg = deg.map((x) => r3(x));
+    boxes.push(sh);
+  }
+  return boxes;
+}
+function fitTool() {
+  const it = item(), bodies = it.body || [];
+  const sel = el("select", {}, ...bodies.map((b) => el("option", { value: b.name }, b.name)));
+  const cnt = el("input", { type: "number", min: 1, max: 12, value: 3, style: "width:56px" });
+  const ax = el("select", {}, el("option", { value: 0 }, "x (a side view: boom, stick, arm)"), el("option", { value: 1 }, "y (turns about up)"), el("option", { value: 2 }, "z (turns about forward)"));
+  const rep = el("input", { type: "checkbox" }); rep.checked = true;
+  const go = () => {
+    if (isPosed()) { toast("Reset the pose first: boxes are fitted to the model at rest.", true); return; }
+    if (!S.sel.size) { toast("Select the model parts of this body first (click them in the viewport).", true); return; }
+    const b = bodies.find((x) => x.name === sel.value); if (!b) { toast("Add a body first.", true); return; }
+    const pts = selectedPoints(60000); if (pts.length < 16) { toast("Too little geometry selected.", true); return; }
+    const boxes = fitBoxes(pts, Math.max(1, Math.min(12, Number(cnt.value) || 1)), Number(ax.value), 0.06);
+    if (!boxes.length) { toast("Could not fit boxes to that selection.", true); return; }
+    const keep = rep.checked ? [] : b.shape || [];
+    if (keep.length + boxes.length > 32) { toast("A body holds at most 32 boxes.", true); return; }
+    b.shape = [...keep, ...boxes];
+    S.selOverlay = null; changed(); buildOverlays(); renderPanel(true); toast(`${boxes.length} box${boxes.length > 1 ? "es" : ""} fitted to ${b.name}.`);
+  };
+  return el("div", { class: "card" }, el("div", { class: "help" }, "Fit angled boxes to the selected model parts: they are split along their long direction, and each slice becomes one box turned to follow it, slightly overlapping the next. Overlapping boxes count twice in a body's mass and centre of mass, so set `center_of_mass` and `inertia` yourself if that matters."),
+    el("div", { class: "row" }, el("label", {}, "body"), sel), el("div", { class: "row" }, el("label", {}, "boxes"), cnt), el("div", { class: "row" }, el("label", {}, "turn about"), ax),
+    el("div", { class: "row" }, el("label", {}, "replace shapes"), rep), el("div", { class: "row" }, el("button", { class: "primary", onclick: go }, "Fit boxes to selected parts"), el("span", { class: "dim" }, `${S.sel.size} selected`)));
+}
+const panelBodies = (p) => {
+  p.append(el("div", { class: "help" }, "Rigid bodies: the first is the root and every other hangs from a joint. A body's shapes (drawn in the viewport) are what the physics collides with: click a shape to move it with the arrows. `part` names the model part that draws the body."));
+  p.append(arraySection("body", { titleOf: (b) => `${b.name || "body"} — ${(b.shape || []).length} shapes, ${b.mass ?? "?"} kg${b.cut ? ", cuts" : ""}` }));
+  p.append(modeButtons(), fitTool());
+  p.append(el("div", { class: "row" }, el("button", { title: "Set the selected shape to the bounding box of the selected objects", onclick: boxFromSelection }, "Selected shape ← selected objects")));
+};
+function boxFromSelection() {
+  const s = S.selOverlay; if (!s || s.sub !== "shape") { toast("Select a box shape first (click it in the viewport or open its card).", true); return; }
+  const b = selectionBox(); if (b.isEmpty()) { toast("Select some objects first.", true); return; }
+  const c = b.getCenter(new THREE.Vector3()), z = b.getSize(new THREE.Vector3());
+  const sh = item().body[s.index].shape[s.si];
+  delete sh.profile; delete sh.width; delete sh.thickness;
+  sh.at = [r3(c.x), r3(c.y), r3(c.z)]; sh.box = [r3(Math.max(0.01, z.x / 2)), r3(Math.max(0.01, z.y / 2)), r3(Math.max(0.01, z.z / 2))];
+  changed(); renderPanel(true);
+}
+// sliders that pose the joints so you can see (and place points on) a part that moves
+function poseControls() {
+  const rows = [];
+  for (const j of joints()) {
+    if (j.kind === "gimbal" || j.kind === "articulation") { for (const a of j.axes || []) if (!a.set && a.min_deg != null) rows.push([`${j.name}.${a.name}`, a.min_deg, a.max_deg, "°"]); }
+    else if (j.kind === "hinge") { if (j.min_deg != null) rows.push([j.name, j.min_deg, j.max_deg, "°"]); }
+    else if (j.min != null) rows.push([j.name, j.min, j.max, " m"]);
+  }
+  const box = el("div");
+  if (!rows.length) return el("div", { class: "help" }, "Add a joint to pose it.");
+  for (const [key, lo, hi, unit] of rows) {
+    const val = el("span", { class: "dim", style: "width:64px;text-align:right" }, `${(S.pose[key] || 0).toFixed(1)}${unit}`);
+    const sl = el("input", { type: "range", min: lo, max: hi, step: unit === "°" ? 0.5 : 0.01, value: S.pose[key] || 0, style: "flex:1" });
+    sl.addEventListener("input", () => { S.pose[key] = Number(sl.value); val.textContent = `${Number(sl.value).toFixed(1)}${unit}`; buildOverlays(); });
+    box.append(el("div", { class: "row" }, el("label", { title: key }, key), sl, val));
+  }
+  box.append(el("div", { class: "row" }, el("button", { class: "small", onclick: () => { S.pose = {}; buildOverlays(); renderPanel(true); } }, "Rest pose"),
+    el("span", { class: "help" }, "Bodies, their model parts, shapes and tow points swing with each joint. Points are stored in the rest pose.")));
+  return box;
+}
+const panelJoints = (p) => {
+  p.append(el("h3", {}, "Joints and rams"), ramTable(), el("h3", {}, "Pose preview"), poseControls());
+  p.append(el("div", { class: "help" }, "A joint lets its child body move against its parent: a hinge, a slider, or a gimbal (up to four axes at one point). Write each joint after the joint its parent hangs from. A ram on a joint axis moves it; a pump on the engine feeds the rams."));
+  p.append(arraySection("joint", { titleOf: (j) => `${j.name || "joint"} (${j.kind}): ${j.parent} → ${j.child}` }), arraySection("pump"), arraySection("ram", { titleOf: (r) => `${r.name || "ram"} on ${r.joint || "?"}` }), arraySection("steer"), arraySection("roll_spring"));
+};
+const panelControls = (p) => {
+  p.append(el("div", { class: "help" }, "Each axis, hold, press or toggle is a row of the player's bindings and a named signal `<name>.value`. A select is the speed range. A travel mix turns throttle and steer into the two belts' levers. Controls need a seat."));
+  p.append(arraySection("control", { titleOf: (c) => `${c.name || "control"} (${c.kind || "axis"})` }), arraySection("filter"));
+};
+function panelExtras(p) {
+  const it = item(), m = S.project.mod;
+  p.append(el("h3", {}, "Item and mod"));
+  p.append(row("item name", textInput(it.name, (v) => { it.name = v; changed(false); })), el("div", { class: "help" }, "Shown at the station and on the Mods page (up to 64 bytes)."));
+  p.append(row("mod id", textInput(m.id, (v) => { m.id = v; changed(false); })), row("mod name", textInput(m.name, (v) => { m.name = v; changed(false); })), row("author", textInput(m.author, (v) => { m.author = v; changed(false); })),
+    row("version", (() => { const i = el("input", { type: "number", step: 1, value: m.version }); i.addEventListener("change", () => { m.version = Math.max(0, Math.round(Number(i.value) || 1)); changed(false); }); return i; })()),
+    row("item id", textInput(S.project.itemId, (v) => { S.project.itemId = v; changed(false); }), "a-z 0-9 _"));
+  p.append(el("div", { class: "help" }, "Ids are 1 to 32 of a-z 0-9 _, starting with a letter, not ending in _ and digits. Files are named after the item id."));
+  p.append(arraySection("recovery", { titleOf: (r, i) => `tow point ${i + 1} (${r.side})` }));
+  p.append(singleSection("model"), singleSection("scripts"), singleSection("tune"));
+  p.append(el("div", { class: "row" }, el("button", { class: "small", onclick: () => pickFile("Pick a .luau, .wav, .toml (rig/walk) or .coarse file to include", [".luau", ".wav", ".toml", ".coarse", ".jpg"], async (path) => {
+    const name = path.split(/[\\/]/).pop();
+    if (name.endsWith(".jpg")) (S.project.files ||= {}).picture = path;
+    else {
+      (S.project.files ||= {})[name] = path;
+      if (name.endsWith(".luau")) { const k = /render/i.test(name) ? "render" : /cab/i.test(name) ? "cab" : "step"; (item().scripts ||= {})[k] = name; }
+    }
+    changed(); renderPanel(true); await pushProjectNow(); renderTabs(); toast("Added " + name + (name.endsWith(".wav") ? ": name it in a voice row" : "")); }) }, "Add file from disk…"),
+    el("span", { class: "dim" }, Object.keys(S.project.files || {}).join(", "))));
+  for (const t of ["container", "tailgate"]) p.append(arraySection(t));
+  for (const t of ["lamp"]) p.append(arraySection(t));
+  for (const t of ["wipers", "exhaust", "warning_light"]) p.append(singleSection(t));
+  for (const t of ["tell_tale", "key_fob", "driver", "screen", "light_bar", "engine_voice", "pump_voice", "track_voice", "klonk", "horn", "bed_voice", "jolt_voice", "drive_voice"]) p.append(arraySection(t));
+}
+
+function panelCheck(p) {
+  const fs = S.findings, ne = fs.filter((f) => f.level === "error").length;
+  p.append(el("h3", {}, "Check", el("span", { class: "sp" }), el("span", { class: ne ? "" : "ok" }, ne ? `${ne} errors` : fs.length ? "no errors" : "all checks pass")));
+  p.append(el("div", { class: "help" }, "Offline version of the game's rules. A pass is no guarantee: the game reports one problem per launch and some rules are not recovered yet."));
+  if (!fs.length) p.append(el("div", { class: "note", style: "border-color:#2f6a43;background:#1c2a21;color:#b8e6c6" }, "Nothing to fix."));
+  for (const f of fs) p.append(el("div", { class: "find " + f.level, onclick: () => goTab(tabOfWhere(f.where)) }, el("span", { class: "l" }, f.level === "error" ? "ERROR" : "warn"), el("span", { class: "w" }, f.where), el("span", {}, f.msg)));
+  p.append(el("h3", {}, "Export"));
+  const dir = el("input", { type: "text", value: S.project.exportDir || defaultExportDir(), placeholder: "folder to write the mod into" });
+  dir.addEventListener("change", () => { S.project.exportDir = dir.value; changed(false); });
+  p.append(el("div", { class: "row" }, el("div", { class: "f" }, dir), el("button", { onclick: () => pickFolder(dir.value, (d) => { dir.value = d; S.project.exportDir = d; changed(false); }) }, "Browse…")));
+  const sub = S.project.itemId ? `${dir.value.replace(/[\\/]$/, "")}` : "";
+  p.append(el("div", { class: "help" }, `Writes mod.toml, ${S.project.itemId || "item"}.toml, the .mesh and any sounds/scripts into that folder. To try it in the game, put the folder in the game's mods folder. This tool never writes into the game for you.`));
+  exportOptions(p);
+  const log = el("pre", { class: "log", hidden: true });
+  p.append(el("div", { class: "row" }, el("button", { class: "primary", onclick: () => doExport(dir.value, log) }, "Export mod"), el("span", { class: "dim" }, sub)), log);
+  if (S.lastLog) { log.hidden = false; log.textContent = S.lastLog; }
+}
+function exportOptions(p) {
+  const ex = (S.project.export = S.project.export || {});
+  const o = S.official || {};
+  const tick = (key, label, def, help) => {
+    const c = el("input", { type: "checkbox" }); c.checked = ex[key] === undefined ? def : !!ex[key];
+    c.onchange = () => { ex[key] = c.checked; changed(false); };
+    return el("div", { style: "margin:6px 0" }, el("label", { style: "display:flex;gap:6px;align-items:center;width:auto" }, c, label), el("div", { class: "help", style: "margin-left:22px" }, help));
+  };
+  if (S.project.source.kind === "blend") p.append(tick("official", "Pack with the developers' tool", true, o.tools ? `mod_build.py found (${o.tools}). The model goes out as a GLB and their packer makes the .mesh, with the checks the game makes.` : "Their tools folder was not found: set it in Settings, or untick this to use this editor's own writer."));
+  p.append(tick("walk", "Make the walk surface (mod_walk.py)", false, o.uv && o.tools ? "Lets a player on foot stand on the machine." : "Needs uv and the developers' tools; neither or one is missing."));
+  p.append(tick("coarse", "Make the far copy (mod_coarse.py)", false, o.uv && o.tools ? "A cheaper model for distance. Made again whenever the mesh changes." : "Needs uv, a C++ compiler and the developers' tools."));
+  if (S.project.source.kind === "blend") p.append(tick("keep_glb", "Keep the GLB beside the mesh", false, "The editor's GLB is the input to the developers' packer."));
+}
+function defaultExportDir() {
+  const base = S.project.source.path ? S.project.source.path.replace(/[\\/][^\\/]*$/, "") : (S.settings.lastDir || "");
+  const sep = base.includes("\\") ? "\\" : "/";
+  return base ? `${base}${sep}${S.project.itemId || "vehicle"}-DT` : "";
+}
+async function doExport(dir, log) {
+  if (!dir) { toast("Pick a folder first.", true); return; }
+  await busy("Exporting (Blender is writing the mesh)…", async () => {
+    try {
+      await pushProjectNow();
+      const r = await api("export", { outdir: dir });
+      if (r.project) { S.project = r.project; }
+      S.findings = r.findings || S.findings;
+      S.lastLog = (r.ok ? "EXPORTED\n" : "NOT EXPORTED\n") + (r.log || []).join("\n") + (r.files ? "\n" + r.files.join("\n") : "");
+      renderTabs(); renderPanel(); buildOverlays();
+      toast(r.ok ? "Mod written." : "Export did not finish: see the log.", !r.ok);
+    } catch (e) { toast(e.message, true); }
+  });
+}
+
+// ---------------------------------------------------------------- dialogs
+function modal(title, body, buttons) {
+  const m = $("#modal"); m.textContent = ""; m.hidden = false;
+  const close = () => { m.hidden = true; m.textContent = ""; };
+  m.append(el("div", { class: "box" }, el("h2", {}, title), el("div", { class: "body" }, body), el("div", { class: "ft" }, ...buttons.map((b) => el("button", { class: b.primary ? "primary" : "", onclick: () => b.run ? b.run(close) : close() }, b.label)))));
+  return close;
+}
+function browse({ title, start, accept, folderMode, onPick, hint }) {
+  let cur = start || "", chosen = null;
+  const path = el("input", { type: "text", style: "width:100%" }), list = el("div", { class: "fl" });
+  const btnOk = { label: folderMode ? "Use this folder" : "Open", primary: true, run: (close) => { const v = folderMode ? path.value : chosen; if (!v) return; close(); onPick(v); } };
+  const body = el("div", {}, hint ? el("div", { class: "help" }, hint) : null, path, list);
+  const close = modal(title, body, [{ label: "Cancel" }, ...(accept === "open" || accept === "open-mod" ? [{ label: "Open this folder as a mod", run: (c) => { c(); onPick(path.value); } }] : []), btnOk]);
+  async function go(p) {
+    try {
+      const r = await api("fs?path=" + encodeURIComponent(p || cur));
+      cur = r.path; path.value = r.path; chosen = null; list.textContent = "";
+      if (r.parent) list.append(el("div", { class: "e d", onclick: () => go(r.parent) }, ".."));
+      for (const d of r.roots || []) list.append(el("div", { class: "e d", onclick: () => go(d) }, d));
+      const exts = Array.isArray(accept) ? accept : accept === "open-mod" ? [".zip", ".toml"] : accept === "open" ? [".blend", ".dtproj", ".zip"] : [];
+      for (const e of r.entries) {
+        const ok = e.dir || folderMode === true ? e.dir : exts.some((x) => e.name.toLowerCase().endsWith(x));
+        if (!ok) continue;
+        const full = r.path.replace(/[\\/]$/, "") + (r.path.includes("\\") ? "\\" : "/") + e.name;
+        list.append(el("div", { class: "e" + (e.dir ? " d" : ""), ondblclick: () => e.dir ? go(full) : (close(), onPick(full)), onclick: () => {
+          if (e.dir) { go(full); return; } chosen = full; [...list.children].forEach((c) => c.classList.remove("sel")); event.currentTarget.classList.add("sel"); } }, e.name));
+      }
+    } catch (e) { toast(e.message, true); }
+  }
+  path.addEventListener("keydown", (ev) => { if (ev.key === "Enter") go(path.value); });
+  go(cur);
+}
+function openDialog() {
+  browse({ title: "Open a .blend, a .dtproj project, a built mod (.zip or folder)", start: S.settings.lastDir || "", accept: "open",
+    hint: "Pick a file, or browse into a mod folder (the one with mod.toml) and use “Open this folder as a mod”.", onPick: openPath });
+}
+function pickFolder(start, cb) { browse({ title: "Choose a folder", start, accept: [], folderMode: true, onPick: cb }); }
+function pickFile(title, exts, cb) { browse({ title, start: S.settings.lastDir || "", accept: exts, onPick: cb }); }
+async function openPath(path, item) {
+  await busy("Opening… (a .blend is read by Blender, large files take a while)", async () => {
+    try {
+      const st = await api("open", { path, item });
+      applyState(st); S.notes = st.notes || []; S.sel.clear(); S.selOverlay = null; S.lastLog = "";
+      await loadScene(); frameAll();
+      S.osel = null; renderTabs(); renderPanel(); buildOverlays();
+      document.title = `${S.project.item.name} — Dirt Town Vehicle Studio`; $("#wtitle").textContent = S.project.item.name || "";
+    } catch (e) { toast(e.message, true); }
+  });
+}
+function settingsDialog() {
+  const inp = el("input", { type: "text", value: S.settings.blender || "", placeholder: S.blender || "auto-detect", style: "width:100%" });
+  const tin = el("input", { type: "text", value: S.settings.officialTools || "", placeholder: (S.official && S.official.tools) || "folder holding mod_build.py", style: "width:100%" });
+  modal("Settings", el("div", {}, el("div", { class: "row" }, el("label", {}, "Blender"), inp), el("div", { class: "row" }, el("label", {}, "Official tools"), tin), el("div", { class: "help" }, `Tools: ${(S.official && S.official.tools) || "not found"}. uv: ${(S.official && S.official.uv) || "not found"} (needed for the walk surface and far copy).`), el("div", { class: "help" }, S.blender ? `Using: ${S.blender}` : "Blender was not found. Install it (3.6 or newer) or enter the path to the blender executable.")),
+    [{ label: "Cancel" }, { label: "Save", primary: true, run: async (c) => { try { applyState(await api("settings", { blender: inp.value, officialTools: tin.value })); c(); toast("Saved."); } catch (e) { toast(e.message, true); } } }]);
+}
+
+// ---------------------------------------------------------------- top bar, view bar, boot
+// ---------------------------------------------------------------- built-in window bar, File menu, project library
+const winCtl = (action) => (TAURI ? TAURI.invoke("win_ctl", { action }) : Promise.resolve(false));
+function menu(anchor, items) {
+  document.querySelector(".menu-pop")?.remove();
+  const pop = el("div", { class: "menu-pop" });
+  const close = () => { pop.remove(); removeEventListener("mousedown", away, true); removeEventListener("keydown", esc, true); };
+  const away = (e) => { if (!pop.contains(e.target) && e.target !== anchor) close(); };
+  const esc = (e) => { if (e.key === "Escape") close(); };
+  for (const it of items) {
+    if (it === "-") { pop.append(el("div", { class: "sep" })); continue; }
+    if (it.head) { pop.append(el("div", { class: "head" }, it.head)); continue; }
+    pop.append(el("button", { class: "mi", disabled: !!it.disabled, title: it.title || "", onclick: () => { close(); it.run && it.run(); } }, el("span", {}, it.label), it.hint ? el("span", { class: "hint" }, it.hint) : null));
+  }
+  const r = anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : { left: anchor.x, bottom: anchor.y - 2 };
+  pop.style.left = r.left + "px"; pop.style.top = r.bottom + 2 + "px";
+  document.body.append(pop);
+  { const b = pop.getBoundingClientRect(); if (b.right > innerWidth - 6) pop.style.left = Math.max(6, innerWidth - b.width - 6) + "px"; if (b.bottom > innerHeight - 6) pop.style.top = Math.max(6, innerHeight - b.height - 6) + "px"; }
+  addEventListener("mousedown", away, true); addEventListener("keydown", esc, true);
+}
+function openKind(kind) {
+  const spec = {
+    blend: { title: "Open a Blender file", accept: [".blend"], hint: "Pick a .blend to turn into a Dirt Town vehicle." },
+    mod: { title: "Open a built mod (.zip or folder)", accept: [".zip", ".toml"], hint: "Pick a mod's .zip, or browse into its folder (the one with mod.toml) and use “Open this folder as a mod”.", folderBtn: true },
+    project: { title: "Open a project", accept: [".dtproj"], hint: "A project saved by this editor." },
+  }[kind];
+  browse({ title: spec.title, start: S.settings.lastDir || "", accept: spec.folderBtn ? "open-mod" : spec.accept, hint: spec.hint, onPick: openPath });
+}
+async function doSave(path) {
+  await pushProjectNow();
+  const r = await api("save", { path });
+  S.path = r.path; dirty = false; $("#vt-dirty").hidden = true; if (r.settings) S.settings = r.settings;
+  $("#status").textContent = "saved " + r.path.split(/[\\/]/).pop(); toast("Saved " + r.path);
+}
+function saveAsDialog() {
+  const base = defaultExportDir().replace(/-DT$/, "") || (S.settings.lastDir || "") + "/" + (S.project.itemId || "vehicle");
+  const inp = el("input", { type: "text", value: S.path || base + ".dtproj", style: "width:100%" });
+  modal("Save project as", el("div", {}, el("div", { class: "help" }, "A project (.dtproj) keeps your setup so you can come back to it. It is not the mod: use Export for that."),
+    el("div", { class: "row" }, el("div", { class: "f" }, inp), el("button", { onclick: () => pickFolder(inp.value.replace(/[\\/][^\\/]*$/, ""), (d) => { const n = inp.value.split(/[\\/]/).pop() || "project.dtproj"; inp.value = d.replace(/[\\/]$/, "") + (d.includes("\\") ? "\\" : "/") + n; }) }, "Folder…"))),
+    [{ label: "Cancel" }, { label: "Save", primary: true, run: async (c) => { try { await doSave(inp.value); c(); } catch (e) { toast(e.message, true); } } }]);
+}
+async function saveProject() {
+  if (!S.path) { saveAsDialog(); return; }
+  try { await doSave(S.path); } catch (e) { toast(e.message, true); }
+}
+const ago = (t) => { const s = Math.max(0, Date.now() / 1000 - t); return s < 90 ? "just now" : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`; };
+const KIND_LABEL = { blend: "Blender file", mod: "Mod folder", zip: "Mod (.zip)", project: "Project" };
+// the project library: the ways to start, and what was opened lately (pinned first)
+function libraryView(onDone) {
+  const wrap = el("div", { class: "lib" });
+  const go = (f) => () => { onDone && onDone(); f(); };
+  wrap.append(el("div", { class: "starts" },
+    el("button", { class: "start", onclick: go(() => openKind("blend")) }, el("b", {}, "New vehicle"), el("span", {}, "from a Blender file")),
+    el("button", { class: "start", onclick: go(() => openKind("mod")) }, el("b", {}, "Open a built mod"), el("span", {}, ".zip or mod folder")),
+    el("button", { class: "start", onclick: go(() => openKind("project")) }, el("b", {}, "Open a project"), el("span", {}, "a saved .dtproj"))));
+  const rec = [...(S.settings.recent || [])].sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || b.when - a.when);
+  const list = el("div", { class: "recent" }, el("h3", {}, "Recent", el("span", { class: "sp" }), rec.some((r) => !r.pinned) ? el("button", { class: "small", onclick: async () => { applyState(await api("recent", { clear: true })); refreshLib(); } }, "Clear") : null));
+  if (!rec.length) list.append(el("div", { class: "help" }, "Nothing opened yet."));
+  for (const r of rec) list.append(el("div", { class: "rrow" + (r.exists ? "" : " gone") },
+    el("button", { class: "pin" + (r.pinned ? " on" : ""), title: r.pinned ? "Unpin" : "Pin to the top", onclick: async () => { applyState(await api("recent", { path: r.path, pin: !r.pinned })); refreshLib(); } }, r.pinned ? "★" : "☆"),
+    el("div", { class: "rmain", title: r.path, onclick: () => { if (!r.exists) { toast("That file is gone.", true); return; } onDone && onDone(); openPath(r.path); } }, el("div", { class: "rn" }, r.name || r.path.split(/[\\/]/).pop()), el("div", { class: "rp" }, `${KIND_LABEL[r.kind] || r.kind} · ${r.path}${r.exists ? "" : " (missing)"}`)),
+    el("span", { class: "dim" }, ago(r.when)),
+    el("button", { class: "small", title: "Remove from the list", onclick: async () => { applyState(await api("recent", { path: r.path, remove: true })); refreshLib(); } }, "×")));
+  wrap.append(list);
+  function refreshLib() { const n = libraryView(onDone); wrap.replaceWith(n); }
+  return wrap;
+}
+function libraryDialog() { const close = modal("Project library", libraryView(() => close()), [{ label: "Close" }]); }
+function fileMenu(anchor) {
+  const have = S.project && S.project.source.kind !== "none";
+  const rec = [...(S.settings.recent || [])].filter((r) => r.exists).sort((a, b) => b.when - a.when).slice(0, 6);
+  menu(anchor, [
+    { label: "Project library…", run: libraryDialog },
+    "-",
+    { label: "New vehicle from .blend…", run: () => openKind("blend") },
+    { label: "Open a built mod (.zip / folder)…", run: () => openKind("mod") },
+    { label: "Open a project…", run: () => openKind("project") },
+    ...(rec.length ? ["-", { head: "Recent" }, ...rec.map((r) => ({ label: r.name || r.path.split(/[\\/]/).pop(), hint: KIND_LABEL[r.kind] || "", title: r.path, run: () => openPath(r.path) }))] : []),
+    "-",
+    { label: "Save project", hint: "Ctrl+S", disabled: !have, run: saveProject },
+    { label: "Save project as…", hint: "Ctrl+Shift+S", disabled: !have, run: saveAsDialog },
+    { label: "Export mod…", disabled: !have, run: () => goTab("check") },
+    "-",
+    { label: "Settings…", run: settingsDialog },
+    ...(TAURI ? ["-", { label: "Quit", run: () => winCtl("close") }] : []),
+  ]);
+}
+function setupShell() {
+  $("#m-file").onclick = (e) => fileMenu(e.currentTarget);
+  $("#b-settings").onclick = settingsDialog;
+  $("#q-save").onclick = saveProject;
+  $("#q-export").onclick = () => goTab("check");
+  $("#q-check").onclick = async () => { try { await pushProjectNow(); const n = S.findings.filter((f) => f.level === "error").length; toast(n ? n + " problem" + (n > 1 ? "s" : "") + " to fix (see Checks)" : "All checks pass.", !!n); } catch (e) { toast(e.message, true); } };
+  initLayout();
+  addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); e.shiftKey ? saveAsDialog() : saveProject(); }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "o") { e.preventDefault(); libraryDialog(); }
+  });
+  if (!TAURI) { $("#winctl").hidden = true; return; }
+  // the window has no frame of its own: this bar drags it, and thin edges resize it
+  const drag = $("#drag");
+  drag.addEventListener("mousedown", (e) => { if (e.button === 0 && e.detail === 1 && !e.target.closest("button")) winCtl("drag"); });
+  drag.addEventListener("dblclick", (e) => { if (!e.target.closest("button")) winCtl("max").then(syncMax); });
+  $("#w-min").onclick = () => winCtl("min");
+  $("#w-max").onclick = () => winCtl("max").then(syncMax);
+  $("#w-close").onclick = () => winCtl("close");
+  for (const d of ["n", "s", "e", "w", "ne", "nw", "se", "sw"]) { const h = el("div", { class: "edge e-" + d }); h.addEventListener("mousedown", (e) => { if (e.button === 0) { e.preventDefault(); winCtl("resize:" + d); } }); document.body.append(h); }
+  function syncMax(m) { document.body.classList.toggle("maxed", !!m); $("#w-max").textContent = m ? "❐" : "▢"; }
+  addEventListener("resize", () => winCtl("state").then(syncMax));
+  winCtl("state").then(syncMax);
+}
+setupShell();
+addEventListener("beforeunload", (e) => { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
+(function viewbar() {
+  const vb = $("#viewbar");
+  const mode = el("select", {}, ...[["colours", "Colours (as exported)"], ["original", "Blender colours"], ["part", "By part"]].map(([v, l]) => el("option", { value: v }, l)));
+  mode.onchange = () => { S.colorMode = mode.value; applyObjectStyles(); };
+  const ex = el("input", { type: "checkbox" }); ex.onchange = () => { S.showExcluded = ex.checked; applyObjectStyles(); };
+  const ov = el("input", { type: "checkbox", checked: true }); ov.onchange = () => { S.showOverlays = ov.checked; buildOverlays(); };
+  const gr = el("input", { type: "checkbox", checked: true }); gr.onchange = () => { grid.visible = axes.visible = gr.checked; redraw(); };
+  vb.append(mode, el("label", {}, ex, "left-out"), el("label", {}, ov, "boxes"), el("label", {}, gr, "grid"),
+    el("button", { class: "small", title: "Put every joint back to 0", onclick: () => { S.pose = {}; buildOverlays(); renderPanel(true); } }, "Rest pose"),
+    el("button", { class: "small", onclick: () => { S.sel.size ? frameBox(selectionBox()) : frameAll(); } }, "Frame"));
+  const views = { Back: [0, 0.15], Side: [Math.PI / 2, 0.1], Top: [0, 1.5], Front: [Math.PI, 0.15] };
+  for (const [n, [y, pch]] of Object.entries(views)) vb.append(el("button", { class: "small", onclick: () => { orbit.yaw = y; orbit.pitch = pch; redraw(); } }, n));
+})();
+function welcome() {
+  const w = $("#welcome"); w.textContent = "";
+  w.append(el("div", { class: "card start-card" }, el("h2", {}, "Dirt Town Vehicle Studio"), el("p", {}, "Start from a Blender file, or open a mod that is already built to edit its numbers, colours, boxes and points."), libraryView()));
+}
+(async function boot() {
+  try {
+    S.schema = await api("schema");
+    applyState(await api("state"));
+    welcome();
+    if (!S.settings.blender && !S.blender) toast("Blender was not found. Set its path under Settings to read .blend files.", true);
+    await loadScene(); frameAll();
+    { const q = new URLSearchParams(location.search).get("tab"); if (q === "bodies") S.pendingSel = ["body", 0]; else if (q && isDockTab(q)) S.dock = q; }
+    { const q = new URLSearchParams(location.search).get("pose"); if (q) { S.pose = Object.fromEntries(q.split(",").map((kv) => { const [k, v] = kv.split(":"); return [k, Number(v)]; })); } }
+    { const g = new URLSearchParams(location.search).get("pan"); if (g) { const [x, y] = g.split(",").map(Number); S.graphPan = { x, y }; } }
+    { const g = new URLSearchParams(location.search).get("yaw"); if (g) { orbit.yaw = Number(g); orbit.pitch = 0.15; setTimeout(() => { frameAll(); orbit.yaw = Number(g); redraw(); }, 50); } }
+    renderTabs(); renderPanel(); buildOverlays(); resize(); if (S.pendingSel) selectItem(...S.pendingSel);
+    if (S.project.source.kind !== "none") { document.title = `${S.project.item.name} — Dirt Town Vehicle Studio`; $("#wtitle").textContent = S.project.item.name || ""; }
+  } catch (e) { toast(e.message, true); }
+})();
+addEventListener("error", (e) => toast("Script error: " + e.message + " | " + String(e.error?.stack || "").split("\n").slice(1, 4).join(" | "), true));
+addEventListener("unhandledrejection", (e) => toast("Error: " + (e.reason?.message || e.reason), true));
+window.__dt = { S, renderer, camera, orbit, scene3, modelGroup, info: () => `canvas ${renderer.domElement.width}x${renderer.domElement.height} meshes ${objMeshes.size} gl ${!!renderer.getContext()} lost ${renderer.getContext().isContextLost()} cam ${camera.position.toArray().map((x) => x.toFixed(1))} calls ${renderer.info.render.calls} tris ${renderer.info.render.triangles}` };
+setTimeout(() => { document.querySelector("#hud").textContent = window.__dt.info(); }, 6000);
+if (location.search.includes("shot")) setTimeout(() => { // test harness: headless Chrome does not capture WebGL canvases, so show a copy as an <img>
+  renderer.render(scene3, camera);
+  const img = new Image(); img.src = renderer.domElement.toDataURL("image/png"); img.style.cssText = "position:absolute;inset:0;width:100%;height:100%;z-index:1;pointer-events:none";
+  $("#view").append(img);
+}, 8000);
+if (location.search.includes("selftest")) setTimeout(async () => { // test harness: drives every tab and reports any exception into the page
+  const out = [];
+  const errs = [];
+  window.addEventListener("error", (e) => errs.push("window.onerror: " + e.message + " | " + String(e.error?.stack || "").split("\n").slice(0, 4).join(" | ")));
+  try {
+    for (let round = 0; round < 2; round++) {
+      for (const [id] of TABS) {
+        goTab(id); const root = isDockTab(id) ? "#dockbody" : "#panel";
+        const adds = [...document.querySelectorAll(root + " button")].filter((b) => ["+ Add", "+ add"].includes(b.textContent.trim()) || b.textContent.startsWith("+ "));
+        for (const b of adds) { try { b.click(); } catch (e) { errs.push(id + " add: " + e.stack); } }
+        renderPanel();
+        for (const sel of document.querySelectorAll(root + " select")) { if (sel.options.length > 1) { sel.selectedIndex = 1; sel.dispatchEvent(new Event("change")); } }
+        for (const inp of document.querySelectorAll(root + " input[type=number]")) { inp.value = "1"; inp.dispatchEvent(new Event("input")); }
+        for (const c of document.querySelectorAll(root + " .card .hd")) c.click();
+        renderPanel(true);
+        out.push(`${id}: ok (${document.querySelectorAll(root + " .card").length} cards)`);
+      }
+    }
+    for (const o of olPick.slice(0, 40)) { selectOverlay(o.userData); }
+    await pushProjectNow();
+    out.push("findings: " + S.findings.length + " (" + S.findings.filter((f) => f.level === "error").length + " errors)");
+    out.push("sample: " + S.findings.slice(0, 4).map((f) => f.where + ": " + f.msg).join(" | "));
+    // the signal graph pans with the middle mouse button
+    goTab("signals"); S.graphPan = { x: 0, y: 0 };
+    const gh = $("#graph");
+    gh.dispatchEvent(new MouseEvent("mousedown", { button: 1, clientX: 100, clientY: 100, bubbles: true }));
+    window.dispatchEvent(new MouseEvent("mousemove", { clientX: 60, clientY: 70 }));
+    window.dispatchEvent(new MouseEvent("mouseup", { button: 1 }));
+    out.push(`pan: ${S.graphPan.x},${S.graphPan.y} (expect -40,-30) grid: ${!!gh.querySelector("#ggrid")}`);
+    if (S.graphPan.x !== -40 || S.graphPan.y !== -30) errs.push("middle-drag pan did not move the graph");
+    { const k0 = S.graphPan.k || 1; gh.dispatchEvent(new WheelEvent("wheel", { deltaY: -200, clientX: 600, clientY: 300, bubbles: true, cancelable: true })); out.push(`zoom: ${k0} -> ${S.graphPan.k.toFixed(2)} (expect larger)`); if (!(S.graphPan.k > k0)) errs.push("wheel did not zoom the graph"); }
+    goTab("check");
+  } catch (e) { errs.push(e.stack || String(e)); }
+  const pre = document.createElement("pre"); pre.id = "selftest"; pre.textContent = (errs.length ? "SELFTEST FAIL\n" + errs.join("\n") : "SELFTEST OK") + "\n" + out.join("\n");
+  document.body.append(pre);
+}, 4000);
+
+// ---------------------------------------------------------------- colours: what a material looks like, and editing it
+// A material's colour as the exported mod will have it: its paint area's colour if it is in one, else the colour you set, else the model's own.
+function areaOf(info) { return S.project.source.kind === "blend" ? (S.project.areas?.[info.name] || "") : (info.area || ""); }
+function effColor(info) {
+  const area = areaOf(info);
+  const pc = item().model?.paint || {};
+  if (area && pc[area]) return pc[area];
+  return S.project.colors?.[info.name] || info.color;
+}
+function setMatColor(info, rgb) {
+  const area = areaOf(info);
+  if (area) paintMap()[area] = rgb;
+  else (S.project.colors ||= {})[info.name] = rgb;
+  changed(false); applyObjectStyles(); refreshInspector();
+}
+const toHex = (c) => "#" + c.map((x) => Math.round(Math.max(0, Math.min(1, x)) * 255).toString(16).padStart(2, "0")).join("");
+const fromHex = (h) => [1, 3, 5].map((i) => r3(parseInt(h.slice(i, i + 2), 16) / 255));
+function colorInput(info, onAfter) {
+  const inp = el("input", { type: "color", value: toHex(effColor(info)), title: areaOf(info) ? `paint area '${areaOf(info)}'` : "vertex colour of this material" });
+  inp.addEventListener("input", () => { setMatColor(info, fromHex(inp.value)); onAfter && onAfter(); });
+  return inp;
+}
+// the floating inspector: click a surface in the viewport to see and change its colour
+S.hit = null;
+function showHit(objName, matIndex) { S.hit = { objName, matIndex }; refreshInspector(); }
+function refreshInspector() {
+  let box = $("#inspector");
+  if (!box) { box = el("div", { id: "inspector" }); $("#view").append(box); }
+  box.textContent = "";
+  if (!S.hit || !S.scene) { box.hidden = true; return; }
+  const info = S.scene.materials[S.hit.matIndex];
+  if (!info) { box.hidden = true; return; }
+  box.hidden = false;
+  const area = areaOf(info), blend = S.project.source.kind === "blend";
+  const slot = blend ? (S.project.slots?.[info.name] || "paint") : info.slot;
+  const members = (item().model?.paint && area) ? Object.keys(S.project.areas || {}).filter((m) => S.project.areas[m] === area).length : 0;
+  box.append(el("div", { class: "ih" }, el("b", {}, info.name), el("button", { class: "small", onclick: () => { S.hit = null; refreshInspector(); } }, "×")),
+    el("div", { class: "dim" }, `${S.hit.objName}  ·  slot ${slot}${area ? ` · paint area '${area}'` : " · fixed colour"}`),
+    el("div", { class: "row" }, el("label", {}, "colour"), colorInput(info), el("span", { class: "dim" }, toHex(effColor(info)))));
+  if (area) box.append(el("div", { class: "help" }, `Repaintable in game${members > 1 ? `; shared by ${members} materials` : ""}.`));
+  else if (blend) box.append(el("div", { class: "help" }, "Written as the vertex colour of this material's faces."));
+  else box.append(el("div", { class: "help" }, "Baked vertex colour: the whole material is recoloured when you export."));
+  if (blend && slot === "paint" && !area) box.append(el("div", { class: "help" }, "Give it a paint area under Paint to make it repaintable."));
+  if (S.project.colors?.[info.name]) box.append(el("button", { class: "small", onclick: () => { delete S.project.colors[info.name]; changed(false); applyObjectStyles(); refreshInspector(); } }, "reset to the model's colour"));
+}
+// which material a ray hit: the face index falls in one of the geometry's draw groups
+function hitMaterial(hit) {
+  const g = hit.object.geometry, fi = hit.faceIndex * 3;
+  for (const gr of g.groups) if (fi >= gr.start && fi < gr.start + gr.count) return gr.materialIndex;
+  return -1;
+}
+
+if (location.search.includes("colortest")) setTimeout(async () => { // test harness: recolour the biggest material through the inspector path and export
+  const big = new Map();
+  for (const o of S.scene.objects) for (const g of o.groups) big.set(g[2], (big.get(g[2]) || 0) + g[1]);
+  const mi = [...big.entries()].sort((a, b) => b[1] - a[1])[0][0];
+  const o = S.scene.objects.find((x) => x.groups.some((g) => g[2] === mi));
+  showHit(o.name, mi);
+  setMatColor(S.scene.materials[mi], [1, 0.1, 0.1]);
+  await pushProjectNow();
+  const r = await api("export", { outdir: "/tmp/dt-col-out" });
+  const pre = document.createElement("pre"); pre.id = "colortest"; pre.textContent = JSON.stringify({ mat: S.scene.materials[mi].name, ok: r.ok, log: r.log }); document.body.append(pre);
+}, 4000);
+if (location.search.includes("posetest")) setTimeout(() => { // test harness: two tow points (one on the arm, one on the hull), joints posed
+  item().recovery = [{ body: "arm", side: "front", at: [0.7, 1.1, 2.3], through: [1, 0, 0] }, { body: "chassis", side: "rear", at: [0.4, 1.0, -2.4] }, { body: "bucket", side: "front", at: [0.0, 0.5, 4.0], drawn: false }];
+  S.pose = { lift: 38, tilt: -25 }; orbit.yaw = Math.PI * 0.55; orbit.pitch = 0.2; orbit.dist = 12; orbit.target.set(0, 1.5, 1);
+  buildOverlays(); applyObjectStyles(); redraw();
+}, 2500);
+// test hook: ?cyltest prints how far each rig cylinder's placement is from "no move" at rest (the model is built at rest, so it should be ~0)
+if (new URLSearchParams(location.search).has("cyltest")) {
+  const t = setInterval(() => {
+    if (!S.scene || !S.rig?.cylinder) return; clearInterval(t);
+    const I = new THREE.Matrix4(), rows = [];
+    for (const [n, M] of cylinderMats()) { let d = 0; M.elements.forEach((v, i) => { d = Math.max(d, Math.abs(v - I.elements[i])); }); const o = S.scene.objects.find((x) => x.name === n); rows.push(`${n}: dev ${d.toFixed(3)} origin ${o.origin.map((v) => v.toFixed(2))} bbox ${o.bbox[0].map((v) => v.toFixed(2))}..${o.bbox[1].map((v) => v.toFixed(2))}`); }
+    const pre = document.createElement("pre"); pre.id = "cyltest"; pre.textContent = rows.join("\n"); document.body.append(pre);
+  }, 200);
+}
+// test hook: ?cylgap prints, per rig cylinder, where the posed barrel and shaft lie along the pin-to-pin line (distance from the base pin) and how far off that line they stray
+if (new URLSearchParams(location.search).has("cylgap")) {
+  const t = setInterval(() => {
+    if (!S.scene || !S.rig?.cylinder) return; clearInterval(t);
+    const ms = cylinderMats(), sc = S.scene.objects, rows = [];
+    const pts = (n) => { const o = sc.find((x) => x.name === n), M = ms.get(n); const out = []; if (!M) return [new THREE.Vector3()]; for (const x of [o.bbox[0][0], o.bbox[1][0]]) for (const y of [o.bbox[0][1], o.bbox[1][1]]) for (const z of [o.bbox[0][2], o.bbox[1][2]]) out.push(new THREE.Vector3(x, y, z).applyMatrix4(M)); return out; };
+    for (const r of S.rig.cylinder) {
+      const pp = (n) => new THREE.Vector3(...sc.find((x) => x.name === n).origin).applyMatrix4(objMat(n)); const B = pp(r.base), E = pp(r.end);
+      const d = E.clone().sub(B), L = d.length(); d.normalize();
+      const rep = (n) => { const q = pts(n).map((p) => { const v = p.clone().sub(B), a = v.dot(d); return [a, v.sub(d.clone().multiplyScalar(a)).length()]; }); return `${Math.min(...q.map((x) => x[0])).toFixed(2)}..${Math.max(...q.map((x) => x[0])).toFixed(2)} off<=${Math.max(...q.map((x) => x[1])).toFixed(2)}`; };
+      rows.push(`CYL ${r.barrel}: dist ${L.toFixed(2)} barrel_len ${r.barrel_length_m} | barrel ${rep(r.barrel)} | shaft ${rep(r.shaft)}`);
+    }
+    const pre = document.createElement("pre"); pre.id = "cylgap"; pre.textContent = rows.join("\n"); document.body.append(pre);
+  }, 200);
+}
+// test hook: ?look=x,y,z,dist aims the camera at a point (item frame) from a distance, after the model has loaded
+if (new URLSearchParams(location.search).has("look")) {
+  const [x, y, z, d] = new URLSearchParams(location.search).get("look").split(",").map(Number);
+  const t = setInterval(() => { if (!S.scene) return; clearInterval(t); setTimeout(() => { orbit.target.set(x, y, z); orbit.dist = d; redraw(); }, 150); }, 200);
+}
+// test hooks: ?fit=part:body:count:axis fits boxes to a model part (replacing that body's shapes); ?hmode=size|rot selects the first shape of the first body and shows those handles
+{
+  const q = new URLSearchParams(location.search);
+  if (q.has("fit") || q.has("hmode")) {
+    const t = setInterval(() => {
+      if (!S.scene || !S.project) return; clearInterval(t);
+      setTimeout(() => {
+        if (q.has("fit")) for (const spec of q.get("fit").split(",")) {
+          const [part, body, n, axis] = spec.split(":"); S.sel = new Set([part.startsWith("@") ? S.scene.objects[Number(part.slice(1))].name : part]);
+          const b = item().body.find((x) => x.name === body);
+          b.shape = fitBoxes(selectedPoints(60000), Number(n || 3), Number(axis || 0), 0.06);
+        }
+        if (q.has("fit")) { S.sel.clear(); changed(); applyObjectStyles(); buildOverlays(); }
+        if (q.has("hmode")) { const bi = Number(q.get("bi") || 0); S.selOverlay = { table: "body", index: bi, sub: "shape", si: 0, field: "at" }; S.gizmoMode = q.get("hmode"); buildOverlays(); }
+        redraw();
+      }, 300);
+    }, 200);
+  }
+}
+// test hook: ?dragtest drags a size handle 0.5 m outward and turns a ring 20 degrees, through the real pointer maths, and prints before/after
+if (new URLSearchParams(location.search).has("dragtest")) {
+  const t = setInterval(() => {
+    if (!S.scene || !S.project) return; clearInterval(t);
+    setTimeout(() => {
+      const out = [], sh = item().body[2].shape[0], before = JSON.stringify(sh);
+      S.selOverlay = { table: "body", index: 2, sub: "shape", si: 0, field: "at" };
+      const r = cv.getBoundingClientRect();
+      const toClient = (v) => { const p = v.clone().project(camera); return { clientX: r.left + ((p.x + 1) / 2) * r.width, clientY: r.top + ((1 - p.y) / 2) * r.height, shiftKey: false }; };
+      placeCamera(); camera.updateMatrixWorld(true);
+      // size: the +z face handle
+      S.gizmoMode = "size"; buildOverlays();
+      const R = boxRot(sh), dir = new THREE.Vector3(0, 0, 1).applyMatrix4(R), c = new THREE.Vector3(...sh.at), h0 = sh.box[2];
+      const handle = c.clone().addScaledVector(dir, h0);
+      setRay(toClient(handle)); startGizmoDrag({ kind: "size", axis: 2, sign: 1 });
+      moveGizmoDrag(toClient(handle.clone().addScaledVector(dir, 0.5)));
+      gdrag = null;
+      out.push(`size: box z ${h0} -> ${sh.box[2]} (expect +0.25), at ${JSON.stringify(sh.at)} from ${JSON.stringify([c.x, c.y, c.z].map(r3))}`);
+      // rotate: ring about x
+      S.gizmoMode = "rot"; buildOverlays();
+      const rot0 = (sh.rot_deg || [0, 0, 0])[0], cc = new THREE.Vector3(...sh.at), rad = 1.2 * orbit.dist * 0.12;
+      const pt = (deg) => cc.clone().add(new THREE.Vector3(0, Math.cos((deg * Math.PI) / 180), Math.sin((deg * Math.PI) / 180)).multiplyScalar(rad));
+      setRay(toClient(pt(10))); startGizmoDrag({ kind: "rot", axis: 0 });
+      moveGizmoDrag(toClient(pt(30)));
+      gdrag = null;
+      out.push(`rot: x ${rot0} -> ${(sh.rot_deg || [0])[0]} (expect +20)`);
+      const pre = document.createElement("pre"); pre.id = "dragtest"; pre.textContent = out.join("\n"); document.body.append(pre);
+    }, 400);
+  }, 200);
+}
+// test hook: ?wiztest=part:parentBody adds a moving body from that model part and prints the new rows
+if (new URLSearchParams(location.search).has("wiztest")) {
+  const t = setInterval(() => {
+    if (!S.scene || !S.project) return; clearInterval(t);
+    setTimeout(async () => {
+      const [part, parent] = new URLSearchParams(location.search).get("wiztest").split(":");
+      S.sel = new Set([part.startsWith("@") ? S.scene.objects[Number(part.slice(1))].name : part]);
+      const before = JSON.stringify(item());
+      const r = addMover({ name: "test_arm", parent, kind: "hinge", axisIx: 0, sign: -1, boxes: 2, control: "test_arm_move", endA: "Lower", endB: "Raise", key: "T / G", label: "Test arm" });
+      await pushProjectNow();
+      const it = item(), last = (a) => JSON.stringify((it[a] || []).slice(-1)[0]);
+      const pre = document.createElement("pre"); pre.id = "wiztest";
+      pre.textContent = [`result ${JSON.stringify(r)}`, "body " + last("body"), "joint " + last("joint"), "control " + last("control"), "ram " + last("ram"), "bind " + JSON.stringify(S.project.bind || null), `errors ${S.findings.filter((f) => f.level === "error").length}: ${S.findings.filter((f) => f.level === "error").slice(0, 4).map((f) => f.where + " " + f.msg).join(" | ")}`].join("\n");
+      document.body.append(pre);
+    }, 400);
+  }, 200);
+}
+// test hook: ?errtest prints the check errors a moment after load
+if (new URLSearchParams(location.search).has("errtest")) setTimeout(async () => { await pushProjectNow(); const e = S.findings.filter((f) => f.level === "error"); const pre = document.createElement("pre"); pre.id = "errtest"; pre.textContent = `errors ${e.length}: ${e.slice(0, 5).map((f) => f.where + " " + f.msg).join(" | ")}\njoint0 ${JSON.stringify(item().joint?.[0])}`; document.body.append(pre); }, 4000);
+// test hook: ?openwiz opens the moving-body wizard on the Signals tab
+if (new URLSearchParams(location.search).has("openwiz")) setTimeout(() => { [...document.querySelectorAll("#dockbody button")].find((b) => /moving body/i.test(b.textContent))?.click(); }, 1500);
+// test hook: ?boxtest prints the rectangles of the main areas
+if (new URLSearchParams(location.search).has("boxtest")) setTimeout(() => { const r = (s) => { const b = document.querySelector(s)?.getBoundingClientRect(); return b ? `${s}: x${Math.round(b.x)} y${Math.round(b.y)} w${Math.round(b.width)} h${Math.round(b.height)}` : s + ": none"; }; const pre = document.createElement("pre"); pre.id = "boxtest"; pre.textContent = ["#ws", "#left", "#centercol", "#view", "#viewbar", "#d-bottom", "#side", "#panel"].map(r).join("\n"); document.body.append(pre); }, 3000);
+// test hook: ?proptest drives the outliner and properties and prints what happened
+if (new URLSearchParams(location.search).has("proptest")) {
+  const t = setInterval(() => {
+    if (!S.scene || !S.project) return; clearInterval(t);
+    setTimeout(async () => {
+      const out = [], errs = [];
+      window.addEventListener("error", (e) => errs.push(e.message));
+      try {
+        const cards = () => document.querySelectorAll("#panel .card").length;
+        out.push(`nothing selected: title "${$("#prop-title").textContent}" cards ${cards()}`);
+        selectItem("body", 2); out.push(`body 2: title "${$("#prop-title").textContent}" cards ${cards()} fit-tool ${!!document.querySelector("#panel .pparts")} modes ${document.querySelectorAll("#panel .row button").length > 0}`);
+        selectItem("joint", 1); out.push(`joint 1: title "${$("#prop-title").textContent}" cards ${cards()} (joint + its ram) pose sliders ${document.querySelectorAll("#panel input[type=range]").length}`);
+        selectItem("control", 0); out.push(`control 0: title "${$("#prop-title").textContent}" cards ${cards()}`);
+        outlinerPick("stick_end", false); out.push(`part: title "${$("#prop-title").textContent}" rows ${document.querySelectorAll("#panel .pparts .pr").length}`);
+        // drag the part row onto the boom body row, through real DOM events
+        S.sel = new Set(); S.osel = null; S.outOpen.add("b:stick"); renderOutliner();
+        const rows = [...document.querySelectorAll("#outliner .tr")];
+        const src = rows.find((r) => r.querySelector(".nm")?.textContent === "stick_end"), dst = rows.find((r) => r.querySelector(".nm")?.textContent === "boom");
+        out.push(`rows: src ${!!src} draggable ${src?.draggable} dst ${!!dst}`);
+        const before = bindOf("stick_end").body;
+        const dt = new DataTransfer();
+        src.dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer: dt }));
+        dst.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: dt }));
+        out.push(`drop highlight: ${dst.classList.contains("drop")}`);
+        dst.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
+        out.push(`stick_end rides: ${before} -> ${bindOf("stick_end").body} (manual binding ${JSON.stringify(S.project.bind)})`);
+        // a new body from a selected part, then delete it
+        const nb = bodies().length; S.sel = new Set(["bucket_rocker"]);
+        const r = addMover({ name: "newbody", parent: "stick", kind: "hinge", axisIx: 0, sign: 1, boxes: 1, control: null });
+        out.push(`new body: ${bodies().length - nb} added, name ${r?.bname}, joint ${r?.jname}, osel ${JSON.stringify(S.osel)}`);
+        const outlinerHas = [...document.querySelectorAll("#outliner .tr .nm")].some((n) => n.textContent === "newbody");
+        out.push(`outliner lists it: ${outlinerHas}`);
+        deleteBody(bodies().findIndex((b) => b.name === "newbody"));
+        out.push(`deleted: bodies ${bodies().length} (was ${nb}), joints named newbody_j ${joints().some((j) => j.name === "newbody_j")}`);
+        // collapse the dock
+        $("#d-collapse").click(); out.push(`dock collapsed: body hidden ${$("#dockbody").hidden} rows ${$("#centercol").style.gridTemplateRows}`);
+        $("#d-collapse").click(); out.push(`dock expanded: body hidden ${$("#dockbody").hidden}`);
+        goTab("joints"); out.push(`dock tab: ${S.dock} has joints content ${document.querySelectorAll("#dockbody .card, #dockbody table").length > 0}`);
+        // the old bodies tab is gone
+        out.push(`dock tabs: ${[...document.querySelectorAll("#dtabs button")].map((b) => b.textContent.trim()).join(", ")}`);
+      } catch (e) { errs.push(e.stack || String(e)); }
+      const pre = document.createElement("pre"); pre.id = "proptest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
+    }, 500);
+  }, 200);
+}
+// test hook: ?scrolltest checks that the outliner scrolls and keeps its place when it redraws
+if (new URLSearchParams(location.search).has("scrolltest")) setTimeout(async () => { const o = $("#outliner"), out = []; out.push(`client ${o.clientHeight} scroll ${o.scrollHeight} overflowY ${getComputedStyle(o).overflowY}`); o.scrollTop = 300; out.push(`after set: ${o.scrollTop}`); renderOutliner(); await new Promise((r) => setTimeout(r, 50)); out.push(`after redraw: ${o.scrollTop}`); outlinerPick("wheel_l_idler", false); await new Promise((r) => setTimeout(r, 50)); out.push(`after selecting a part: ${o.scrollTop}`); const pre = document.createElement("pre"); pre.id = "scrolltest"; pre.textContent = out.join("\n"); document.body.append(pre); }, 3500);

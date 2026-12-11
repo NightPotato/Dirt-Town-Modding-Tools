@@ -1,0 +1,327 @@
+//! The studio project: a JSON document (.dtproj) holding the source, the mod info, the part layout, the paint areas and the item itself.
+use serde_json::{json, Map, Value};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use crate::{blender, mesh, official, tomlw};
+
+pub fn fwd_vec(f: &str) -> [f64; 3] {
+    match f { "POS_Y" => [0.0, 1.0, 0.0], "NEG_X" => [-1.0, 0.0, 0.0], "POS_X" => [1.0, 0.0, 0.0], _ => [0.0, -1.0, 0.0] }
+}
+
+/// Blender world -> game frame (x left, y up, z forward), metres.
+pub fn to_game(p: [f64; 3], fwd: &str, k: f64, shift: [f64; 3]) -> [f64; 3] {
+    let f = fwd_vec(fwd);
+    let l = [-f[1], f[0], 0.0]; // UP x fwd
+    [(p[0] * l[0] + p[1] * l[1]) * k + shift[0], p[2] * k + shift[1], (p[0] * f[0] + p[1] * f[1]) * k + shift[2]]
+}
+
+pub fn v3(v: &Value) -> [f64; 3] {
+    let a = v.as_array().cloned().unwrap_or_default();
+    let g = |i: usize| a.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0);
+    [g(0), g(1), g(2)]
+}
+
+pub fn r3(x: f64) -> f64 { (x * 1000.0).round() / 1000.0 }
+pub fn vec3(a: [f64; 3]) -> Value { json!([r3(a[0]), r3(a[1]), r3(a[2])]) }
+
+pub fn clean_name(s: &str, max: usize) -> String {
+    let mut o: String = s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == ' ' { c } else { '_' }).collect();
+    o.truncate(max);
+    let o = o.trim().to_string();
+    if o.is_empty() { "unnamed".into() } else { o }
+}
+
+pub fn id_from(s: &str) -> String {
+    let mut o: String = s.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+    while o.contains("__") { o = o.replace("__", "_"); }
+    let mut o = o.trim_matches('_').to_string();
+    if o.is_empty() || !o.chars().next().unwrap().is_ascii_lowercase() { o = format!("m{}", o); }
+    o.truncate(32);
+    while o.ends_with('_') { o.pop(); }
+    if let Some((h, t)) = o.rsplit_once('_') { if !t.is_empty() && t.chars().all(|c| c.is_ascii_digit()) { o = h.to_string(); } }
+    o
+}
+
+pub fn blank(name: &str) -> Value {
+    let id = id_from(name);
+    json!({"format": 1, "source": {"kind": "none", "forward": "NEG_Y", "scale": 1.0, "shift": [0, 0, 0]},
+           "mod": {"id": id, "name": name, "author": "", "version": 1}, "itemId": id,
+           "parts": [], "assign": {}, "areas": {}, "files": {},
+           "export": {"max_tris": 0, "auto_fit": true, "smooth_angle": 40, "apply_modifiers": true},
+           "item": {"name": name}})
+}
+
+pub struct Obj { pub name: String, pub lo: [f64; 3], pub hi: [f64; 3], pub hidden: bool, pub chain: Vec<String> }
+
+pub fn objs_game(scene: &Value, fwd: &str, k: f64, shift: [f64; 3]) -> Vec<Obj> {
+    scene["objects"].as_array().cloned().unwrap_or_default().iter().map(|o| {
+        let (a, b) = (v3(&o["bbox"][0]), v3(&o["bbox"][1]));
+        let mut lo = [f64::MAX; 3];
+        let mut hi = [f64::MIN; 3];
+        for c in 0..8 {
+            let p = [if c & 1 == 0 { a[0] } else { b[0] }, if c & 2 == 0 { a[1] } else { b[1] }, if c & 4 == 0 { a[2] } else { b[2] }];
+            let g = if scene["frame"] == "game" { p } else { to_game(p, fwd, k, shift) };
+            for i in 0..3 { lo[i] = lo[i].min(g[i]); hi[i] = hi[i].max(g[i]); }
+        }
+        Obj { name: o["name"].as_str().unwrap_or("").into(), lo, hi, hidden: o["hidden"] == true, chain: o["chain"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default() }
+    }).collect()
+}
+
+/// The material slot a material name suggests (the game has paint, trim, rubber, steel, dark, glass, lamp, beacon, baked, mirror).
+pub fn guess_slot(name: &str) -> &'static str {
+    let l = name.to_lowercase();
+    let any = |w: &[&str]| w.iter().any(|x| l.contains(x));
+    if name == "<none>" || l.starts_with("int_") || l.starts_with("interior") { return "trim"; }
+    if any(&["glass", "window", "windshield", "windscreen"]) { "glass" }
+    else if any(&["mirror"]) { "mirror" }
+    else if any(&["beacon", "strobe"]) { "beacon" }
+    else if any(&["headlight", "head_light", "taillight", "tail_light", "brake_light", "lamp", "led", "indicator", "amber", "light"]) && !any(&["lightgr", "lightbl", "light_gr", "light_bl"]) { "lamp" }
+    else if any(&["rubber", "tire", "tyre", "hose", "gasket", "seal"]) { "rubber" }
+    else if any(&["chrome", "steel", "metal", "iron", "alumin", "silver", "bolt", "nut", "exhaust", "cable", "wire"]) { "steel" }
+    else if any(&["plastic", "trim", "interior", "seat", "dash", "grill", "vent", "carpet", "fabric"]) { "trim" }
+    else if any(&["black", "dark", "carbon"]) { "dark" }
+    else { "paint" }
+}
+
+pub fn new_from_blend(path: &Path, name_hint: &str) -> Value {
+    let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| name_hint.to_string());
+    let mut p = blank(&stem);
+    p["source"] = json!({"kind": "blend", "path": path.to_string_lossy(), "forward": "NEG_Y", "scale": 1.0, "shift": [0, 0, 0]});
+    p
+}
+
+/// Open an exported or installed mod folder (format 2): item toml -> item, DIGM mesh -> preview scene, sounds and scripts stay referenced.
+/// A format 1 mod is refused with the game's own words.
+pub fn import_mod(dir: &Path, want_item: Option<&str>) -> Result<(Value, Vec<u8>, Value), String> {
+    let mt: toml::Value = std::fs::read_to_string(dir.join("mod.toml")).map_err(|e| format!("mod.toml: {}", e))?.parse().map_err(|e| format!("mod.toml: {}", e))?;
+    let mt = serde_json::to_value(&mt).map_err(|e| e.to_string())?;
+    match mt["format"].as_i64() {
+        Some(2) => {}
+        Some(n) => return Err(format!("mod.toml: written for mod format {}, this game reads 2. Format 1 is not supported: the item must be written again in format 2 (open its .blend and export)", n)),
+        None => return Err("mod.toml: format is missing: this game reads format 2".into()),
+    }
+    let items = mt["item"].as_array().cloned().unwrap_or_default();
+    let it = items.iter().find(|i| Some(i["id"].as_str().unwrap_or("")) == want_item).or(items.first()).ok_or("mod.toml lists no [[item]]")?.clone();
+    let file = it["file"].as_str().ok_or("item has no file")?;
+    let t: toml::Value = std::fs::read_to_string(dir.join(file)).map_err(|e| format!("{}: {}", file, e))?.parse().map_err(|e| format!("{}: {}", file, e))?;
+    let item = serde_json::to_value(&t).map_err(|e| e.to_string())?;
+    let mut p = blank(item["name"].as_str().unwrap_or("Imported"));
+    p["mod"] = json!({"id": mt["id"], "name": mt["name"], "author": mt["author"], "version": mt["version"].as_i64().unwrap_or(1)});
+    p["itemId"] = it["id"].clone();
+    let ids: Vec<Value> = items.iter().map(|i| i["id"].clone()).collect();
+    p["source"] = json!({"kind": "mesh", "path": dir.to_string_lossy(), "mesh": item["model"]["file"], "forward": "NEG_Y", "scale": 1.0, "shift": [0, 0, 0], "items": ids});
+    p["item"] = item.clone();
+    let mut blob = vec![];
+    let mut scene = json!({"frame": "game", "objects": [], "materials": [], "empties": []});
+    let mut minfo = Value::Null;
+    if let Some(mf) = item["model"]["file"].as_str() {
+        if let Ok(bytes) = std::fs::read(dir.join(mf)) {
+            match mesh::parse(&bytes) {
+                Ok(m) => {
+                    let colors = item["model"]["paint"].as_object().cloned().unwrap_or_default();
+                    // the model's own frame to the item's: [model] axes and offset
+                    scene = m.scene(&mut blob, &colors);
+                    minfo = m.summary();
+                    p["parts"] = Value::Array(m.parts.iter().enumerate().map(|(i, pt)| json!({"name": pt.name,
+                        "parent": if pt.parent >= 0 { Some(&m.parts[pt.parent as usize].name) } else { None }, "origin": vec3(m.part_world(i).map(|x| x as f64))})).collect());
+                }
+                Err(e) => minfo = json!({"error": e}),
+            }
+        } else { minfo = json!({"error": format!("{} not found", mf)}); }
+    }
+    // the rig file (belts, wheels, posed parts): the editor reads which part rides which numbered frame
+    let rig = item["model"]["rig"].as_str().and_then(|f| std::fs::read_to_string(dir.join(f)).ok()).and_then(|t| t.parse::<toml::Value>().ok()).and_then(|v| serde_json::to_value(&v).ok()).unwrap_or(Value::Null);
+    Ok((p, blob, json!({"scene": scene, "mesh": minfo, "rig": rig})))
+}
+
+fn copy_file(src: &Path, dst: &Path) -> Result<(), String> {
+    std::fs::copy(src, dst).map(|_| ()).map_err(|e| format!("copy {}: {}", src.display(), e))
+}
+
+/// Every plain file the item names beside itself: scripts, the model's extra files and the voices' WAVs.
+pub fn referenced_files(item: &Value) -> Vec<String> {
+    let mut v: Vec<String> = vec![];
+    let mut add = |x: &Value| if let Some(f) = x.as_str() { if !v.iter().any(|y| y == f) { v.push(f.to_string()); } };
+    if let Some(sc) = item["scripts"].as_object() { for x in sc.values() { add(x); } }
+    for k in ["rig", "walk", "coarse"] { add(&item["model"][k]); }
+    for e in item["engine_voice"].as_array().cloned().unwrap_or_default() { for s in e["samples"].as_array().cloned().unwrap_or_default() { add(&s["file"]); } add(&e["start"]["file"]); }
+    for e in item["pump_voice"].as_array().cloned().unwrap_or_default() { add(&e["relief"]["file"]); }
+    for e in item["track_voice"].as_array().cloned().unwrap_or_default() { for h in e["hits"].as_array().cloned().unwrap_or_default() { add(&h); } for b in e["beds"].as_array().cloned().unwrap_or_default() { add(&b["file"]); } }
+    for e in item["klonk"].as_array().cloned().unwrap_or_default() { for f in e["files"].as_array().cloned().unwrap_or_default() { add(&f); } }
+    for e in item["horn"].as_array().cloned().unwrap_or_default() { add(&e["file"]); }
+    for e in item["bed_voice"].as_array().cloned().unwrap_or_default() { for k in ["bed_down", "bed_up"] { for f in e[k].as_array().cloned().unwrap_or_default() { add(&f); } } add(&e["hydraulic_raise"]); add(&e["hydraulic_lower"]); }
+    for e in item["jolt_voice"].as_array().cloned().unwrap_or_default() { for f in e["jolt_klonks"].as_array().cloned().unwrap_or_default() { add(&f); } }
+    for e in item["drive_voice"].as_array().cloned().unwrap_or_default() { for k in ["brake_hiss", "park_brake", "ground_asphalt", "ground_dirt", "ground_grass", "ground_gravel", "ground_mud", "ground_snow"] { add(&e[k]); } }
+    v
+}
+
+/// What export may call on: the developers' tools folder and uv (which runs mod_walk.py and mod_coarse.py).
+#[derive(Default, Clone)]
+pub struct Env { pub tools: Option<PathBuf>, pub uv: Option<PathBuf> }
+
+pub struct ExportOut { pub ok: bool, pub log: Vec<String>, pub files: Vec<String>, pub item: Value }
+
+/// Write the mod folder: mesh (via Blender for a .blend source, a plain copy or a recolour for an imported mesh), item toml, mod.toml (format 2),
+/// and every file the item names.
+pub fn export(p: &Value, schema: &Value, blender_bin: Option<&Path>, outdir: &Path, work: &Path, env: &Env) -> Result<ExportOut, String> {
+    let mut log = vec![];
+    let mut files = vec![];
+    let mut item = p["item"].clone();
+    let id = p["itemId"].as_str().unwrap_or("vehicle").to_string();
+    std::fs::create_dir_all(outdir).map_err(|e| format!("{}: {}", outdir.display(), e))?;
+    let mesh_name = item["model"]["file"].as_str().unwrap_or("").trim_end_matches(".mesh").to_string();
+    let mesh_name = if mesh_name.is_empty() { id.clone() } else { mesh_name };
+    let kind = p["source"]["kind"].as_str().unwrap_or("none");
+    let mut ok = true;
+    let mut recolored = false;
+    let official = p["export"]["official"].as_bool().unwrap_or(true);
+    if kind == "blend" {
+        let bb = blender_bin.ok_or("Blender was not found: set its path in Settings")?;
+        if official && env.tools.is_none() { return Err("The developers' tools were not found. Set the folder that holds mod_build.py (the zip's tools/ folder) in Settings, or switch to the direct writer under Check & Export.".into()); }
+        let pp = work.join("export_project.json");
+        std::fs::write(&pp, serde_json::to_vec(p).unwrap()).map_err(|e| e.to_string())?;
+        let r = blender::run(bb, Some(Path::new(p["source"]["path"].as_str().unwrap_or(""))), "export", &[pp.to_string_lossy().into(), outdir.to_string_lossy().into(), mesh_name.clone(), if official { "glb".into() } else { "mesh".into() }], work)?;
+        if !r.ok { return Ok(ExportOut { ok: false, log: vec![format!("Blender export failed:\n{}", blender::tail(&r.log, 12))], files, item }); }
+        let res = r.result.unwrap();
+        for k in ["notes", "warnings"] { for m in res[k].as_array().cloned().unwrap_or_default() { log.push(format!("{}: {}", if k == "notes" { "Note" } else { "Warning" }, m.as_str().unwrap_or(""))); } }
+        for m in res["errors"].as_array().cloned().unwrap_or_default() { log.push(format!("ERROR: {}", m.as_str().unwrap_or(""))); ok = false; }
+        if ok && official {
+            // the developers' own packer: the GLB becomes the .mesh, with the checks the game makes of it
+            let tools = env.tools.clone().unwrap();
+            std::fs::write(outdir.join("mod.toml"), tomlw::emit_mod(&p["mod"], &[(id.clone(), format!("{}.toml", id))])).map_err(|e| e.to_string())?; // mod_build.py works on a mod folder
+            let pr = blender::run(bb, None, "pack", &[tools.to_string_lossy().into(), outdir.to_string_lossy().into()], work)?;
+            let res = pr.result.clone().unwrap_or(json!({"ok": false, "msg": blender::tail(&pr.log, 8), "out": ""}));
+            if p["export"]["keep_glb"] != true { let _ = std::fs::remove_file(outdir.join(format!("{}.glb", mesh_name))); }
+            for l in res["out"].as_str().unwrap_or("").lines().filter(|l| !l.trim().is_empty()) { log.push(format!("mod_build: {}", l.trim())); }
+            if res["ok"] != true { log.push(format!("ERROR: the developers' packer (mod_build.py) refused the model: {}", res["msg"].as_str().unwrap_or("").trim())); ok = false; }
+        }
+        if ok {
+            files.push(format!("{}.mesh", mesh_name));
+            if !item["model"].is_object() { item["model"] = json!({}); }
+            item["model"]["file"] = json!(format!("{}.mesh", mesh_name));
+            // paint colours: keep the user's, add any area the export made that the item lacks
+            if let Ok(rep) = std::fs::read_to_string(outdir.join(format!("{}_report.json", mesh_name))).map(|s| serde_json::from_str::<Value>(&s).unwrap_or(Value::Null)) {
+                let mut paint = Map::new();
+                let old = item["model"]["paint"].as_object().cloned().unwrap_or_default();
+                for (a, c) in rep["paint"].as_object().cloned().unwrap_or_default() { paint.insert(a.clone(), old.get(&a).cloned().unwrap_or(c)); }
+                if paint.is_empty() { if let Some(m) = item["model"].as_object_mut() { m.remove("paint"); } } else { item["model"]["paint"] = Value::Object(paint); }
+            }
+            let _ = std::fs::remove_file(outdir.join(format!("{}_report.json", mesh_name)));
+            if let Ok(bytes) = std::fs::read(outdir.join(format!("{}.mesh", mesh_name))) {
+                match mesh::parse(&bytes) {
+                    Ok(m) => log.push(format!("Mesh: {} bytes ({:.1}% of the 16 MB limit), {} parts, {} triangles, {} paint areas", m.bytes, 100.0 * m.bytes as f64 / mesh::MAX_BYTES as f64, m.parts.len(), m.indices.len() / 3, m.areas.len())),
+                    Err(e) => { log.push(format!("ERROR: the written mesh fails the game's rules: {}", e)); ok = false; }
+                }
+            }
+        }
+    } else if kind == "mesh" {
+        let src = Path::new(p["source"]["path"].as_str().unwrap_or("")).join(p["source"]["mesh"].as_str().unwrap_or(""));
+        let dst = outdir.join(format!("{}.mesh", mesh_name));
+        match p["colors"].as_object().filter(|c| !c.is_empty()) {
+            Some(c) => {
+                let bytes = std::fs::read(&src).map_err(|e| format!("{}: {}", src.display(), e))?;
+                let (out, n) = mesh::recolor(&bytes, c)?;
+                std::fs::write(&dst, out).map_err(|e| format!("{}: {}", dst.display(), e))?;
+                recolored = n > 0;
+                log.push(format!("Recoloured {} vertices of the mesh", n));
+            }
+            None => if src != dst { copy_file(&src, &dst)?; },
+        }
+        files.push(format!("{}.mesh", mesh_name));
+        if item["model"].is_object() { item["model"]["file"] = json!(format!("{}.mesh", mesh_name)); }
+    }
+    // every file the item names: scripts, rig/walk/coarse, voices' WAVs
+    let src_dir = if kind == "mesh" { Some(PathBuf::from(p["source"]["path"].as_str().unwrap_or(""))) } else { None };
+    // a far copy carries a code of the exact mesh it was made from: a recoloured mesh makes the old one stale, and the game refuses the whole mod for it
+    let stale_coarse = recolored && item["model"]["coarse"].is_string();
+    if stale_coarse { if let Some(m) = item["model"].as_object_mut() { m.remove("coarse"); } log.push("Note: the old far copy (.coarse) belongs to the mesh before it was recoloured, so it is left out; it is made again below where the developers' tools are available".into()); }
+    for f in referenced_files(&item) {
+        let from = p["files"][&f].as_str().map(PathBuf::from).or_else(|| src_dir.as_ref().map(|d| d.join(&f)));
+        match from {
+            Some(src) if src.is_file() => { let dst = outdir.join(&f); if src != dst { copy_file(&src, &dst)?; } files.push(f); }
+            _ => { log.push(format!("ERROR: file '{}' was not found", f)); ok = false; }
+        }
+    }
+    if let Some(pic) = p["files"]["picture"].as_str() {
+        if let Some(why) = crate::check::jpeg_problem(Path::new(pic)) { log.push(format!("Warning: the picture {}: the card would be drawn plain", why)); }
+        else { copy_file(Path::new(pic), &outdir.join(format!("{}.jpg", id)))?; files.push(format!("{}.jpg", id)); }
+    }
+    // manual part bindings on an opened mod: each part joins the numbered frame of the body it rides, as a [[posed]] row in the rig file
+    if kind == "mesh" && ok {
+        if let (Some(map), Some(rig_name)) = (p["bind"].as_object().filter(|m| !m.is_empty()), item["model"]["rig"].as_str().map(String::from)) {
+            let src = src_dir.clone().unwrap_or_default().join(&rig_name);
+            match std::fs::read_to_string(&src).ok().and_then(|t| t.parse::<toml::Value>().ok()).and_then(|v| serde_json::to_value(&v).ok()) {
+                Some(mut rig) => {
+                    let mut frames = item["model"]["frames"].as_array().cloned().unwrap_or_default();
+                    let other = ["rigid_axle", "beam", "chain", "pinned_ram", "road_wheel"];
+                    let rig_obj = rig.as_object_mut().unwrap();
+                    let mut posed = rig_obj.get("posed").and_then(|v| v.as_array().cloned()).unwrap_or_default();
+                    for (part, body) in map {
+                        let Some(body) = body.as_str() else { continue };
+                        // a part a body, a gimbal axis, the seat or the tailgate names is drawn by that row: the rig cannot pose it too
+                        let named = item["body"].as_array().map(|a| a.iter().any(|b| b["part"].as_str() == Some(part))).unwrap_or(false)
+                            || item["joint"].as_array().map(|a| a.iter().any(|j| j["axes"].as_array().map(|x| x.iter().any(|y| y["part"].as_str() == Some(part))).unwrap_or(false))).unwrap_or(false)
+                            || item["seat"].as_array().map(|a| a.iter().any(|s| s["part"].as_str() == Some(part))).unwrap_or(false)
+                            || item["tailgate"].as_array().map(|a| a.iter().any(|s| s["part"].as_str() == Some(part))).unwrap_or(false);
+                        if named { log.push(format!("Warning: part '{}' is named by a body, axis, seat or tailgate row, which draws it: its binding was not written (change that row's body instead)", part)); continue; }
+                        if other.iter().any(|t| rig_obj.get(*t).and_then(|v| v.as_array()).map(|a| a.iter().any(|r| r.as_object().map(|m| m.values().any(|x| x.as_str() == Some(part))).unwrap_or(false))).unwrap_or(false)) {
+                            log.push(format!("Warning: part '{}' is posed by a wheel, axle, beam, chain or ram row: its binding was left as the rig has it", part)); continue;
+                        }
+                        let fi = match frames.iter().position(|f| f["body"].as_str() == Some(body) && f.get("at").is_none()) { Some(i) => i, None => { frames.push(json!({"body": body})); frames.len() - 1 } };
+                        posed.retain(|r| r["part"].as_str() != Some(part));
+                        posed.push(json!({"part": part, "frame": fi}));
+                    }
+                    rig_obj.insert("posed".into(), Value::Array(posed));
+                    item["model"]["frames"] = Value::Array(frames);
+                    if let Err(e) = std::fs::write(outdir.join(&rig_name), tomlw::emit_plain(&rig, "The rig file, with part bindings added by Dirt Town Vehicle Studio.")) { log.push(format!("ERROR: {}: {}", rig_name, e)); ok = false; }
+                    else { log.push(format!("Wrote {} part binding(s) into {} as [[posed]] rows", map.len(), rig_name)); }
+                }
+                None => log.push(format!("Warning: the rig file {} could not be read: part bindings were not written", rig_name)),
+            }
+        }
+    }
+    if ok {
+        let comment = format!("{}, written by Dirt Town Vehicle Studio (mod format 2).\nFrame: x = left, y = up, z = forward. In-game behaviour is untested until the game loads it.", item["name"].as_str().unwrap_or(&id));
+        std::fs::write(outdir.join(format!("{}.toml", id)), tomlw::emit(&item, schema, &comment)).map_err(|e| e.to_string())?;
+        std::fs::write(outdir.join("mod.toml"), tomlw::emit_mod(&p["mod"], &[(id.clone(), format!("{}.toml", id))])).map_err(|e| e.to_string())?;
+        files.push(format!("{}.toml", id));
+        files.push("mod.toml".into());
+        // the developers' far copy and walk surface: made from the finished folder, then named in [model]
+        {
+            let opts = &p["export"];
+            let (want_walk, want_coarse) = (opts["walk"] == true, opts["coarse"] == true || stale_coarse);
+            if want_walk || want_coarse {
+                match (&env.tools, &env.uv) {
+                    (Some(t), Some(uv)) => {
+                        let mesh_file = format!("{}.mesh", mesh_name);
+                        let stem = mesh_file.trim_end_matches(".mesh").to_string();
+                        let mut changed = false;
+                        if want_walk {
+                            let mut extra: Vec<String> = vec![];
+                            if let Some(sk) = opts["walk_skip"].as_str().filter(|s| !s.is_empty()) { extra.push("--skip".into()); extra.push(sk.into()); }
+                            let r = official::run_uv(uv, t, "mod_walk.py", outdir, &extra);
+                            for l in r.text.lines().filter(|l| !l.trim().is_empty()) { log.push(format!("mod_walk: {}", l.trim())); }
+                            let f = format!("{}.walk.toml", stem);
+                            if r.ok && outdir.join(&f).is_file() { item["model"]["walk"] = json!(f.clone()); files.push(f); changed = true; }
+                            else { log.push("Warning: the walk surface was not made: a player on foot has nothing to stand on (the mod still loads)".into()); }
+                        }
+                        if want_coarse {
+                            let r = official::run_uv(uv, t, "mod_coarse.py", outdir, &[]);
+                            for l in r.text.lines().filter(|l| !l.trim().is_empty()).take(12) { log.push(format!("mod_coarse: {}", l.trim())); }
+                            let f = format!("{}.coarse", stem);
+                            if r.ok && outdir.join(&f).is_file() { item["model"]["coarse"] = json!(f.clone()); files.push(f); changed = true; }
+                            else { log.push("Warning: the far copy was not made: the game draws the full model at every distance (the mod still loads)".into()); }
+                        }
+                        if changed { std::fs::write(outdir.join(format!("{}.toml", id)), tomlw::emit(&item, schema, &comment)).map_err(|e| e.to_string())?; }
+                    }
+                    _ => log.push(format!("Warning: {} skipped: they need uv and the developers' tools (uv is {}, the tools are {}). Once available, run `uv run <tools>/mod_walk.py <mod folder>` and `uv run <tools>/mod_coarse.py <mod folder>`, then name the files in [model]",
+                        if want_walk && want_coarse { "the walk surface and far copy were" } else if want_walk { "the walk surface was" } else { "the far copy was" },
+                        if env.uv.is_some() { "found" } else { "not found" }, if env.tools.is_some() { "found" } else { "not found" })),
+                }
+            }
+        }
+        log.push(format!("Wrote {} files to {}", files.len(), outdir.display()));
+    }
+    Ok(ExportOut { ok, log, files, item })
+}
