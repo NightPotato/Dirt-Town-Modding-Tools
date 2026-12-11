@@ -1468,7 +1468,7 @@ function panelAudio(host) {
 
 // ---------------------------------------------------------------- tabs and panels
 // ---------------------------------------------------------------- docked workspace: outliner + checks (left), viewport + bottom dock (centre), properties (right)
-const RIGHT_TABS = [["props", "Properties"], ["mod", "Mod"], ["check", "Export"]];
+const RIGHT_TABS = [["props", "Properties"], ["mod", "Mod Info"], ["check", "Export"]];
 const DOCK_TABS = [["signals", "Signals"], ["audio", "Audio"], ["paint", "Paint"], ["joints", "Joints & rams"], ["drive", "Drive"], ["controls", "Controls"], ["extras", "Extras"]];
 const TABS = [...RIGHT_TABS, ...DOCK_TABS];
 S.dock = "signals"; S.rtab = "props";
@@ -1795,10 +1795,13 @@ function renderDock(keepScroll) {
   ({ signals: panelSignals, audio: panelAudio, paint: panelPaint, joints: panelJoints, drive: panelDrive, controls: panelControls, extras: panelExtras })[S.dock](p);
   if (keepScroll) p.scrollTop = top;
 }
-const WHERE_TAB = { sound: "audio", engine_voice: "audio", pump_voice: "audio", track_voice: "audio", klonk: "audio", horn: "audio", bed_voice: "audio", jolt_voice: "audio", drive_voice: "audio", body: "bodies", wheels: "drive", axle: "drive", bogie: "drive", wheel_drive: "drive", steer: "joints", roll_spring: "joints", container: "extras", tailgate: "extras", parts: "props", joint: "joints", ram: "joints", pump: "joints", seat: "drive", engine: "drive", track_pair: "drive", hydrostatic_drive: "drive", hitch: "drive", grade_hold: "drive", control: "controls", filter: "controls", mod: "mod", item: "mod", model: "extras", recovery: "extras" };
+const WHERE_TAB = { sound: "audio", engine_voice: "audio", pump_voice: "audio", track_voice: "audio", klonk: "audio", horn: "audio", bed_voice: "audio", jolt_voice: "audio", drive_voice: "audio", body: "bodies", wheels: "drive", axle: "drive", bogie: "drive", wheel_drive: "drive", steer: "joints", roll_spring: "joints", container: "extras", tailgate: "extras", parts: "props", joint: "joints", ram: "joints", pump: "joints", seat: "drive", engine: "drive", track_pair: "drive", hydrostatic_drive: "drive", hitch: "drive", grade_hold: "drive", control: "controls", filter: "controls", mod: "mod", item: "mod", model: "mod", recovery: "extras" };
 const tabOfWhere = (w) => WHERE_TAB[(w || "").split(/[\[. ]/)[0]] || "extras";
 let panelScroll = 0;
+// the right-hand tab strip follows S.rtab (a selection switches it back to Properties)
+function syncRightTabs() { const labels = RIGHT_TABS.map(([id]) => id); [...document.querySelectorAll("#rtabs button")].forEach((b, i) => b.classList.toggle("on", labels[i] === S.rtab)); }
 function renderPanel(keepScroll) {
+  syncRightTabs();
   const p = $("#panel");
   if (keepScroll) panelScroll = p.scrollTop;
   p.textContent = ""; $("#prop-title").textContent = "";
@@ -1868,6 +1871,7 @@ function panelMod(p) {
   p.append(el("h3", {}, "This item"));
   p.append(row("item name", textInput(it.name, (v) => { it.name = v; changed(false); renderTabs(); }), "shown at the station"), row("item id", textInput(S.project.itemId, (v) => { S.project.itemId = v; changed(false); renderTabs(); }), "a-z 0-9 _; files are named after it"));
   p.append(el("div", { class: "help" }, "The item id is what the mod's files are named after; every item in a mod needs its own."));
+  p.append(singleSection("model"));
   sourceSection(p);
 }
 async function reloadSceneAfterFrameChange() {
@@ -2292,7 +2296,7 @@ const panelControls = (p) => {
 };
 function panelExtras(p) {
   p.append(arraySection("recovery", { titleOf: (r, i) => `tow point ${i + 1} (${r.side})` }));
-  p.append(singleSection("model"), singleSection("scripts"), singleSection("tune"));
+  p.append(singleSection("scripts"), singleSection("tune"));
   p.append(el("div", { class: "row" }, el("button", { class: "small", onclick: () => pickFile("Pick a .luau, .wav, .toml (rig/walk) or .coarse file to include", [".luau", ".wav", ".toml", ".coarse", ".jpg"], async (path) => {
     const name = path.split(/[\\/]/).pop();
     if (name.endsWith(".jpg")) (S.project.files ||= {}).picture = path;
