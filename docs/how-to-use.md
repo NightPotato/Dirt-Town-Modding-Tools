@@ -1,0 +1,260 @@
+# Dirt Town Mod Suite: from a Blender file to a finished mod
+
+This guide walks one machine from a `.blend` you already have to a mod folder Dirt Town can load. The screenshots are a tracked loader (`963_build.blend`) taken as it goes through each step.
+
+> **What this tool checks, and what it cannot.** It applies the rules in the developers' mod README (mod format 2) and gives you the same refusal reasons before the game does. It cannot run the game, so how a machine *behaves* (its drive, hydraulics, sounds) is only known once you load it. Expect to go round the "export, load, adjust" loop a few times.
+
+Contents
+
+1. [What you need](#1-what-you-need)
+2. [Start the program and set it up](#2-start-the-program-and-set-it-up)
+3. [Open your Blender file](#3-open-your-blender-file)
+4. [Find your way around](#4-find-your-way-around)
+5. [Check the model is facing the right way](#5-check-the-model-is-facing-the-right-way)
+6. [Bodies and the parts that ride them](#6-bodies-and-the-parts-that-ride-them)
+7. [Collision shapes](#7-collision-shapes)
+8. [Joints, rams and trying them out](#8-joints-rams-and-trying-them-out)
+9. [Drive, controls and the signal graph](#9-drive-controls-and-the-signal-graph)
+10. [Paint areas and colours](#10-paint-areas-and-colours)
+11. [Sounds](#11-sounds)
+12. [Scripts](#12-scripts)
+13. [Mod details and more than one item](#13-mod-details-and-more-than-one-item)
+14. [Check and export](#14-check-and-export)
+15. [Try it in the game](#15-try-it-in-the-game)
+16. [Saving your work](#16-saving-your-work)
+17. [Shortcuts](#17-shortcuts)
+18. [When something goes wrong](#18-when-something-goes-wrong)
+
+---
+
+## 1. What you need
+
+| Need | Why |
+|---|---|
+| **Blender 3.6 or newer** | It reads your `.blend` and writes the mesh. The program runs it in the background; you never have to open it. |
+| **The developers' tools folder** (the zip's `tools/`: `mod_build.py`, `mod_walk.py`, `mod_coarse.py`) | The mesh is packed by their own `mod_build.py`, so the game's own checks run on it. The program finds the folder by itself when it sits beside this project (`Ref/official/format2/tools`) or in `~/Downloads/dirt-town-mods/tools`; otherwise set it under Settings. |
+| **`uv`, a C/C++ compiler and `make`** (optional) | Only for the two optional extras: the walk surface (`mod_walk.py`) and the far copy (`mod_coarse.py`). `nix develop` provides them. |
+| The game | To try the result. |
+
+Your model should already be built as parts you can name (a hull, an arm, a bucket ...) with the machine standing at rest. It does not need to be set up in any special way: this program is where you describe the machine.
+
+## 2. Start the program and set it up
+
+**Linux (with nix):** from the project folder run `./dt-studio.sh` (add a file to open it straight away: `./dt-studio.sh my_machine.blend`).
+**Windows:** run `dt-studio-windows-x86_64.exe`.
+
+The first time, open **Settings** (the gear at the top right) and check:
+
+* **Blender**: left empty it is found on its own; if the program says it cannot find Blender, enter the path to the `blender` program.
+* **Official tools**: the folder that holds `mod_build.py`. The Export tab tells you what it found.
+
+![The start screen](images/01-start.png)
+
+The start screen is the project library: **New vehicle** (from a Blender file), **Open a built mod** (a `.zip` or a mod folder), **Open a project** (a `.dtproj` you saved), and a **Recent** list you can pin.
+
+## 3. Open your Blender file
+
+Choose **New vehicle from a Blender file**, pick your `.blend`, and wait. Blender reads every mesh object and material in the background; a big file takes a minute. When it finishes the machine appears in the viewport with boxes, joints and points drawn over it.
+
+![A .blend just opened](images/02-opened.png)
+
+Opening a `.blend` runs **auto-setup**. It looks at your parts' names and shapes and builds a starter machine: bodies, a hull box, a seat, an engine, tracks or axles, controls and a drive, and for a loader the arm and bucket with their joints and rams. What it did and what it guessed is listed under **Mod Info → Model source**. Read those notes: the figures (masses, power, pivots) are *starting guesses*.
+
+If the machine is the wrong kind (it built tracks for a wheeled truck), pick another starter with **Mod Info → Model source → Auto-setup…**. That rebuilds the item from the model, so do it before you start editing.
+
+## 4. Find your way around
+
+| Area | What it is |
+|---|---|
+| **Outliner** (left) | The bodies, with the joints, collision boxes and model parts that belong to each, then the machine's other units (controls, rams, engine ...). Click to select; right-click for actions; drag parts onto a body. The **Bodies** and **Units** headings fold away and unfold exactly as they were. |
+| **Checks / Pose / Stats** (bottom left) | The findings of the checker; one slider per joint; and one statistic per line against the game's limits (mesh size, parts, shapes, mass, sounds). |
+| **Viewport** (centre) | Orbit with the left mouse button, pan with the right (or Shift + left), zoom with the wheel. **F** frames the selection. The toolbar at the bottom of the viewport changes colours, shows boxes and the grid, and jumps to Back/Side/Top/Front. |
+| **Bottom panel** | Tabs: **Signals** (the graph), **Audio**, **Paint**, **Joints & rams**, **Drive**, **Controls**, **Extras**. Collapse it with the arrow in its header. |
+| **Properties / Mod Info / Export** (right) | **Properties** edits whatever you selected. **Mod Info** holds the mod's details, its items and the model's source. **Export** is the checker and the exporter. |
+| **File / View / Tools** | File: library, open, save, export. View: hide any panel or reset the layout. Tools: the **Controls** window and the **Scripts** window. |
+
+Drag the thin bars between panels to resize them; double-click a bar to reset it. The layout is remembered.
+
+The coloured letters at the top of the viewport (`x left`, `y up`, `z front`) are the game's axes in the colours Blender uses: **red X, blue up, green front**. When you type a position in a form it is in the game's frame: x is the machine's left, y is up, z is forward, in metres.
+
+## 5. Check the model is facing the right way
+
+The game wants the machine's front along +z. Blender models usually face −Y. Open **Mod Info → Model source**:
+
+* **front faces**: the Blender axis the front of your machine points along. The default (−Y) is Blender's front view. Auto-setup guesses from the tracks or tyres and says so in the notes.
+* **scale** and **shift**: scale the whole model, or slide it. The model is placed with its origin on the ground at its centre; use shift if yours is not.
+* **Re-read .blend**: after you save changes in Blender, press this to read the file again (your bodies and settings stay).
+
+Look at the viewport: the front of the machine should sit toward the green `z front` axis. If it is backwards, change **front faces**.
+
+## 6. Bodies and the parts that ride them
+
+A **body** is a rigid piece the physics moves as one: a hull, an arm, a bucket. Every body except the first hangs from another on a **joint**. A **part** is a piece of your model (one Blender object); each part rides exactly one body.
+
+**Put parts on a body, the quick way**
+
+1. Select parts. Click one in the viewport (Ctrl+click adds), **Ctrl + drag** a box around whole parts (Shift adds), or click names in the Outliner. A bar appears over the viewport showing how many are selected.
+2. Press **Assign to body ▾** and pick the body. Or right-click the selection and choose *Assign to <body>*. Or drag them onto a body in the Outliner.
+
+![Four parts selected, with the selection bar](images/03-select-parts.png)
+
+Other helpers on the selection bar and in the right-click menu: **Hide** (or press **H**; **Shift+H** isolates; **Alt+H** shows all), *Select all "name…"* to pick every part that starts the same way, *Select everything on this body*, and for a `.blend` project **Leave out** (leave an object out of the exported model).
+
+**Make a new body**: press **+** at the top of the Outliner, or right-click in it, or use **New body** on the selection bar. Give it a name, say which body it hangs from, and how it moves (hinge or slider). If parts are selected, the boxes and the pivot are fitted to them: the pivot goes at the end of the parts nearest the parent. A body can also come with a control and a ram in one go (**Signals → + Moving body…**).
+
+To remove a body, right-click it in the Outliner → **Delete body** (its joint and rams go with it).
+
+## 7. Collision shapes
+
+A body collides as a set of boxes, not as your mesh. Select a body in the Outliner to edit it in **Properties**.
+
+![A body's properties](images/04-body-properties.png)
+
+* **Fit boxes to its parts**: replaces the body's boxes with boxes fitted to the parts that ride it. Choose how many (an arm bent in the middle wants two or three) and which axis the arm bends about (x for a side view).
+* **Move / Size / Rotate** (or **W / E / R**) give you handles on the selected box: arrows to move it, a cube on each face to resize it (the opposite face stays put), a ring per axis to turn it.
+* Click a box in the viewport or in the Outliner's list under the body. **Ctrl+D** duplicates it and **Delete** removes it.
+* Overlapping boxes are allowed (up to 32 on a body) but they count twice towards the body's mass and centre of mass. Set `center_of_mass` and `inertia` yourself if that matters.
+
+## 8. Joints, rams and trying them out
+
+Select a joint in the Outliner (under its child body) or click its point in the viewport.
+
+![A joint's properties](images/05-joint-properties.png)
+
+* **Pick the pivot on the model** then click the model where the pin is; **Pivot ← selection** puts it in the middle of the selected parts. You can also drag the arrows.
+* **axis**: the X / Y / Z buttons set the direction the joint turns about (or slides along); *flip* turns it the other way.
+* **Try it** moves the joint in the viewport so you can see the arc. The **Pose** tab (bottom left) has a slider for every joint and a **Rest pose** button. Bodies, their parts, their boxes and tow points all swing.
+* Set `min_deg` / `max_deg` (a hinge's stops) in the form above. Zero is the pose your model is in.
+* The **ram** that drives this joint is under it: its `rate_deg` is the joint's speed at a full lever, `relief` is the hydraulic pressure limit.
+
+The **Joints & rams** tab at the bottom lists every ram with the time it takes to travel its whole stroke.
+
+## 9. Drive, controls and the signal graph
+
+Everything the machine does is a chain of units that read each other's outputs as **signals** named `unit.output`: a control (`lift.value`) feeds a ram's `ask`; a mix (`travel_mix.left`) feeds the drive; the drive moves the tracks.
+
+Select any unit and look at **Connections** in Properties: what it **reads** and what **feeds** from it. Click a name to jump to that unit; ✕ disconnects an input. A required input that is empty is flagged.
+
+The **Drive** tab opens with *How the drive is wired*: the seat, engine, drive and tracks (or axles) with their connections, so a missing link is easy to spot.
+
+![The drive tab](images/07-drive.png)
+
+**The signal graph** (bottom panel, **Signals**) draws all of it. It is an editor:
+
+* drag a node to move it (it snaps to a grid; the **snap** switch turns that off; **Auto layout** forgets your arrangement);
+* **right-click the background, or press Space** over the graph, to add a unit (control, engine, ram, hitch ...);
+* **drag from the dot on one node's edge onto another node** to link them; a menu lists the inputs of the target that take it (for example `ask ← lift.value`);
+* right-click a line to disconnect it, or a node to edit or delete it.
+
+### Controls: what the player presses
+
+**Tools → Controls…** opens the Controls window: one row per control with its keyboard & mouse, gamepad and joystick/wheel bindings.
+
+![The Controls window](images/08-controls-window.png)
+
+*Click a binding and press what should drive it.* You are prompted step by step:
+
+* a **lever** (axis) asks for the key for its positive end, then its negative end, and writes `"plus / minus"` (for example `PageUp / PageDown`); on a gamepad push a stick or trigger toward the positive end and it writes `RS y` or `-RS y` (a `-` turns the direction round);
+* a **hold**, **press** or **toggle** takes one input;
+* on the keyboard you can hold Shift, Ctrl or Alt first for a combination (`Left Shift + W`); click the dashed box to bind a mouse button;
+* for a joystick or wheel, pick the device (left, right, wheel, pedals ...) in the prompt, then move the axis or press the button;
+* you can also type a binding instead.
+
+With **keep prompting for the next input** on, it moves on to the next empty binding by itself; **Esc** or **Cancel** stops. Press a button on a gamepad once so the browser notices it. Rows can be reordered (the order is the control channel order, 32 at most), renamed and given new ends. Binding texts follow the game's README, and a text the game cannot read leaves that device unbound.
+
+## 10. Paint areas and colours
+
+The game has no textures. Every material is in a **slot** (paint, trim, rubber, steel ...), and a **paint area** is a colour the player can repaint. Materials in the same area change together.
+
+* Select parts and press **Paint area ▾** on the selection bar: pick an area, or **New area…**. The materials those parts use go in that area (and are made paint-slot materials). A note tells you how many other parts share those materials. *Not paintable* takes them out of the area again.
+* The **Paint** tab lists the areas with their colours and every material with its slot and area. The **Colour under slots** setting decides which materials keep their Blender colour as vertex colour.
+* A model has at most 32 areas.
+
+![The Paint tab](images/06-paint.png)
+
+## 11. Sounds
+
+The **Audio** tab is the one place for sound. Two columns:
+
+* **Voices** (left): the engine's loops and start, the pump, tracks, klonks, horn, bed, jolt and drive voices. Add a row for each source and fill in its settings.
+* **Sound files** (right): every file the voices use, with its length, size and a waveform, a **play** button, **Replace…** / **Assign…** from disk, a drop-down of sounds already in the mod, and totals against the limits.
+
+The game takes **mono, 16-bit PCM WAV, 8 to 96 kHz, 0.05 to 30 s, up to 4 MB a file, 64 files and 16 MB in all**. A file that is stereo, 24-bit or float shows what is wrong and a **Convert to game format** button that writes a fixed copy next to the original.
+
+## 12. Scripts
+
+**Tools → Scripts…** opens the script editor: three tabs for the three entry points (**Step**, **Cab**, **Render**). Each tab shows the file, a plain text editor with line numbers, the cursor position and the size against the 64 KB limit, and a hint when the file lacks its function (a step script needs `function step(dt)`, and so on).
+
+![The Scripts window](images/09-scripts-window.png)
+
+*Create the … script* makes the file from a small template. Your edits live in the project and are written into the exported mod; the original file is never changed. **Reload from file** drops your edits; **Remove** stops using the script.
+
+## 13. Mod details and more than one item
+
+The **Mod Info** tab (right) has everything about the mod itself and about the selected item.
+
+![Mod Info](images/10-mod-info.png)
+
+* **Mod**: id, name, author, version. Shared by every item in the mod.
+* **Items**: one mod can hold several machines. **+ Add item** adds a blank item, a Blender file, or all the items of another built mod; click an item to edit it (its model is kept in memory so switching is instant); ✕ removes one. Every item needs its own id. Export writes all of them and one `mod.toml` that lists them.
+* **This item**: its name (shown at the station), its id (the files are named after it), and its **Model** settings (the mesh file name, the paint colours, the rig, walk and far-copy files).
+* **Model source**: the front axis, scale, shift, *Re-read .blend* and *Auto-setup…* from section 5.
+
+## 14. Check and export
+
+Open the **Export** tab. The top shows the checker: **all checks pass**, or each problem with the place it is in; click one to jump to it. The same findings are always in the **Checks** panel at the bottom left. An error stops the export.
+
+![The Export tab](images/11-export.png)
+
+Pick the folder to write the mod into (it defaults to `<name>-DT` beside your `.blend`) and the options:
+
+| Option | What it does |
+|---|---|
+| **Pack with the developers' tool** (on) | The model is written as a GLB and the developers' own `mod_build.py` packs it into the `.mesh`, so a model the game would refuse (a closed piece wound inside out, a name too long ...) is refused here with the reason. Switch it off to use this program's own writer. Closed pieces wound inside out are turned round automatically. |
+| **Make the walk surface** | Runs `mod_walk.py`: lets a player on foot stand on the machine. Needs `uv`. |
+| **Make the far copy** | Runs `mod_coarse.py`: a cheaper model for distance. Needs `uv` and a C++ compiler. It is made again whenever the mesh changes, because the game refuses a far copy made from another mesh. |
+| **Keep the GLB** | Leaves the intermediate `.glb` beside the mesh. |
+
+Press **Export mod**. The log lists what was written: `mod.toml`, the item's `.toml`, the `.mesh`, any sounds, scripts and extra files. Check the log for warnings.
+
+You can also check a finished folder from the command line: `dt-studio check <mod folder>`.
+
+## 15. Try it in the game
+
+Copy the exported folder into the game's mods folder and start the game. If the mod is refused, the Mods page and the game's log say which line and why; read that line, fix it in the editor, export again. The editor reproduces the documented rules, but the game reports one problem per launch, so a few rounds are normal.
+
+## 16. Saving your work
+
+**File → Save project** (`Ctrl+S`) writes a `.dtproj` that keeps everything you set up (every item, your bodies, bindings, script edits, graph layout). **Save project as…** picks a new name. Open it again from the library. A project is *not* the mod: always **Export** to produce the folder the game loads.
+
+## 17. Shortcuts
+
+| Keys | Does |
+|---|---|
+| `Ctrl+S` / `Ctrl+Shift+S` / `Ctrl+O` | Save / save as / open the library |
+| `F` | Frame the selection (or everything) |
+| `Esc` | Clear the selection |
+| **Ctrl + drag** in the viewport | Box select (Shift adds) |
+| `H` / `Shift+H` / `Alt+H` | Hide the selection / isolate it / show everything |
+| `W` `E` `R` | Move, size, rotate handles on a selected box |
+| `Delete` / `Ctrl+D` | Delete / duplicate the selected box |
+| `Space` over the graph | Add a unit where the mouse is |
+| `↑` `↓` `Home` `End` in the Outliner | Move the selection; `←` `→` close and open a body |
+| Right-click | Context menus in the viewport, Outliner and graph |
+
+## 18. When something goes wrong
+
+| Symptom | Try |
+|---|---|
+| "Blender was not found" | Set its path under Settings. |
+| "The developers' tools were not found" | Set the folder that holds `mod_build.py` under Settings, or switch off *Pack with the developers' tool* to use the built-in writer. |
+| The machine is backwards or sideways | Section 5: change **front faces**. |
+| The packer says a piece is wound inside out | It is turned round automatically; if it still complains, the piece has flipped faces inside the same object: fix the normals in Blender. |
+| A body's parts do not move with its joint in the Pose tab | They ride another body: select them and **Assign to body**. |
+| Parts missing from the Outliner | A `.blend` object hidden in Blender starts out *left out*: look under "Left out of the model" and drag it onto a body. |
+| The mesh is over 16 MB | The export log shows its size (the Stats tab shows it for a mod you opened). Remove parts you do not need, or lower detail in Blender. |
+| A sound is refused | Audio tab: use **Convert to game format**. |
+| Walk surface or far copy "skipped" | Install `uv` (and a C++ compiler for the far copy), or run inside `nix develop`. |
+| The check says a name is not an id | Ids are 1 to 32 of `a-z 0-9 _`, starting with a letter, not ending in `_` or a digit. |
+
+If you change your Blender file later, save it in Blender and press **Mod Info → Re-read .blend**; bodies and settings stay, parts keep their assignments by name.
