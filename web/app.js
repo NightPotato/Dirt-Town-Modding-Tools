@@ -610,6 +610,13 @@ function buildOverlays() {
     addJointMotion(j, G(j.parent));
     G(j.parent).add(mkSphere(j.at, 0xc678dd, 0.1, { table: "joint", index: i, field: "at", label: `${j.kind || "joint"} ${j.name}` }, isSel("joint", i)));
   });
+  if (S.snapGuide && gdrag) {
+    const { axis, v } = S.snapGuide, t = gdrag.t, c = (Array.isArray(t.obj[t.field]) ? t.obj[t.field] : [0, 0, 0]);
+    const pl = new THREE.Mesh(new THREE.PlaneGeometry(4, 4), new THREE.MeshBasicMaterial({ color: 0xffe14d, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthTest: false }));
+    if (axis === 0) pl.rotation.y = Math.PI / 2; else if (axis === 1) pl.rotation.x = Math.PI / 2;
+    pl.position.set(axis === 0 ? v : c[0], axis === 1 ? v : c[1], axis === 2 ? v : c[2]); pl.renderOrder = 8; overlayGroup.add(pl);
+    const ring = new THREE.LineSegments(new THREE.EdgesGeometry(pl.geometry), new THREE.LineBasicMaterial({ color: 0xffe14d, depthTest: false })); ring.rotation.copy(pl.rotation); ring.position.copy(pl.position); ring.renderOrder = 8; overlayGroup.add(ring);
+  }
   buildGizmo(); redraw();
 }
 
@@ -705,7 +712,7 @@ cv.addEventListener("pointermove", (ev) => {
   redraw();
 });
 cv.addEventListener("pointerup", (ev) => {
-  if (gdrag) { gdrag = null; changed(false); renderPanel(true); return; }
+  if (gdrag) { gdrag = null; S.snapGuide = null; changed(); renderPanel(true); return; }
   const d = drag; drag = null;
   if (d && d.mode === "marquee" && d.moved) { marqueeSelect(d, ev); return; }
   if (d && !d.moved && d.btn === 0) { setRay(ev); clickAt(d.ctrl); }
@@ -782,6 +789,30 @@ function axisParam(g, rr) {
   const den = 1 - b * b;
   return Math.abs(den) < 1e-6 ? 0 : (b * e - dd) / den;
 }
+// ---- snapping a dragged shape (or point) to the faces, edges and centres of the other shapes, one axis at a time
+// (three drags, one per axis, put a corner on a corner: Blender's vertex / edge snapping, for boxes)
+S.snapShapes = localStorage.getItem("dt-snap-shapes") !== "0"; S.snapGuide = null;
+function shapeAabb(sh) {
+  const h = sh.box, at = sh.at, R = boxRot(sh), min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < 8; i++) { const v = new THREE.Vector3((i & 1 ? 1 : -1) * h[0], (i & 2 ? 1 : -1) * h[1], (i & 4 ? 1 : -1) * h[2]).applyMatrix4(R); for (let a = 0; a < 3; a++) { min[a] = Math.min(min[a], at[a] + v.getComponent(a)); max[a] = Math.max(max[a], at[a] + v.getComponent(a)); } }
+  return { min, max };
+}
+function snapCandidates(axis, self) {
+  const out = [];
+  for (const b of item().body || []) (b.shape || []).forEach((sh, i) => {
+    if (sh === self || !Array.isArray(sh.box) || !Array.isArray(sh.at)) return;
+    const bb = shapeAabb(sh), nm = `${b.name} box ${i + 1}`;
+    out.push({ v: bb.min[axis], label: nm + " (low face)" }, { v: bb.max[axis], label: nm + " (high face)" }, { v: (bb.min[axis] + bb.max[axis]) / 2, label: nm + " (centre)" });
+  });
+  return out;
+}
+function nearestSnap(mine, cands, thr) {
+  let best = null;
+  for (const p of mine) for (const c of cands) { const d = c.v - p; if (Math.abs(d) <= thr && (!best || Math.abs(d) < Math.abs(best.d))) best = { d, c }; }
+  return best;
+}
+const snapThreshold = () => Math.max(0.02, orbit.dist * 0.009);
+const snapActive = (ev) => S.snapShapes !== !!ev.altKey; // Alt flips it for the drag
 function moveGizmoDrag(ev) {
   setRay(ev);
   const g = gdrag, obj = g.t.obj, lbl = $("#hud");
@@ -791,16 +822,29 @@ function moveGizmoDrag(ev) {
     const snap = ev.shiftKey ? 0.1 : 0.005, q = (x) => r3(Math.round(x / snap) * snap);
     const arr = obj[g.t.field];
     arr[0] = q(v.x); arr[1] = q(v.y); arr[2] = q(v.z);
+    let note = ""; S.snapGuide = null;
+    if (snapActive(ev)) {
+      // the box's own faces and centre (or the point itself) against the other shapes' faces, edges and centres on this axis
+      const isBox = Array.isArray(obj.box) && g.t.field === "at", a = g.axis, c = v.getComponent(a);
+      const mine = isBox ? (() => { const tmp = { box: obj.box, at: [arr[0], arr[1], arr[2]], rot_deg: obj.rot_deg }; const bb = shapeAabb(tmp); return [bb.min[a], (bb.min[a] + bb.max[a]) / 2, bb.max[a]]; })() : [c];
+      const hit = nearestSnap(mine, snapCandidates(a, isBox ? obj : null), snapThreshold());
+      if (hit) { arr[a] = r3(arr[a] + hit.d); S.snapGuide = { axis: a, v: hit.c.v }; note = `  · snapped to ${hit.c.label}`; }
+    }
     gizmo.position.set(arr[0], arr[1], arr[2]);
-    lbl.textContent = `${arr.join(", ")}`;
+    lbl.textContent = `${arr.join(", ")}${note}`;
   } else if (g.kind === "size") {
-    const snap = ev.shiftKey ? 0.1 : 0.005, delta = axisParam(g, ray) - g.t0;
+    const snap = ev.shiftKey ? 0.1 : 0.005; let delta = axisParam(g, ray) - g.t0, note = ""; S.snapGuide = null;
+    if (snapActive(ev) && !obj.rot_deg) {
+      // the dragged face against the other shapes' faces, edges and centres
+      const a = g.axis, face = g.start.getComponent(a) + delta * g.dir.getComponent(a), hit = nearestSnap([face], snapCandidates(a, obj), snapThreshold());
+      if (hit) { delta += (hit.d) * g.dir.getComponent(a); S.snapGuide = { axis: a, v: hit.c.v }; note = `  · face snapped to ${hit.c.label}`; }
+    }
     // the dragged face moves; the opposite face stays where it was
-    const half = Math.min(20, Math.max(0.01, r3(Math.round((g.half0 + delta / 2) / snap) * snap)));
+    const snapped = !!S.snapGuide, half = Math.min(20, Math.max(0.01, snapped ? r3(g.half0 + delta / 2) : r3(Math.round((g.half0 + delta / 2) / snap) * snap)));
     const shift = (half - g.half0);
     const at = g.at0.clone().addScaledVector(g.dir, shift);
     obj.box[g.axis] = r3(half); obj.at = [r3(at.x), r3(at.y), r3(at.z)];
-    lbl.textContent = `box ${obj.box.join(" × ")} at ${obj.at.join(", ")}`;
+    lbl.textContent = `box ${obj.box.join(" × ")} at ${obj.at.join(", ")}${note}`;
   } else {
     const snap = ev.shiftKey ? 15 : 1;
     let d = ((ringAngle(g, ray) - g.ang0) * 180) / Math.PI;
@@ -3007,8 +3051,9 @@ addEventListener("beforeunload", (e) => { if (dirty) { e.preventDefault(); e.ret
   mode.onchange = () => { S.colorMode = mode.value; applyObjectStyles(); };
   const ex = el("input", { type: "checkbox" }); ex.onchange = () => { S.showExcluded = ex.checked; applyObjectStyles(); };
   const ov = el("input", { type: "checkbox", checked: true }); ov.onchange = () => { S.showOverlays = ov.checked; buildOverlays(); };
+  const sn = el("input", { type: "checkbox", checked: S.snapShapes }); sn.onchange = () => { S.snapShapes = sn.checked; localStorage.setItem("dt-snap-shapes", sn.checked ? "1" : "0"); toast(sn.checked ? "Dragging snaps to the other shapes' faces, edges and centres (Alt turns it off for one drag)." : "Snapping to shapes is off (Alt turns it on for one drag)."); };
   const gr = el("input", { type: "checkbox", checked: true }); gr.onchange = () => { grid.visible = axes.visible = gr.checked; redraw(); };
-  vb.append(mode, el("label", {}, ex, "left-out"), el("label", {}, ov, "boxes"), el("label", {}, gr, "grid"),
+  vb.append(mode, el("label", {}, ex, "left-out"), el("label", {}, ov, "boxes"), el("label", { title: "Dragging a box or a point snaps to the faces, edges and centres of the other shapes. Alt flips it for one drag." }, sn, "snap"), el("label", {}, gr, "grid"),
     el("button", { class: "small", title: "Put every joint back to 0", onclick: () => { S.pose = {}; buildOverlays(); renderChecks(); } }, "Rest pose"),
     el("button", { class: "small", onclick: () => { S.sel.size ? frameBox(selectionBox()) : frameAll(); } }, "Frame"), el("button", { class: "small", id: "vb-showall", hidden: true, onclick: showAll }, "Show all"));
   const views = { Back: [0, 0.15], Side: [Math.PI / 2, 0.1], Top: [0, 1.5], Front: [Math.PI, 0.15] };
@@ -4064,3 +4109,43 @@ if (new URLSearchParams(location.search).has("audiotest")) setTimeout(async () =
   } catch (e) { errs.push(e.stack || String(e)); }
   const pre = document.createElement("pre"); pre.id = "audiotest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
 }, 1500);
+// test hook: ?snaptest drags a box through the real drag code (the mouse ray is stubbed) with snapping on, off and flipped by Alt
+if (new URLSearchParams(location.search).has("snaptest")) {
+  const t = setInterval(() => {
+    if (!S.scene || !S.project) return; clearInterval(t);
+    setTimeout(async () => {
+      const out = [], errs = [], wait = (ms = 100) => new Promise((r) => setTimeout(r, ms));
+      const origAP = axisParam, origRay = setRay;
+      try {
+        const shapes = item().body.flatMap((b) => b.shape.map((sh, i) => ({ sh, b, i }))).filter((x) => Array.isArray(x.sh.box) && !x.sh.rot_deg);
+        const a = 2, pick = shapes.find((x) => snapCandidates(a, x.sh).some((c) => c.v > shapeAabb(x.sh).max[a] + 0.06)) || shapes[0];
+        shapes.unshift(shapes.splice(shapes.indexOf(pick), 1)[0]);
+        const A = shapes[0].sh, bb0 = shapeAabb(A), cands = snapCandidates(a, A);
+        const target = cands.filter((c) => c.v > bb0.max[a] + 0.06).sort((p, q) => p.v - q.v)[0];
+        out.push(`box A (${shapes[0].b.name} #${shapes[0].i + 1}) spans z ${bb0.min[a].toFixed(3)}..${bb0.max[a].toFixed(3)}; target plane ${target.v.toFixed(3)} = ${target.label}; threshold ${snapThreshold().toFixed(3)}`);
+        const planesOf = (sh) => { const b = shapeAabb(sh); return [b.min[a], (b.min[a] + b.max[a]) / 2, b.max[a]]; };
+        const onACandidate = (sh) => planesOf(sh).some((p) => cands.some((c) => Math.abs(c.v - p) < 0.0011));
+        const drag = (kind, delta, ev) => {
+          setRay = () => {}; axisParam = () => delta;
+          const t0 = { obj: A, field: "at" }, at0 = [...A.at], box0 = [...A.box];
+          const dir = new THREE.Vector3(0, 0, 1);
+          gdrag = kind === "move" ? { kind, axis: a, dir, start: new THREE.Vector3(...A.at), t0: 0, t: t0 } : { kind, axis: a, sign: 1, dir, start: new THREE.Vector3(...A.at).addScaledVector(dir, A.box[a]), at0: new THREE.Vector3(...at0), half0: box0[a], t0: 0, t: t0 };
+          moveGizmoDrag(ev); const res = { at: [...A.at], box: [...A.box], guide: S.snapGuide }; gdrag = null; S.snapGuide = null; A.at = at0; A.box = box0;
+          return res;
+        };
+        const want = target.v - bb0.max[a], near = want + 0.03;
+        S.snapShapes = true; let r = drag("move", near, {}); out.push(`move, snap on: z ${r.at[2]} (grid would give ${(A.at[2] + near).toFixed(3)}), flush on a plane ${onACandidate({ ...A, at: r.at })}, guide ${JSON.stringify(r.guide)}`);
+        S.snapShapes = false; r = drag("move", near, {}); out.push(`move, snap off: z ${r.at[2]}, guide ${r.guide}`);
+        r = drag("move", near, { altKey: true }); out.push(`move, snap off + Alt: flush ${onACandidate({ ...A, at: r.at })}, guide ${!!r.guide}`);
+        S.snapShapes = true; r = drag("move", near, { altKey: true }); out.push(`move, snap on + Alt: guide ${r.guide}`);
+        r = drag("move", 5, {}); out.push(`move far from anything: guide ${r.guide}`);
+        // sizing the high face toward the target plane
+        r = drag("size", (target.v - (A.at[a] + A.box[a])) + 0.03, {}); const face = r.at[a] + r.box[a]; out.push(`size, snap on: face at ${face.toFixed(3)} (target ${target.v.toFixed(3)}), opposite face kept ${(r.at[a] - r.box[a]).toFixed(3)} = ${(A.at[a] - A.box[a]).toFixed(3)}, guide ${JSON.stringify(r.guide)}`);
+        S.snapShapes = false; r = drag("size", (target.v - (A.at[a] + A.box[a])) + 0.03, {}); out.push(`size, snap off: face ${(r.at[a] + r.box[a]).toFixed(3)}`);
+        // the viewport bar's switch
+        const sw = [...document.querySelectorAll("#viewbar label, label")].find((l) => l.textContent.trim() === "snap"); out.push(`viewport switch present: ${!!sw}`);
+      } catch (e) { errs.push(e.stack || String(e)); } finally { axisParam = origAP; setRay = origRay; S.snapShapes = true; gdrag = null; }
+      const pre = document.createElement("pre"); pre.id = "snaptest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
+    }, 800);
+  }, 200);
+}
