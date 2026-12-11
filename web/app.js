@@ -1,4 +1,4 @@
-// Dirt Town Vehicle Studio: UI. Game frame everywhere: x = left, y = up, z = forward, metres.
+// Dirt Town Mod Suite: UI. Game frame everywhere: x = left, y = up, z = forward, metres.
 import * as THREE from "/vendor/three.module.min.js";
 
 // append() would print the word "null" for an empty slot: skip null and false children everywhere
@@ -1810,7 +1810,7 @@ S.items = []; S.activeItem = 0;
 async function afterItemChange(st) {
   applyState(st); S.notes = st.notes || []; S.sel = new Set(); S.osel = null; S.selOverlay = null; S.pose = {}; S.lastLog = ""; S.outSig = null; S.audio = {};
   await loadScene(); frameAll(); renderTabs(); renderPanel(); buildOverlays();
-  document.title = `${S.project.item.name} — Dirt Town Vehicle Studio`;
+  document.title = `${S.project.item.name} — Dirt Town Mod Suite`;
 }
 async function switchItem(i) {
   if (i === S.activeItem) return;
@@ -2399,7 +2399,7 @@ async function openPath(path, item) {
       applyState(st); S.notes = st.notes || []; S.sel.clear(); S.selOverlay = null; S.lastLog = "";
       await loadScene(); frameAll();
       S.osel = null; renderTabs(); renderPanel(); buildOverlays();
-      document.title = `${S.project.item.name} — Dirt Town Vehicle Studio`;
+      document.title = `${S.project.item.name} — Dirt Town Mod Suite`;
     } catch (e) { toast(e.message, true); }
   });
 }
@@ -2538,7 +2538,7 @@ addEventListener("beforeunload", (e) => { if (dirty) { e.preventDefault(); e.ret
 })();
 function welcome() {
   const w = $("#welcome"); w.textContent = "";
-  w.append(el("div", { class: "card start-card" }, el("h2", {}, "Dirt Town Vehicle Studio"), el("p", {}, "Start from a Blender file, or open a mod that is already built to edit its numbers, colours, boxes and points."), libraryView()));
+  w.append(el("div", { class: "card start-card" }, el("h2", {}, "Dirt Town Mod Suite"), el("p", {}, "Start from a Blender file, or open a mod that is already built to edit its numbers, colours, boxes and points."), libraryView()));
 }
 (async function boot() {
   try {
@@ -2552,7 +2552,7 @@ function welcome() {
     { const g = new URLSearchParams(location.search).get("pan"); if (g) { const [x, y] = g.split(",").map(Number); S.graphPan = { x, y }; } }
     { const g = new URLSearchParams(location.search).get("yaw"); if (g) { orbit.yaw = Number(g); orbit.pitch = 0.15; setTimeout(() => { frameAll(); orbit.yaw = Number(g); redraw(); }, 50); } }
     renderTabs(); renderPanel(); buildOverlays(); resize(); if (S.pendingSel) selectItem(...S.pendingSel);
-    if (S.project.source.kind !== "none") { document.title = `${S.project.item.name} — Dirt Town Vehicle Studio`; }
+    if (S.project.source.kind !== "none") { document.title = `${S.project.item.name} — Dirt Town Mod Suite`; }
   } catch (e) { toast(e.message, true); }
 })();
 addEventListener("error", (e) => toast("Script error: " + e.message + " | " + String(e.error?.stack || "").split("\n").slice(1, 4).join(" | "), true));

@@ -48,5 +48,5 @@ pub fn run(file: Option<String>) {
         .manage(Mutex::new(st))
         .invoke_handler(tauri::generate_handler![api, geom, win_ctl])
         .run(tauri::generate_context!())
-        .expect("error while running the Dirt Town Vehicle Studio window");
+        .expect("error while running the Dirt Town Mod Suite window");
 }

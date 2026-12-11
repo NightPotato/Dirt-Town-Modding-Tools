@@ -290,7 +290,7 @@ pub fn export(p: &Value, schema: &Value, blender_bin: Option<&Path>, outdir: &Pa
                     }
                     rig_obj.insert("posed".into(), Value::Array(posed));
                     item["model"]["frames"] = Value::Array(frames);
-                    if let Err(e) = std::fs::write(outdir.join(&rig_name), tomlw::emit_plain(&rig, "The rig file, with part bindings added by Dirt Town Vehicle Studio.")) { log.push(format!("ERROR: {}: {}", rig_name, e)); ok = false; }
+                    if let Err(e) = std::fs::write(outdir.join(&rig_name), tomlw::emit_plain(&rig, "The rig file, with part bindings added by Dirt Town Mod Suite.")) { log.push(format!("ERROR: {}: {}", rig_name, e)); ok = false; }
                     else { log.push(format!("Wrote {} part binding(s) into {} as [[posed]] rows", map.len(), rig_name)); }
                 }
                 None => log.push(format!("Warning: the rig file {} could not be read: part bindings were not written", rig_name)),
@@ -298,7 +298,7 @@ pub fn export(p: &Value, schema: &Value, blender_bin: Option<&Path>, outdir: &Pa
         }
     }
     if ok {
-        let comment = format!("{}, written by Dirt Town Vehicle Studio (mod format 2).\nFrame: x = left, y = up, z = forward. In-game behaviour is untested until the game loads it.", item["name"].as_str().unwrap_or(&id));
+        let comment = format!("{}, written by Dirt Town Mod Suite (mod format 2).\nFrame: x = left, y = up, z = forward. In-game behaviour is untested until the game loads it.", item["name"].as_str().unwrap_or(&id));
         std::fs::write(outdir.join(format!("{}.toml", id)), tomlw::emit(&item, schema, &comment)).map_err(|e| e.to_string())?;
         std::fs::write(outdir.join("mod.toml"), tomlw::emit_mod(&p["mod"], &(if env.items.is_empty() { vec![(id.clone(), format!("{}.toml", id))] } else { env.items.clone() }))).map_err(|e| e.to_string())?;
         files.push(format!("{}.toml", id));

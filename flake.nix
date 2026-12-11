@@ -1,5 +1,5 @@
 {
-  description = "Dirt Town Vehicle Studio: build a Dirt Town vehicle mod from a Blender model and edit it in a desktop app";
+  description = "Dirt Town Mod Suite: build a Dirt Town vehicle mod from a Blender model and edit it in a desktop app";
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
   outputs = { self, nixpkgs }:
     let

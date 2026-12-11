@@ -1,4 +1,4 @@
-//! Dirt Town Vehicle Studio: turn a Blender model into a Dirt Town vehicle mod and edit it in a viewport.
+//! Dirt Town Mod Suite: turn a Blender model into a Dirt Town vehicle mod and edit it in a viewport.
 #[cfg(feature = "gui")]
 mod gui;
 mod audio; mod auto; mod blender; mod check; mod official; mod mesh; mod project; mod server; mod settings; mod tomlw;
@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::path::PathBuf;
 
 fn usage() {
-    println!("Dirt Town Vehicle Studio {}\n\nusage:\n  dt-studio [FILE]                               open the desktop editor (FILE: .blend, .dtproj or a mod folder)\n  dt-studio --serve [FILE] [--port N] [--no-browser]   same editor in your browser instead of a window\n  dt-studio check <mod folder>                   check an installed/exported mod against the game's rules\n  dt-studio export <project.dtproj> <out folder> write the mod folder without the editor\n  dt-studio blender                              show the Blender that will be used", env!("CARGO_PKG_VERSION"));
+    println!("Dirt Town Mod Suite {}\n\nusage:\n  dt-studio [FILE]                               open the desktop editor (FILE: .blend, .dtproj or a mod folder)\n  dt-studio --serve [FILE] [--port N] [--no-browser]   same editor in your browser instead of a window\n  dt-studio check <mod folder>                   check an installed/exported mod against the game's rules\n  dt-studio export <project.dtproj> <out folder> write the mod folder without the editor\n  dt-studio blender                              show the Blender that will be used", env!("CARGO_PKG_VERSION"));
 }
 
 fn open_browser(url: &str) {
@@ -106,7 +106,7 @@ fn main() {
     let url_token = token.clone();
     let r = server::serve(st, port, token, move |url| {
         let full = format!("{}", url);
-        println!("Dirt Town Vehicle Studio is running at {}\nPress Ctrl+C to stop.", full);
+        println!("Dirt Town Mod Suite is running at {}\nPress Ctrl+C to stop.", full);
         let _ = &url_token;
         if browser { open_browser(&full); }
     });

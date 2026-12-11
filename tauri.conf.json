@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Dirt Town Vehicle Studio",
+  "productName": "Dirt Town Mod Suite",
   "version": "0.1.0",
   "identifier": "us.nightpotato.dirttown-vehicle-studio",
   "build": {
@@ -10,7 +10,7 @@
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "Dirt Town Vehicle Studio",
+        "title": "Dirt Town Mod Suite",
         "width": 1500,
         "height": 920,
         "minWidth": 900,
