@@ -836,6 +836,7 @@ function defaults(spec) {
     else if (f.type === "signal") o[f.key] = signalList().find((s) => s.endsWith(".value")) || 0;
     else if (f.type === "num" || f.type === "int") o[f.key] = f.min ?? 0;
     else if (f.type === "vec3") o[f.key] = [0, 0, 0];
+    else if (f.type === "strlist") o[f.key] = [];
   }
   return o;
 }
@@ -925,6 +926,25 @@ function fieldRow(f, obj, onChange, ctx = {}) {
     const up = () => set(i0.value || i1.value ? [i0.value, i1.value] : undefined);
     i0.addEventListener("input", up); i1.addEventListener("input", up);
     wrap.append(i0, i1);
+  } else if (f.type === "strlist") {
+    // a list of names: one box each, add / remove / reorder, with the model's parts (or the named kind of row) offered
+    const opts = f.ref ? refOptions(f.ref) : partNames(), id = "dl" + ++dlN, list = Array.isArray(cur) ? [...cur] : [], box = el("div", { class: "slist" });
+    const commit = () => { const v = list.filter((x) => x !== ""); set(v.length || f.req ? v : undefined); };
+    const draw = () => {
+      box.textContent = "";
+      list.forEach((v, i) => {
+        const inp = el("input", { type: "text", value: v, list: id, placeholder: f.ref ? f.ref + " name" : "part name or the start of one", spellcheck: false });
+        if (f.ref && v && !opts.includes(v)) inp.classList.add("bad");
+        inp.addEventListener("input", () => { list[i] = inp.value.trim(); if (f.ref) inp.classList.toggle("bad", !!list[i] && !opts.includes(list[i])); commit(); });
+        const mv = (d) => () => { [list[i + d], list[i]] = [list[i], list[i + d]]; commit(); draw(); };
+        box.append(el("div", { class: "srow" }, inp, el("button", { class: "small", title: "Move up", disabled: i === 0, onclick: mv(-1) }, "↑"), el("button", { class: "small", title: "Move down", disabled: i === list.length - 1, onclick: mv(1) }, "↓"),
+          el("button", { class: "small danger", title: "Remove", onclick: () => { list.splice(i, 1); commit(); draw(); } }, "✕")));
+      });
+      const full = f.items && list.length >= f.items;
+      box.append(el("div", { class: "srow" }, el("button", { class: "small", disabled: full, title: full ? "At most " + f.items : "Add one", onclick: () => { list.push(""); draw(); box.querySelector(".srow:nth-last-child(2) input")?.focus(); } }, "+ add"),
+        el("span", { class: "dim" }, list.length ? `${list.length}${f.items ? " of at most " + f.items : ""}` : "none yet")));
+    };
+    draw(); wrap.append(box, el("datalist", { id }, ...opts.map((o) => el("option", { value: o }))));
   } else if (f.type === "any") {
     const inp = el("input", { type: "text", value: cur === undefined ? "" : JSON.stringify(cur), placeholder: "JSON" });
     inp.addEventListener("change", () => { try { set(inp.value === "" ? undefined : JSON.parse(inp.value)); inp.classList.remove("bad"); } catch { inp.classList.add("bad"); } });
@@ -955,7 +975,7 @@ function formFor(spec, obj, onChange, ctx = {}) {
     const sel = el("select", {}, el("option", { value: "" }, "+ add key…"), ...rest.map((f) => el("option", { value: f.key }, f.key + (f.help ? ` — ${f.help}` : ""))));
     sel.addEventListener("change", () => {
       const f = fields.find((x) => x.key === sel.value); if (!f) return;
-      obj[f.key] = f.default !== undefined ? clone(f.default) : f.type === "bool" ? true : f.type === "vec3" ? [0, 0, 0] : f.type === "str" ? "" : f.type === "enum" ? f.enum[0] : f.type === "strs2" ? ["", ""] : f.type === "any" ? {} : 0;
+      obj[f.key] = f.default !== undefined ? clone(f.default) : f.type === "bool" ? true : f.type === "vec3" ? [0, 0, 0] : f.type === "str" ? "" : f.type === "enum" ? f.enum[0] : f.type === "strs2" ? ["", ""] : f.type === "strlist" ? [] : f.type === "any" ? {} : 0;
       onChange(f.key); renderPanel(true);
     });
     box.append(el("div", { class: "row" }, sel));
@@ -3710,6 +3730,42 @@ if (new URLSearchParams(location.search).has("idtest")) {
         out.push(`mod7: findings about the mod id: ${S.findings.filter((f) => f.where === "mod" && /mod id/.test(f.msg)).length}`);
       } catch (e) { errs.push(e.stack || String(e)); }
       const pre = document.createElement("pre"); pre.id = "idtest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
+    }, 800);
+  }, 200);
+}
+// test hook: ?listtest edits the model's inside / lit lists and a drive's axles as lists
+if (new URLSearchParams(location.search).has("listtest")) {
+  const t = setInterval(() => {
+    if (!S.scene || !S.project) return; clearInterval(t);
+    setTimeout(async () => {
+      const out = [], errs = [], wait = (ms = 120) => new Promise((r) => setTimeout(r, ms));
+      const rowOf = (name) => [...document.querySelectorAll(".row")].find((r) => r.querySelector("label")?.textContent === name);
+      const ins = () => rowOf("inside").querySelectorAll(".srow input").length;
+      try {
+        goTab("mod"); await wait();
+        const m = item().model; out.push(`start: inside ${JSON.stringify(m.inside)} (${ins()} boxes), lit ${JSON.stringify(m.lit)}`);
+        const add = () => [...rowOf("inside").querySelectorAll(".srow button")].find((b) => b.textContent === "+ add");
+        add().click(); await wait(); const boxes = rowOf("inside").querySelectorAll(".srow input"); const last = boxes[boxes.length - 1];
+        last.value = "cab_test"; last.dispatchEvent(new Event("input")); out.push(`added one: ${JSON.stringify(item().model.inside)}`);
+        const empty = ins(); add().click(); await wait(); out.push(`an empty new box is not stored: boxes ${empty} -> ${ins()}, stored ${item().model.inside.length}`);
+        const first = [...rowOf("inside").querySelectorAll(".srow")][0]; const before = item().model.inside[0];
+        [...first.querySelectorAll("button")].find((b) => b.textContent === "↓").click(); await wait();
+        out.push(`moved the first down: ${before} is now at index ${item().model.inside.indexOf(before)}`);
+        const n0 = item().model.inside.length; [...rowOf("inside").querySelectorAll(".srow")][0].querySelector("button.danger").click(); await wait();
+        out.push(`removed one: ${n0} -> ${item().model.inside.length}`);
+        // lit from nothing, through "+ add key"
+        delete item().model.lit; renderPanel(true); await wait();
+        const sel = [...document.querySelectorAll("#panel select, .dockbody select")].find((x) => [...x.options].some((o) => o.value === "lit"));
+        sel.value = "lit"; sel.dispatchEvent(new Event("change")); await wait();
+        out.push(`lit created empty: ${JSON.stringify(item().model.lit)}`);
+        const ladd = [...rowOf("lit").querySelectorAll(".srow button")].find((b) => b.textContent === "+ add"); ladd.click(); await wait();
+        const li = rowOf("lit").querySelector(".srow input"); li.value = "cab_dial"; li.dispatchEvent(new Event("input")); out.push(`lit: ${JSON.stringify(item().model.lit)}`);
+        [...rowOf("lit").querySelectorAll(".srow")][0].querySelector("button.danger").click(); await wait();
+        out.push(`removing the last lit entry leaves: ${JSON.stringify(item().model.lit)} (key dropped: ${item().model.lit === undefined})`);
+        await pushProjectNow(); out.push(`findings about model: ${S.findings.filter((f) => f.where === "model").map((f) => f.msg).join(" | ") || "none"}`);
+        goTab("drive"); await wait(); const ax = rowOf("axles"); out.push(`road drive axles as a list: ${ax ? [...ax.querySelectorAll(".srow input")].map((i) => i.value).join(", ") : "not found"}`);
+      } catch (e) { errs.push(e.stack || String(e)); }
+      const pre = document.createElement("pre"); pre.id = "listtest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
     }, 800);
   }, 200);
 }

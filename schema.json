@@ -1400,13 +1400,15 @@
         },
         {
           "key": "inside",
-          "type": "any",
-          "help": "parts drawn only in the cab view (names or name beginnings)"
+          "type": "strlist",
+          "help": "parts drawn only in the cab view (names or name beginnings)",
+          "items": 64
         },
         {
           "key": "lit",
-          "type": "any",
-          "help": "parts drawn self-lit"
+          "type": "strlist",
+          "help": "parts drawn self-lit",
+          "items": 64
         },
         {
           "key": "color",
@@ -2507,9 +2509,11 @@
         },
         {
           "key": "axles",
-          "type": "any",
+          "type": "strlist",
           "req": true,
-          "help": "two axle names, the front first: neighbouring rows of one body, alike in y, track and mount"
+          "help": "two axle names, the front first: neighbouring rows of one body, alike in y, track and mount",
+          "ref": "axle",
+          "items": 2
         },
         {
           "key": "pitch_max_deg",
@@ -2552,9 +2556,10 @@
         },
         {
           "key": "axles",
-          "type": "any",
+          "type": "strlist",
           "req": true,
-          "help": "the axles it drives, every one on one shaft: their wheels come one after another"
+          "help": "the axles it drives, every one on one shaft: their wheels come one after another",
+          "ref": "axle"
         },
         {
           "key": "throttle",
@@ -2921,9 +2926,11 @@
       "fields": [
         {
           "key": "bodies",
-          "type": "any",
+          "type": "strlist",
           "req": true,
-          "help": "1 to 4 body names"
+          "help": "1 to 4 body names",
+          "ref": "body",
+          "items": 4
         },
         {
           "key": "jolt_klonks",
@@ -2994,9 +3001,10 @@
         },
         {
           "key": "axles",
-          "type": "any",
+          "type": "strlist",
           "req": true,
-          "help": "the steered axle, then the driven ones: the machine's first axles in the file's order"
+          "help": "the steered axle, then the driven ones: the machine's first axles in the file's order",
+          "ref": "axle"
         },
         {
           "key": "throttle",

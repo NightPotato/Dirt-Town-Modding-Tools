@@ -337,3 +337,4 @@ canvas.wave{background:#101116;border-radius:4px;width:160px;height:26px}
 #outliner .tgrp.clk{box-sizing:border-box;height:30px;margin:0;padding-top:8px}
 #outliner .tr{box-sizing:border-box;flex:none}
 .idwrap{flex:1;min-width:0}.idwrap input{width:100%}.idwrap input.bad{border-color:var(--err)}.idnote{color:var(--err);font-size:11px;margin-top:3px;line-height:1.35}.idnote[hidden]{display:none}
+.slist{flex:1;display:flex;flex-direction:column;gap:3px;min-width:0}.srow{display:flex;gap:3px;align-items:center}.srow input{flex:1;min-width:0;width:0}
