@@ -1642,7 +1642,7 @@ function outlinerMenu(ev, ctx) {
   menu({ x: ev.clientX, y: ev.clientY }, items);
 }
 // ---- outliner: bodies with their joints and the model parts that ride them, then the machine's other units
-S.outOpen = new Set();
+S.outOpen = new Set(); S.outClosed = new Set(); // outOpen: bodies unfolded; outClosed: the Bodies / Units groups folded away (kept apart, so unfolding restores the tree)
 function renderOutliner() {
   const box = $("#outliner"); if (!box) return; const keepTop = box.scrollTop; box.textContent = "";
   const sig = JSON.stringify([S.osel, [...S.sel].slice(0, 200)]), reveal = sig !== S.outSig; S.outSig = sig;
@@ -1675,8 +1675,13 @@ function renderOutliner() {
     const more = names.filter((n) => !filt || n.toLowerCase().includes(filt)).length - shown.length;
     if (more > 0) row(depth, { name: `… ${more} more (use the filter)`, sub: true });
   };
-  box.append(el("div", { class: "tgrp" }, "Bodies"));
-  bs.forEach((b, bi) => {
+  const grpHead = (key, label, n) => {
+    const closed = S.outClosed.has(key) && !filt; // a filter shows its matches whatever is folded
+    box.append(el("div", { class: "tgrp clk", title: closed ? "Unfold: the tree comes back as it was" : "Fold away", onclick: () => { S.outClosed.has(key) ? S.outClosed.delete(key) : S.outClosed.add(key); renderOutliner(); } }, el("span", { class: "ch" }, closed ? "▶" : "▼"), label, el("span", { class: "ct" }, n)));
+    return !closed;
+  };
+  const showBodies = grpHead("bodies", "Bodies", bs.length);
+  if (showBodies) bs.forEach((b, bi) => {
     const parts = groups.get(b.name) || [], key = "b:" + b.name, open = S.outOpen.has(key) || (!!filt && parts.some((n) => n.toLowerCase().includes(filt)));
     row(0, { name: b.name, color: "#" + BODY_COLORS[bi % BODY_COLORS.length].toString(16).padStart(6, "0"), ct: parts.length, open, toggle: flip(key), sel: S.osel?.table === "body" && S.osel.index === bi && !S.sel.size, drop: (names) => dropParts(names, b.name), ctx: { body: bi },
       title: `${b.mass ?? "?"} kg, ${(b.shape || []).length} shape(s)`, onclick: () => selectItem("body", bi) });
@@ -1686,10 +1691,9 @@ function renderOutliner() {
       partRows(parts, 1, b.name);
     }
   });
-  if (left.length) { const open = S.outOpen.has("left") || !!filt; row(0, { name: blend ? "Left out of the model" : "Other parts", ct: left.length, open, toggle: flip("left"), onclick: flip("left"), drop: (names) => dropParts(names, "") }); if (open) partRows(left, 1, null); }
+  if (showBodies && left.length) { const open = S.outOpen.has("left") || !!filt; row(0, { name: blend ? "Left out of the model" : "Other parts", ct: left.length, open, toggle: flip("left"), onclick: flip("left"), drop: (names) => dropParts(names, "") }); if (open) partRows(left, 1, null); }
   const units = unitRows();
-  if (units.length) {
-    box.append(el("div", { class: "tgrp" }, "Units"));
+  if (units.length && grpHead("units", "Units", units.length)) {
     for (const u of units) { if (filt && !u.name.toLowerCase().includes(filt)) continue; row(0, { name: u.name, ct: u.table.replace(/_/g, " "), sel: S.osel?.table === u.table && item()[u.table]?.[S.osel.index]?.name === u.name && !S.sel.size, onclick: () => selectUnit(u.table, u.name) }); }
   }
   box.scrollTop = keepTop;
@@ -3024,4 +3028,26 @@ if (new URLSearchParams(location.search).has("shapetest")) {
     if (q.get("select")) { const [tb, ix] = q.get("select").split(":"); selectItem(tb, Number(ix)); }
     if (q.get("selpart")) setSelection(q.get("selpart").split(","), false);
   }, 700); }, 200); }
+}
+// test hook: ?foldtest folds the outliner's groups away and back, and checks the tree is the same as before
+if (new URLSearchParams(location.search).has("foldtest")) {
+  const t = setInterval(() => {
+    if (!S.scene || !S.project) return; clearInterval(t);
+    setTimeout(async () => {
+      const out = [], errs = [], wait = (ms = 80) => new Promise((r) => setTimeout(r, ms));
+      try {
+        S.outOpen.add("b:boom"); S.outOpen.add("b:stick"); renderOutliner(); await wait();
+        const rowsOf = () => [...document.querySelectorAll("#outliner .tr .nm")].map((n) => n.textContent).join("|");
+        const before = rowsOf(), head = (k) => [...document.querySelectorAll("#outliner .tgrp")].find((g) => g.textContent.includes(k));
+        out.push(`rows before: ${before.split("|").length}; groups: ${[...document.querySelectorAll("#outliner .tgrp")].map((g) => g.textContent).join(", ")}`);
+        head("Bodies").click(); await wait(); out.push(`Bodies folded: ${rowsOf().split("|").filter(Boolean).length} rows left (units only)`);
+        head("Units").click(); await wait(); out.push(`both folded: ${rowsOf().split("|").filter(Boolean).length} rows`);
+        head("Bodies").click(); head("Units").click(); await wait();
+        out.push(`both unfolded: same tree as before = ${rowsOf() === before}; open bodies still ${[...S.outOpen].join(",")}`);
+        goTab("mod"); await wait(); out.push("Mod Info sections: " + [...document.querySelectorAll("#panel h3")].map((x) => x.textContent.trim()).join(" | ")); out.push(`Mod Info tab label: ${[...document.querySelectorAll("#rtabs button")].map((b) => b.textContent.trim()).join(" | ")}; model section there: ${[...document.querySelectorAll("#panel h3")].some((h3) => /^Model$/i.test(h3.textContent.trim()))}`);
+        out.push(`graph column titles gone: ${![...GRAPH_EL.querySelectorAll("text")].some((x) => /Controls|Travel mix|Skeleton/.test(x.textContent))}`);
+      } catch (e) { errs.push(e.stack || String(e)); }
+      const pre = document.createElement("pre"); pre.id = "foldtest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
+    }, 700);
+  }, 200);
 }
