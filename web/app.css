@@ -280,3 +280,10 @@ canvas.wave{background:#101116;border-radius:4px;width:160px;height:26px}
 #selbar button.small{border-color:transparent}#selbar button.small:hover{background:var(--bg4)}
 #marquee{position:absolute;border:1px solid var(--acc);background:#2fd3a022;pointer-events:none;z-index:4}
 
+/* ---- connections, drive chain */
+.conns{margin:2px 0 8px}.cgrp{font-size:10px;text-transform:uppercase;letter-spacing:.09em;color:var(--dim);margin:6px 0 3px}
+.conn{display:flex;align-items:center;gap:8px;padding:3px 8px;margin:2px 0;border-radius:5px;background:var(--bg);border:1px solid var(--line);cursor:pointer}
+.conn:hover{border-color:var(--acc)}.conn .cn{font-weight:600}.conn .cl{color:var(--dim);font-size:11px;flex:1}
+.conn.signal{border-left:3px solid #7fb3ff}.conn.ref{border-left:3px solid #586070}.conn.bad,.conn.gone{border-left:3px solid var(--err)}
+.warnchip{background:#3a2f12;color:var(--warn);border-radius:9px;padding:0 8px;font-size:10.5px;text-transform:none;letter-spacing:0}
+.dchead{display:flex;align-items:center;gap:8px;margin-top:10px;cursor:pointer}.dchead:hover b{color:var(--acc)}
