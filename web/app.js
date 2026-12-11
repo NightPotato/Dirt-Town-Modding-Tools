@@ -959,7 +959,7 @@ function fieldRow(f, obj, onChange, ctx = {}) {
   } else if (f.type === "any") {
     const inp = el("input", { type: "text", value: cur === undefined ? "" : JSON.stringify(cur), placeholder: "JSON" });
     inp.addEventListener("change", () => { try { set(inp.value === "" ? undefined : JSON.parse(inp.value)); inp.classList.remove("bad"); } catch { inp.classList.add("bad"); } });
-    wrap.append(inp);
+    wrap.append(inp, cur === undefined ? null : el("button", { class: "small", title: "Edit this in the editor window, with line numbers and colouring", onclick: () => openDataField(obj, f.key) }, "⤢"));
   } else if (f.type === "signal") {
     const id = "dl" + ++dlN;
     const inp = el("input", { type: "text", value: cur ?? "", list: id, placeholder: "unit.output or a number" });
@@ -2095,8 +2095,8 @@ async function loadScriptText(file) {
 const LUAU_KW = new Set("and break continue do else elseif end export for function if in local not or repeat return then type until while".split(" "));
 const LUAU_CONST = new Set(["true", "false", "nil"]);
 const LUAU_GLOBAL = new Set("machine math string table bit32 utf8 os buffer vector print warn error assert pcall xpcall ipairs pairs select next tostring tonumber type typeof rawget rawset rawequal rawlen setmetatable getmetatable unpack require".split(" "));
-function luauHighlight(src) {
-  const n = src.length; let out = "", i = 0, prev = "";
+function luauHighlight(src, tune) {
+  const n = src.length; let out = "", i = 0, prev = "", prev2 = "";
   const esc = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const put = (cls, t) => { out += cls ? `<span class="t-${cls}">${esc(t)}</span>` : esc(t); };
   const NUM = /(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[eE][+-]?\d+)?)/y, ID = /[A-Za-z_][A-Za-z0-9_]*/y;
@@ -2121,14 +2121,15 @@ function luauHighlight(src) {
       const call = src[k] === "(" || src[k] === '"' || src[k] === "'";
       const afterDot = prev === "." || prev === ":";
       let cls = "";
-      if (!afterDot && LUAU_CONST.has(w)) cls = "k2";
+      if (tune && prev === "." && prev2 === "tune") cls = tune.has(w) ? "tn" : "tx";
+      else if (!afterDot && LUAU_CONST.has(w)) cls = "k2";
       else if (!afterDot && LUAU_KW.has(w)) cls = "k";
       else if (prev === "function") cls = "fd";
       else if (!afterDot && LUAU_GLOBAL.has(w)) cls = "g";
       else if (call) cls = "f";
-      put(cls, w); prev = w; continue;
+      put(cls, w); prev2 = prev; prev = w; continue;
     }
-    put("", ch); if (ch !== " " && ch !== "\t" && ch !== "\n") prev = ch; i++;
+    put("", ch); if (ch !== " " && ch !== "\t" && ch !== "\n") { prev2 = prev; prev = ch; } i++;
   }
   return out;
 }
@@ -2143,10 +2144,15 @@ function renderScripts(body, w) {
   body.textContent = ""; w.sig = scriptSig();
   if (!S.project || S.project.source.kind === "none") { body.append(el("div", { class: "empty" }, "Open a model first.")); return; }
   const it = item(), map = it.scripts || {};
-  if (!w.slot || !SCRIPT_SLOTS.some(([k]) => k === w.slot)) w.slot = SCRIPT_SLOTS.find(([k]) => map[k])?.[0] || "step";
+  if (!w.slot || !(SCRIPT_SLOTS.some(([k]) => k === w.slot) || w.slot === "tune" || w.slot === "data")) w.slot = SCRIPT_SLOTS.find(([k]) => map[k])?.[0] || "step";
   const tabs = el("div", { class: "stabs" });
   for (const [k, label, tip] of SCRIPT_SLOTS) tabs.append(el("button", { class: "dt" + (w.slot === k ? " on" : ""), title: tip, onclick: () => { w.slot = k; w.render(); } }, label, el("span", { class: "dim" }, map[k] ? " · " + map[k] : " · none")));
+  const nTune = Object.keys(it.tune || {}).length, nData = dataTargets().length;
+  tabs.append(el("button", { class: "dt" + (w.slot === "tune" ? " on" : ""), title: "The numbers scripts read as tune.<name>", onclick: () => { w.slot = "tune"; w.render(); } }, "Tune", el("span", { class: "dim" }, " · " + nTune)),
+    el("button", { class: "dt" + (w.slot === "data" ? " on" : ""), title: "Fields that hold JSON: a governor, a spring, a driver's hands ...", onclick: () => { w.slot = "data"; w.render(); } }, "Data", el("span", { class: "dim" }, " · " + nData)));
   body.append(tabs);
+  if (w.slot === "tune") { renderTune(body, w); return; }
+  if (w.slot === "data") { renderData(body, w); return; }
   const k = w.slot, file = map[k], tip = SCRIPT_SLOTS.find(([x]) => x === k)[2];
   if (!file) {
     const nm = el("input", { type: "text", value: `${S.project.itemId || "item"}_${k}.luau`, style: "width:260px" });
@@ -2169,12 +2175,14 @@ function renderScripts(body, w) {
   const tools = el("div", { class: "row stool" }, el("span", { class: "dim" }, "file"), fileIn, el("span", { class: "sp" }), status,
     el("button", { class: "small", title: "Drop the edits and read the file again", onclick: async () => { if (S.project.scriptsText) delete S.project.scriptsText[file]; changed(); w.render(); } }, "Reload from file"),
     el("button", { class: "small danger", title: "Stop using this script (the file is not touched)", onclick: () => { delete item().scripts[k]; if (!Object.keys(item().scripts).length) delete item().scripts; if (S.project.scriptsText) delete S.project.scriptsText[file]; changed(); w.render(); renderPanel(true); } }, "Remove"));
-  body.append(tools, el("div", { class: "ed" }, gut, el("div", { class: "edw" }, hl, ta)), el("div", { class: "sbar" }, hint));
+  const addFix = el("button", { class: "small primary", hidden: true, title: "These tune.<name> reads have no entry in [tune]: the game stops the script at them" });
+  body.append(tools, el("div", { class: "ed" }, gut, el("div", { class: "edw" }, hl, ta)), el("div", { class: "sbar" }, hint, addFix));
   const ENTRY = { step: /^\s*function\s+step\s*\(/m, cab: /^\s*function\s+cab\s*\(/m, render: /^\s*function\s+render\s*\(/m };
   const update = () => {
     const v = ta.value, n = v.split("\n").length, bytes = new Blob([v]).size, pos = ta.selectionStart, before = v.slice(0, pos), ln = before.split("\n").length, col = pos - before.lastIndexOf("\n");
     gut.textContent = Array.from({ length: n }, (_, i) => i + 1).join("\n");
-    hl.innerHTML = luauHighlight(v) + "\n"; hl.scrollTop = ta.scrollTop; hl.scrollLeft = ta.scrollLeft;
+    const tn = new Set(Object.keys(item().tune || {})); hl.innerHTML = luauHighlight(v, tn) + "\n"; hl.scrollTop = ta.scrollTop; hl.scrollLeft = ta.scrollLeft;
+    const lack = [...new Set(tuneReads(v))].filter((x) => !tn.has(x)); addFix.hidden = !lack.length; addFix.textContent = lack.length ? `Add ${lack.length} to Tune` : ""; addFix.onclick = () => { addTuneFigures(lack); w.render(); };
     status.textContent = `Ln ${ln}, Col ${col} · ${bytes.toLocaleString()} of 65,536 bytes`; status.classList.toggle("bad", bytes > 65536);
     const others = Object.keys(ENTRY).filter((x) => x !== k && ENTRY[x].test(v));
     hint.textContent = !ENTRY[k].test(v) ? `Heads up: no “function ${k}(…)” found: the game stops a ${k} script with no ${k} function.` : others.length ? `Heads up: this ${k} script also defines ${others.join(", ")}: the game stops it.` : `Defines ${k}(…).`;
@@ -3803,6 +3811,223 @@ if (new URLSearchParams(location.search).has("winchtest")) {
         out.push(`added again: ${JSON.stringify(item().winch)}; drawn ${mine().length} overlays; selected ${JSON.stringify(S.selOverlay)}`);
       } catch (e) { errs.push(e.stack || String(e)); }
       const pre = document.createElement("pre"); pre.id = "winchtest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
+    }, 800);
+  }, 200);
+}
+
+// ---------------------------------------------------------------- the script window's other tabs: tuning figures, and fields that hold JSON
+// the names a script reads as tune.<name> (comments and strings left out); the same reading the checker does
+function tuneReads(src) {
+  const out = [];
+  for (const line of src.split("\n")) {
+    let q = "";
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (q) { if (ch === "\\") i++; else if (ch === q) q = ""; continue; }
+      if (ch === '"' || ch === "'") { q = ch; continue; }
+      if (ch === "-" && line[i + 1] === "-") break;
+      if (line.startsWith("tune.", i) && (i === 0 || !/[A-Za-z0-9_.:]/.test(line[i - 1]))) {
+        const m = /^[A-Za-z_][A-Za-z0-9_]*/.exec(line.slice(i + 5)); if (m) { out.push(m[0]); i += 4 + m[0].length; }
+      }
+    }
+  }
+  return out;
+}
+const TUNE_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+const tuneTable = () => (item().tune && typeof item().tune === "object" ? item().tune : null);
+function addTuneFigures(names) { const t = (item().tune ||= {}); for (const n of names) if (!t[n]) t[n] = { value: 1, min: 0, max: 10 }; changed(false); }
+// the three scripts' text, as the editor would show it (an edit kept in the project, else the file)
+async function allScriptTexts() {
+  const out = {};
+  for (const [k] of SCRIPT_SLOTS) { const f = item().scripts?.[k]; if (f) { try { out[k] = (await loadScriptText(f)).text; } catch { out[k] = ""; } } }
+  return out;
+}
+function renderTune(body, w) {
+  const t = tuneTable() || {}, names = Object.keys(t);
+  const bad = (n, e) => !TUNE_NAME.test(n) ? "A name is 1 to 64 of A-Z a-z 0-9 _, not starting with a digit" : !(e && [e.value, e.min, e.max].every((x) => typeof x === "number" && isFinite(x))) ? "value, min and max are all numbers" : e.min > e.max ? "min is over max" : e.value < e.min || e.value > e.max ? "value is outside min..max" : "";
+  const tools = el("div", { class: "row stool" }, el("button", { class: "small", disabled: names.length >= 64, onclick: () => {
+    let n = "figure", k = 1; while ((item().tune || {})[n]) n = "figure" + ++k;
+    (item().tune ||= {})[n] = { value: 1, min: 0, max: 10 }; changed(false); w.render();
+  } }, "+ New figure"), el("span", { class: "dim" }, `${names.length} of at most 64 · a script reads one as tune.<name>; min and max are what a tuning slider would span`));
+  const head = el("div", { class: "trow thead" }, ...["Name", "Value", "Min", "Max", ""].map((h) => el("div", {}, h)));
+  const tbl = el("div", { class: "ttable" }, head);
+  names.forEach((n) => {
+    const e = t[n]; const row = el("div", { class: "trow" }); const note = el("div", { class: "tnote" });
+    const check = () => { const m = bad(nameIn.value, e); note.textContent = m; row.classList.toggle("bad", !!m); };
+    const nameIn = el("input", { type: "text", value: n, spellcheck: false });
+    nameIn.addEventListener("input", check);
+    nameIn.addEventListener("change", () => {
+      const nn = nameIn.value.trim(); if (nn === n) return;
+      if (!TUNE_NAME.test(nn) || (t[nn] && nn !== n)) { toast(t[nn] ? `There is already a figure called ${nn}.` : "A name is 1 to 64 of A-Z a-z 0-9 _, not starting with a digit.", true); nameIn.value = n; check(); return; }
+      const rebuilt = {}; for (const k of Object.keys(t)) rebuilt[k === n ? nn : k] = t[k]; item().tune = rebuilt; changed(false); w.render();
+    });
+    const num = (key) => { const i = el("input", { type: "number", step: "any", value: e[key] ?? "" }); i.addEventListener("input", () => { e[key] = i.value === "" ? undefined : Number(i.value); check(); changed(false); }); return i; };
+    row.append(nameIn, num("value"), num("min"), num("max"), el("button", { class: "small danger", title: "Remove this figure", onclick: () => { delete item().tune[n]; if (!Object.keys(item().tune).length) delete item().tune; changed(false); w.render(); } }, "✕"));
+    tbl.append(row, note); check();
+  });
+  const used = el("div", { class: "tused" }, el("div", { class: "dim" }, "Reading the scripts…"));
+  body.append(tools, el("div", { class: "spad tunepad" }, names.length ? tbl : el("div", { class: "help" }, "No tuning figures yet. A figure is a number your scripts read (tune.hold_gain) that you can change here without touching the script."), used));
+  allScriptTexts().then((texts) => {
+    if (!used.isConnected) return; used.textContent = "";
+    const readBy = {}; for (const [k, tx] of Object.entries(texts)) for (const n of tuneReads(tx)) (readBy[n] ||= new Set()).add(k);
+    const cur = tuneTable() || {}, missing = Object.keys(readBy).filter((n) => !cur[n]), unused = Object.keys(cur).filter((n) => !readBy[n]);
+    used.append(el("h3", {}, "What the scripts read"));
+    if (!Object.keys(texts).length) used.append(el("div", { class: "help" }, "This item has no scripts yet."));
+    for (const n of Object.keys(readBy)) used.append(el("div", { class: "tu" + (cur[n] ? "" : " bad") }, el("code", {}, "tune." + n), el("span", { class: "dim" }, " read by " + [...readBy[n]].join(", ")), cur[n] ? null : el("span", { class: "tbad" }, " · not declared: the game stops the script at that read")));
+    if (missing.length) used.append(el("div", { class: "row" }, el("button", { class: "small primary", onclick: () => { addTuneFigures(missing); w.render(); } }, `Add the ${missing.length} missing figure${missing.length > 1 ? "s" : ""}`)));
+    if (unused.length) used.append(el("div", { class: "help" }, "Declared but no script reads them: " + unused.join(", ")));
+  });
+}
+
+// ---- JSON colouring (keys, strings, numbers, true/false/null)
+function jsonHighlight(src) {
+  const n = src.length; let out = "", i = 0;
+  const esc = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const put = (cls, t) => { out += cls ? `<span class="t-${cls}">${esc(t)}</span>` : esc(t); };
+  const NUM = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y, WORD = /[A-Za-z_][A-Za-z0-9_]*/y;
+  while (i < n) {
+    const ch = src[i];
+    if (ch === '"') {
+      let j = i + 1; while (j < n && src[j] !== '"' && src[j] !== "\n") { if (src[j] === "\\") j++; j++; }
+      j = Math.min(n, j + (src[j] === '"' ? 1 : 0)); let k = j; while (k < n && /[ \t]/.test(src[k])) k++;
+      put(src[k] === ":" ? "key" : "s", src.slice(i, j)); i = j; continue;
+    }
+    if (ch === "-" || /[0-9]/.test(ch)) { NUM.lastIndex = i; const m = NUM.exec(src); if (m) { put("n", m[0]); i += m[0].length; continue; } }
+    if (/[A-Za-z_]/.test(ch)) { WORD.lastIndex = i; const w = WORD.exec(src)[0]; put(w === "true" || w === "false" || w === "null" ? "k2" : "bad", w); i += w.length; continue; }
+    put(/[{}\[\],:]/.test(ch) ? "p" : "", ch); i++;
+  }
+  return out;
+}
+// JSON laid out for reading: short lists and tables of plain values stay on one line
+function prettyJson(v, ind = "") {
+  const flat = (x) => Array.isArray(x) ? "[" + x.map(flat).join(", ") + "]" : x && typeof x === "object" ? "{" + Object.entries(x).map(([k, y]) => JSON.stringify(k) + ": " + flat(y)).join(", ") + "}" : JSON.stringify(x);
+  const simple = (x) => !x || typeof x !== "object" || (Array.isArray(x) ? x.every((y) => !y || typeof y !== "object") : Object.values(x).every((y) => !y || typeof y !== "object" || (Array.isArray(y) && y.every((z) => !z || typeof z !== "object"))));
+  const f = flat(v); if (f.length <= 76 && simple(v)) return f;
+  const pad = ind + "  ";
+  if (Array.isArray(v)) return v.length ? "[\n" + v.map((x) => pad + prettyJson(x, pad)).join(",\n") + "\n" + ind + "]" : "[]";
+  if (v && typeof v === "object") { const e = Object.entries(v); return e.length ? "{\n" + e.map(([k, x]) => pad + JSON.stringify(k) + ": " + prettyJson(x, pad)).join(",\n") + "\n" + ind + "}" : "{}"; }
+  return JSON.stringify(v);
+}
+// where JSON.parse stopped, as "line 3, column 5"
+function jsonErrorAt(text, e) {
+  const m = /position (\d+)/.exec(e.message), lc = /line (\d+) column (\d+)/.exec(e.message);
+  if (lc) return `line ${lc[1]}, column ${lc[2]}`;
+  if (m) { const p = Number(m[1]), before = text.slice(0, p); return `line ${before.split("\n").length}, column ${p - before.lastIndexOf("\n")}`; }
+  return "";
+}
+// every field that holds JSON (a table or list the form shows as one line of text), as editable targets
+function dataTargets() {
+  const it = item(), out = [];
+  for (const [tn, spec] of Object.entries(S.schema.tables)) {
+    const v = it[tn]; if (v === undefined || v === null) continue;
+    const rows = Array.isArray(v) ? v : [v];
+    if (spec.free && tn === "tune") { out.push({ id: "tune", label: "tune · the whole table", obj: it, key: "tune", help: spec.help, table: tn, index: 0 }); continue; }
+    rows.forEach((row, ri) => {
+      for (const f of spec.fields || []) if (f.type === "any" && row && row[f.key] !== undefined) out.push({ id: `${tn}|${ri}|${f.key}`, label: `${tn}${Array.isArray(v) ? `[${ri + 1}]` : ""}${row.name ? " " + row.name : ""} · ${f.key}`, obj: row, key: f.key, help: f.help, table: tn, index: ri });
+    });
+  }
+  return out;
+}
+function dataAbsent() { // any-fields a present row could still take
+  const it = item(), out = [];
+  for (const [tn, spec] of Object.entries(S.schema.tables)) {
+    const v = it[tn]; if (v === undefined || v === null || spec.free) continue;
+    (Array.isArray(v) ? v : [v]).forEach((row, ri) => { for (const f of spec.fields || []) if (f.type === "any" && row && row[f.key] === undefined) out.push({ id: `${tn}|${ri}|${f.key}`, label: `${tn}${Array.isArray(v) ? `[${ri + 1}]` : ""}${row.name ? " " + row.name : ""} · ${f.key}`, obj: row, key: f.key, help: f.help, table: tn, index: ri, f }); });
+  }
+  return out;
+}
+function openDataField(obj, key) {
+  const w = openScripts("data"); const t = dataTargets().find((x) => x.obj === obj && x.key === key); if (t) w.dataId = t.id; w.render(); return w;
+}
+function renderData(body, w) {
+  const targets = dataTargets();
+  if (!targets.length) { body.append(el("div", { class: "spad" }, el("div", { class: "help" }, "No field of this item holds JSON yet. Fields such as an engine's governor, a seat's spring, a driver's hands or a drive's gears are written as JSON; add one below and edit it here with line numbers and colouring."), absentPicker(w))); return; }
+  if (!targets.some((t) => t.id === w.dataId)) w.dataId = targets[0].id;
+  const tg = targets.find((t) => t.id === w.dataId);
+  const pick = el("select", { style: "max-width:340px" }, ...targets.map((t) => el("option", { value: t.id, selected: t.id === w.dataId }, t.label)));
+  pick.addEventListener("change", () => { w.dataId = pick.value; w.render(); });
+  const status = el("span", { class: "sst" }), hint = el("span", { class: "sh" });
+  const gut = el("pre", { class: "gut" }, "1"), hl = el("pre", { class: "hl", "aria-hidden": "true" }), ta = el("textarea", { class: "code", spellcheck: false, wrap: "off" });
+  const tools = el("div", { class: "row stool" }, pick, el("span", { class: "sp" }), status,
+    el("button", { class: "small", title: "Lay the text out neatly", onclick: () => { try { ta.value = prettyJson(JSON.parse(ta.value)); update(); } catch { toast("Fix the JSON first: " + hint.textContent, true); } } }, "Format"),
+    el("button", { class: "small danger", title: "Remove this key from the item", onclick: () => { delete tg.obj[tg.key]; changed(); w.dataId = null; w.render(); renderPanel(true); } }, "Remove key"));
+  body.append(tools, el("div", { class: "ed" }, gut, el("div", { class: "edw" }, hl, ta)), el("div", { class: "sbar" }, hint), absentRow(w));
+  let timer = 0, bytes = 0;
+  const update = () => {
+    const v = ta.value, n = v.split("\n").length;
+    gut.textContent = Array.from({ length: n }, (_, i) => i + 1).join("\n");
+    hl.innerHTML = jsonHighlight(v) + "\n"; hl.scrollTop = ta.scrollTop; hl.scrollLeft = ta.scrollLeft;
+    bytes = new Blob([v]).size;
+    let ok = true, parsed; try { parsed = JSON.parse(v); } catch (e) { ok = false; hint.textContent = `Not valid JSON yet (${jsonErrorAt(v, e) || e.message.replace(/ in JSON.*/, "")}): the item keeps its last good value.`; }
+    hint.classList.toggle("bad", !ok); status.classList.toggle("bad", !ok); status.textContent = ok ? `valid · applied · ${bytes} bytes` : "not applied";
+    if (ok) {
+      const found = (S.findings || []).filter((f) => f.where.startsWith(tg.table === "tune" ? "tune" : `${tg.table}[${tg.index + 1}]`) && (tg.table === "tune" || f.msg.includes(tg.key)));
+      hint.textContent = found.length ? found[0].level.toUpperCase() + ": " + found[0].msg : (tg.help || "A valid value. The checker's verdict appears here after a moment.");
+      hint.classList.toggle("bad", found.some((f) => f.level === "error"));
+    }
+    return ok ? { parsed } : null;
+  };
+  ta.addEventListener("input", () => { const r = update(); if (!r) return; clearTimeout(timer); timer = setTimeout(async () => { tg.obj[tg.key] = r.parsed; changed(); renderPanel(true); try { await pushProjectNow(); } catch { /* shown by the next push */ } update(); }, 300); });
+  ta.addEventListener("keyup", () => { const p = ta.selectionStart, before = ta.value.slice(0, p); status.dataset.pos = `Ln ${before.split("\n").length}, Col ${p - before.lastIndexOf("\n")}`; });
+  ta.addEventListener("scroll", () => { gut.scrollTop = ta.scrollTop; hl.scrollTop = ta.scrollTop; hl.scrollLeft = ta.scrollLeft; });
+  ta.addEventListener("keydown", (e) => { if (e.key === "Tab" && !e.ctrlKey && !e.altKey) { e.preventDefault(); ta.setRangeText("  ", ta.selectionStart, ta.selectionEnd, "end"); ta.dispatchEvent(new Event("input")); } });
+  ta.value = prettyJson(tg.obj[tg.key]); update();
+}
+function absentRow(w) { const p = absentPicker(w); return p ? el("div", { class: "row stool", style: "border-top:1px solid var(--line);border-bottom:0" }, p) : null; }
+function absentPicker(w) {
+  const absent = dataAbsent(); if (!absent.length) return null;
+  const sel = el("select", { style: "max-width:380px" }, el("option", { value: "" }, "+ add a JSON field…"), ...absent.map((a) => el("option", { value: a.id }, a.label)));
+  sel.addEventListener("change", () => { const a = absent.find((x) => x.id === sel.value); if (!a) return; a.obj[a.key] = /\[/.test(a.help || "") && !/^\{/.test(a.help || "") ? [] : {}; changed(); w.dataId = a.id; w.render(); renderPanel(true); });
+  return sel;
+}
+// test hook: ?scripttest drives the script window's Tune and Data tabs
+if (new URLSearchParams(location.search).has("scripttest")) {
+  const t = setInterval(() => {
+    if (!S.scene || !S.project) return; clearInterval(t);
+    setTimeout(async () => {
+      const out = [], errs = [], wait = (ms = 150) => new Promise((r) => setTimeout(r, ms));
+      try {
+        const w = openScripts("tune"); await wait(400); const body = w.body;
+        const rows = () => [...body.querySelectorAll(".ttable .trow:not(.thead)")];
+        out.push(`tune tab: ${rows().length} rows for ${Object.keys(item().tune || {}).length} figures; tab label "${[...body.querySelectorAll(".stabs .dt")].map((b) => b.textContent).join(" | ")}"`);
+        const add = [...body.querySelectorAll("button")].find((b) => b.textContent === "+ New figure"); add.click(); await wait();
+        out.push(`new figure: ${JSON.stringify(item().tune.figure)}; rows ${rows().length}`);
+        const r = rows().find((x) => x.querySelector("input").value === "figure"), inputs = r.querySelectorAll("input");
+        inputs[1].value = "99"; inputs[1].dispatchEvent(new Event("input")); out.push(`value 99 over max 10: row flagged ${r.classList.contains("bad")}, note "${r.nextSibling.textContent}"`);
+        inputs[0].value = "hold_gain_x"; inputs[0].dispatchEvent(new Event("change")); await wait();
+        out.push(`renamed: ${Object.keys(item().tune).includes("hold_gain_x")} (old gone ${!item().tune.figure}), order kept last: ${Object.keys(item().tune).pop()}`);
+        // a script that reads a figure nobody declared
+        const cabFile = item().scripts.cab; const cur = (await loadScriptText(cabFile)).text; (S.project.scriptsText ||= {})[cabFile] = cur + "\nlocal zz = tune.zz_missing * tune.hold_gain_x\n";
+        w.render(); await wait(500);
+        out.push(`used list: ${[...body.querySelectorAll(".tused .tu")].map((x) => x.textContent.replace(/\s+/g, " ").slice(0, 70)).slice(-3).join(" || ")}`);
+        const fix = [...body.querySelectorAll("button")].find((b) => /^Add the \d+ missing/.test(b.textContent)); out.push(`add-missing button: ${fix?.textContent}`); fix?.click(); await wait(400);
+        out.push(`declared now: ${JSON.stringify(item().tune.zz_missing)}`);
+        delete item().tune.zz_missing; changed(false);
+        // colouring in the cab tab
+        w.slot = "cab"; w.render(); await wait(500);
+        const hl = body.querySelector("pre.hl").innerHTML; out.push(`cab colouring: unknown figure marked ${/t-tx">zz_missing/.test(hl)}, known figure coloured ${/t-tn">hold_gain_x/.test(hl)}`);
+        const fixBtn = body.querySelector(".sbar button:not([hidden])"); out.push(`editor offers: ${fixBtn?.textContent}`); fixBtn?.click(); await wait(300);
+        out.push(`after the editor's button: ${!!item().tune.zz_missing}`);
+        delete item().tune.zz_missing; delete item().tune.hold_gain_x; S.project.scriptsText[cabFile] = cur; changed(false);
+        // data tab
+        w.slot = "data"; w.render(); await wait(300);
+        const opts = [...body.querySelectorAll(".stool select option")].filter((o) => o.value).map((o) => o.textContent); out.push(`data targets: ${opts.length}: ${opts.slice(0, 5).join(" ; ")}`);
+        const ta = body.querySelector("textarea.code"), st = () => body.querySelector(".stool .sst").textContent;
+        out.push(`editor shows (${st()}): ${ta.value.slice(0, 60).replace(/\n/g, "⏎")}`);
+        const tgt = dataTargets().find((x) => x.id === w.dataId), before = JSON.stringify(tgt.obj[tgt.key]);
+        ta.value = ta.value.slice(0, -1); ta.dispatchEvent(new Event("input")); await wait(500);
+        out.push(`broken JSON: status "${st()}", item unchanged ${JSON.stringify(tgt.obj[tgt.key]) === before}, hint "${body.querySelector(".sbar .sh").textContent.slice(0, 70)}"`);
+        ta.value = prettyJson(tgt.obj[tgt.key]); ta.dispatchEvent(new Event("input")); await wait(900);
+        out.push(`valid again: status "${st()}"`);
+        const hlh = body.querySelector("pre.hl").innerHTML; out.push(`json colouring: keys ${/t-key/.test(hlh)}, strings ${/t-s"/.test(hlh)}, numbers ${/t-n"/.test(hlh)}`);
+        const val = JSON.parse(ta.value); const k0 = Array.isArray(val) ? null : Object.keys(val)[0];
+        if (k0) { const nv = { ...val, [k0]: val[k0] }; ta.value = JSON.stringify(nv); ta.dispatchEvent(new Event("input")); await wait(700); out.push(`edited and applied: ${JSON.stringify(tgt.obj[tgt.key]).slice(0, 60)}`); }
+        // the arrow on a field's own box
+        w.close(); goTab("drive"); await wait(300);
+        const arrow = [...document.querySelectorAll("button")].find((b) => b.textContent === "⤢"); out.push(`field has an open-in-editor arrow: ${!!arrow}`);
+        arrow?.click(); await wait(500); const w2 = S.floats.scripts; out.push(`it opened the Data tab on ${w2?.dataId}`);
+      } catch (e) { errs.push(e.stack || String(e)); }
+      const pre = document.createElement("pre"); pre.id = "scripttest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
     }, 800);
   }, 200);
 }

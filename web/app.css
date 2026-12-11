@@ -338,3 +338,9 @@ canvas.wave{background:#101116;border-radius:4px;width:160px;height:26px}
 #outliner .tr{box-sizing:border-box;flex:none}
 .idwrap{flex:1;min-width:0}.idwrap input{width:100%}.idwrap input.bad{border-color:var(--err)}.idnote{color:var(--err);font-size:11px;margin-top:3px;line-height:1.35}.idnote[hidden]{display:none}
 .slist{flex:1;display:flex;flex-direction:column;gap:3px;min-width:0}.srow{display:flex;gap:3px;align-items:center}.srow input{flex:1;min-width:0;width:0}
+.sbar{display:flex;align-items:center;gap:10px}.sbar .sh{flex:1}
+.t-tn{color:#7fe3c8;font-weight:600}.t-tx{color:#ff7b72;text-decoration:underline wavy #ff7b72}.t-key{color:#82aaff}.t-p{color:#8b93a7}.t-bad{color:#ff7b72;text-decoration:underline wavy #ff7b72}
+.tunepad{overflow:auto}.ttable{display:grid;grid-template-columns:minmax(140px,2fr) 1fr 1fr 1fr 34px;gap:6px 8px;align-items:center}
+.ttable .trow{display:contents}.ttable .thead>div{color:var(--dim);font-size:10px;text-transform:uppercase;letter-spacing:.08em}
+.ttable input{width:100%;min-width:0}.ttable .trow.bad input{border-color:var(--err)}.ttable .tnote{grid-column:1/-1;color:var(--err);font-size:11px;margin:-4px 0 2px;min-height:0}.ttable .tnote:empty{display:none}
+.tused{margin-top:16px}.tused .tu{padding:3px 0;font-size:12px}.tused .tu.bad code{color:#ff7b72}.tused .tbad{color:var(--err)}

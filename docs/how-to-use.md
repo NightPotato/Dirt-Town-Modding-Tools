@@ -200,6 +200,11 @@ The game takes **mono, 16-bit PCM WAV, 8 to 96 kHz, 0.05 to 30 s, up to 4 MB a f
 
 The text is coloured as Luau (comments, strings, numbers, keywords, built-ins such as `machine`, and function names), and dragging the window is smooth because it moves as one layer.
 
+The window has two more tabs beside the three scripts:
+
+* **Tune**: the item's tuning figures, the numbers a script reads as `tune.<name>`. Each is a row of *name, value, min, max* (min and max are what a tuning slider would span; the value must lie between them). Under the table, **What the scripts read** lists every `tune.<name>` your scripts use and flags one the item does not declare: the game stops a script at the first read of a figure that is not there. **Add the missing figures** declares them in one click. In the Step, Cab and Render editors a declared figure is coloured and an undeclared one is underlined in red, with an **Add … to Tune** button under the editor.
+* **Data**: every field that holds JSON (a governor, a seat's spring, a driver's hands, a drive's gears, the whole tuning table ...) opened in the same kind of editor, with line numbers and JSON colouring. Pick the field at the top. What you type is applied as soon as it is valid JSON; while it is not, the status says where it stops (line and column) and the item keeps its last good value. **Format** lays it out neatly, **Remove key** drops it, and **+ add a JSON field…** adds one that is not there yet. The same editor opens from the **⤢** button beside any such field in the panels.
+
 *Create the … script* makes the file from a small template. Your edits live in the project and are written into the exported mod; the original file is never changed. **Reload from file** drops your edits; **Remove** stops using the script.
 
 ## 13. Mod details and more than one item

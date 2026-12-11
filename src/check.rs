@@ -28,6 +28,31 @@ fn len3(v: &Value) -> f64 { nums(v).iter().map(|x| x * x).sum::<f64>().sqrt() }
 fn s<'a>(v: &'a Value, k: &str) -> &'a str { v[k].as_str().unwrap_or("") }
 fn arr<'a>(v: &'a Value, k: &str) -> &'a [Value] { v[k].as_array().map(|a| a.as_slice()).unwrap_or(&[]) }
 
+/// A tuning figure's name: 1 to 64 of A-Z a-z 0-9 _, not starting with a digit.
+pub fn tune_name_ok(n: &str) -> bool { !n.is_empty() && n.len() <= 64 && !n.as_bytes()[0].is_ascii_digit() && n.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') }
+
+/// The names a script reads as `tune.<name>` (comments left out).
+pub fn tune_reads(src: &str) -> Vec<String> {
+    let mut out = vec![];
+    for line in src.lines() {
+        let b = line.as_bytes();
+        let (mut i, mut q) = (0usize, 0u8);
+        while i < b.len() {
+            let ch = b[i];
+            if q != 0 { if ch == b'\\' { i += 2; continue; } if ch == q { q = 0; } i += 1; continue; }
+            if ch == b'"' || ch == b'\'' { q = ch; i += 1; continue; }
+            if ch == b'-' && b.get(i + 1) == Some(&b'-') { break; }
+            if line[i..].starts_with("tune.") && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_' || b[i - 1] == b'.' || b[i - 1] == b':')) {
+                let rest = &line[i + 5..]; let n: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
+                if !n.is_empty() && !n.as_bytes()[0].is_ascii_digit() { out.push(n.clone()); }
+                i += 5 + n.len(); continue;
+            }
+            i += 1;
+        }
+    }
+    out
+}
+
 /// An id: 1 to 32 of a-z 0-9 _, starting with a letter, not ending in _ followed by digits (_2).
 pub fn id_ok(id: &str) -> bool {
     let b = id.as_bytes();
@@ -865,6 +890,37 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
         if sc.is_empty() { o.err("scripts", "[scripts] names at least one script".into()); }
         for (k, v) in sc { if let Some(f) = v.as_str() { if plain_file(&mut o, ctx, &format!("scripts.{}", k), f, ".luau", true) { if let Some(p) = find_file(ctx, f) { if std::fs::metadata(&p).map(|m| m.len() > 64 * 1024).unwrap_or(false) { o.err("scripts", format!("{} is over 64 KB", f)); } } } } }
     }
+    // ---- tuning figures: name = { value, min, max }, read by scripts as tune.<name>
+    let mut tune_names: Vec<String> = vec![];
+    if let Some(t) = item.get("tune") {
+        match t.as_object() {
+            None => o.err("tune", "[tune] is a table of name = { value, min, max }".into()),
+            Some(m) => {
+                if m.len() > 64 { o.err("tune", format!("{} tuning figures: at most 64", m.len())); }
+                for (name, e) in m {
+                    tune_names.push(name.clone());
+                    if !tune_name_ok(name) { o.err("tune", format!("figure name '{}' is 1 to 64 characters of A-Z, a-z, 0-9 and _, not starting with a digit", name)); }
+                    let Some(em) = e.as_object() else { o.err("tune", format!("{} is {{ value, min, max }}, all three numbers", name)); continue };
+                    for k in em.keys() { if !["value", "min", "max"].contains(&k.as_str()) { o.err("tune", format!("{}: unknown key '{}': a figure has value, min and max", name, k)); } }
+                    match (em.get("value").and_then(|x| x.as_f64()), em.get("min").and_then(|x| x.as_f64()), em.get("max").and_then(|x| x.as_f64())) {
+                        (Some(v), Some(lo), Some(hi)) => {
+                            if lo > hi { o.err("tune", format!("{}: min {} is over max {}", name, lo, hi)); }
+                            else if v < lo || v > hi { o.err("tune", format!("{}: value {} is outside its own range {}..{}", name, v, lo, hi)); }
+                        }
+                        _ => o.err("tune", format!("{} needs value, min and max, all numbers", name)),
+                    }
+                }
+            }
+        }
+    }
+    // a script that reads tune.<name> the item does not declare stops at that read
+    if let Some(sc) = scripts.as_object() {
+        for (k, v) in sc {
+            let Some(text) = v.as_str().and_then(|f| find_file(ctx, f)).and_then(|p| std::fs::read_to_string(p).ok()) else { continue };
+            let mut seen: Vec<String> = vec![];
+            for n in tune_reads(&text) { if !tune_names.contains(&n) && !seen.contains(&n) { o.warn("scripts", format!("the {} script reads tune.{}, which [tune] does not declare: the game stops the script there (\"no tune entry '{}'\")", k, n, n)); seen.push(n); } }
+        }
+    }
     // ---- sounds the voice rows name
     let mut files: Vec<String> = vec![];
     let mut push = |v: &Value| if let Some(f) = v.as_str() { if !files.iter().any(|x| x == f) { files.push(f.to_string()); } };
@@ -1122,4 +1178,34 @@ mod id_tests {
         for good in ["mod1", "a1", "truck2000", "my_mod", "my_mod3", "a_b1c", "t1_x"] { assert!(id_ok(good), "{} should be an id", good); }
         for bad in ["1mod", "Mod", "mod_2", "a_12", "", "has space"] { assert!(!id_ok(bad), "{} should not be an id", bad); }
     }
+}
+
+#[cfg(test)]
+mod tune_tests {
+    use super::*;
+    use serde_json::json;
+    #[test] fn reads_are_found() {
+        let src = "local g = tune.hold_gain -- tune.nope\nprint(\"tune.str\")\nlocal x = machine.tune.other + tune.a1 * tune.b_2\nif tune.hold_gain > 1 then end\n";
+        assert_eq!(tune_reads(src), vec!["hold_gain", "a1", "b_2", "hold_gain"]);
+    }
+    #[test] fn names() { assert!(tune_name_ok("Hold_gain2")); assert!(!tune_name_ok("2x")); assert!(!tune_name_ok("a-b")); assert!(!tune_name_ok("")); assert!(!tune_name_ok(&"x".repeat(65))); }
+    fn errs_of(t: Value) -> Vec<String> {
+        let Some(dir) = ["../../Ref/official/examples_f2/articulated_hauler"].iter().find(|p| Path::new(p).is_dir()) else { return vec!["SKIP".into()] };
+        let dir = Path::new(dir);
+        let mt: toml::Value = std::fs::read_to_string(dir.join("mod.toml")).unwrap().parse().unwrap(); let mt = serde_json::to_value(&mt).unwrap();
+        let id = mt["item"][0]["id"].as_str().unwrap().to_string();
+        let it: toml::Value = std::fs::read_to_string(dir.join(mt["item"][0]["file"].as_str().unwrap())).unwrap().parse().unwrap();
+        let mut item = serde_json::to_value(&it).unwrap(); item["tune"] = t;
+        let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap(); let files = HashMap::new();
+        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files };
+        check(&item, &mt, &id, &ctx).iter().filter(|f| f["level"] == "error").map(|f| f["msg"].as_str().unwrap().to_string()).collect()
+    }
+    fn has(e: &[String], n: &str) -> bool { e == ["SKIP"] || e.iter().any(|x| x.contains(n)) }
+    #[test] fn a_good_figure() { let e = errs_of(json!({"hold_gain": {"value": 10.0, "min": 0.0, "max": 50.0}})); assert!(e == ["SKIP"] || e.is_empty(), "{:?}", e); }
+    #[test] fn value_outside() { assert!(has(&errs_of(json!({"g": {"value": 60.0, "min": 0.0, "max": 50.0}})), "outside its own range")); }
+    #[test] fn min_over_max() { assert!(has(&errs_of(json!({"g": {"value": 1.0, "min": 5.0, "max": 2.0}})), "is over max")); }
+    #[test] fn missing_key() { assert!(has(&errs_of(json!({"g": {"value": 1.0, "min": 0.0}})), "needs value, min and max")); }
+    #[test] fn bad_name() { assert!(has(&errs_of(json!({"1g": {"value": 1.0, "min": 0.0, "max": 2.0}})), "not starting with a digit")); }
+    #[test] fn too_many() { let mut m = serde_json::Map::new(); for i in 0..65 { m.insert(format!("f{}", i), json!({"value": 1.0, "min": 0.0, "max": 2.0})); } assert!(has(&errs_of(Value::Object(m)), "at most 64")); }
+    #[test] fn extra_key() { assert!(has(&errs_of(json!({"g": {"value": 1.0, "min": 0.0, "max": 2.0, "step": 1}})), "unknown key 'step'")); }
 }
