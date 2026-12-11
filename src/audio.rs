@@ -1,7 +1,9 @@
 //! WAV files for a mod's voices: what the game accepts (mono, 16-bit PCM, 8000 to 96000 Hz, 0.05 to 30 s, 4 MB a file), a look at one (size, length, a waveform),
 //! its bytes for the editor's preview, and a converter that turns another WAV (stereo, 24-bit, float ...) into one the game takes.
 use serde_json::{json, Value};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
 
 pub struct Wav { pub rate: u32, pub ch: u16, pub bits: u16, pub float: bool, pub samples: Vec<f32>, pub bytes: u64 }
 
@@ -166,4 +168,63 @@ mod preview_tests {
         let p = std::env::temp_dir().join("dt_preview_ok.wav"); wav24(&p, 1, 22050, 0.5);
         let (_, cut) = preview_wav(&p).unwrap(); assert!(!cut); let _ = std::fs::remove_file(&p);
     }
+}
+
+// ---- playing a sound
+// The editor's window (WebKit on Linux) crashes or freezes when a page plays audio, so a sound is played by the system's own player instead:
+// pw-play, paplay or aplay on Linux, PowerShell's SoundPlayer on Windows, afplay on a Mac. One sound at a time.
+static PLAYER: Mutex<Option<Child>> = Mutex::new(None);
+
+pub fn stop() { if let Some(mut c) = PLAYER.lock().unwrap().take() { let _ = c.kill(); let _ = c.wait(); } }
+pub fn is_playing() -> bool {
+    let mut g = PLAYER.lock().unwrap();
+    match g.as_mut() { Some(c) => match c.try_wait() { Ok(None) => true, _ => { *g = None; false } }, None => false }
+}
+
+fn find_exe(name: &str) -> Option<PathBuf> {
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    for d in ["/run/current-system/sw/bin", "/usr/bin", "/usr/local/bin", "/bin"] { dirs.push(PathBuf::from(d)); }
+    dirs.into_iter().map(|d| d.join(name)).find(|p| p.is_file())
+}
+
+/// The players to try, in order, as (program, arguments before the file).
+fn players() -> Vec<(PathBuf, Vec<String>)> {
+    if cfg!(windows) { return vec![(PathBuf::from("powershell"), vec!["-NoProfile".into(), "-Command".into()])]; }
+    if cfg!(target_os = "macos") { return find_exe("afplay").map(|p| (p, vec![])).into_iter().collect(); }
+    [("pw-play", vec![]), ("paplay", vec![]), ("aplay", vec!["-q".to_string()])].into_iter().filter_map(|(n, a)| find_exe(n).map(|p| (p, a))).collect()
+}
+
+/// Start playing `path` (its preview: see preview_wav). Returns what was started, or why not.
+pub fn play(path: &Path) -> Result<Value, String> {
+    stop();
+    let (bytes, cut) = preview_wav(path)?;
+    let tmp = std::env::temp_dir().join(format!("dt-studio-preview-{}.wav", std::process::id()));
+    std::fs::write(&tmp, &bytes).map_err(|e| format!("could not write the preview: {}", e))?;
+    let cands = players();
+    if cands.is_empty() { return Err("No audio player was found. Install one of: pipewire (pw-play), pulseaudio-utils (paplay) or alsa-utils (aplay).".into()); }
+    let mut last = String::new();
+    for (prog, mut args) in cands {
+        let name = prog.file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+        let mut cmd = Command::new(&prog);
+        if cfg!(windows) { args.push(format!("(New-Object Media.SoundPlayer '{}').PlaySync()", tmp.display())); } else { args.push(tmp.to_string_lossy().to_string()); }
+        cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+        #[cfg(windows)] { use std::os::windows::process::CommandExt; cmd.creation_flags(0x08000000); }
+        match cmd.spawn() {
+            Err(e) => { last = format!("{}: {}", name, e); continue; }
+            Ok(mut child) => {
+                // a player that cannot reach a sound server exits at once: try the next one
+                std::thread::sleep(std::time::Duration::from_millis(150));
+                match child.try_wait() {
+                    Ok(Some(st)) if !st.success() => { let mut err = String::new(); if let Some(mut e) = child.stderr.take() { use std::io::Read; let _ = e.read_to_string(&mut err); } last = format!("{}: {}", name, err.trim().lines().next().unwrap_or("failed")); continue; }
+                    _ => {}
+                }
+                child.stderr = None;
+                *PLAYER.lock().unwrap() = Some(child);
+                let mut v = json!({"ok": true, "player": name});
+                if cut { v["previewNote"] = json!("Playing the first 30 s as mono 16-bit: the game plays no more than 30 s of a sound."); }
+                return Ok(v);
+            }
+        }
+    }
+    Err(format!("No audio player could play it ({}).", last))
 }

@@ -370,6 +370,13 @@ pub fn handle(st: &Mutex<State>, method: &Method, url: &str, body: &[u8]) -> Rep
             v["path"] = json!(path.to_string_lossy());
             json_reply(v)
         }
+        // playing a sound: the system's own player (the editor's window crashes when a page plays audio)
+        (Method::Post, "/api/audio/play") => {
+            let path = audio_path(&s, &b)?;
+            match audio::play(&path) { Ok(v) => json_reply(v), Err(e) => json_reply(json!({"ok": false, "error": e})) }
+        }
+        (Method::Post, "/api/audio/stop") => { audio::stop(); json_reply(json!({"ok": true})) }
+        (Method::Post, "/api/audio/status") => json_reply(json!({"playing": audio::is_playing()})),
         // a script's text as the file has it (the editor keeps its own edits in the project)
         (Method::Post, "/api/script") => {
             let name = b["name"].as_str().unwrap_or("");

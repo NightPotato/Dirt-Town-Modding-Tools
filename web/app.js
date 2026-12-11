@@ -1523,28 +1523,22 @@ function assignSound(slot, fullPath) {
   slot.set(use); changed(); renderPanel(true);
 }
 let playing = null;
-// base64 to bytes in slices with a plain loop: a per-byte callback is many times slower and froze the page on a long file
-function b64bytes(b64) {
-  const out = new Uint8Array(Math.floor(b64.length * 3 / 4) - (b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0)); let o = 0;
-  for (let i = 0; i < b64.length; i += 65536) { const bin = atob(b64.slice(i, i + 65536)); for (let j = 0; j < bin.length; j++) out[o++] = bin.charCodeAt(j); }
-  return out;
-}
+// Playing is done by the program itself through the system's audio player: a page that plays audio crashes the editor's window on Linux.
 let playLoading = false;
-function stopPlaying() { if (!playing) return; playing.audio.pause(); playing.btn.textContent = "▶"; URL.revokeObjectURL(playing.url); playing = null; }
+const playButtons = () => [...document.querySelectorAll("button.playbtn")];
+function paintPlayButtons() { for (const b of playButtons()) b.textContent = playing && playing.name === b.dataset.name ? "■" : "▶"; }
+async function stopPlaying() { if (!playing) return; clearInterval(playing.timer); playing = null; paintPlayButtons(); try { await api("audio/stop", {}); } catch { /* already stopped */ } }
 async function playSound(name, btn) {
   if (playLoading) return;
-  if (playing) { const same = playing.name === name; stopPlaying(); if (same) return; }
-  playLoading = true; const label = btn.textContent; btn.textContent = "…";
+  if (playing) { const same = playing.name === name; await stopPlaying(); if (same) return; }
+  playLoading = true; btn.textContent = "…";
   try {
-    const r = await api("audio", { name, data: true });
-    if (!r.data) { btn.textContent = label; toast(r.previewError || r.error || "Cannot play that.", true); return; }
+    const r = await api("audio/play", { name });
+    if (!r.ok) { paintPlayButtons(); toast(r.error || "Cannot play that.", true); return; }
     if (r.previewNote) toast(r.previewNote);
-    const url = URL.createObjectURL(new Blob([b64bytes(r.data)], { type: "audio/wav" })), a = new Audio(url);
-    playing = { audio: a, btn, name, url }; btn.textContent = "■";
-    a.onended = () => { if (playing && playing.audio === a) stopPlaying(); else btn.textContent = "▶"; };
-    a.onerror = () => { btn.textContent = "▶"; if (playing && playing.audio === a) playing = null; toast("This system could not play the sound.", true); };
-    await a.play().catch((e) => { stopPlaying(); toast("Playback failed: " + (e.message || e), true); });
-  } catch (e) { btn.textContent = label; toast(e.message, true); } finally { playLoading = false; }
+    playing = { name, timer: setInterval(async () => { try { if (!(await api("audio/status", {})).playing) stopPlaying(); } catch { stopPlaying(); } }, 300) };
+    paintPlayButtons();
+  } catch (e) { paintPlayButtons(); toast(e.message, true); } finally { playLoading = false; }
 }
 function waveCanvas(wave, bad) {
   const c = el("canvas", { width: 160, height: 26, class: "wave" }), g = c.getContext("2d");
@@ -1555,7 +1549,7 @@ function waveCanvas(wave, bad) {
 function slotRow(slot) {
   const raw = slot.get(), name = typeof raw === "string" && raw ? raw : "", row = el("div", { class: "arow" });
   const info = el("div", { class: "ainfo" }, name ? el("span", { class: "dim" }, "checking…") : el("span", { class: "dim" }, "— no sound —"));
-  const play = el("button", { class: "small", title: "Play", disabled: !name, onclick: (e) => playSound(name, e.currentTarget) }, "▶");
+  const play = el("button", { class: "small playbtn", "data-name": name, title: "Play (stops the one that is playing)", disabled: !name, onclick: (e) => playSound(name, e.currentTarget) }, playing && playing.name === name ? "■" : "▶");
   const assign = el("button", { class: "small", onclick: () => pickFile("Pick a WAV for " + slot.label, [".wav"], (p) => assignSound(slot, p)) }, name ? "Replace…" : "Assign…");
   const known = knownSounds();
   const pick = known.length ? el("select", { class: "small", title: "Use a sound already in this mod", onchange: (e) => { if (e.target.value) { slot.set(e.target.value); changed(); renderPanel(true); } } }, el("option", { value: "" }, "this mod’s…"), ...known.map((k) => el("option", { value: k }, k))) : null;
@@ -4103,17 +4097,18 @@ if (new URLSearchParams(location.search).has("scripttest")) {
     }, 800);
   }, 200);
 }
-// test hook: ?audiotest&file=<path> times the page's part of playing a sound (the request, the decode) and that the page stays responsive
+// test hook: ?audiotest&file=<path> plays a (silent) sound through the program's own player, polls it and stops it
 if (new URLSearchParams(location.search).has("audiotest")) setTimeout(async () => {
-  const out = [], errs = [];
+  const out = [], errs = [], wait = (ms) => new Promise((r) => setTimeout(r, ms));
   try {
-    const path = new URLSearchParams(location.search).get("file"); let ticks = 0; const iv = setInterval(() => ticks++, 10);
-    const t0 = performance.now(); const r = await api("audio", { path, data: true }); const t1 = performance.now();
-    const bytes = b64bytes(r.data); const t2 = performance.now(); clearInterval(iv);
-    out.push(`request ${Math.round(t1 - t0)} ms, reply ${(r.data.length / 1e6).toFixed(1)} MB of base64; decode ${Math.round(t2 - t1)} ms to ${bytes.length} bytes`);
-    out.push(`RIFF header ok: ${String.fromCharCode(...bytes.slice(0, 4))} ${String.fromCharCode(...bytes.slice(8, 12))}, channels ${new DataView(bytes.buffer).getUint16(22, true)}, rate ${new DataView(bytes.buffer).getUint32(24, true)}`);
-    out.push(`note: ${r.previewNote}; page timer ticked ${ticks} times meanwhile (a frozen page would tick ~0)`);
-    const a = new Audio(URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }))); await new Promise((res) => { a.onloadedmetadata = res; a.onerror = res; setTimeout(res, 3000); }); out.push(`audio element reads it: duration ${a.duration}`);
+    const path = new URLSearchParams(location.search).get("file");
+    out.push("before: " + JSON.stringify(await api("audio/status", {})));
+    const r = await api("audio/play", { path }); out.push("play: " + JSON.stringify(r));
+    out.push("while playing: " + JSON.stringify(await api("audio/status", {})));
+    await api("audio/stop", {}); out.push("after stop: " + JSON.stringify(await api("audio/status", {})));
+    const r2 = await api("audio/play", { path }); out.push("again: " + (r2.ok ? "started with " + r2.player : r2.error)); await wait(2600);
+    out.push("after it ends by itself: " + JSON.stringify(await api("audio/status", {})));
+    const bad = await api("audio/play", { path: "/nonexistent.wav" }).catch((e) => ({ thrown: e.message })); out.push("missing file: " + JSON.stringify(bad));
   } catch (e) { errs.push(e.stack || String(e)); }
   const pre = document.createElement("pre"); pre.id = "audiotest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
 }, 1500);

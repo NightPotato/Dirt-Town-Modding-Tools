@@ -188,7 +188,7 @@ The game has no textures. Every material is in a **slot** (paint, trim, rubber, 
 The **Audio** tab is the one place for sound. Two columns:
 
 * **Voices** (left): the engine's loops and start, the pump, tracks, klonks, horn, bed, jolt and drive voices. Add a row for each source and fill in its settings.
-* **Sound files** (right): every file the voices use, with its length, size and a waveform, a **play** button, **Replace…** / **Assign…** from disk, a drop-down of sounds already in the mod, and totals against the limits.
+* **Sound files** (right): every file the voices use, with its length, size and a waveform, a **play** button (the program plays it through your system's own audio player: `pw-play`, `paplay` or `aplay` on Linux, Windows' sound player, `afplay` on a Mac; a long or studio-quality file plays as its first 30 s in mono, which is all the game plays), **Replace…** / **Assign…** from disk, a drop-down of sounds already in the mod, and totals against the limits.
 
 The game takes **mono, 16-bit PCM WAV, 8 to 96 kHz, 0.05 to 30 s, up to 4 MB a file, 64 files and 16 MB in all**. A file that is stereo, 24-bit or float shows what is wrong and a **Convert to game format** button that writes a fixed copy next to the original.
 
