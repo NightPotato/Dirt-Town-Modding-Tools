@@ -253,6 +253,8 @@ pub fn export(p: &Value, schema: &Value, blender_bin: Option<&Path>, outdir: &Pa
     let stale_coarse = recolored && item["model"]["coarse"].is_string();
     if stale_coarse { if let Some(m) = item["model"].as_object_mut() { m.remove("coarse"); } log.push("Note: the old far copy (.coarse) belongs to the mesh before it was recoloured, so it is left out; it is made again below where the developers' tools are available".into()); }
     for f in referenced_files(&item) {
+        // a script edited in the editor is written from the project's text
+        if let Some(t) = p["scriptsText"][&f].as_str() { std::fs::write(outdir.join(&f), t).map_err(|e| format!("{}: {}", f, e))?; files.push(f); continue; }
         let from = p["files"][&f].as_str().map(PathBuf::from).or_else(|| src_dir.as_ref().map(|d| d.join(&f)));
         match from {
             Some(src) if src.is_file() => { let dst = outdir.join(&f); if src != dst { copy_file(&src, &dst)?; } files.push(f); }

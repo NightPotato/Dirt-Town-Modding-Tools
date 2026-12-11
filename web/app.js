@@ -1507,6 +1507,7 @@ function splitter(id, key, axis, min, max, dir) {
 }
 function initLayout() {
   splitter("#sp-l", "lw", "x", 180, 520, 1); splitter("#sp-r", "rw", "x", 300, 760, -1); splitter("#sp-b", "bh", "y", 120, 720, -1); splitter("#sp-left", "lh", "y", 90, 520, -1);
+  $("#m-tools").onclick = (e) => menu(e.currentTarget, [{ label: "Scripts…", hint: "step, cab, render", run: () => openScripts() }]);
   $("#m-view").onclick = (e) => {
     const t = (k, label) => ({ label: (L[k] ? "✓  " : "      ") + label, run: () => { L[k] = !L[k]; applyLayout(); } });
     menu(e.currentTarget, [t("left", "Outliner and checks"), t("right", "Properties"), t("bottom", "Bottom panel"), "-",
@@ -1809,7 +1810,7 @@ function renderPanel(keepScroll) {
   ({ props: panelProperties, mod: panelMod, check: panelCheck })[S.rtab || "props"](p);
   if (keepScroll) p.scrollTop = panelScroll;
   $("#welcome").hidden = !!(S.scene && S.scene.objects.length) || S.project.source.kind !== "none";
-  renderDock(keepScroll); renderOutliner(); renderChecks();
+  renderDock(keepScroll); renderOutliner(); renderChecks(); refreshFloats();
 }
 
 // ---------------------------------------------------------------- the mod: its details, its items, and the active item's source
@@ -1903,6 +1904,98 @@ async function autoSetup() {
 async function pushProjectNow() { clearTimeout(saveTimer); const r = await api("project", S.project); S.findings = r.findings; }
 
 // -- parts
+// ---------------------------------------------------------------- floating windows (Tools menu): scripts and controls
+S.floats = {}; S.fz = 60;
+function openFloat(id, title, opt, render, refresh) {
+  const old = S.floats[id];
+  if (old && old.el.isConnected) { old.el.style.zIndex = ++S.fz; old.render(); return old; }
+  let saved = {}; try { saved = JSON.parse(localStorage.getItem("dt-float-" + id) || "{}"); } catch { /* none */ }
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const W = clamp(saved.w || opt.w || 620, 360, innerWidth - 20), H = clamp(saved.h || opt.h || 440, 220, innerHeight - 20);
+  const win = el("div", { class: "fwin", style: `left:${clamp(saved.x ?? opt.x ?? 160, 0, innerWidth - 120)}px;top:${clamp(saved.y ?? opt.y ?? 90, 0, innerHeight - 60)}px;width:${W}px;height:${H}px;z-index:${++S.fz}` });
+  const body = el("div", { class: "fb" });
+  const keep = () => { const r = win.getBoundingClientRect(); try { localStorage.setItem("dt-float-" + id, JSON.stringify({ x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) })); } catch { /* storage is off */ } };
+  const w = { id, el: win, body, busy: false, render: () => render(body, w), refresh: () => (refresh ? refresh(body, w) : w.render()), close: () => { win.remove(); delete S.floats[id]; } };
+  const head = el("div", { class: "fh" }, el("span", { class: "ft" }, title), el("span", { class: "sp" }), el("button", { class: "hbtn", title: "Close", onclick: w.close }, "✕"));
+  head.addEventListener("pointerdown", (e) => {
+    if (e.target.closest("button") || e.button !== 0) return; e.preventDefault();
+    const r = win.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+    const mv = (m) => { win.style.left = clamp(m.clientX - dx, -r.width + 80, innerWidth - 80) + "px"; win.style.top = clamp(m.clientY - dy, 0, innerHeight - 40) + "px"; };
+    const up = () => { removeEventListener("pointermove", mv); removeEventListener("pointerup", up); keep(); };
+    addEventListener("pointermove", mv); addEventListener("pointerup", up);
+  });
+  win.addEventListener("mousedown", () => { win.style.zIndex = ++S.fz; });
+  win.addEventListener("mouseup", keep);
+  win.append(head, body); $("#floats").append(win);
+  S.floats[id] = w; w.render(); return w;
+}
+function refreshFloats() { for (const w of Object.values(S.floats)) if (w.el.isConnected && !w.busy) w.refresh(); }
+// ---- the script window: the item's step, cab and render scripts, edited as text (kept in the project, written on export)
+const SCRIPT_SLOTS = [["step", "Step", "step(dt): what the machine does each tick, before the rams and the physics"], ["cab", "Cab", "cab(dt, fresh): what is seen only from the seat"], ["render", "Render", "render(dt): what is heard or seen of the machine from anywhere"]];
+const SCRIPT_TEMPLATE = {
+  step: "-- step(dt) runs every tick on the game that simulates the machine, before the rams and the physics.\n-- Make handles once at the top: local lift = machine.ram(\"lift_ram\")\n\nfunction step(dt)\nend\n",
+  cab: "-- cab(dt, fresh) runs every tick in a game whose eye is in this machine's cab.\n-- `fresh` is true on the first tick after the eye was elsewhere.\n\nfunction cab(dt, fresh)\nend\n",
+  render: "-- render(dt) runs every tick in every game that has the machine, after the physics.\n-- What is heard or seen of the machine goes here.\n\nfunction render(dt)\nend\n",
+};
+async function loadScriptText(file) {
+  const inline = S.project.scriptsText?.[file]; if (typeof inline === "string") return { text: inline, from: "project" };
+  const r = await api("script", { name: file });
+  return { text: r.text || "", from: r.exists ? "file" : "new" };
+}
+function scriptSig() { return JSON.stringify(item().scripts || {}); }
+function openScripts(slot) {
+  const w = openFloat("scripts", "Scripts", { w: 780, h: 540 }, renderScripts, refreshScripts);
+  if (slot) { w.slot = slot; w.render(); }
+  return w;
+}
+function refreshScripts(body, w) { if (w.sig !== scriptSig()) w.render(); }
+function renderScripts(body, w) {
+  body.textContent = ""; w.sig = scriptSig();
+  if (!S.project || S.project.source.kind === "none") { body.append(el("div", { class: "empty" }, "Open a model first.")); return; }
+  const it = item(), map = it.scripts || {};
+  if (!w.slot || !SCRIPT_SLOTS.some(([k]) => k === w.slot)) w.slot = SCRIPT_SLOTS.find(([k]) => map[k])?.[0] || "step";
+  const tabs = el("div", { class: "stabs" });
+  for (const [k, label, tip] of SCRIPT_SLOTS) tabs.append(el("button", { class: "dt" + (w.slot === k ? " on" : ""), title: tip, onclick: () => { w.slot = k; w.render(); } }, label, el("span", { class: "dim" }, map[k] ? " · " + map[k] : " · none")));
+  body.append(tabs);
+  const k = w.slot, file = map[k], tip = SCRIPT_SLOTS.find(([x]) => x === k)[2];
+  if (!file) {
+    const nm = el("input", { type: "text", value: `${S.project.itemId || "item"}_${k}.luau`, style: "width:260px" });
+    body.append(el("div", { class: "spad" }, el("div", { class: "help" }, `No ${k} script yet. A ${k} script defines ${tip}.`),
+      el("div", { class: "row" }, nm, el("button", { class: "primary", onclick: () => {
+        const n = nm.value.trim(); if (!/^[A-Za-z0-9_.\-]{1,59}\.luau$/.test(n) || n.startsWith(".")) { toast("A script file name is plain and ends in .luau (up to 64 bytes).", true); return; }
+        (item().scripts ||= {})[k] = n; (S.project.scriptsText ||= {})[n] = SCRIPT_TEMPLATE[k]; changed(); w.render(); renderPanel(true);
+      } }, `Create the ${k} script`))));
+    return;
+  }
+  const status = el("span", { class: "sst" }), hint = el("span", { class: "sh" });
+  const gut = el("pre", { class: "gut" }, "1"), ta = el("textarea", { class: "code", spellcheck: false, wrap: "off" });
+  const fileIn = el("input", { type: "text", value: file, style: "width:240px", title: "The script's file name beside the item file" });
+  fileIn.addEventListener("change", () => {
+    const n = fileIn.value.trim(); if (n === file) return;
+    if (!/^[A-Za-z0-9_.\-]{1,59}\.luau$/.test(n) || n.startsWith(".")) { toast("A script file name is plain and ends in .luau.", true); fileIn.value = file; return; }
+    const txt = S.project.scriptsText?.[file]; if (typeof txt === "string") { (S.project.scriptsText ||= {})[n] = txt; delete S.project.scriptsText[file]; }
+    item().scripts[k] = n; changed(); w.render(); renderPanel(true);
+  });
+  const tools = el("div", { class: "row stool" }, el("span", { class: "dim" }, "file"), fileIn, el("span", { class: "sp" }), status,
+    el("button", { class: "small", title: "Drop the edits and read the file again", onclick: async () => { if (S.project.scriptsText) delete S.project.scriptsText[file]; changed(); w.render(); } }, "Reload from file"),
+    el("button", { class: "small danger", title: "Stop using this script (the file is not touched)", onclick: () => { delete item().scripts[k]; if (!Object.keys(item().scripts).length) delete item().scripts; if (S.project.scriptsText) delete S.project.scriptsText[file]; changed(); w.render(); renderPanel(true); } }, "Remove"));
+  body.append(tools, el("div", { class: "ed" }, gut, ta), el("div", { class: "sbar" }, hint));
+  const ENTRY = { step: /^\s*function\s+step\s*\(/m, cab: /^\s*function\s+cab\s*\(/m, render: /^\s*function\s+render\s*\(/m };
+  const update = () => {
+    const v = ta.value, n = v.split("\n").length, bytes = new Blob([v]).size, pos = ta.selectionStart, before = v.slice(0, pos), ln = before.split("\n").length, col = pos - before.lastIndexOf("\n");
+    gut.textContent = Array.from({ length: n }, (_, i) => i + 1).join("\n");
+    status.textContent = `Ln ${ln}, Col ${col} · ${bytes.toLocaleString()} of 65,536 bytes`; status.classList.toggle("bad", bytes > 65536);
+    const others = Object.keys(ENTRY).filter((x) => x !== k && ENTRY[x].test(v));
+    hint.textContent = !ENTRY[k].test(v) ? `Heads up: no “function ${k}(…)” found: the game stops a ${k} script with no ${k} function.` : others.length ? `Heads up: this ${k} script also defines ${others.join(", ")}: the game stops it.` : `Defines ${k}(…).`;
+    hint.classList.toggle("bad", !ENTRY[k].test(v) || others.length > 0);
+  };
+  let timer = 0;
+  ta.addEventListener("input", () => { update(); (S.project.scriptsText ||= {})[file] = ta.value; clearTimeout(timer); timer = setTimeout(() => changed(false), 250); }); // the text is stored at once, so an export right after typing has it
+  ta.addEventListener("keyup", update); ta.addEventListener("click", update);
+  ta.addEventListener("scroll", () => { gut.scrollTop = ta.scrollTop; });
+  ta.addEventListener("keydown", (e) => { if (e.key === "Tab" && !e.ctrlKey && !e.altKey) { e.preventDefault(); const a = ta.selectionStart, b = ta.selectionEnd; ta.setRangeText("  ", a, b, "end"); ta.dispatchEvent(new Event("input")); } });
+  loadScriptText(file).then((r) => { ta.value = r.text; update(); if (r.from === "new") hint.textContent = `${file} was not found beside the item: saving writes it into the mod.`; });
+}
 // the part of a .blend project a body is drawn from (its name, parent, origin and detail)
 // ---- binding model parts to the bodies they ride, by hand
 // A blend project: the objects move into the body's part (a part is made for the body if it has none, hung where its joint hangs it).
@@ -2296,7 +2389,7 @@ const panelControls = (p) => {
 };
 function panelExtras(p) {
   p.append(arraySection("recovery", { titleOf: (r, i) => `tow point ${i + 1} (${r.side})` }));
-  p.append(singleSection("scripts"), singleSection("tune"));
+  p.append(singleSection("scripts"), el("div", { class: "row" }, el("button", { class: "small", onclick: () => openScripts() }, "Open the script editor…")), singleSection("tune"));
   p.append(el("div", { class: "row" }, el("button", { class: "small", onclick: () => pickFile("Pick a .luau, .wav, .toml (rig/walk) or .coarse file to include", [".luau", ".wav", ".toml", ".coarse", ".jpg"], async (path) => {
     const name = path.split(/[\\/]/).pop();
     if (name.endsWith(".jpg")) (S.project.files ||= {}).picture = path;

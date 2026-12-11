@@ -291,3 +291,17 @@ canvas.wave{background:#101116;border-radius:4px;width:160px;height:26px}
 .tgrp.clk{display:flex;align-items:center;gap:6px;cursor:pointer;user-select:none}.tgrp.clk:hover{color:var(--fg)}.tgrp .ch{width:12px;font-size:9px;text-align:center}.tgrp .ct{margin-left:auto;font-size:10.5px;letter-spacing:0}
 #axleg{position:absolute;left:12px;top:30px;display:flex;gap:8px;font-size:11px;opacity:.8;pointer-events:none;text-shadow:0 1px 2px #000}
 #axleg{z-index:3}
+
+/* ---- floating windows: scripts, controls */
+.fwin{position:fixed;display:flex;flex-direction:column;min-width:360px;min-height:220px;background:var(--bg2);border:1px solid var(--line2);border-radius:10px;box-shadow:0 18px 50px #000b;resize:both;overflow:hidden}
+.fh{display:flex;align-items:center;gap:6px;height:32px;padding:0 6px 0 14px;background:#191a20;border-bottom:1px solid var(--line);cursor:move;user-select:none;flex:none}
+.fh .ft{font-weight:600;font-size:12.5px}.fh .sp{flex:1}
+.fb{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;position:relative}
+.stabs{display:flex;border-bottom:1px solid var(--line);background:#191a20;flex:none}.stabs .dt{height:32px;padding:0 14px}
+.spad{padding:16px}.stool{padding:6px 10px;margin:0;border-bottom:1px solid var(--line);flex:none;gap:8px}
+.stool .sst{font-size:11.5px;color:var(--dim)}.stool .sst.bad,.sbar .bad{color:var(--err)}
+.ed{flex:1;min-height:0;display:flex;background:var(--bg)}
+.ed .gut{margin:0;padding:8px 8px 8px 10px;min-width:44px;text-align:right;color:#5d6270;background:#15161b;font:12.5px/1.5 ui-monospace,"JetBrains Mono",Consolas,monospace;overflow:hidden;user-select:none;border-right:1px solid var(--line)}
+.ed textarea.code{flex:1;min-width:0;border:0;border-radius:0;background:transparent;resize:none;height:auto;padding:8px 10px;font:12.5px/1.5 ui-monospace,"JetBrains Mono",Consolas,monospace;white-space:pre;overflow:auto;box-shadow:none;tab-size:2}
+.ed textarea.code:focus{box-shadow:none}
+.sbar{flex:none;padding:5px 12px;border-top:1px solid var(--line);font-size:11.5px;color:var(--dim);min-height:26px}

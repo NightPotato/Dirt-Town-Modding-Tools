@@ -43,6 +43,12 @@ pub fn findings_of(p: &Value, mesh_info: &Value) -> Vec<Value> {
     let schema = schema();
     let mut files: HashMap<String, PathBuf> = HashMap::new();
     for (k, v) in p["files"].as_object().cloned().unwrap_or_default() { if let Some(s) = v.as_str() { files.insert(k, s.into()); } }
+    // scripts edited in the editor are kept in the project as text; the checker reads them as files
+    if let Some(m) = p["scriptsText"].as_object() {
+        let dir = std::env::temp_dir().join(format!("dt-inline-scripts-{}-{}", std::process::id(), p["itemId"].as_str().unwrap_or("item")));
+        let _ = std::fs::create_dir_all(&dir);
+        for (n, t) in m { if let Some(t) = t.as_str() { if script_name_ok(n) { let f = dir.join(n); if std::fs::write(&f, t).is_ok() { files.insert(n.clone(), f); } } } }
+    }
     let mod_dir = if p["source"]["kind"] == "mesh" { p["source"]["path"].as_str().map(PathBuf::from) } else { None };
     let parts: Vec<check::PartInfo> = p["parts"].as_array().cloned().unwrap_or_default().iter().filter_map(|x| x["name"].as_str().map(|n| check::PartInfo { name: n.to_string(), parent: x["parent"].as_str().map(String::from) })).collect();
     let areas: Option<Vec<String>> = match p["source"]["kind"].as_str() {
@@ -256,6 +262,9 @@ pub fn all_findings(st: &State) -> Vec<(String, Vec<Value>, Option<String>)> {
         (id_of(p), findings_of(p, m), m["error"].as_str().map(String::from)) }).collect()
 }
 
+/// A script's file name: plain, ending in .luau.
+pub fn script_name_ok(n: &str) -> bool { !n.is_empty() && n.len() <= 64 && n.ends_with(".luau") && !n.contains('/') && !n.contains('\\') && !n.starts_with('.') }
+
 /// The file a sound request means: a full path, or a plain name the way the checker finds it (the project's file map, then the mod's folder).
 fn audio_path(st: &State, b: &Value) -> Result<PathBuf, String> {
     if let Some(p) = b["path"].as_str().filter(|p| !p.is_empty()) { return Ok(PathBuf::from(p)); }
@@ -357,6 +366,21 @@ pub fn handle(st: &Mutex<State>, method: &Method, url: &str, body: &[u8]) -> Rep
             let mut v = audio::analyze(&path, b["data"] == true);
             v["path"] = json!(path.to_string_lossy());
             json_reply(v)
+        }
+        // a script's text as the file has it (the editor keeps its own edits in the project)
+        (Method::Post, "/api/script") => {
+            let name = b["name"].as_str().unwrap_or("");
+            if !script_name_ok(name) { return Err("a script has a plain name ending in .luau".into()); }
+            let path = audio_path(&s, &json!({"name": name}));
+            match path {
+                Ok(p) if p.is_file() => {
+                    let len = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+                    if len > 256 * 1024 { return Err(format!("{} is {} bytes: too big to edit here (a script is at most 64 KB)", name, len)); }
+                    let text = String::from_utf8(std::fs::read(&p).map_err(|e| e.to_string())?).map_err(|_| format!("{} is not UTF-8 text", name))?;
+                    json_reply(json!({"exists": true, "text": text, "path": p.to_string_lossy()}))
+                }
+                _ => json_reply(json!({"exists": false, "text": ""})),
+            }
         }
         (Method::Post, "/api/save") => {
             let target = b["path"].as_str().map(PathBuf::from).or_else(|| s.path.clone()).ok_or("no path to save to")?;
