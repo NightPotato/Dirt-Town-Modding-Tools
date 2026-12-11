@@ -2029,6 +2029,245 @@
           "key": "start",
           "type": "any",
           "help": "{ file, gain, fade_s, rpm, settle_s }"
+        },
+        {
+          "key": "load_lift",
+          "type": "num",
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "default": 0.4,
+          "help": "The share of its exhaust's level that only arrives with load: higher makes idle quieter without changing full load."
+        },
+        {
+          "key": "cab_fan",
+          "type": "num",
+          "min": 0,
+          "max": 10,
+          "step": 0.05,
+          "default": 1,
+          "help": "The cab's ventilation blower in the cab view; 0 none."
+        },
+        {
+          "key": "firing_order",
+          "type": "any",
+          "help": "Each cylinder once; an order that repeats one falls back to the conventional order."
+        },
+        {
+          "key": "runners_m",
+          "type": "any",
+          "help": "Each exhaust runner's length; longer delays the pulse and loses it runner_loss_db a metre."
+        },
+        {
+          "key": "runner_loss_db",
+          "type": "num",
+          "min": -60,
+          "max": 60,
+          "step": 0.5,
+          "default": 0,
+          "help": "dB a metre of runner takes off a pulse."
+        },
+        {
+          "key": "pipe_m",
+          "type": "num",
+          "min": 0.05,
+          "max": 20,
+          "step": 0.05,
+          "unit": "m",
+          "default": 1.4,
+          "help": "The downpipe to the muffler; longer lowers its resonances."
+        },
+        {
+          "key": "muffler_m",
+          "type": "num",
+          "min": 0.05,
+          "max": 20,
+          "step": 0.05,
+          "unit": "m",
+          "default": 0.7,
+          "help": "The muffler's expansion chamber."
+        },
+        {
+          "key": "stack_m",
+          "type": "num",
+          "min": 0.05,
+          "max": 20,
+          "step": 0.05,
+          "unit": "m",
+          "default": 1.1,
+          "help": "The tailpipe and stack up to the outlet."
+        },
+        {
+          "key": "muffler_area",
+          "type": "num",
+          "min": 0,
+          "max": 100,
+          "step": 0.5,
+          "default": 6,
+          "help": "The chamber's section over the pipe's: larger is more muffled."
+        },
+        {
+          "key": "stack_area",
+          "type": "num",
+          "min": 0,
+          "max": 100,
+          "step": 0.5,
+          "default": 1,
+          "help": "The stack's section over the pipe's."
+        },
+        {
+          "key": "packing_hz",
+          "type": "num",
+          "min": 10,
+          "max": 24000,
+          "step": 1,
+          "default": 1200,
+          "help": "The chamber packing's high cut: lower is duller."
+        },
+        {
+          "key": "outlet_hz",
+          "type": "num",
+          "min": 10,
+          "max": 24000,
+          "step": 1,
+          "default": 1200,
+          "help": "The open outlet's cut."
+        },
+        {
+          "key": "knock",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 1,
+          "help": "How hard combustion rings the engine block."
+        },
+        {
+          "key": "block_modes_hz",
+          "type": "any",
+          "help": "The block's resonances; lower sounds like a larger engine."
+        },
+        {
+          "key": "mode_q",
+          "type": "num",
+          "min": 0.1,
+          "max": 200,
+          "step": 0.5,
+          "default": 16,
+          "help": "How long the resonances ring."
+        },
+        {
+          "key": "valves",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 1,
+          "help": "The valve train's level; four-stroke only, 0 none."
+        },
+        {
+          "key": "turbo",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 1,
+          "help": "The turbo's whistle and hiss; 0 is no turbo."
+        },
+        {
+          "key": "spool_s",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "unit": "s",
+          "default": 1,
+          "help": "How long the turbo takes to spool up."
+        },
+        {
+          "key": "fan",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 1,
+          "help": "The cooling fan."
+        },
+        {
+          "key": "intake",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 0,
+          "help": "The induction roar through the air box, opening with the throttle; 0 none."
+        },
+        {
+          "key": "intake_hz",
+          "type": "num",
+          "min": 10,
+          "max": 24000,
+          "step": 1,
+          "default": 110,
+          "help": "The air box's resonance; a bigger box is lower."
+        },
+        {
+          "key": "rocking",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 1.4,
+          "help": "The block rocking on its mounts at the firing rate."
+        },
+        {
+          "key": "idle_charge",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 0.25,
+          "help": "A spark engine's charge with the throttle shut."
+        },
+        {
+          "key": "wander",
+          "type": "num",
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "default": 0.012,
+          "help": "The governor's hunt at idle, a share of the revs."
+        },
+        {
+          "key": "sample_db",
+          "type": "any",
+          "help": "Each loop's level over sample_gain, in the order samples lists them."
+        },
+        {
+          "key": "sample_load_db",
+          "type": "num",
+          "min": -40,
+          "max": 40,
+          "step": 0.5,
+          "default": 0,
+          "help": "How much louder the loops play at full load than at none."
+        },
+        {
+          "key": "sample_stretch",
+          "type": "num",
+          "min": 0,
+          "max": 10,
+          "step": 0.05,
+          "help": "How far a loop is ever sped up or slowed from its recorded speed."
+        },
+        {
+          "key": "sample_model",
+          "type": "num",
+          "min": 0,
+          "max": 10,
+          "step": 0.05,
+          "default": 0,
+          "help": "The synthesized engine kept under the loops at this multiple of its own level."
         }
       ]
     },
@@ -2078,6 +2317,178 @@
           "key": "beds",
           "type": "any",
           "help": "up to 8: { file, speed }"
+        },
+        {
+          "key": "hit_gain",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 0.5,
+          "help": "The hits' level."
+        },
+        {
+          "key": "bed_gain",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 1,
+          "help": "The beds' level; 0 the hits alone."
+        },
+        {
+          "key": "bed_stretch",
+          "type": "num",
+          "min": 1,
+          "max": 4,
+          "step": 0.05,
+          "default": 1.25,
+          "help": "How far a bed is sped up or slowed from its recorded speed."
+        },
+        {
+          "key": "full_speed",
+          "type": "num",
+          "min": 0.05,
+          "max": 20,
+          "step": 0.05,
+          "unit": "m/s",
+          "default": 1.5,
+          "help": "The belt speed of the hardest hits; slower is softer."
+        },
+        {
+          "key": "pick_spread",
+          "type": "num",
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "default": 0.35,
+          "help": "How widely a hit is picked about the one its speed names, a share of the bank."
+        },
+        {
+          "key": "pitch_spread",
+          "type": "num",
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "default": 0.04,
+          "help": "How far each hit's pitch varies."
+        },
+        {
+          "key": "level_spread_db",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 2,
+          "help": "How far each hit's level varies, either way."
+        },
+        {
+          "key": "asphalt_hz",
+          "type": "num",
+          "min": 20,
+          "max": 24000,
+          "step": 1,
+          "default": 20000,
+          "help": "The low pass on each ground; 20000 is none."
+        },
+        {
+          "key": "dirt_hz",
+          "type": "num",
+          "min": 20,
+          "max": 24000,
+          "step": 1,
+          "default": 5000,
+          "help": "The low pass on each ground; 20000 is none."
+        },
+        {
+          "key": "grass_hz",
+          "type": "num",
+          "min": 20,
+          "max": 24000,
+          "step": 1,
+          "default": 4500,
+          "help": "The low pass on each ground; 20000 is none."
+        },
+        {
+          "key": "gravel_hz",
+          "type": "num",
+          "min": 20,
+          "max": 24000,
+          "step": 1,
+          "default": 8000,
+          "help": "The low pass on each ground; 20000 is none."
+        },
+        {
+          "key": "mud_hz",
+          "type": "num",
+          "min": 20,
+          "max": 24000,
+          "step": 1,
+          "default": 2500,
+          "help": "The low pass on each ground; 20000 is none."
+        },
+        {
+          "key": "snow_hz",
+          "type": "num",
+          "min": 20,
+          "max": 24000,
+          "step": 1,
+          "default": 3000,
+          "help": "The low pass on each ground; 20000 is none."
+        },
+        {
+          "key": "asphalt_gain",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 1,
+          "help": "How loud the tracks are on each ground."
+        },
+        {
+          "key": "dirt_gain",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 1,
+          "help": "How loud the tracks are on each ground."
+        },
+        {
+          "key": "grass_gain",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 1,
+          "help": "How loud the tracks are on each ground."
+        },
+        {
+          "key": "gravel_gain",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 1,
+          "help": "How loud the tracks are on each ground."
+        },
+        {
+          "key": "mud_gain",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 1,
+          "help": "How loud the tracks are on each ground."
+        },
+        {
+          "key": "snow_gain",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 1,
+          "help": "How loud the tracks are on each ground."
         }
       ]
     },
@@ -2104,6 +2515,34 @@
           "min": 0,
           "max": 20,
           "step": 0.05
+        },
+        {
+          "key": "pitch",
+          "type": "num",
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "default": 0,
+          "help": "Each klonk's pitch drawn at random within this share either way; 0 as recorded."
+        },
+        {
+          "key": "spread",
+          "type": "num",
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "default": 0,
+          "help": "How widely a take is picked about the one its hardness names, a share of the bank."
+        },
+        {
+          "key": "rattle_s",
+          "type": "num",
+          "min": -1,
+          "max": 2,
+          "step": 0.05,
+          "unit": "s",
+          "default": 0.12,
+          "help": "The seconds after a landing's klonk that the tool's rattle on the bounce follows; under 0 none."
         }
       ]
     },
@@ -2915,6 +3354,162 @@
           "type": "any",
           "req": true,
           "help": "1..16 WAV names"
+        },
+        {
+          "key": "bed_down_gain",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 0.4,
+          "help": "Their levels."
+        },
+        {
+          "key": "bed_up_gain",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 0.4,
+          "help": "Their levels."
+        },
+        {
+          "key": "bed_from",
+          "type": "num",
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "default": 0.3,
+          "help": "The share of a full lever's rate from which a stop klonks; a full lever plays the hardest."
+        },
+        {
+          "key": "hydraulic_raise",
+          "type": "str",
+          "max": 64,
+          "help": "a WAV name: Loops played while the bed rises and comes down, louder the faster."
+        },
+        {
+          "key": "hydraulic_lower",
+          "type": "str",
+          "max": 64,
+          "help": "a WAV name: Loops played while the bed rises and comes down, louder the faster."
+        },
+        {
+          "key": "hydraulic_gain",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 0.04,
+          "help": "Their level at a full lever's rate."
+        },
+        {
+          "key": "plate_gain",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 0,
+          "help": "The steel floor's ring as material lands on it bare; 0 none."
+        },
+        {
+          "key": "plate_hz",
+          "type": "num",
+          "min": 20,
+          "max": 24000,
+          "step": 1,
+          "default": 90,
+          "help": "The floor's lowest and highest modes."
+        },
+        {
+          "key": "plate_top_hz",
+          "type": "num",
+          "min": 20,
+          "max": 24000,
+          "step": 1,
+          "default": 4000,
+          "help": "The floor's lowest and highest modes."
+        },
+        {
+          "key": "plate_modes",
+          "type": "int",
+          "min": 1,
+          "max": 32,
+          "step": 1,
+          "default": 16,
+          "help": "How many modes ring between them."
+        },
+        {
+          "key": "plate_decay_s",
+          "type": "num",
+          "min": 0.01,
+          "max": 10,
+          "step": 0.05,
+          "unit": "s",
+          "default": 0.6,
+          "help": "How long the lowest rings."
+        },
+        {
+          "key": "plate_cover_m",
+          "type": "num",
+          "min": 0.001,
+          "max": 5,
+          "step": 0.05,
+          "unit": "m",
+          "default": 0.04,
+          "help": "The mean depth on the floor that damps it to a third."
+        },
+        {
+          "key": "land_full_kg_s",
+          "type": "num",
+          "min": 1,
+          "max": 100000,
+          "step": 1,
+          "default": 400,
+          "help": "The fill rate, kg/s, that rings it whole."
+        },
+        {
+          "key": "plate_delay_s",
+          "type": "num",
+          "min": 0,
+          "max": 5,
+          "step": 0.05,
+          "unit": "s",
+          "default": 0.45,
+          "help": "From material entering the bed to striking the floor."
+        },
+        {
+          "key": "bed_sounds",
+          "type": "any",
+          "help": "By material, the game's material sound the bed pours and fills with in place of the material's own: sand_bed and rockmix_bed are sand and stone slidin"
+        },
+        {
+          "key": "klonk_pitch",
+          "type": "num",
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "default": 0,
+          "help": "Each klonk's pitch drawn within this share either way; the jolts' too."
+        },
+        {
+          "key": "bang_from",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 0.2,
+          "help": "The closing speed of another machine's bang from which the bed klonks and the hardest; the jolts' too."
+        },
+        {
+          "key": "bang_hard",
+          "type": "num",
+          "min": 0.01,
+          "max": 50,
+          "step": 0.5,
+          "unit": "m/s",
+          "default": 1.5,
+          "help": "The closing speed of another machine's bang from which the bed klonks and the hardest; the jolts' too."
         }
       ]
     },
@@ -2937,6 +3532,119 @@
           "type": "any",
           "req": true,
           "help": "1..16 WAV names"
+        },
+        {
+          "key": "jolt_gain",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 0.4,
+          "help": "Their level."
+        },
+        {
+          "key": "jolt_from",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 1,
+          "help": "The jolt from which one plays, under way faster than 0.5 m/s, and the hardest."
+        },
+        {
+          "key": "jolt_hard",
+          "type": "num",
+          "min": 0.01,
+          "max": 50,
+          "step": 0.5,
+          "unit": "m/s",
+          "default": 3,
+          "help": "The jolt from which one plays, under way faster than 0.5 m/s, and the hardest."
+        },
+        {
+          "key": "crash_from",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 1,
+          "help": "The knock from which one plays, standing or moving, and the hardest."
+        },
+        {
+          "key": "crash_hard",
+          "type": "num",
+          "min": 0.01,
+          "max": 50,
+          "step": 0.5,
+          "unit": "m/s",
+          "default": 2.5,
+          "help": "The knock from which one plays, standing or moving, and the hardest."
+        },
+        {
+          "key": "crash_gain",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 1,
+          "help": "A knock's take at this share of jolt_gain."
+        },
+        {
+          "key": "land_from",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 0.4,
+          "help": "The speed the standing machine loses landing from which one plays, and the hardest."
+        },
+        {
+          "key": "land_hard",
+          "type": "num",
+          "min": 0.01,
+          "max": 50,
+          "step": 0.5,
+          "unit": "m/s",
+          "default": 1.5,
+          "help": "The speed the standing machine loses landing from which one plays, and the hardest."
+        },
+        {
+          "key": "land_rattle_s",
+          "type": "num",
+          "min": -1,
+          "max": 2,
+          "step": 0.05,
+          "unit": "s",
+          "default": 0.12,
+          "help": "The seconds after a landing's klonk that the bed's rattle follows, from bed_down; under 0 none."
+        },
+        {
+          "key": "klonk_pitch",
+          "type": "num",
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "default": 0,
+          "help": "Each klonk's pitch drawn within this share either way; the jolts' too.: Shared with the bed's klonks: stated in both rows they must agree."
+        },
+        {
+          "key": "bang_from",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 0.2,
+          "help": "The closing speed of another machine's bang from which the bed klonks and the hardest; the jolts' too.: Shared with the bed's klonks: stated in both rows they must agree."
+        },
+        {
+          "key": "bang_hard",
+          "type": "num",
+          "min": 0.01,
+          "max": 50,
+          "step": 0.5,
+          "unit": "m/s",
+          "default": 1.5,
+          "help": "The closing speed of another machine's bang from which the bed klonks and the hardest; the jolts' too.: Shared with the bed's klonks: stated in both rows they must agree."
         }
       ]
     },
@@ -2945,7 +3653,221 @@
       "array": true,
       "max": 1,
       "open": true,
-      "fields": []
+      "fields": [
+        {
+          "key": "driveline_whine",
+          "type": "num",
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "default": 0,
+          "help": "The gear whine's and the hiss's level at driveline_speed."
+        },
+        {
+          "key": "driveline_hiss",
+          "type": "num",
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "default": 0,
+          "help": "The gear whine's and the hiss's level at driveline_speed."
+        },
+        {
+          "key": "driveline_hz",
+          "type": "num",
+          "min": 20,
+          "max": 24000,
+          "step": 1,
+          "default": 1050,
+          "help": "The whine's pitch at driveline_speed, following the ground speed."
+        },
+        {
+          "key": "driveline_speed",
+          "type": "num",
+          "min": 0.1,
+          "max": 50,
+          "step": 0.5,
+          "unit": "m/s",
+          "default": 8,
+          "help": ""
+        },
+        {
+          "key": "driveline_hiss_hz",
+          "type": "num",
+          "min": 20,
+          "max": 24000,
+          "step": 1,
+          "default": 1500,
+          "help": "The hiss band's centre."
+        },
+        {
+          "key": "driveline_coast",
+          "type": "num",
+          "min": 0,
+          "max": 10,
+          "step": 0.05,
+          "default": 1,
+          "help": "How much louder both play with the pedal up under way."
+        },
+        {
+          "key": "brake_hiss",
+          "type": "str",
+          "max": 64,
+          "help": "a WAV name: The air brake's take as the machine comes to rest with the pedal up."
+        },
+        {
+          "key": "brake_hiss_gain",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 0.3,
+          "help": "Its level, the speed it must have rolled at since it last played, and its pitch drawn within this share either way."
+        },
+        {
+          "key": "brake_hiss_from",
+          "type": "num",
+          "min": 0,
+          "max": 50,
+          "step": 0.5,
+          "unit": "m/s",
+          "default": 2,
+          "help": "Its level, the speed it must have rolled at since it last played, and its pitch drawn within this share either way."
+        },
+        {
+          "key": "brake_hiss_pitch",
+          "type": "num",
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "default": 0,
+          "help": "Its level, the speed it must have rolled at since it last played, and its pitch drawn within this share either way."
+        },
+        {
+          "key": "park_brake",
+          "type": "str",
+          "max": 64,
+          "help": "a WAV name: The parking brake set or released."
+        },
+        {
+          "key": "park_brake_gain",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 1,
+          "help": ""
+        },
+        {
+          "key": "ground_asphalt",
+          "type": "str",
+          "max": 64,
+          "help": "a WAV name: A loop of driving on that ground, played by the speed while the wheels roll on it."
+        },
+        {
+          "key": "ground_dirt",
+          "type": "str",
+          "max": 64,
+          "help": "a WAV name: A loop of driving on that ground, played by the speed while the wheels roll on it."
+        },
+        {
+          "key": "ground_grass",
+          "type": "str",
+          "max": 64,
+          "help": "a WAV name: A loop of driving on that ground, played by the speed while the wheels roll on it."
+        },
+        {
+          "key": "ground_gravel",
+          "type": "str",
+          "max": 64,
+          "help": "a WAV name: A loop of driving on that ground, played by the speed while the wheels roll on it."
+        },
+        {
+          "key": "ground_mud",
+          "type": "str",
+          "max": 64,
+          "help": "a WAV name: A loop of driving on that ground, played by the speed while the wheels roll on it."
+        },
+        {
+          "key": "ground_snow",
+          "type": "str",
+          "max": 64,
+          "help": "a WAV name: A loop of driving on that ground, played by the speed while the wheels roll on it."
+        },
+        {
+          "key": "ground_asphalt_gain",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 1,
+          "help": "Each one's level."
+        },
+        {
+          "key": "ground_dirt_gain",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 1,
+          "help": "Each one's level."
+        },
+        {
+          "key": "ground_grass_gain",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 1,
+          "help": "Each one's level."
+        },
+        {
+          "key": "ground_gravel_gain",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 1,
+          "help": "Each one's level."
+        },
+        {
+          "key": "ground_mud_gain",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 1,
+          "help": "Each one's level."
+        },
+        {
+          "key": "ground_snow_gain",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 1,
+          "help": "Each one's level."
+        },
+        {
+          "key": "ground_speed",
+          "type": "num",
+          "min": 0.1,
+          "max": 50,
+          "step": 0.5,
+          "unit": "m/s",
+          "default": 3,
+          "help": "The speed at which they play whole."
+        },
+        {
+          "key": "rolling_gain",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 1,
+          "help": "The synthesized rolling's level."
+        }
+      ]
     },
     "passenger_seat": {
       "title": "Passenger seat",

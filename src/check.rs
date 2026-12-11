@@ -1209,3 +1209,30 @@ mod tune_tests {
     #[test] fn too_many() { let mut m = serde_json::Map::new(); for i in 0..65 { m.insert(format!("f{}", i), json!({"value": 1.0, "min": 0.0, "max": 2.0})); } assert!(has(&errs_of(Value::Object(m)), "at most 64")); }
     #[test] fn extra_key() { assert!(has(&errs_of(json!({"g": {"value": 1.0, "min": 0.0, "max": 2.0, "step": 1}})), "unknown key 'step'")); }
 }
+
+#[cfg(test)]
+mod voice_tests {
+    use super::*;
+    use serde_json::json;
+    fn errs(f: impl Fn(&mut Value)) -> Vec<String> {
+        let dir = Path::new("../../Ref/official/examples_f2/flatbed_truck"); if !dir.is_dir() { return vec!["SKIP".into()]; }
+        let mt: toml::Value = std::fs::read_to_string(dir.join("mod.toml")).unwrap().parse().unwrap(); let mt = serde_json::to_value(&mt).unwrap();
+        let id = mt["item"][0]["id"].as_str().unwrap().to_string();
+        let it: toml::Value = std::fs::read_to_string(dir.join(mt["item"][0]["file"].as_str().unwrap())).unwrap().parse().unwrap();
+        let mut item = serde_json::to_value(&it).unwrap(); f(&mut item);
+        let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap(); let files = HashMap::new();
+        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files };
+        check(&item, &mt, &id, &ctx).iter().filter(|x| x["level"] == "error").map(|x| x["msg"].as_str().unwrap().to_string()).collect()
+    }
+    fn has(e: &[String], n: &str) -> bool { e == ["SKIP"] || e.iter().any(|x| x.contains(n)) }
+    #[test] fn the_schema_knows_every_drive_voice_key() {
+        let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap();
+        let keys: Vec<&str> = schema["tables"]["drive_voice"]["fields"].as_array().unwrap().iter().map(|f| f["key"].as_str().unwrap()).collect();
+        for k in ["driveline_whine", "driveline_hiss", "driveline_hz", "driveline_speed", "brake_hiss", "brake_hiss_gain", "park_brake", "park_brake_gain", "ground_gravel", "ground_gravel_gain", "ground_speed", "rolling_gain"] { assert!(keys.contains(&k), "{} missing", k); }
+    }
+    #[test] fn drive_voice_ground_speed_range() { assert!(has(&errs(|i| i["drive_voice"][0]["ground_speed"] = json!(99)), "outside 0.1..50")); }
+    #[test] fn drive_voice_gain_range() { assert!(has(&errs(|i| i["drive_voice"][0]["park_brake_gain"] = json!(50)), "outside 0..20")); }
+    #[test] fn drive_voice_sound_is_a_name() { assert!(has(&errs(|i| i["drive_voice"][0]["park_brake"] = json!(5)), "must be a string")); }
+    #[test] fn engine_voice_range() { assert!(has(&errs(|i| i["engine_voice"][0]["knock"] = json!(99)), "outside 0..20")); }
+    #[test] fn a_good_drive_voice_with_every_key_style_passes() { let e = errs(|i| { i["drive_voice"][0]["driveline_whine"] = json!(0.2); i["drive_voice"][0]["ground_mud_gain"] = json!(2.0); }); assert!(e == ["SKIP"] || e.is_empty(), "{:?}", e); }
+}

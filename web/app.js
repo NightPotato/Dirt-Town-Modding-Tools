@@ -4152,3 +4152,15 @@ if (new URLSearchParams(location.search).has("snaptest")) {
     }, 800);
   }, 200);
 }
+// test hook: ?voicetest reads what the Drive voice card shows
+if (new URLSearchParams(location.search).has("voicetest")) setTimeout(async () => {
+  const out = [], errs = [];
+  try {
+    goTab("audio"); await new Promise((r) => setTimeout(r, 400));
+    const h = [...document.querySelectorAll("h3")].find((x) => /^drive voice/i.test(x.firstChild?.textContent || "")); const sec = h.parentElement;
+    const rows = [...sec.querySelectorAll(".card .row")].map((r) => { const l = r.querySelector("label")?.textContent, i = r.querySelector("input,select"); return l ? `${l} = ${i ? i.value : ""}` : null; }).filter(Boolean);
+    out.push(`Drive voice card rows (${rows.length}): ${rows.join(" | ")}`);
+    const add = [...sec.querySelectorAll("select option")].length; out.push(`"+ add key" offers ${add - 1} more keys`);
+  } catch (e) { errs.push(e.stack || String(e)); }
+  const pre = document.createElement("pre"); pre.id = "voicetest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
+}, 2500);
