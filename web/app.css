@@ -325,3 +325,4 @@ canvas.wave{background:#101116;border-radius:4px;width:160px;height:26px}
 #welcome .card{box-sizing:border-box;max-height:100%;overflow:auto;display:flex;flex-direction:column}
 #welcome .start-card .lib{display:flex;flex-direction:column;min-height:0}
 #welcome .start-card .lib .recent{max-height:none;overflow:visible}
+.fwin.dragging{will-change:transform;box-shadow:0 4px 14px #000a;transition:none}.fwin.dragging .fb{pointer-events:none}

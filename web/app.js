@@ -1954,10 +1954,18 @@ function openFloat(id, title, opt, render, refresh) {
   const head = el("div", { class: "fh" }, el("span", { class: "ft" }, title), el("span", { class: "sp" }), el("button", { class: "hbtn", title: "Close", onclick: w.close }, "✕"));
   head.addEventListener("pointerdown", (e) => {
     if (e.target.closest("button") || e.button !== 0) return; e.preventDefault();
+    // dragged by a transform on its own layer (no layout or repaint of what is inside it), one move a frame; the place is set when it is let go
     const r = win.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
-    const mv = (m) => { win.style.left = clamp(m.clientX - dx, -r.width + 80, innerWidth - 80) + "px"; win.style.top = clamp(m.clientY - dy, 0, innerHeight - 40) + "px"; };
-    const up = () => { removeEventListener("pointermove", mv); removeEventListener("pointerup", up); keep(); };
-    addEventListener("pointermove", mv); addEventListener("pointerup", up);
+    let nx = r.left, ny = r.top, queued = 0;
+    const paint = () => { queued = 0; win.style.transform = `translate3d(${nx - r.left}px,${ny - r.top}px,0)`; };
+    const mv = (m) => { nx = clamp(m.clientX - dx, -r.width + 80, innerWidth - 80); ny = clamp(m.clientY - dy, 0, innerHeight - 40); if (!queued) queued = requestAnimationFrame(paint); };
+    const up = () => {
+      head.removeEventListener("pointermove", mv); head.removeEventListener("pointerup", up); head.removeEventListener("pointercancel", up);
+      if (queued) cancelAnimationFrame(queued);
+      win.style.left = nx + "px"; win.style.top = ny + "px"; win.style.transform = ""; win.classList.remove("dragging"); keep();
+    };
+    win.classList.add("dragging"); try { head.setPointerCapture(e.pointerId); } catch { /* no capture */ }
+    head.addEventListener("pointermove", mv); head.addEventListener("pointerup", up); head.addEventListener("pointercancel", up);
   });
   win.addEventListener("mousedown", () => { win.style.zIndex = ++S.fz; });
   win.addEventListener("mouseup", keep);
@@ -3420,3 +3428,25 @@ if (new URLSearchParams(location.search).has("updatetest")) {
 }
 // test hook: ?libtest opens the project library dialog (for a screenshot of it)
 if (new URLSearchParams(location.search).has("libtest")) setTimeout(() => libraryDialog(), 900);
+// test hook: ?dragtest drags a floating window by its title bar
+if (new URLSearchParams(location.search).has("dragtest")) {
+  setTimeout(async () => {
+    const out = [], errs = [], wait = (ms = 60) => new Promise((r) => setTimeout(r, ms));
+    try {
+      const w = openScripts(); await wait(300);
+      const head = w.el.querySelector(".fh"), r0 = w.el.getBoundingClientRect();
+      const ev = (t, x, y) => new PointerEvent(t, { clientX: x, clientY: y, bubbles: true, cancelable: true, button: 0, pointerId: 1 });
+      head.dispatchEvent(ev("pointerdown", r0.left + 40, r0.top + 12)); await wait();
+      out.push(`dragging class on: ${w.el.classList.contains("dragging")}`);
+      for (let i = 1; i <= 10; i++) { head.dispatchEvent(ev("pointermove", r0.left + 40 + i * 20, r0.top + 12 + i * 10)); await wait(20); }
+      await wait(60);
+      out.push(`mid-drag: left still ${w.el.style.left === Math.round(r0.left) + "px" || parseFloat(w.el.style.left) === r0.left}, transform ${w.el.style.transform}`);
+      head.dispatchEvent(ev("pointerup", r0.left + 240, r0.top + 112)); await wait(100);
+      const r1 = w.el.getBoundingClientRect();
+      out.push(`moved by dx=${Math.round(r1.left - r0.left)} dy=${Math.round(r1.top - r0.top)} (want 200, 100)`);
+      out.push(`after: transform "${w.el.style.transform}", class dragging ${w.el.classList.contains("dragging")}`);
+      out.push(`saved: ${localStorage.getItem("dt-float-scripts")}`);
+    } catch (e) { errs.push(e.stack || String(e)); }
+    const pre = document.createElement("pre"); pre.id = "dragtest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
+  }, 1500);
+}
