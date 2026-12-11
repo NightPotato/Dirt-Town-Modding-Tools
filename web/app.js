@@ -2793,8 +2793,16 @@ function poseControls() {
 const panelJoints = (p) => {
   p.append(el("h3", {}, "Joints and rams"), ramTable());
   p.append(el("div", { class: "help" }, "A joint lets its child body move against its parent: a hinge, a slider, or a gimbal (up to four axes at one point). Write each joint after the joint its parent hangs from. A ram on a joint axis moves it; a pump on the engine feeds the rams."));
-  p.append(arraySection("joint", { titleOf: (j) => `${j.name || "joint"} (${j.kind}): ${j.parent} → ${j.child}` }), arraySection("pump"), arraySection("ram", { titleOf: (r) => `${r.name || "ram"} on ${r.joint || "?"}` }), arraySection("steer"), arraySection("roll_spring"));
+  p.append(arraySection("joint", { titleOf: (j) => `${j.name || "joint"} (${j.kind}): ${j.parent} → ${j.child}` }), arraySection("pump"), arraySection("ram", { titleOf: (r) => `${r.name || "ram"} on ${r.joint || "?"}` }), arraySection("steer", { extra: articulationNote("steer") }), arraySection("roll_spring", { extra: articulationNote("roll_spring") }));
 };
+// Steers and roll springs belong to an articulation (a hauler's hitch), and are easy to mistake for ordinary steering
+function articulationNote(table) {
+  const has = (item().joint || []).some((j) => j.kind === "articulation");
+  const what = table === "steer"
+    ? "Steers are for an ARTICULATION only: they turn the motored axis of an articulated joint, such as the hinge between a hauler's tractor and trailer. This is not ordinary steering. A truck's wheels steer through the road drive (Drive tab: steer, steer_max_deg); tracks steer through the travel mix (Controls tab)."
+    : "Roll springs are for an ARTICULATION only: a spring on an articulated joint's free (roll) axis that rights a leaning body, such as a hauler's hitch. They are not wheel steering and not suspension; wheel suspension is set under Wheels (Drive tab).";
+  return el("div", { class: "note" + (has ? "" : " warn") }, what, has ? null : el("div", { style: "margin-top:4px" }, "This item has no articulation joint, so a row here would be refused."));
+}
 const panelControls = (p) => {
   p.append(el("div", { class: "help" }, "Each axis, hold, press or toggle is a row of the player's bindings and a named signal `<name>.value`. A select is the speed range. A travel mix turns throttle and steer into the two belts' levers. Controls need a seat."));
   p.append(arraySection("control", { titleOf: (c) => `${c.name || "control"} (${c.kind || "axis"})` }), arraySection("filter"));
