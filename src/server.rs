@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tiny_http::{Header, Method, Request, Response, Server};
 
-use crate::{audio, auto, blender, check, mesh, official, project, settings};
+use crate::{update, audio, auto, blender, check, mesh, official, project, settings};
 
 const INDEX: &str = include_str!("../web/index.html");
 const APP_JS: &str = include_str!("../web/app.js");
@@ -280,7 +280,7 @@ fn state_json(st: &State) -> Value {
            "mesh": st.mesh_info, "rig": st.rig, "hasScene": st.scene["objects"].as_array().map(|a| !a.is_empty()).unwrap_or(false),
            "blender": blender::find(st.settings.blender.as_deref()).map(|p| p.to_string_lossy().to_string()),
            "official": {"tools": official::find_tools(st.settings.official_tools.as_deref()).map(|p| p.to_string_lossy().to_string()), "uv": official::find_uv().map(|p| p.to_string_lossy().to_string())},
-           "settings": {"blender": st.settings.blender, "lastDir": st.settings.last_dir, "officialTools": st.settings.official_tools,
+           "settings": {"checkUpdates": st.settings.check_updates.unwrap_or(true), "blender": st.settings.blender, "lastDir": st.settings.last_dir, "officialTools": st.settings.official_tools,
                          "recent": st.settings.recent.iter().map(|r| { let mut r = r.clone(); r["exists"] = json!(r["path"].as_str().map(|p| Path::new(p).exists()).unwrap_or(false)); r }).collect::<Vec<_>>()}})
 }
 
@@ -341,6 +341,7 @@ pub fn handle(st: &Mutex<State>, method: &Method, url: &str, body: &[u8]) -> Rep
         (Method::Post, "/api/settings") => {
             s.settings.blender = b["blender"].as_str().filter(|x| !x.is_empty()).map(String::from);
             s.settings.official_tools = b["officialTools"].as_str().filter(|x| !x.is_empty()).map(String::from);
+            if let Some(c) = b["checkUpdates"].as_bool() { s.settings.check_updates = Some(c); }
             s.settings.save();
             json_reply(state_json(&s))
         }
@@ -382,6 +383,12 @@ pub fn handle(st: &Mutex<State>, method: &Method, url: &str, body: &[u8]) -> Rep
                 _ => json_reply(json!({"exists": false, "text": ""})),
             }
         }
+        // updates from the project's GitHub releases
+        (Method::Get, "/api/update") => json_reply(update::info_json(s.settings.skip_version.as_deref())),
+        (Method::Post, "/api/update/check") => { if b["force"] == true || s.settings.check_updates.unwrap_or(true) { update::start_check(); } json_reply(update::info_json(s.settings.skip_version.as_deref())) }
+        (Method::Post, "/api/update/skip") => { s.settings.skip_version = b["version"].as_str().map(String::from); s.settings.save(); json_reply(update::info_json(s.settings.skip_version.as_deref())) }
+        (Method::Post, "/api/update/install") => { drop(s); let v = update::install()?; return Ok(json_reply(json!({"installed": v}))); }
+        (Method::Post, "/api/update/restart") => { update::restart()?; json_reply(json!({"restarting": true})) }
         (Method::Post, "/api/save") => {
             let target = b["path"].as_str().map(PathBuf::from).or_else(|| s.path.clone()).ok_or("no path to save to")?;
             let target = if target.extension().is_none() { target.with_extension("dtproj") } else { target };

@@ -8,6 +8,9 @@ pub struct Settings {
     #[serde(default)] pub official_tools: Option<String>,
     /// Projects and mods opened or saved lately, newest first: { path, name, kind, when, pinned }.
     #[serde(default)] pub recent: Vec<serde_json::Value>,
+    /// Look for a newer release when the program starts (on unless turned off), and the version the user chose to skip.
+    #[serde(default)] pub check_updates: Option<bool>,
+    #[serde(default)] pub skip_version: Option<String>,
 }
 
 pub fn home() -> PathBuf {

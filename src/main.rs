@@ -1,7 +1,7 @@
 //! Dirt Town Mod Suite: turn a Blender model into a Dirt Town vehicle mod and edit it in a viewport.
 #[cfg(feature = "gui")]
 mod gui;
-mod audio; mod auto; mod blender; mod check; mod official; mod mesh; mod project; mod server; mod settings; mod tomlw;
+mod update; mod audio; mod auto; mod blender; mod check; mod official; mod mesh; mod project; mod server; mod settings; mod tomlw;
 
 use serde_json::Value;
 use std::path::PathBuf;
@@ -34,6 +34,7 @@ fn print_findings(f: &[Value]) -> bool {
 }
 
 fn main() {
+    update::cleanup();
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(|s| s.as_str()) {
         Some("-h") | Some("--help") => return usage(),

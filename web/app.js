@@ -1813,6 +1813,41 @@ function renderPanel(keepScroll) {
   renderDock(keepScroll); renderOutliner(); renderChecks(); refreshFloats();
 }
 
+// ---------------------------------------------------------------- updates from the project's releases
+async function checkForUpdates(manual) {
+  try {
+    await api("update/check", manual ? { force: true } : {});
+    for (let i = 0; i < 60; i++) {
+      const u = await api("update");
+      if (u.checked && !u.checking) return showUpdate(u, manual);
+      if (!u.checking && !u.checked && i > 2) return; // checking is switched off
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    if (manual) toast("The update check is taking too long: try again later.", true);
+  } catch (e) { if (manual) toast(e.message, true); }
+}
+function showUpdate(u, manual) {
+  if (u.error) { if (manual) toast("Could not check for updates: " + u.error, true); return; }
+  if (!u.release) { if (manual) toast(`You have the latest version (${u.current}).`); return; }
+  const r = u.release; if (r.skipped && !manual) return;
+  const canInstall = r.hasAsset && r.checksum;
+  const notes = (r.notes || "").trim().slice(0, 1800);
+  const why = !r.hasAsset ? `This release has no ${r.asset} for this computer, so it cannot be installed from here.` : !r.checksum ? "This release publishes no checksum for its download, so it will not be installed from here (the program only installs a download it can verify)." : "";
+  const close = modal("Update available", el("div", {},
+    el("div", {}, el("b", {}, `Dirt Town Mod Suite ${r.version}`), ` is available. You have ${u.current}.`),
+    notes ? el("pre", { class: "log", style: "margin-top:10px;max-height:230px" }, notes) : null,
+    why ? el("div", { class: "note" }, why, r.page ? el("div", {}, el("a", { href: r.page, target: "_blank", style: "color:var(--acc2)" }, "Open the release page")) : null) : null,
+    el("div", { class: "help" }, "The download is checked against the release's SHA-256 checksum before it replaces this program.")),
+    [{ label: "Skip this version", run: async (c) => { c(); try { await api("update/skip", { version: r.version }); } catch { /* not saved */ } } }, { label: "Later" },
+     ...(canInstall ? [{ label: "Update now", primary: true, run: (c) => { c(); installUpdate(r.version); } }] : [])]);
+  return close;
+}
+async function installUpdate(version) {
+  await busy("Downloading and checking the update…", async () => {
+    try { await api("update/install", {}); } catch (e) { toast("Update failed: " + e.message, true); return; }
+    modal("Updated", el("div", {}, `Version ${version} is installed. Restart to use it.`), [{ label: "Later" }, { label: "Restart now", primary: true, run: async (c) => { try { await api("update/restart", {}); c(); } catch (e) { toast(e.message, true); } } }]);
+  });
+}
 // ---------------------------------------------------------------- the mod: its details, its items, and the active item's source
 S.items = []; S.activeItem = 0;
 async function afterItemChange(st) {
@@ -2647,9 +2682,10 @@ async function openPath(path, item) {
 }
 function settingsDialog() {
   const inp = el("input", { type: "text", value: S.settings.blender || "", placeholder: S.blender || "auto-detect", style: "width:100%" });
+  const upd = el("input", { type: "checkbox" }); upd.checked = S.settings.checkUpdates !== false;
   const tin = el("input", { type: "text", value: S.settings.officialTools || "", placeholder: (S.official && S.official.tools) || "folder holding mod_build.py", style: "width:100%" });
-  modal("Settings", el("div", {}, el("div", { class: "row" }, el("label", {}, "Blender"), inp), el("div", { class: "row" }, el("label", {}, "Official tools"), tin), el("div", { class: "help" }, `Tools: ${(S.official && S.official.tools) || "not found"}. uv: ${(S.official && S.official.uv) || "not found"} (needed for the walk surface and far copy).`), el("div", { class: "help" }, S.blender ? `Using: ${S.blender}` : "Blender was not found. Install it (3.6 or newer) or enter the path to the blender executable.")),
-    [{ label: "Cancel" }, { label: "Save", primary: true, run: async (c) => { try { applyState(await api("settings", { blender: inp.value, officialTools: tin.value })); c(); toast("Saved."); } catch (e) { toast(e.message, true); } } }]);
+  modal("Settings", el("div", {}, el("div", { class: "row" }, el("label", {}, "Blender"), inp), el("div", { class: "row" }, el("label", {}, "Official tools"), tin), el("div", { class: "row" }, el("label", {}, "Updates"), el("label", { class: "lg", style: "width:auto" }, upd, "look for a new release when the program starts"), el("button", { class: "small", onclick: () => checkForUpdates(true) }, "Check now")), el("div", { class: "help" }, `Tools: ${(S.official && S.official.tools) || "not found"}. uv: ${(S.official && S.official.uv) || "not found"} (needed for the walk surface and far copy).`), el("div", { class: "help" }, S.blender ? `Using: ${S.blender}` : "Blender was not found. Install it (3.6 or newer) or enter the path to the blender executable.")),
+    [{ label: "Cancel" }, { label: "Save", primary: true, run: async (c) => { try { applyState(await api("settings", { blender: inp.value, officialTools: tin.value, checkUpdates: upd.checked })); c(); toast("Saved."); } catch (e) { toast(e.message, true); } } }]);
 }
 
 // ---------------------------------------------------------------- top bar, view bar, boot
@@ -2735,6 +2771,7 @@ function fileMenu(anchor) {
     { label: "Save project as…", hint: "Ctrl+Shift+S", disabled: !have, run: saveAsDialog },
     { label: "Export mod…", disabled: !have, run: () => goTab("check") },
     "-",
+    { label: "Check for updates…", run: () => checkForUpdates(true) },
     { label: "Settings…", run: settingsDialog },
     ...(TAURI ? ["-", { label: "Quit", run: () => winCtl("close") }] : []),
   ]);
@@ -3364,3 +3401,20 @@ if (new URLSearchParams(location.search).has("floattest")) {
 
 // a quiet check for a newer release a moment after start-up (not in the test pages, which have a query string)
 if (!location.search) setTimeout(() => checkForUpdates(false), 3000);
+// test hook: ?updatetest runs the update dialog against whatever DT_UPDATE_URL the server was started with
+if (new URLSearchParams(location.search).has("updatetest")) {
+  setTimeout(async () => {
+    const out = [], errs = [], wait = (ms = 150) => new Promise((r) => setTimeout(r, ms));
+    try {
+      const m = () => (document.querySelector("#modal:not([hidden]) .box"));
+      const until = async (f) => { for (let i = 0; i < 200 && !f(); i++) await wait(100); };
+      checkForUpdates(true); await until(() => m());
+      out.push(`dialog: "${m()?.querySelector("h2")?.textContent}" | ${m()?.querySelector(".body")?.textContent.replace(/\s+/g, " ").slice(0, 150)}`);
+      out.push(`buttons: ${[...document.querySelectorAll("#modal .ft button")].map((b) => b.textContent).join(" | ")}`);
+      [...document.querySelectorAll("#modal .ft button")].find((b) => b.textContent === "Update now")?.click(); await until(() => m()?.querySelector("h2")?.textContent === "Updated");
+      out.push(`after Update now: "${m()?.querySelector("h2")?.textContent}" | ${m()?.querySelector(".body")?.textContent.slice(0, 70)} | buttons ${[...document.querySelectorAll("#modal .ft button")].map((b) => b.textContent).join(" | ")}`);
+      const u = await api("update"); out.push(`server says installed: ${u.installed}`);
+    } catch (e) { errs.push(e.stack || String(e)); }
+    const pre = document.createElement("pre"); pre.id = "updatetest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
+  }, 800);
+}
