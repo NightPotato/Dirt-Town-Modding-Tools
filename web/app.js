@@ -88,8 +88,10 @@ const camera = new THREE.PerspectiveCamera(45, 1, 0.05, 2000);
 scene3.add(new THREE.HemisphereLight(0xffffff, 0x445066, 1.1));
 const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(-6, 12, -8); scene3.add(sun);
 const grid = new THREE.GridHelper(60, 60, 0x3b3f4b, 0x23252d); scene3.add(grid);
+// the game's x (left), y (up) and z (forward) are drawn in Blender's colours: X red, the front axis green (Blender's Y), up blue (Blender's Z)
+const AXIS_COLORS = [0xff5555, 0x5599ff, 0x55dd66];
 const axes = new THREE.Group(); scene3.add(axes);
-for (const [c, d] of [[0xff5555, [1, 0, 0]], [0x55dd66, [0, 1, 0]], [0x5599ff, [0, 0, 1]]]) {
+for (const [c, d] of [[AXIS_COLORS[0], [1, 0, 0]], [AXIS_COLORS[1], [0, 1, 0]], [AXIS_COLORS[2], [0, 0, 1]]]) {
   axes.add(new THREE.ArrowHelper(new THREE.Vector3(...d), new THREE.Vector3(0, 0.01, 0), 1.5, c, 0.3, 0.15));
 }
 const modelGroup = new THREE.Group(); scene3.add(modelGroup);
@@ -440,7 +442,7 @@ function perpTo(axis) {
 function addJointMotion(j, parentGroup) {
   if (!j.at) return;
   const line = (pts, col, op = 0.95) => new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: col, depthTest: false, transparent: true, opacity: op }));
-  const AXIS_COL = [0xff5555, 0x55dd66, 0x5599ff];
+  const AXIS_COL = AXIS_COLORS;
   const spoke = (pts) => line([new THREE.Vector3(...j.at), pts], 0xc678dd, 0.5);
   if (j.kind === "hinge" && j.axis && Number.isFinite(j.min_deg) && Number.isFinite(j.max_deg)) {
     const u = perpTo(j.axis), R = 0.75, pts = arcPoints(j.at, j.axis, u, R, j.min_deg, j.max_deg);
@@ -579,7 +581,7 @@ function buildGizmo() {
   if (!t) return;
   gizmo.position.set(...t.obj[t.field]);
   const mode = shapeIsBox(t) ? S.gizmoMode : "move";
-  const COL = [0xff5555, 0x55dd66, 0x5599ff], AX = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  const COL = AXIS_COLORS, AX = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
   if (mode === "move") {
     AX.forEach((d, i) => {
       const g = new THREE.Group();
