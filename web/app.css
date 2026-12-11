@@ -305,3 +305,17 @@ canvas.wave{background:#101116;border-radius:4px;width:160px;height:26px}
 .ed textarea.code{flex:1;min-width:0;border:0;border-radius:0;background:transparent;resize:none;height:auto;padding:8px 10px;font:12.5px/1.5 ui-monospace,"JetBrains Mono",Consolas,monospace;white-space:pre;overflow:auto;box-shadow:none;tab-size:2}
 .ed textarea.code:focus{box-shadow:none}
 .sbar{flex:none;padding:5px 12px;border-top:1px solid var(--line);font-size:11.5px;color:var(--dim);min-height:26px}
+.ctools{padding:8px 12px;margin:0;border-bottom:1px solid var(--line);flex:none}
+.ctable{padding:6px 10px 70px}
+.crow{display:grid;grid-template-columns:minmax(190px,1.5fr) 82px minmax(150px,1fr) minmax(130px,1fr) minmax(130px,1fr) 96px;gap:8px;align-items:center;padding:6px 4px;border-bottom:1px solid var(--line)}
+.crow.chead{color:var(--dim);font-size:10px;text-transform:uppercase;letter-spacing:.08em;padding-bottom:4px}
+.crow .cname{display:flex;flex-direction:column;gap:3px;min-width:0}.crow .cname input{width:100%}.crow .ends{display:flex;gap:4px}.crow .ends input{flex:1;min-width:0}
+.crow .cid{font-size:10.5px}.crow select{width:100%}.cact{display:flex;gap:3px;justify-content:flex-end}
+.bcell{display:flex;gap:4px;flex-wrap:wrap}
+.bchip{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border:1px solid var(--line2);border-radius:12px;background:var(--bg);cursor:pointer;font-size:11.5px;white-space:nowrap}
+.bchip:hover{border-color:var(--acc);color:var(--acc)}.bchip.empty{border-style:dashed;color:var(--dim)}
+.bchip .bx{border:0;background:none;padding:0 0 0 2px;color:var(--dim);font-size:13px;line-height:1}.bchip .bx:hover{color:var(--err);background:none}
+.bprompt{position:sticky;bottom:0;margin-top:auto;display:flex;align-items:center;gap:12px;padding:10px 14px;background:#10241f;border-top:2px solid var(--acc);flex-wrap:wrap}
+.bprompt[hidden]{display:none}.bprompt .bp-text{flex:1;min-width:240px;font-weight:600}.bp-ctl{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.mzone{padding:6px 12px;border:1px dashed var(--acc);border-radius:8px;color:var(--acc);font-size:11.5px;cursor:pointer;user-select:none}
+.ctools label{white-space:nowrap}.ctools .lg{display:flex;align-items:center;gap:4px}

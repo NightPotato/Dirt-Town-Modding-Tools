@@ -1507,7 +1507,7 @@ function splitter(id, key, axis, min, max, dir) {
 }
 function initLayout() {
   splitter("#sp-l", "lw", "x", 180, 520, 1); splitter("#sp-r", "rw", "x", 300, 760, -1); splitter("#sp-b", "bh", "y", 120, 720, -1); splitter("#sp-left", "lh", "y", 90, 520, -1);
-  $("#m-tools").onclick = (e) => menu(e.currentTarget, [{ label: "Scripts…", hint: "step, cab, render", run: () => openScripts() }]);
+  $("#m-tools").onclick = (e) => menu(e.currentTarget, [{ label: "Controls…", hint: "bindings", run: () => openControls() }, { label: "Scripts…", hint: "step, cab, render", run: () => openScripts() }]);
   $("#m-view").onclick = (e) => {
     const t = (k, label) => ({ label: (L[k] ? "✓  " : "      ") + label, run: () => { L[k] = !L[k]; applyLayout(); } });
     menu(e.currentTarget, [t("left", "Outliner and checks"), t("right", "Properties"), t("bottom", "Bottom panel"), "-",
@@ -1996,6 +1996,147 @@ function renderScripts(body, w) {
   ta.addEventListener("keydown", (e) => { if (e.key === "Tab" && !e.ctrlKey && !e.altKey) { e.preventDefault(); const a = ta.selectionStart, b = ta.selectionEnd; ta.setRangeText("  ", a, b, "end"); ta.dispatchEvent(new Event("input")); } });
   loadScriptText(file).then((r) => { ta.value = r.text; update(); if (r.from === "new") hint.textContent = `${file} was not found beside the item: saving writes it into the mod.`; });
 }
+// ---- the controls window: click a binding and press what should drive it
+const MODIFIERS = { ShiftLeft: "Left Shift", ShiftRight: "Right Shift", ControlLeft: "Left Ctrl", ControlRight: "Right Ctrl", AltLeft: "Left Alt", AltRight: "Right Alt" };
+const KEY_NAMES = { Space: "Space", Enter: "Return", Tab: "Tab", Backspace: "Backspace", ArrowUp: "Up", ArrowDown: "Down", ArrowLeft: "Left", ArrowRight: "Right", PageUp: "PageUp", PageDown: "PageDown", Home: "Home", End: "End", Insert: "Insert", Delete: "Delete",
+  Minus: "-", Equal: "=", BracketLeft: "[", BracketRight: "]", Semicolon: ";", Quote: "'", Backquote: "`", Comma: ",", Period: ".", Slash: "/", Backslash: "\\", CapsLock: "CapsLock", NumpadAdd: "Keypad +", NumpadSubtract: "Keypad -", NumpadMultiply: "Keypad *", NumpadDivide: "Keypad /", NumpadEnter: "Keypad Enter", NumpadDecimal: "Keypad ." };
+function keyName(e) {
+  const c = e.code || "";
+  if (MODIFIERS[c]) return MODIFIERS[c];
+  if (/^Key[A-Z]$/.test(c)) return c.slice(3); if (/^Digit\d$/.test(c)) return c.slice(5); if (/^Numpad\d$/.test(c)) return "Keypad " + c.slice(6); if (/^F\d{1,2}$/.test(c)) return c;
+  return KEY_NAMES[c] || (e.key && e.key.length === 1 ? e.key.toUpperCase() : e.key) || c;
+}
+const MOUSE_NAMES = ["LMB", "MMB", "RMB", "Mouse 4", "Mouse 5"];
+const PAD_BUTTONS = ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Back", "Start", "LS click", "RS click", "d-pad up", "d-pad down", "d-pad left", "d-pad right"], PAD_AXES = ["LS x", "LS y", "RS x", "RS y"];
+const STICK_DEVICES = ["left", "right", "wheel", "pedals", "shifter", "handbrake"];
+function padSnapshot() {
+  const pads = navigator.getGamepads ? [...navigator.getGamepads()].filter(Boolean) : [];
+  return pads.map((g) => ({ id: g.id, standard: g.mapping === "standard", axes: [...g.axes], buttons: [...g.buttons].map((b) => (typeof b === "object" ? b.value : +b)) }));
+}
+// wait for one input on `dev` ("key", "pad" or "stick"); resolves { type: "key"|"mouse"|"axis"|"button"|"text", name, sign } or null (cancelled)
+function capture(w, dev, prompt, opt = {}) {
+  return new Promise((resolve) => {
+    const bar = w.banner; bar.hidden = false; bar.textContent = ""; w.busy = true;
+    let iv = 0, done = false, base = padSnapshot(), downMods = new Set(), usedOther = false;
+    const typed = el("input", { type: "text", placeholder: "or type it, e.g. W / S", style: "width:170px" });
+    const device = dev === "stick" ? el("select", { title: "Which device the next input comes from" }, ...STICK_DEVICES.map((d) => el("option", { value: d }, d))) : null;
+    if (device) device.value = S.lastStickDevice || "left";
+    const finish = (v) => {
+      if (done) return; done = true; clearInterval(iv); removeEventListener("keydown", kd, true); removeEventListener("keyup", ku, true);
+      bar.hidden = true; bar.textContent = ""; w.busy = false; if (device && v && v.type !== "text") S.lastStickDevice = device.value; resolve(v);
+    };
+    const kd = (e) => {
+      if (e.target === typed || e.target === device) { if (e.target === typed && e.key === "Enter") { e.preventDefault(); const t = typed.value.trim(); if (t) finish({ type: "text", name: t }); } if (e.key === "Escape") finish(null); return; }
+      if (dev !== "key") { if (e.key === "Escape") { e.preventDefault(); finish(null); } return; }
+      e.preventDefault(); e.stopPropagation();
+      if (e.code === "Escape" || e.key === "Escape") { finish(null); return; }
+      if (e.repeat) return;
+      const name = keyName(e);
+      if (MODIFIERS[e.code]) { downMods.add(name); usedOther = false; return; }
+      usedOther = true;
+      finish({ type: "key", name: opt.axis && downMods.size ? `${[...downMods][0]} + ${name}` : name });
+    };
+    const ku = (e) => { if (dev !== "key" || !MODIFIERS[e.code]) return; const n = MODIFIERS[e.code]; if (downMods.has(n) && !usedOther) { e.preventDefault(); finish({ type: "key", name: n }); } downMods.delete(n); };
+    addEventListener("keydown", kd, true); addEventListener("keyup", ku, true);
+    const zone = dev === "key" ? el("div", { class: "mzone", title: "Click here with the mouse button to bind", onmousedown: (e) => { e.preventDefault(); finish({ type: "mouse", name: MOUSE_NAMES[e.button] || `Mouse ${e.button + 1}` }); }, oncontextmenu: (e) => e.preventDefault() }, "or click here with a mouse button") : null;
+    const poll = () => {
+      if (done) return; const now = padSnapshot();
+      for (let pi = 0; pi < now.length; pi++) {
+        const g = now[pi], b = base[pi] || { axes: g.axes.map(() => 0), buttons: g.buttons.map(() => 0) };
+        if (dev === "pad" && !g.standard && now.some((x) => x.standard)) continue;
+        if (dev === "stick" && g.standard && now.some((x) => !x.standard)) continue;
+        for (let i = 0; i < g.axes.length; i++) { const d = g.axes[i] - (b.axes[i] || 0); if (Math.abs(d) > 0.6) {
+          const src = dev === "pad" ? PAD_AXES[i] : i === 0 ? "x" : i === 1 ? "y" : `axis ${i + 1}`; if (!src) continue;
+          return finish({ type: "axis", name: dev === "stick" ? `${device.value} ${src}` : src, sign: d < 0 ? -1 : 1 }); } }
+        for (let i = 0; i < g.buttons.length; i++) if (g.buttons[i] > 0.6 && !((b.buttons[i] || 0) > 0.6)) {
+          if (dev === "pad") { const n = PAD_BUTTONS[i]; if (!n) continue; return finish(n === "LT" || n === "RT" ? { type: "axis", name: n, sign: 1 } : { type: "button", name: n }); }
+          return finish({ type: "button", name: `${device.value} button ${i + 1}` });
+        }
+      }
+    };
+    if (dev !== "key") iv = setInterval(poll, 30);
+    bar.append(el("div", { class: "bp-text" }, prompt, dev !== "key" && !padSnapshot().length ? el("div", { class: "dim" }, "No gamepad seen yet: press a button on it once so the browser notices it.") : null),
+      el("div", { class: "bp-ctl" }, device, zone, typed, ...(opt.skip ? [el("button", { class: "small", onclick: () => finish({ skip: true }) }, "Skip")] : []), el("button", { class: "small", onclick: () => finish(null) }, "Cancel")));
+    if (dev === "key") setTimeout(() => { if (document.activeElement && document.activeElement !== typed) document.activeElement.blur(); }, 0);
+  });
+}
+const DEV_LABEL = { key: "keyboard and mouse", pad: "gamepad", stick: "joystick or wheel" };
+async function runBinding(w, ctrl, dev, slot) {
+  const label = ctrl.label || ctrl.name, ends = ctrl.ends || ["negative", "positive"], how = dev === "key" ? "Press" : dev === "pad" ? "Move a stick or trigger, or press a button," : "Move an axis or press a button";
+  let text = null;
+  if (ctrl.kind === "axis") {
+    const a = await capture(w, dev, `${label} (${DEV_LABEL[dev]}): ${how} for “${ends[1]}”, the positive end. Esc cancels.`, { axis: dev === "key" || dev === "pad" });
+    if (!a) return false;
+    if (a.type === "text") text = a.name;
+    else if (a.type === "axis") text = (a.sign < 0 ? "-" : "") + a.name;
+    else { const b = await capture(w, dev, `${label}: now ${how[0].toLowerCase() + how.slice(1)} for “${ends[0]}”, the negative end.`, { axis: dev === "key" || dev === "pad" }); if (!b) return false; text = b.type === "text" ? b.name : `${a.name} / ${b.type === "axis" ? (b.sign < 0 ? "-" : "") + b.name : b.name}`; }
+  } else {
+    const a = await capture(w, dev, `${label} (${DEV_LABEL[dev]}): ${how} for this ${ctrl.kind}. Esc cancels.`, {});
+    if (!a) return false; text = a.type === "axis" ? (a.sign < 0 ? "-" : "") + a.name : a.name;
+  }
+  if (new Blob([text]).size > 64) { toast("A binding is at most 64 bytes.", true); return false; }
+  setBinding(ctrl, dev, slot, text); return true;
+}
+function bindingList(ctrl, dev) { const v = ctrl[dev]; return Array.isArray(v) ? v.slice(0, 2) : typeof v === "string" && v ? [v] : []; }
+function setBinding(ctrl, dev, slot, text) {
+  const cur = bindingList(ctrl, dev); if (text == null) cur.splice(slot, 1); else cur[Math.min(slot, 1)] = text;
+  const list = cur.filter(Boolean); if (!list.length) delete ctrl[dev]; else ctrl[dev] = list.length === 1 ? list[0] : list;
+  changed(false);
+}
+function renderControls(body, w) {
+  body.textContent = "";
+  if (!S.project || S.project.source.kind === "none") { body.append(el("div", { class: "empty" }, "Open a model first.")); return; }
+  if (!w.banner) { w.banner = el("div", { class: "bprompt", hidden: true }); }
+  const it = item(), list = it.control || [];
+  const auto = el("input", { type: "checkbox" }); auto.checked = w.auto !== false; auto.onchange = () => { w.auto = auto.checked; };
+  const addKinds = [["axis", "Axis (−1 to 1: a lever, a stick)"], ["hold", "Hold (0 or 1 while held)"], ["press", "Press (1 for one tick)"], ["toggle", "Toggle (latches on and off)"]];
+  body.append(el("div", { class: "row ctools" }, el("button", { class: "small", onclick: (e) => menu(e.currentTarget, addKinds.map(([k, l]) => ({ label: l, run: () => {
+      const names = (item().control || []).map((c) => c.name), nm = uniqueId(k === "axis" ? "lever" : k, names), c = { name: nm, label: nm.replace(/_/g, " ").replace(/^./, (x) => x.toUpperCase()), kind: k }; if (k === "axis") c.ends = ["Down", "Up"];
+      if ((item().control || []).length >= 32) { toast("An item has at most 32 control channels.", true); return; }
+      (item().control ||= []).push(c); changed(); w.render(); renderPanel(true); } }))) }, "+ New control ▾"),
+    el("label", { class: "lg", title: "After one binding, ask for the next empty one" }, auto, "keep prompting for the next input"), el("span", { class: "sp" }),
+    el("span", { class: "dim" }, "Click a binding to set it. Esc cancels a prompt.")));
+  if (!list.length) { body.append(el("div", { class: "note", style: "margin:10px" }, "This item has no controls yet. Add one with “+ New control”, or build a starter set with auto-setup.")); body.append(w.banner); return; }
+  const tbl = el("div", { class: "ctable" });
+  tbl.append(el("div", { class: "crow chead" }, ...["Control", "Kind", "Keyboard & mouse", "Gamepad", "Joystick & wheel", ""].map((h) => el("div", {}, h))));
+  list.forEach((c, i) => {
+    const isSel = c.kind === "select";
+    const ends = c.kind === "axis" ? el("div", { class: "ends" }, ...[0, 1].map((x) => { const inp = el("input", { type: "text", value: c.ends?.[x] || "", placeholder: x ? "positive end" : "negative end" }); inp.addEventListener("change", () => { const e = [...(c.ends || ["", ""])]; e[x] = inp.value; c.ends = e; changed(false); }); return inp; })) : null;
+    const lab = isSel ? el("div", { class: "dim" }, "speed range") : (() => { const inp = el("input", { type: "text", value: c.label || "", placeholder: "label" }); inp.addEventListener("change", () => { c.label = inp.value; changed(false); }); return inp; })();
+    const kindSel = el("select", { disabled: isSel }, ...["axis", "hold", "press", "toggle", ...(isSel ? ["select"] : [])].map((k) => el("option", { value: k, selected: k === c.kind }, k)));
+    kindSel.addEventListener("change", () => { c.kind = kindSel.value; if (c.kind === "axis") c.ends ||= ["Down", "Up"]; else delete c.ends; changed(); w.render(); renderPanel(true); });
+    const cell = (dev) => {
+      if (isSel) return el("div", { class: "dim" }, "—");
+      const cur = bindingList(c, dev), box = el("div", { class: "bcell" });
+      const go = (slot) => startBinding(w, i, dev, slot);
+      cur.forEach((t, si) => box.append(el("span", { class: "bchip", title: "Click to set again", onclick: () => go(si) }, t, el("button", { class: "bx", title: "Clear", onclick: (e) => { e.stopPropagation(); setBinding(c, dev, si, null); w.render(); } }, "×"))));
+      if (cur.length < 2) box.append(el("span", { class: "bchip empty", title: cur.length ? "Add a second binding" : "Click to set", onclick: () => go(cur.length) }, cur.length ? "+" : "click to set"));
+      return box;
+    };
+    const mv = (d) => { const j = i + d; if (j < 0 || j >= list.length) return; [list[i], list[j]] = [list[j], list[i]]; changed(); w.render(); renderPanel(true); };
+    tbl.append(el("div", { class: "crow" }, el("div", { class: "cname", title: c.name }, lab, ends, el("span", { class: "dim cid" }, c.name + ".value")), el("div", {}, kindSel), cell("key"), cell("pad"), cell("stick"),
+      el("div", { class: "cact" }, el("button", { class: "small", title: "Move up", onclick: () => mv(-1) }, "↑"), el("button", { class: "small", title: "Move down", onclick: () => mv(1) }, "↓"),
+        el("button", { class: "small danger", title: "Remove this control", onclick: () => { list.splice(i, 1); if (!list.length) delete item().control; changed(); w.render(); renderPanel(true); } }, "✕"))));
+  });
+  body.append(tbl, w.banner);
+}
+// prompt for one binding, then (if asked) walk on to the next empty one
+async function startBinding(w, index, dev, slot) {
+  let i = index, d = dev, s = slot;
+  for (let guard = 0; guard < 200; guard++) {
+    const c = (item().control || [])[i]; if (!c) break;
+    const ok = await runBinding(w, c, d, s); w.render();
+    if (!ok || w.auto === false) break;
+    const next = nextEmptyBinding(i, d); if (!next) break; [i, d] = next; s = 0;
+  }
+  w.busy = false; w.render();
+}
+function nextEmptyBinding(i, d) {
+  const list = item().control || [], devs = ["key", "pad", "stick"];
+  for (let r = i; r < list.length; r++) for (let k = r === i ? devs.indexOf(d) + 1 : 0; k < devs.length; k++) if (list[r].kind !== "select" && !bindingList(list[r], devs[k]).length) return [r, devs[k]];
+  return null;
+}
+function openControls() { return openFloat("controls", "Controls", { w: 880, h: 520 }, renderControls); }
 // the part of a .blend project a body is drawn from (its name, parent, origin and detail)
 // ---- binding model parts to the bodies they ride, by hand
 // A blend project: the objects move into the body's part (a part is made for the body if it has none, hung where its joint hangs it).
@@ -3148,3 +3289,78 @@ if (new URLSearchParams(location.search).has("foldtest")) {
     }, 700);
   }, 200);
 }
+// test hook: ?floattest drives the Controls and Scripts windows
+if (new URLSearchParams(location.search).has("floattest")) {
+  const t = setInterval(() => {
+    if (!S.scene || !S.project) return; clearInterval(t);
+    setTimeout(async () => {
+      const out = [], errs = [], wait = (ms = 90) => new Promise((r) => setTimeout(r, ms));
+      window.addEventListener("error", (e) => errs.push(e.message));
+      const key = (code, extra = {}) => { window.dispatchEvent(new KeyboardEvent("keydown", { code, key: extra.key || code.replace(/^Key/, "").toLowerCase(), bubbles: true, cancelable: true, ...extra })); };
+      const keyUp = (code) => window.dispatchEvent(new KeyboardEvent("keyup", { code, bubbles: true, cancelable: true }));
+      try {
+        // ---- controls
+        const w = openControls(); await wait(); w.auto = false;
+        const rows = () => [...document.querySelectorAll(".ctable .crow:not(.chead)")];
+        out.push(`controls window: ${rows().length} rows for ${(item().control || []).length} controls; Tools menu has it: ${(() => { $("#m-tools").click(); const r = [...document.querySelectorAll(".menu-pop .mi")].map((b) => b.textContent.trim().split(/\s+/)[0]).join(","); document.querySelector(".menu-pop")?.remove(); return r; })()}`);
+        const lift = item().control.find((c) => c.name === "lift"), liftRow = () => rows().find((r) => r.querySelector(".cid")?.textContent === "lift.value");
+        for (const k of ["key", "pad", "stick"]) delete lift[k]; w.render(); await wait();
+        const cellChip = (dev, n = 0) => { const idx = { key: 2, pad: 3, stick: 4 }[dev]; return liftRow().children[idx].querySelectorAll(".bchip")[n]; };
+        cellChip("key").click(); await wait();
+        out.push(`prompt shown: ${!w.banner.hidden} "${w.banner.querySelector(".bp-text").textContent.slice(0, 70)}…"`);
+        key("KeyW"); await wait(); out.push(`after W: next prompt "${w.banner.querySelector(".bp-text").textContent.slice(0, 50)}…"`);
+        key("KeyS"); await wait(); out.push(`keyboard axis: ${JSON.stringify(lift.key)} (banner hidden ${w.banner.hidden})`);
+        delete lift.key; w.render(); await wait(); cellChip("key").click(); await wait();
+        key("ShiftLeft", { key: "Shift" }); key("KeyW"); await wait(); key("ArrowDown", { key: "ArrowDown" }); await wait();
+        out.push(`modifier combo + arrow: ${JSON.stringify(lift.key)}`);
+        delete lift.key; w.render(); await wait(); cellChip("key").click(); await wait(); key("PageUp", { key: "PageUp" }); await wait(); key("PageDown", { key: "PageDown" }); await wait(); out.push(`PageUp / PageDown: ${JSON.stringify(lift.key)}`);
+        // typed binding
+        w.render(); await wait(); (liftRow().children[2].querySelectorAll(".bchip")[1] || cellChip("key")).click(); await wait();
+        const typed = w.banner.querySelector("input[type=text]"); typed.value = "Home / End"; typed.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); await wait();
+        out.push(`typed binding as a second one: ${JSON.stringify(lift.key)}`);
+        // a fake gamepad
+        const pad = { id: "Fake pad", mapping: "standard", axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ value: 0 })) };
+        navigator.getGamepads = () => [pad];
+        cellChip("pad").click(); await wait(); pad.axes[3] = -0.95; await wait(150);
+        out.push(`gamepad stick pushed up toward the positive end: ${JSON.stringify(lift.pad)}`);
+        delete lift.pad; pad.axes[3] = 0; w.render(); await wait(); cellChip("pad").click(); await wait(); pad.axes[1] = 0.9; await wait(150); out.push(`stick pushed down: ${JSON.stringify(lift.pad)}`); pad.axes[1] = 0;
+        // a hold control, mouse + gamepad button + trigger
+        (item().control ||= []).push({ name: "horn_test", label: "Horn test", kind: "hold" }); changed(); w.render(); await wait();
+        const hr = () => rows().find((r) => r.querySelector(".cid")?.textContent === "horn_test.value");
+        hr().children[2].querySelector(".bchip").click(); await wait(); w.banner.querySelector(".mzone").dispatchEvent(new MouseEvent("mousedown", { button: 2, bubbles: true, cancelable: true })); await wait();
+        const hc = item().control.find((c) => c.name === "horn_test"); out.push(`hold, mouse: ${JSON.stringify(hc.key)}`);
+        hr().children[3].querySelector(".bchip").click(); await wait(); pad.buttons[0] = { value: 1 }; await wait(150); out.push(`hold, gamepad button: ${JSON.stringify(hc.pad)}`); pad.buttons[0] = { value: 0 };
+        hr().children[3].querySelector(".bchip.empty, .bchip").click(); await wait(); pad.buttons[7] = { value: 1 }; await wait(150); out.push(`gamepad trigger replaces it: ${JSON.stringify(hc.pad)}`); pad.buttons[7] = { value: 0 };
+        // joystick / wheel
+        hr().children[4].querySelector(".bchip").click(); await wait(); const dsel = w.banner.querySelector("select"); dsel.value = "wheel"; pad.axes[0] = 0.9; await wait(150);
+        out.push(`wheel axis: ${JSON.stringify(hc.stick)}`); pad.axes[0] = 0;
+        // auto-advance: after the keyboard binding it asks for the gamepad one
+        w.auto = true; delete hc.key; delete hc.pad; delete hc.stick; w.render(); await wait(); hr().children[2].querySelector(".bchip").click(); await wait(); key("KeyH"); await wait(150);
+        out.push(`auto-advance: key ${JSON.stringify(hc.key)}; now asking: "${w.banner.hidden ? "nothing" : w.banner.querySelector(".bp-text").textContent.slice(0, 55)}…"`);
+        w.banner.querySelectorAll("button")[w.banner.querySelectorAll("button").length - 1].click(); await wait(); out.push(`cancelled: banner hidden ${w.banner.hidden}, pad ${JSON.stringify(hc.pad)}`);
+        // clear a binding with its x
+        liftRow().children[2].querySelector(".bx").click(); await wait(); out.push(`cleared one: ${JSON.stringify(lift.key)}`);
+        item().control = item().control.filter((c) => c.name !== "horn_test"); changed(); w.close();
+        // ---- scripts
+        const sw = openScripts("render"); await wait(300);
+        const ta = () => document.querySelector(".fwin textarea.code");
+        out.push(`scripts window: tabs ${[...document.querySelectorAll(".stabs .dt")].map((b) => b.textContent.trim()).join(" | ")}; render text loaded ${ta()?.value.length} chars, status "${document.querySelector(".sst")?.textContent}"`);
+        const file = item().scripts.render; ta().value += "\n-- edited in the window\n"; ta().dispatchEvent(new Event("input")); await wait(400);
+        out.push(`edit kept in the project: ${(S.project.scriptsText?.[file] || "").includes("edited in the window")}`);
+        await pushProjectNow(); out.push(`checks after the edit: ${S.findings.filter((f) => f.level === "error").length} errors`);
+        [...document.querySelectorAll(".stabs .dt")].find((b) => b.textContent.startsWith("Step")).click(); await wait();
+        [...document.querySelectorAll(".fwin button")].find((b) => /Create the step script/.test(b.textContent)).click(); await wait(200);
+        out.push(`step script created: ${item().scripts.step}; template ${(S.project.scriptsText?.[item().scripts.step] || "").split("\n")[0].slice(0, 40)}…; hint "${document.querySelector(".sbar .sh")?.textContent}"`);
+        ta().value = "-- nothing here\n"; ta().dispatchEvent(new Event("input")); await wait(); out.push(`hint when the function is missing: "${document.querySelector(".sbar .sh")?.textContent.slice(0, 60)}…"`);
+        ta().value = "function step(dt)\nend\n"; ta().dispatchEvent(new Event("input")); await wait(400);
+        const r = await api("export", { outdir: "/tmp/dt-script-export" }); out.push(`export: ok ${r.ok}; wrote ${(r.files || []).filter((f) => /\.luau$/.test(f)).join(", ")}`);
+      } catch (e) { errs.push(e.stack || String(e)); }
+      const pre = document.createElement("pre"); pre.id = "floattest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
+    }, 800);
+  }, 200);
+}
+// test hook: ?openwin=controls|scripts opens that window once the model is loaded
+{ const q = new URLSearchParams(location.search).get("openwin"); if (q) { const t = setInterval(() => { if (!S.scene || !S.project) return; clearInterval(t); setTimeout(() => { if (q === "controls") openControls(); else openScripts("render"); }, 600); }, 200); } }
+
+// a quiet check for a newer release a moment after start-up (not in the test pages, which have a query string)
+if (!location.search) setTimeout(() => checkForUpdates(false), 3000);
