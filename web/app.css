@@ -319,3 +319,4 @@ canvas.wave{background:#101116;border-radius:4px;width:160px;height:26px}
 .bprompt[hidden]{display:none}.bprompt .bp-text{flex:1;min-width:240px;font-weight:600}.bp-ctl{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .mzone{padding:6px 12px;border:1px dashed var(--acc);border-radius:8px;color:var(--acc);font-size:11.5px;cursor:pointer;user-select:none}
 .ctools label{white-space:nowrap}.ctools .lg{display:flex;align-items:center;gap:4px}
+.row>label.lg{width:auto;overflow:visible;text-overflow:clip;color:var(--fg)}
