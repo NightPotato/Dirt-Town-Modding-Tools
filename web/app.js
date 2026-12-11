@@ -1024,11 +1024,11 @@ function graphModel() {
     const tab = src && nodes.get(src).table;
     let outs = src ? [...(sch.outputs[tab] || [])] : [];
     if (tab === "control" && (item().control || []).find((c) => c.name === u)?.kind === "select") outs.push("position");
-    if (!src) { const g = addNode("missing", u || sig, `${u || sig}?`, 999); nodes.get(g).col = 0; edges.push([g, targetKey, `${o || "?"} → ${label}`, "bad"]); problems.push(`${label} = "${sig}": no unit is called '${u}'`); return; }
-    if (!outs.includes(o)) { edges.push([src, targetKey, `${o || "?"} → ${label}`, "bad"]); problems.push(`${label} = "${sig}": ${nodes.get(src).name} has no output '${o}' (it has ${outs.join(", ") || "none"})`); return; }
-    edges.push([src, targetKey, `${o} → ${label}`, "signal"]);
+    if (!src) { const g = addNode("missing", u || sig, `${u || sig}?`, 999); nodes.get(g).col = 0; edges.push([g, targetKey, `${o || "?"} → ${label}`, "bad", label]); problems.push(`${label} = "${sig}": no unit is called '${u}'`); return; }
+    if (!outs.includes(o)) { edges.push([src, targetKey, `${o || "?"} → ${label}`, "bad", label]); problems.push(`${label} = "${sig}": ${nodes.get(src).name} has no output '${o}' (it has ${outs.join(", ") || "none"})`); return; }
+    edges.push([src, targetKey, `${o} → ${label}`, "signal", label]);
   };
-  const refTo = (name, targetKey, label, tables) => { if (!name) return; const src = [...nodes.values()].find((n) => tables.includes(n.table) && n.name === name); if (src) edges.push([src.key, targetKey, label, "ref"]); else { problems.push(`${label} = "${name}" names nothing`); } };
+  const refTo = (name, targetKey, label, tables) => { if (!name) return; const src = [...nodes.values()].find((n) => tables.includes(n.table) && n.name === name); if (src) edges.push([src.key, targetKey, label, "ref", label]); else { problems.push(`${label} = "${name}" names nothing`); } };
   for (const t of Object.keys(GRAPH_COL)) {
     if (t === "joint") continue;
     const spec = sch.tables[t];
@@ -1042,7 +1042,7 @@ function graphModel() {
           else if (f.ref === "toggle" || f.ref === "hold") refTo(v, me, f.key, ["control"]);
         } else if (t === "ram" && f.key === "joint") {
           const jn = String(v).split(".")[0]; const jk = `joint:${jn}`;
-          if (nodes.has(jk)) edges.push([jk, me, "moved by", "ref"]); else problems.push(`ram ${r.name}: joint "${v}" names no joint`);
+          if (nodes.has(jk)) edges.push([jk, me, "moved by", "ref", "joint"]); else problems.push(`ram ${r.name}: joint "${v}" names no joint`);
         }
       }
       if (t === "engine" && r.governor) { sigFrom(r.governor.range, me, "governor.range"); sigFrom(r.governor.demand, me, "governor.demand"); }
@@ -1061,7 +1061,7 @@ function svgEl(tag, attrs = {}, ...kids) {
 }
 function drawGraph(host) {
   host.textContent = "";
-  const g = graphModel();
+  const g = graphModel(); host._model = g;
   if (!g.nodes.length) { host.append(el("div", { class: "help", style: "padding:20px" }, "Nothing to connect yet: add a seat, engine and controls on the Drive and Controls tabs.")); return g; }
   const W = 170, H = 36, GX = 250, GY = 50, PAD = 30;
   const cols = [[], [], [], [], []];
@@ -1070,9 +1070,11 @@ function drawGraph(host) {
   const used = cols.map((c, i) => [i, c]).filter(([, c]) => c.length);
   const pos = new Map();
   used.forEach(([ci, c], xi) => c.forEach((n, yi) => pos.set(n.key, { x: PAD + xi * GX, y: PAD + 26 + yi * GY, col: xi, n })));
+  for (const p of pos.values()) { const o = S.project.graphPos?.[p.n.key]; if (o) { p.x = o.x; p.y = o.y; } } // nodes the user moved
   const width = PAD * 2 + used.length * GX, height = PAD * 2 + 30 + Math.max(...used.map(([, c]) => c.length)) * GY;
   void width; void height;
   const svg = svgEl("svg", { width: "100%", height: "100%", style: "display:block" });
+  svg.addEventListener("contextmenu", (e) => { if (e.target.closest("[data-node]")) return; e.preventDefault(); graphAddMenu(e.clientX, e.clientY); });
   const pan = (S.graphPan ||= { x: 0, y: 0, k: 1 }); pan.k ||= 1;
   const minor = svgEl("pattern", { id: "ggrid", width: 25, height: 25, patternUnits: "userSpaceOnUse" }, svgEl("path", { d: "M 25 0 L 0 0 0 25", fill: "none", stroke: "#1c1e25", "stroke-width": 1 }));
   const major = svgEl("pattern", { id: "ggrid5", width: 125, height: 125, patternUnits: "userSpaceOnUse" }, svgEl("path", { d: "M 125 0 L 0 0 0 125", fill: "none", stroke: "#272a33", "stroke-width": 1.2 }));
@@ -1083,11 +1085,11 @@ function drawGraph(host) {
   const titles = ["Controls", "Travel mix", "Drive, rams, hitch", "Skeleton, engine, pump", "Voices and screens"];
   used.forEach(([ci], xi) => world.append(svgEl("text", { x: PAD + xi * GX, y: PAD, fill: "#7f8490", "font-size": 11 }, titles[ci])));
   const edgeEls = [];
-  g.edges.forEach(([a, b, label, kind], ei) => {
+  g.edges.forEach(([a, b, label, kind, field], ei) => {
     const pa = pos.get(a), pb = pos.get(b); if (!pa || !pb) return;
     const TICK = { control: 0, filter: 1, ram: 2, pump: 2.5, hydrostatic_drive: 3, engine: 4, hitch: 5 };
     const back = kind === "signal" && (TICK[pa.n.table] ?? 9) > (TICK[pb.n.table] ?? 9); // read before it is written this tick: it reads last tick's value
-    const left = pb.col < pa.col; // the target is to the left: leave by the source's left side, arrive at the target's right side
+    const left = pb.x < pa.x - 1; // the target is to the left: leave by the source's left side, arrive at the target's right side
     const x1 = left ? pa.x : pa.x + W, y1 = pa.y + H / 2, x2 = left ? pb.x + W : pb.x, y2 = pb.y + H / 2;
     const d = `M ${x1} ${y1} C ${x1 + (left ? -70 : 70)} ${y1}, ${x2 + (left ? 70 : -70)} ${y2}, ${x2} ${y2}`;
     const col = kind === "bad" ? "#ff6b6b" : back ? "#f0c040" : kind === "ref" ? "#586070" : "#7fb3ff";
@@ -1095,24 +1097,42 @@ function drawGraph(host) {
     const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
     const lab = svgEl("text", { x: mx, y: my - 3, fill: col, "font-size": 10.5, "text-anchor": "middle", style: "paint-order:stroke;stroke:#121318;stroke-width:3px" }, label);
     p.dataset.a = a; p.dataset.b = b; lab.dataset.a = a; lab.dataset.b = b;
-    world.append(p, lab); edgeEls.push(p, lab);
+    const hit = svgEl("path", { d, fill: "none", stroke: "transparent", "stroke-width": 12, style: "cursor:context-menu" });
+    const menuFor = (e) => { e.preventDefault(); e.stopPropagation(); menu({ x: e.clientX, y: e.clientY }, [{ head: label }, { label: field ? `Disconnect (clear ${field})` : "Disconnect", disabled: !field, run: () => clearEdge(b, field) }]); };
+    hit.addEventListener("contextmenu", menuFor); lab.addEventListener("contextmenu", menuFor); hit.dataset.a = a; hit.dataset.b = b;
+    world.append(hit, p, lab); edgeEls.push(p, lab);
   });
+  if (GDRAG?.kind === "link") {
+    const pf = pos.get(GDRAG.from);
+    if (pf) { const out = GDRAG.side === "out", x1 = out ? pf.x + W : pf.x, y1 = pf.y + H / 2, x2 = GDRAG.mx, y2 = GDRAG.my, dir = out ? 1 : -1;
+      world.append(svgEl("path", { d: `M ${x1} ${y1} C ${x1 + 70 * dir} ${y1}, ${x2 - 70 * dir} ${y2}, ${x2} ${y2}`, fill: "none", stroke: "#2fd3a0", "stroke-width": 2, "stroke-dasharray": "6 4", style: "pointer-events:none" })); }
+  }
   svg.querySelector("defs").append(svgEl("marker", { id: "arr", viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" }, svgEl("path", { d: "M 0 0 L 10 5 L 0 10 z", fill: "#9aa6b8" })));
   const dim = (key) => edgeEls.forEach((e) => { e.style.opacity = !key || e.dataset.a === key || e.dataset.b === key ? "" : "0.12"; });
   for (const { x, y, n } of pos.values()) {
     const col = GRAPH_COLOR[n.table] || "#a33";
-    const grp = svgEl("g", { style: "cursor:pointer" },
+    const grp = svgEl("g", { style: "cursor:grab", "data-node": n.key },
       svgEl("rect", { x, y, width: W, height: H, rx: 6, fill: "#1d1e24", stroke: n.table === "missing" ? "#ff6b6b" : col, "stroke-width": 1.6, "stroke-dasharray": n.table === "missing" ? "4 3" : "" }),
       svgEl("rect", { x, y, width: 5, height: H, rx: 2, fill: n.table === "missing" ? "#ff6b6b" : col }),
       svgEl("text", { x: x + 12, y: y + 15, fill: "#d3d6dd", "font-size": 12.5, "font-weight": 600 }, n.label.length > 22 ? n.label.slice(0, 21) + "…" : n.label),
       svgEl("text", { x: x + 12, y: y + 29, fill: "#7f8490", "font-size": 10.5 }, n.table === "missing" ? "no such unit" : n.table.replace("_", " ")));
+    const portCol = n.table === "missing" ? "#ff6b6b" : col;
+    const mkPort = (cx, side) => { const pt = svgEl("circle", { cx, cy: y + H / 2, r: 5, fill: "#121318", stroke: portCol, "stroke-width": 1.6, style: "cursor:crosshair", "data-node": n.key, "data-port": side }); return pt; };
+    if (n.table !== "missing") grp.append(mkPort(x + W, "out"), mkPort(x, "in"));
+    grp.addEventListener("mousedown", (e) => {
+      if (e.button !== 0) return; e.stopPropagation();
+      const side = e.target.getAttribute?.("data-port");
+      if (side) { const w = gworld(e); GDRAG = { kind: "link", from: n.key, side, mx: w.x, my: w.y }; return; }
+      const w = gworld(e); GDRAG = { kind: "node", key: n.key, dx: w.x - pos.get(n.key).x, dy: w.y - pos.get(n.key).y, cx: e.clientX, cy: e.clientY, moved: false };
+    });
+    grp.addEventListener("contextmenu", (e) => nodeMenu(e, n));
     grp.addEventListener("mouseenter", () => dim(n.key)); grp.addEventListener("mouseleave", () => dim(null));
     grp.addEventListener("click", () => { if (n.name && item()[n.table]) selectUnit(n.table, n.name); });
     world.append(grp);
   }
   host.append(svg, el("button", { class: "small", style: "position:absolute;right:14px;top:10px", title: "Back to the start of the diagram", onclick: () => { pan.x = 0; pan.y = 0; pan.k = 1; applyPan(); } }, "Reset view"),
     el("div", { style: "position:absolute;right:104px;top:10px;display:flex;gap:4px;align-items:center" }, el("button", { class: "small", title: "Zoom out", onclick: () => zoomGraph(host, 1 / 1.25) }, "−"), el("span", { class: "zoomlbl dim", style: "min-width:38px;text-align:center" }, "100%"), el("button", { class: "small", title: "Zoom in", onclick: () => zoomGraph(host, 1.25) }, "+")),
-    el("div", { class: "help", style: "position:absolute;left:14px;bottom:8px;margin:0" }, "Wheel to zoom · middle-drag to pan"));
+    el("div", { class: "help", style: "position:absolute;left:14px;bottom:8px;margin:0" }, "Wheel to zoom · middle-drag to pan · drag a node to move it · drag from a port to a node to link · right-click or Space to add"));
   applyPan();
   return g;
 }
@@ -1135,6 +1155,21 @@ function graphHost() {
     addEventListener("mousemove", (e) => { if (!drag) return; const p = (S.graphPan ||= { x: 0, y: 0, k: 1 }); p.x += e.clientX - drag.x; p.y += e.clientY - drag.y; drag = { x: e.clientX, y: e.clientY }; h._applyPan?.(); });
     addEventListener("mouseup", (e) => { if (e.button === 1) { drag = null; h.classList.remove("panning"); } });
     h.addEventListener("auxclick", (e) => e.preventDefault());
+    h.addEventListener("mousemove", (e) => { S._gmouse = { x: e.clientX, y: e.clientY }; });
+    addEventListener("mousemove", (e) => {
+      if (!GDRAG) return; const w = gworld(e);
+      if (GDRAG.kind === "node") {
+        if (!GDRAG.moved && Math.hypot(e.clientX - GDRAG.cx, e.clientY - GDRAG.cy) < 4) return;
+        GDRAG.moved = true; (S.project.graphPos ||= {})[GDRAG.key] = { x: snapV(w.x - GDRAG.dx), y: snapV(w.y - GDRAG.dy) };
+      } else { GDRAG.mx = w.x; GDRAG.my = w.y; }
+      scheduleGraphDraw();
+    });
+    addEventListener("mouseup", (e) => { if (!GDRAG || e.button !== 0) return; const d = GDRAG; GDRAG = null; if (d.kind === "node" && d.moved) changed(false); if (d.kind === "link") finishLink(d, e); scheduleGraphDraw(); });
+    addEventListener("keydown", (e) => {
+      if (e.code !== "Space" || e.ctrlKey || e.metaKey || e.altKey || !h.isConnected || !h.matches(":hover")) return;
+      if (/INPUT|TEXTAREA|SELECT|BUTTON/.test(document.activeElement?.tagName || "")) return;
+      e.preventDefault(); const m = S._gmouse || { x: 400, y: 300 }; graphAddMenu(m.x, m.y);
+    });
     h.addEventListener("wheel", (e) => { e.preventDefault(); const r = h.getBoundingClientRect(); zoomGraph(h, Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top); }, { passive: false });
   }
   return h;
@@ -1193,18 +1228,23 @@ function addMover(o) {
   return { bname, jname };
 }
 function moverWizard(opts = {}) {
-  const f = (label, node, help) => el("div", { class: "row" }, el("label", { title: help || "" }, label), el("div", { class: "f" }, node));
+  const simple = !!opts.simple;
+  const f = (label, node, help) => el("div", { class: "row", title: help || "" }, el("label", {}, label), el("div", { class: "f" }, node));
   const name = el("input", { type: "text", value: opts.name || "arm", placeholder: "e.g. boom" });
   const parent = el("select", {}, ...bodies().map((b) => el("option", { value: b.name }, b.name)));
   const kind = el("select", {}, el("option", { value: "hinge" }, "hinge (swings)"), el("option", { value: "slider" }, "slider (slides)"));
-  const axis = el("select", {}, ...[["0", 1, "x (side to side): pitches up and down"], ["1", 1, "y (up): swings left and right"], ["2", 1, "z (forward): rolls"]].map(([v, , l]) => el("option", { value: v }, l)));
+  const axis = el("select", {}, ...[["0", "x (side to side): pitches up and down"], ["1", "y (up): swings left and right"], ["2", "z (forward): rolls"]].map(([v, l]) => el("option", { value: v }, l)));
   const sign = el("select", {}, el("option", { value: 1 }, "+"), el("option", { value: -1 }, "−"));
   const boxes = el("input", { type: "number", min: 1, max: 12, value: 2, style: "width:56px" });
   const ctl = el("input", { type: "checkbox" }); ctl.checked = opts.control !== false;
-  const cname = el("input", { type: "text", value: "arm_lift" });
+  const cname = el("input", { type: "text", value: (opts.name || "arm") + "_move" });
   const ends = el("input", { type: "text", value: "Lower, Raise", title: "the two ends of the lever, negative first" });
   const key = el("input", { type: "text", value: "", placeholder: "keyboard, e.g. Up / Down" });
   if (opts.parent) parent.value = opts.parent;
+  const ctlRows = [f("control name", cname), f("lever ends", ends), f("key", key)];
+  const boxRow = f("boxes", boxes, "how many boxes to fit to the selected parts");
+  const sync = () => { for (const r of ctlRows) r.hidden = !ctl.checked; boxRow.hidden = !S.sel.size; };
+  ctl.addEventListener("change", sync);
   name.addEventListener("input", () => { cname.value = (name.value || "arm") + "_move"; });
   const go = () => {
     const [a, b] = ends.value.split(",").map((s) => s.trim());
@@ -1212,10 +1252,91 @@ function moverWizard(opts = {}) {
       control: ctl.checked ? cname.value || "move" : null, endA: a, endB: b, key: key.value, label: name.value });
     if (r && opts.onDone) opts.onDone();
   };
-  return el("div", { class: "card" }, el("div", { class: "help" }, "Select the model parts that move together (click them in the viewport), then add them as a body: it gets fitted boxes, a joint at the end of the parts nearest its parent, a control and a ram on the pump, all wired together. Fine-tune the pivot by dragging it afterwards."),
-    f("name", name), f("hangs from", parent), f("motion", kind), f("about", axis, "hinge axis, or slide direction"), f("direction", sign), f("boxes", boxes), 
-    el("div", { class: "row" }, el("label", {}, el("span", {}, "control + ram "), ctl), el("div", { class: "f" }, cname)), f("lever ends", ends), f("key", key),
-    el("div", { class: "row" }, el("button", { class: "primary", onclick: go }, "Add moving body"), el("span", { class: "dim" }, `${S.sel.size} part${S.sel.size === 1 ? "" : "s"} selected`)));
+  const n = S.sel.size;
+  const intro = simple
+    ? (n ? `${n} selected part${n === 1 ? "" : "s"} will move with this body: boxes are fitted to them and the pivot is put at their end nearest the parent.` : "No parts are selected, so a small placeholder box is made at the parent. Select the model parts first (click them in the viewport) to have the boxes and the pivot fitted to them. Everything can be edited afterwards.")
+    : "Select the model parts that move together (click them in the viewport), then add them as a body: it gets fitted boxes, a joint at the end of the parts nearest its parent, a control and a ram on the pump, all wired together. Fine-tune the pivot by dragging it afterwards.";
+  const root = el("div", { class: simple ? "wiz" : "card" }, el("div", { class: "help" }, intro),
+    f("name", name), f("hangs from", parent), f("motion", kind), f("about", axis, "hinge axis, or slide direction"), f("direction", sign), boxRow,
+    el("div", { class: "row", title: "Also add a lever control and a ram on the pump, wired to this body's joint" }, el("label", {}, "control and ram"), ctl, el("span", { class: "dim" }, "add a lever and a ram that move it")), ...ctlRows,
+    el("div", { class: "row wizgo" }, el("button", { class: "primary", onclick: go }, simple ? "Create body" : "Add moving body"), simple ? null : el("span", { class: "dim" }, `${n} part${n === 1 ? "" : "s"} selected`)));
+  sync();
+  return root;
+}
+// ---- the graph is an editor: nodes move (and snap to the grid), rows are added by Space or a right-click, and nodes are linked by dragging from a port
+let GDRAG = null; // { kind: "node"|"link", ... } while the mouse is down on the graph
+S.graphSnap = true;
+const GRAPH_GRID = 25;
+function gworld(e) { const r = GRAPH_EL.getBoundingClientRect(), p = S.graphPan || { x: 0, y: 0, k: 1 }; return { x: (e.clientX - r.left - p.x) / (p.k || 1), y: (e.clientY - r.top - p.y) / (p.k || 1) }; }
+function scheduleGraphDraw() {
+  if (S._gdraw) return; S._gdraw = true;
+  const run = () => { if (!S._gdraw) return; S._gdraw = false; if (GRAPH_EL?.isConnected) drawGraph(GRAPH_EL); };
+  requestAnimationFrame(run); setTimeout(run, 40);
+}
+const snapV = (v) => (S.graphSnap ? Math.round(v / GRAPH_GRID) * GRAPH_GRID : Math.round(v));
+const GRAPH_ADD = [["Controls and mixes", ["control", "filter"]], ["Drive and hydraulics", ["engine", "pump", "ram", "hydrostatic_drive", "wheel_drive", "grade_hold", "hitch", "steer", "roll_spring"]],
+  ["Machine", ["seat", "track_pair", "joint", "container", "tailgate"]], ["Voices", ["engine_voice", "pump_voice", "track_voice", "klonk", "horn", "bed_voice", "jolt_voice", "drive_voice"]], ["Other", ["screen", "light_bar", "driver"]]];
+function graphAddMenu(clientX, clientY) {
+  if (!S.project || S.project.source.kind === "none") return;
+  const w = gworld({ clientX, clientY }), items = [];
+  for (const [head, tables] of GRAPH_ADD) {
+    const ok = tables.filter((t) => S.schema.tables[t] && GRAPH_COL[t] !== undefined);
+    if (!ok.length) continue;
+    items.push({ head }); for (const t of ok) { const ti = S.schema.tables[t].title || t.replace(/_/g, " "); items.push({ label: /s$/.test(ti) && !/ss$/.test(ti) ? ti.slice(0, -1) : ti, run: () => addGraphNode(t, w.x, w.y) }); }
+  }
+  menu({ x: clientX, y: clientY }, items);
+}
+function addGraphNode(table, wx, wy) {
+  const before = (item()[table] || []).length;
+  arraySection(table).querySelector("h3 button")?.click(); // the same defaults as the section's + Add button
+  const arr = item()[table] || [];
+  if (arr.length <= before) { toast("Could not add that.", true); return; }
+  const row = arr[arr.length - 1], key = `${table}:${row.name || table + (arr.length > 1 ? arr.length : "")}`;
+  (S.project.graphPos ||= {})[key] = { x: snapV(wx - 85), y: snapV(wy - 18) };
+  changed(false); selectItem(table, arr.length - 1);
+}
+// what dragging a link from one node to another could set on the target row
+function linkCandidates(src, dst) {
+  const sch = S.schema, spec = sch.tables[dst.table]; if (!spec || src.table === "missing" || dst.table === "missing") return [];
+  const row = (item()[dst.table] || []).find((r) => r.name === dst.name); if (!row) return [];
+  const outs = [...(sch.outputs[src.table] || [])];
+  if (src.table === "control" && (item().control || []).find((c) => c.name === src.name)?.kind === "select") outs.push("position");
+  const c = [], sig = (obj, key, label) => { for (const o of outs) { const v = `${src.name}.${o}`; c.push({ label: `${label} ← ${v}`, cur: obj[key] === v, set: () => { obj[key] = v; } }); } };
+  for (const f of spec.fields) {
+    if (f.type === "signal") sig(row, f.key, f.key);
+    else if (f.type === "ref") {
+      const ok = (["seat", "engine", "pump", "track_pair", "grade_hold", "screen", "container"].includes(f.ref) && src.table === f.ref) || ((f.ref === "toggle" || f.ref === "hold") && src.table === "control");
+      if (ok) c.push({ label: `${f.key} ← ${src.name}`, cur: row[f.key] === src.name, set: () => { row[f.key] = src.name; } });
+    }
+  }
+  if (dst.table === "ram" && src.table === "joint") c.push({ label: `joint ← ${src.name}`, cur: row.joint === src.name, set: () => { row.joint = src.name; } });
+  if (dst.table === "engine" && row.governor) { sig(row.governor, "range", "governor.range"); sig(row.governor, "demand", "governor.demand"); }
+  if (dst.table === "hydrostatic_drive" && row.range) sig(row.range, "share", "range.share");
+  if (dst.table === "track_voice" && row.speeds) { sig(row.speeds, "left", "speeds.left"); sig(row.speeds, "right", "speeds.right"); }
+  return c;
+}
+function finishLink(d, e) {
+  const el2 = document.elementFromPoint(e.clientX, e.clientY)?.closest?.("[data-node]"), g = GRAPH_EL._model;
+  if (!el2 || !g) return;
+  const to = g.nodes.find((n) => n.key === el2.getAttribute("data-node")), from = g.nodes.find((n) => n.key === d.from);
+  if (!to || !from || to.key === from.key) return;
+  const [src, dst] = d.side === "out" ? [from, to] : [to, from];
+  const cands = linkCandidates(src, dst);
+  if (!cands.length) { toast(`${dst.name} has no input that takes ${src.name}.`, true); return; }
+  menu({ x: e.clientX, y: e.clientY }, [{ head: `Connect ${src.name} → ${dst.name}` }, ...cands.map((c) => ({ label: (c.cur ? "✓  " : "") + c.label, run: () => { c.set(); changed(); renderPanel(true); } }))]);
+}
+function clearEdge(dstKey, field) {
+  const i = dstKey.indexOf(":"), table = dstKey.slice(0, i), name = dstKey.slice(i + 1), row = (item()[table] || []).find((r) => (r.name || "") === name);
+  if (!row || !field) return;
+  const path = field.split("."); let o = row; for (const k of path.slice(0, -1)) o = o?.[k];
+  if (o && path[path.length - 1] in o) { delete o[path[path.length - 1]]; changed(); renderPanel(true); toast(`Cleared ${field} on ${name}.`); }
+}
+function nodeMenu(e, n) {
+  e.preventDefault(); e.stopPropagation();
+  const i = (item()[n.table] || []).findIndex((r) => (r.name || "") === n.name), items = [];
+  if (i >= 0) items.push({ label: "Edit in Properties", run: () => selectItem(n.table, i) }, { label: "Delete this row", run: () => { item()[n.table].splice(i, 1); if (!item()[n.table].length) delete item()[n.table]; if (S.project.graphPos) delete S.project.graphPos[n.key]; S.osel = null; changed(); renderPanel(true); } });
+  if (S.project.graphPos?.[n.key]) items.push({ label: "Put back where it was", run: () => { delete S.project.graphPos[n.key]; changed(false); scheduleGraphDraw(); } });
+  if (items.length) menu({ x: e.clientX, y: e.clientY }, items);
 }
 function panelSignals(p) {
   const host = graphHost(); host.hidden = false;
@@ -1225,6 +1346,8 @@ function panelSignals(p) {
   const lg = (c, t) => el("span", { class: "lg", title: t }, el("span", { class: "sw", style: "background:" + c }), t.split(":")[0]);
   tools.append(lg("#7fb3ff", "signal: a value one row reads from another"), lg("#586070", "link: a named link, such as an engine's seat or a ram's joint"), lg("#f0c040", "last tick: a row reading a unit that comes later in the tick"), lg("#ff6b6b", "broken: a name that matches nothing"),
     el("span", { class: "sp" }),
+    el("label", { class: "lg", title: "Nodes snap to the grid while they are dragged" }, (() => { const c2 = el("input", { type: "checkbox" }); c2.checked = S.graphSnap; c2.onchange = () => { S.graphSnap = c2.checked; }; return c2; })(), "snap"),
+    el("button", { class: "small", title: "Put every node back where the automatic layout places it", onclick: () => { if (S.project.graphPos && Object.keys(S.project.graphPos).length) { delete S.project.graphPos; changed(false); scheduleGraphDraw(); toast("Layout reset."); } } }, "Auto layout"),
     g.problems.length ? el("span", { class: "bad", title: g.problems.join("\n") }, g.problems.length + " broken connection" + (g.problems.length > 1 ? "s" : "")) : el("span", { class: "good" }, g.nodes.length ? "every connection resolves" : "no units yet"),
     el("button", { class: "small", title: "Select the model parts first, then add them as a body with its joint, ram and control", onclick: () => modal("Add a moving body", moverWizard(), [{ label: "Close" }]) }, "+ Moving body…"),
     el("button", { class: "small", title: "Every signal a row can read", onclick: () => { const sigs = signalList(); modal("Available signals", el("div", {}, el("div", { class: "help" }, "Click one to copy it. Hover a box in the graph to follow its connections; click a box to open its tab."), el("div", { class: "chips" }, ...sigs.map((s) => el("span", { class: "chip", onclick: () => { navigator.clipboard?.writeText(s); toast("Copied " + s); } }, s)))), [{ label: "Close" }]); } }, "Signals…"));
@@ -1312,17 +1435,23 @@ async function loadModFiles() {
   if (!d) return;
   try { const r = await api("fs?path=" + encodeURIComponent(d)); S.modFiles = (r.entries || []).filter((e) => !e.dir).map((e) => e.name); } catch { /* the folder is gone */ }
 }
-function panelAudio(p) {
+function panelAudio(host) {
+  const cols = el("div", { class: "audio-cols" }), left = el("div", { class: "acol" }), right = el("div", { class: "acol" });
+  host.append(cols); cols.append(left, right);
+  left.append(el("h3", {}, "Voices"), el("div", { class: "help" }, "How each sound source behaves: the engine's loops and start, the pump's relief valve, the tracks' hits and beds, the klonks, the horn, the bed, the chassis jolts and the driveline. Add a row for each, then assign its sound files on the right."));
+  for (const t of ["engine_voice","pump_voice","track_voice","klonk","horn","bed_voice","jolt_voice","drive_voice"]) left.append(arraySection(t));
+  const p = right;
   if (S.modFilesFor !== S.project.source.path) { S.modFilesFor = S.project.source.path; loadModFiles().then(() => { if (S.dock === "audio") renderDock(); }); }
-  p.append(el("div", { class: "help" }, "Every sound the machine's voices play. The game takes mono, 16-bit PCM WAV files of 0.05 to 30 s, up to 4 MB each, 64 files and 16 MB in all. A file that is not in that format gets a one-click converter; the converted copy is saved next to the original. The voices' other settings are under Extras."));
+  p.append(el("div", { class: "help" }, "Every sound the machine's voices play. The game takes mono, 16-bit PCM WAV files of 0.05 to 30 s, up to 4 MB each, 64 files and 16 MB in all. A file that is not in that format gets a one-click converter; the converted copy is saved next to the original. The voices' own settings are on the left."));
   const groups = audioSlots();
-  if (!groups.length) p.append(el("div", { class: "note" }, "No voices yet. Add an engine voice, horn or klonk under Extras, then assign its sounds here."));
+  if (!groups.length) p.append(el("div", { class: "note" }, "No voices yet. Add an engine voice, horn or klonk on the left, then assign its sounds here."));
   let n = 0; const seen = new Set();
   for (const g of groups) {
     p.append(el("h3", {}, g.title));
     for (const s of g.slots) { p.append(slotRow(s)); const v = s.get(); if (v && !seen.has(v)) { seen.add(v); n++; } }
     if (g.adds.length) p.append(el("div", { class: "row" }, ...g.adds.map((a) => el("button", { class: "small", onclick: () => pickFile("Pick a WAV", [".wav"], (path) => { const name = plainWavName(path), files = (S.project.files ||= {}); let use = name, k = 2; while (files[use] && files[use] !== path) use = name.replace(/\.wav$/i, `_${k++}.wav`); files[use] = path; delete S.audio[use]; a.add(use); changed(); renderPanel(true); }) }, a.label))));
   }
+  p.append(el("div", { class: "row" }, el("button", { class: "small", title: "Put a WAV in the mod's files so it can be chosen above", onclick: () => pickFile("Pick a WAV to add to the mod", [".wav"], (path) => { const name = plainWavName(path), files = (S.project.files ||= {}); let use = name, k = 2; while (files[use] && files[use] !== path) use = name.replace(/\.wav$/i, `_${k++}.wav`); files[use] = path; delete S.audio[use]; changed(); toast("Added " + use); renderPanel(true); }) }, "Add a WAV to the mod…")));
   p.append(el("h3", {}, "Totals"), el("div", { class: n > 64 ? "bad" : "dim" }, `${n} of 64 files`));
   const tot = el("div", { class: "dim" }, "…"); p.append(tot);
   Promise.all([...seen].map((f) => audioInfo(f))).then((rs) => { const b = rs.reduce((s, r) => s + (r.bytes || 0), 0); tot.textContent = `${(b / 1e6).toFixed(2)} MB of 16 MB`; if (b > 16e6) tot.className = "bad"; });
@@ -1342,12 +1471,13 @@ function goTab(id) {
   renderTabs(); renderDock();
 }
 const LKEY = "dt-layout";
-const L = Object.assign({ lw: 250, rw: 400, bh: 330, lh: 220, left: true, right: true, bottom: true, bc: false }, (() => { try { return JSON.parse(localStorage.getItem(LKEY) || "{}"); } catch { return {}; } })());
+const L = Object.assign({ lw: 250, rw: 400, bh: 330, lh: 220, left: true, right: true, bottom: true, bc: false, lc: false }, (() => { try { return JSON.parse(localStorage.getItem(LKEY) || "{}"); } catch { return {}; } })());
 function applyLayout() {
   const ws = $("#ws"), cc = $("#centercol"), lf = $("#left");
   ws.style.gridTemplateColumns = `${L.left ? L.lw + "px 5px" : "0 0"} minmax(0,1fr) ${L.right ? "5px " + L.rw + "px" : "0 0"}`;
   cc.style.gridTemplateRows = `30px minmax(0,1fr) ${L.bottom ? "5px " + (L.bc ? 30 : L.bh) + "px" : "0 0"}`;
-  lf.style.gridTemplateRows = `minmax(0,1fr) 5px ${L.lh}px`;
+  lf.style.gridTemplateRows = `minmax(0,1fr) 5px ${L.lc ? 30 : L.lh}px`;
+  $("#sp-left").hidden = !!L.lc; $("#console").hidden = !!L.lc; $("#l-collapse").textContent = L.lc ? "▴" : "▾";
   lf.hidden = $("#sp-l").hidden = !L.left; $("#side").hidden = $("#sp-r").hidden = !L.right; $("#sp-b").hidden = !L.bottom || !!L.bc; $("#d-bottom").hidden = !L.bottom; $("#dockbody").hidden = !!L.bc; $("#d-collapse").textContent = L.bc ? "▴" : "▾";
   try { localStorage.setItem(LKEY, JSON.stringify(L)); } catch { /* storage is off */ }
   redraw();
@@ -1368,13 +1498,17 @@ function initLayout() {
   $("#m-view").onclick = (e) => {
     const t = (k, label) => ({ label: (L[k] ? "✓  " : "      ") + label, run: () => { L[k] = !L[k]; applyLayout(); } });
     menu(e.currentTarget, [t("left", "Outliner and checks"), t("right", "Properties"), t("bottom", "Bottom panel"), "-",
-      { label: "Reset layout", run: () => { Object.assign(L, { lw: 250, rw: 400, bh: 330, lh: 220, left: true, right: true, bottom: true, bc: false }); applyLayout(); } }]);
+      { label: "Reset layout", run: () => { Object.assign(L, { lw: 250, rw: 400, bh: 330, lh: 220, left: true, right: true, bottom: true, bc: false, lc: false }); applyLayout(); } }]);
   };
   $("#d-collapse").onclick = () => { L.bc = !L.bc; applyLayout(); if (!L.bc) renderDock(); };
   $("#dhead").addEventListener("dblclick", (e) => { if (!e.target.closest("button")) { L.bc = !L.bc; applyLayout(); if (!L.bc) renderDock(); } });
   $("#outl-add").onclick = () => newBodyDialog();
+  $("#l-collapse").onclick = () => { L.lc = !L.lc; applyLayout(); if (!L.lc) renderChecks(); };
+  $("#lhead").addEventListener("dblclick", (e) => { if (!e.target.closest("button")) { L.lc = !L.lc; applyLayout(); if (!L.lc) renderChecks(); } });
   $("#outliner").addEventListener("contextmenu", (e) => outlinerMenu(e, null));
   $("#outl-filter").addEventListener("input", () => renderOutliner());
+  $("#outliner").addEventListener("keydown", outlinerKeys);
+  $("#outliner").addEventListener("mousedown", () => $("#outliner").focus({ preventScroll: true }));
   applyLayout();
 }
 // ---------------------------------------------------------------- properties: what the outliner selected, edited on the right
@@ -1425,7 +1559,6 @@ function panelProperties(p) {
     }
     if (table === "joint") {
       (it.ram || []).forEach((r, ri) => { if (r.joint === row.name) p.append(el("h3", {}, "Ram on this joint"), arraySection("ram", { only: ri })); });
-      p.append(el("h3", {}, "Pose preview"), poseControls());
     }
     return;
   }
@@ -1439,7 +1572,7 @@ function panelProperties(p) {
 function newBodyDialog(parent) {
   if (!S.project || S.project.source.kind === "none") { toast("Open a model first.", true); return; }
   if (!bodies().length) { addRootBody(); return; }
-  const close = modal("New body", moverWizard({ parent: parent || (S.osel?.table === "body" ? bodies()[S.osel.index]?.name : null), control: false, name: "body", onDone: () => close() }), [{ label: "Cancel" }]);
+  const close = modal("New body", moverWizard({ simple: true, parent: parent || (S.osel?.table === "body" ? bodies()[S.osel.index]?.name : null), control: false, name: "body", onDone: () => close() }), [{ label: "Cancel" }]);
 }
 function addRootBody() {
   const it = item(), name = uniqueName("hull", (it.body || []).map((b) => b.name));
@@ -1491,7 +1624,7 @@ function outlinerMenu(ev, ctx) {
 S.outOpen = new Set();
 function renderOutliner() {
   const box = $("#outliner"); if (!box) return; const keepTop = box.scrollTop; box.textContent = "";
-  queueMicrotask(() => { box.scrollTop = keepTop; });
+  const sig = JSON.stringify([S.osel, [...S.sel].slice(0, 200)]), reveal = sig !== S.outSig; S.outSig = sig;
   if (!S.project || S.project.source.kind === "none") { box.append(el("div", { class: "empty" }, "Nothing open yet. Use File → Project library.")); return; }
   const it = item(), bs = it.body || [], blend = S.project.source.kind === "blend", filt = ($("#outl-filter").value || "").trim().toLowerCase();
   const groups = new Map(bs.map((b) => [b.name, []])), left = [];
@@ -1499,6 +1632,7 @@ function renderOutliner() {
     if (blend) { const a = assignOf(o.name); if (a.exclude || !a.part) { left.push(o.name); continue; } }
     const b = bindOf(o.name).body; (groups.get(b) || left).push(o.name);
   }
+  if (reveal && S.sel.size) for (const n of [...S.sel].slice(0, 60)) { const left0 = blend && (assignOf(n).exclude || !assignOf(n).part); S.outOpen.add(left0 ? "left" : "b:" + bindOf(n).body); }
   if (S.outOpenInit !== S.project.itemId + "|" + S.project.source.path) { S.outOpenInit = S.project.itemId + "|" + S.project.source.path; S.outOpen = new Set(bs[0] ? ["b:" + bs[0].name] : []); }
   const row = (depth, o) => {
     const r = el("div", { class: "tr" + (o.sel ? " sel" : "") + (o.sub ? " sub" : "") + (o.ex ? " ex" : ""), style: `--d:${depth}`, title: o.title || "", onclick: o.onclick },
@@ -1511,7 +1645,7 @@ function renderOutliner() {
       r.addEventListener("drop", (e) => { e.preventDefault(); r.classList.remove("drop"); try { const d = JSON.parse(e.dataTransfer.getData("text/plain")); if (d.dt === "parts") o.drop(d.names); } catch { /* not ours */ } });
     }
     if (o.ctx) r.addEventListener("contextmenu", (e) => outlinerMenu(e, o.ctx));
-    box.append(r);
+    r._o = o; box.append(r);
   };
   const flip = (k) => () => { S.outOpen.has(k) ? S.outOpen.delete(k) : S.outOpen.add(k); renderOutliner(); };
   const partRows = (names, depth, bodyName) => {
@@ -1536,19 +1670,87 @@ function renderOutliner() {
     box.append(el("div", { class: "tgrp" }, "Units"));
     for (const u of units) { if (filt && !u.name.toLowerCase().includes(filt)) continue; row(0, { name: u.name, ct: u.table.replace(/_/g, " "), sel: S.osel?.table === u.table && item()[u.table]?.[S.osel.index]?.name === u.name && !S.sel.size, onclick: () => selectUnit(u.table, u.name) }); }
   }
+  box.scrollTop = keepTop;
+  if (reveal) box.querySelector(".tr.sel")?.scrollIntoView({ block: "nearest" });
+}
+// arrow keys move through the rows; left and right close and open a body
+function outlinerKeys(e) {
+  const rows = [...document.querySelectorAll("#outliner .tr")]; if (!rows.length) return;
+  let i = rows.findIndex((r) => r.classList.contains("sel")); const cur = rows[i];
+  const go = (j) => { j = Math.max(0, Math.min(rows.length - 1, j)); const o = rows[j]._o; if (o?.onclick) { e.preventDefault(); o.onclick({ ctrlKey: false, metaKey: false }); } };
+  if (e.key === "ArrowDown") go(i < 0 ? 0 : i + 1);
+  else if (e.key === "ArrowUp") go(i < 0 ? 0 : i - 1);
+  else if (e.key === "Home") go(0);
+  else if (e.key === "End") go(rows.length - 1);
+  else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && cur?._o?.toggle) { if ((e.key === "ArrowRight") !== !!cur._o.open) { e.preventDefault(); cur._o.toggle(); } }
 }
 function outlinerPick(name, additive) {
   if (additive) { S.sel.has(name) ? S.sel.delete(name) : S.sel.add(name); } else S.sel = new Set([name]);
   S.selOverlay = null; S.osel = null; applyObjectStyles(); buildOverlays(); renderPanel(true); renderOutliner();
 }
-// ---- checks: the findings as a console
+// ---- the bottom-left panel: Checks, Pose and Stats
+S.ltab = "checks"; S.statClosed = new Set();
+function statGroups() {
+  const it = item(), blend = S.project.source.kind === "blend", mesh = S.mesh && !S.mesh.error ? S.mesh : null, n = (k) => (it[k] || []).length;
+  const mb = (b) => (b / 1048576).toFixed(2) + " MB";
+  const fs = S.findings || [], ne = fs.filter((f) => f.level === "error").length;
+  const model = [];
+  if (mesh) {
+    model.push({ label: "Mesh file", value: mb(mesh.bytes), at: mesh.bytes, max: 16 * 1048576, of: "16 MB" },
+      { label: "Parts", value: mesh.parts.length, at: mesh.parts.length, max: 1024, of: "1024" },
+      { label: "Primitives", value: mesh.prims, at: mesh.prims, max: 2048, of: "2048" },
+      { label: "Triangles", value: mesh.triangles.toLocaleString() },
+      { label: "Vertices", value: (mesh.vertices || 0).toLocaleString() },
+      { label: "Paint areas", value: (mesh.areas || []).length, at: (mesh.areas || []).length, max: 32, of: "32" });
+  } else {
+    model.push({ label: "Model objects", value: (S.scene?.objects || []).length }, { label: "Model parts", value: (S.project.parts || []).length, at: (S.project.parts || []).length, max: 1024, of: "1024" },
+      { label: "Paint areas", value: Object.keys(S.project.areas || {}).length, at: Object.keys(S.project.areas || {}).length, max: 32, of: "32" }, { label: "Mesh file", value: blend ? "built on export" : "—" });
+  }
+  const totalMass = (it.body || []).reduce((s, b) => s + (Number(b.mass) || 0), 0), heavy = (it.body || []).reduce((a, b) => ((Number(b.mass) || 0) > (Number(a?.mass) || 0) ? b : a), null);
+  const shapes = (it.body || []).reduce((s, b) => s + (b.shape || []).length, 0), maxShapes = (it.body || []).reduce((m, b) => Math.max(m, (b.shape || []).length), 0);
+  const machine = [{ label: "Bodies", value: n("body") }, { label: "Collision shapes", value: shapes }, { label: "Most shapes on one body", value: maxShapes, at: maxShapes, max: 32, of: "32" },
+    { label: "Total mass", value: Math.round(totalMass).toLocaleString() + " kg" }, { label: "Heaviest body", value: heavy ? `${heavy.name} ${Math.round(heavy.mass).toLocaleString()} kg` : "—", at: heavy ? heavy.mass : 0, max: 100000, of: "100,000 kg" },
+    { label: "Joints", value: n("joint") }, { label: "Rams", value: n("ram") }, { label: "Pumps", value: n("pump") }, { label: "Engines", value: n("engine") }, { label: "Seats", value: n("seat") },
+    { label: "Controls", value: n("control") + n("filter") }, { label: "Track pairs", value: n("track_pair") }, { label: "Axles", value: n("axle") }];
+  const slots = audioSlots().flatMap((g) => g.slots.map((s) => s.get()).filter((v) => typeof v === "string" && v)), names = [...new Set(slots)];
+  const sound = [{ label: "Sound files", value: names.length, at: names.length, max: 64, of: "64" }, { id: "wavbytes", label: "Sound size", value: "…", max: 16e6, of: "16 MB" }, { id: "wavlong", label: "Longest sound", value: "…", max: 30, of: "30 s" }];
+  const checks = [{ label: "Errors", value: ne, bad: ne > 0 }, { label: "Warnings", value: fs.length - ne }];
+  return { groups: [["Model", model], ["Machine", machine], ["Sound", sound], ["Checks", checks]], names };
+}
+function renderStats(box) {
+  const { groups, names } = statGroups();
+  for (const [title, rows] of groups) {
+    const closed = S.statClosed.has(title);
+    box.append(el("div", { class: "sgh", onclick: () => { closed ? S.statClosed.delete(title) : S.statClosed.add(title); renderChecks(); } }, el("span", { class: "ch" }, closed ? "▶" : "▼"), title));
+    if (closed) continue;
+    for (const r of rows) {
+      const line = el("div", { class: "stat", "data-id": r.id || "" }, el("span", { class: "sl" }, r.label), el("span", { class: "sv" + (r.bad ? " bad" : "") }, String(r.value)), r.of ? el("span", { class: "so" }, "of " + r.of) : null);
+      const bar = (at) => { const f = Math.min(1, Math.max(0, at / r.max)); line.style.setProperty("--f", (f * 100).toFixed(1) + "%"); line.classList.toggle("warn", f > 0.8 && f <= 1); line.classList.toggle("over", f > 1); line.classList.add("hasbar"); };
+      if (r.max && r.at != null) bar(r.at);
+      box.append(line);
+    }
+  }
+  Promise.all(names.map((f) => audioInfo(f))).then((rs) => {
+    const b = rs.reduce((s, r) => s + (r.bytes || 0), 0), long = rs.reduce((m, r) => Math.max(m, r.secs || 0), 0);
+    const set = (id, text, at, max) => { const l = box.querySelector(`[data-id=${id}] .sv`); if (!l) return; l.textContent = text; const line = l.parentElement, f = Math.min(1, at / max); line.style.setProperty("--f", (f * 100).toFixed(1) + "%"); line.classList.add("hasbar"); line.classList.toggle("warn", f > 0.8 && f <= 1); line.classList.toggle("over", f > 1); };
+    set("wavbytes", (b / 1048576).toFixed(2) + " MB", b, 16e6); set("wavlong", long ? long.toFixed(2) + " s" : "—", long, 30);
+  });
+}
 function renderChecks() {
-  const box = $("#console"); if (!box) return; box.textContent = "";
+  const box = $("#console"), tabs = $("#ltabs"); if (!box || !tabs) return;
   const fs = S.findings || [], ne = fs.filter((f) => f.level === "error").length, nw = fs.length - ne;
-  const b = $("#chk-badge"); b.textContent = ""; if (ne) b.append(el("span", { class: "badge" }, ne)); if (nw) b.append(el("span", { class: "badge w" }, nw));
+  tabs.textContent = "";
+  for (const [id, label] of [["checks", "Checks"], ["pose", "Pose"], ["stats", "Stats"]])
+    tabs.append(el("button", { class: "dt" + (S.ltab === id ? " on" : ""), onclick: () => { S.ltab = id; if (L.lc) { L.lc = false; applyLayout(); } renderChecks(); } }, label,
+      id === "checks" ? (ne ? el("span", { class: "badge" }, ne) : nw ? el("span", { class: "badge w" }, nw) : null) : null));
+  const top = box.scrollTop; box.textContent = "";
   if (!S.project || S.project.source.kind === "none") return;
-  if (!fs.length) { box.append(el("div", { class: "empty ok" }, "All checks pass.")); return; }
-  for (const f of fs) box.append(el("div", { class: "find " + f.level, onclick: () => goWhere(f.where) }, el("span", { class: "l" }, f.level === "error" ? "ERROR" : "warn"), el("span", { class: "w", title: f.where }, f.where), el("span", {}, f.msg)));
+  if (S.ltab === "pose") {
+    box.append(el("div", { class: "row" }, el("button", { class: "small", title: "Put every joint back to 0", onclick: () => { S.pose = {}; buildOverlays(); renderChecks(); } }, "Rest pose"), el("span", { class: "dim" }, "drag a slider to swing a joint")), poseControls());
+  } else if (S.ltab === "stats") renderStats(box);
+  else if (!fs.length) box.append(el("div", { class: "empty ok" }, "All checks pass."));
+  else for (const f of fs) box.append(el("div", { class: "find " + f.level, onclick: () => goWhere(f.where) }, el("span", { class: "l" }, f.level === "error" ? "ERROR" : "warn"), el("span", { class: "w", title: f.where }, f.where), el("span", {}, f.msg)));
+  box.scrollTop = top;
 }
 function renderTabs() {
   const badge = (id) => { const fs = S.findings.filter((f) => tabOfWhere(f.where) === id), ne = fs.filter((f) => f.level === "error").length, nw = fs.length - ne; return ne ? el("span", { class: "badge" }, ne) : nw ? el("span", { class: "badge w" }, nw) : null; };
@@ -1560,11 +1762,11 @@ function renderTabs() {
 function renderDock(keepScroll) {
   const p = $("#dockbody"); if (!p || !S.project || !L.bottom || L.bc) return;
   const top = keepScroll ? p.scrollTop : 0;
-  p.textContent = ""; p.classList.toggle("sig", S.dock === "signals");
+  p.textContent = ""; p.classList.toggle("sig", S.dock === "signals"); p.classList.toggle("wide", S.dock === "audio");
   ({ signals: panelSignals, audio: panelAudio, model: panelModel, parts: panelParts, paint: panelPaint, joints: panelJoints, drive: panelDrive, controls: panelControls, extras: panelExtras, check: panelCheck })[S.dock](p);
   if (keepScroll) p.scrollTop = top;
 }
-const WHERE_TAB = { sound: "audio", body: "bodies", wheels: "drive", axle: "drive", bogie: "drive", wheel_drive: "drive", steer: "joints", roll_spring: "joints", container: "extras", tailgate: "extras", parts: "parts", joint: "joints", ram: "joints", pump: "joints", seat: "drive", engine: "drive", track_pair: "drive", hydrostatic_drive: "drive", hitch: "drive", grade_hold: "drive", control: "controls", filter: "controls", mod: "extras", item: "extras", model: "extras", recovery: "extras" };
+const WHERE_TAB = { sound: "audio", engine_voice: "audio", pump_voice: "audio", track_voice: "audio", klonk: "audio", horn: "audio", bed_voice: "audio", jolt_voice: "audio", drive_voice: "audio", body: "bodies", wheels: "drive", axle: "drive", bogie: "drive", wheel_drive: "drive", steer: "joints", roll_spring: "joints", container: "extras", tailgate: "extras", parts: "parts", joint: "joints", ram: "joints", pump: "joints", seat: "drive", engine: "drive", track_pair: "drive", hydrostatic_drive: "drive", hitch: "drive", grade_hold: "drive", control: "controls", filter: "controls", mod: "extras", item: "extras", model: "extras", recovery: "extras" };
 const tabOfWhere = (w) => WHERE_TAB[(w || "").split(/[\[. ]/)[0]] || "extras";
 let panelScroll = 0;
 function renderPanel(keepScroll) {
@@ -1575,7 +1777,7 @@ function renderPanel(keepScroll) {
   panelProperties(p);
   if (keepScroll) p.scrollTop = panelScroll;
   $("#welcome").hidden = !!(S.scene && S.scene.objects.length) || S.project.source.kind !== "none";
-  renderDock(keepScroll); renderOutliner();
+  renderDock(keepScroll); renderOutliner(); renderChecks();
 }
 
 function panelModel(p) {
@@ -1916,12 +2118,11 @@ function poseControls() {
     sl.addEventListener("input", () => { S.pose[key] = Number(sl.value); val.textContent = `${Number(sl.value).toFixed(1)}${unit}`; buildOverlays(); });
     box.append(el("div", { class: "row" }, el("label", { title: key }, key), sl, val));
   }
-  box.append(el("div", { class: "row" }, el("button", { class: "small", onclick: () => { S.pose = {}; buildOverlays(); renderPanel(true); } }, "Rest pose"),
-    el("span", { class: "help" }, "Bodies, their model parts, shapes and tow points swing with each joint. Points are stored in the rest pose.")));
+  box.append(el("div", { class: "help" }, "Bodies, their model parts, shapes and tow points swing with each joint. Points are stored in the rest pose."));
   return box;
 }
 const panelJoints = (p) => {
-  p.append(el("h3", {}, "Joints and rams"), ramTable(), el("h3", {}, "Pose preview"), poseControls());
+  p.append(el("h3", {}, "Joints and rams"), ramTable());
   p.append(el("div", { class: "help" }, "A joint lets its child body move against its parent: a hinge, a slider, or a gimbal (up to four axes at one point). Write each joint after the joint its parent hangs from. A ram on a joint axis moves it; a pump on the engine feeds the rams."));
   p.append(arraySection("joint", { titleOf: (j) => `${j.name || "joint"} (${j.kind}): ${j.parent} → ${j.child}` }), arraySection("pump"), arraySection("ram", { titleOf: (r) => `${r.name || "ram"} on ${r.joint || "?"}` }), arraySection("steer"), arraySection("roll_spring"));
 };
@@ -1951,7 +2152,7 @@ function panelExtras(p) {
   for (const t of ["container", "tailgate"]) p.append(arraySection(t));
   for (const t of ["lamp"]) p.append(arraySection(t));
   for (const t of ["wipers", "exhaust", "warning_light"]) p.append(singleSection(t));
-  for (const t of ["tell_tale", "key_fob", "driver", "screen", "light_bar", "engine_voice", "pump_voice", "track_voice", "klonk", "horn", "bed_voice", "jolt_voice", "drive_voice"]) p.append(arraySection(t));
+  for (const t of ["tell_tale", "key_fob", "driver", "screen", "light_bar"]) p.append(arraySection(t));
 }
 
 function panelCheck(p) {
@@ -2181,7 +2382,7 @@ addEventListener("beforeunload", (e) => { if (dirty) { e.preventDefault(); e.ret
   const ov = el("input", { type: "checkbox", checked: true }); ov.onchange = () => { S.showOverlays = ov.checked; buildOverlays(); };
   const gr = el("input", { type: "checkbox", checked: true }); gr.onchange = () => { grid.visible = axes.visible = gr.checked; redraw(); };
   vb.append(mode, el("label", {}, ex, "left-out"), el("label", {}, ov, "boxes"), el("label", {}, gr, "grid"),
-    el("button", { class: "small", title: "Put every joint back to 0", onclick: () => { S.pose = {}; buildOverlays(); renderPanel(true); } }, "Rest pose"),
+    el("button", { class: "small", title: "Put every joint back to 0", onclick: () => { S.pose = {}; buildOverlays(); renderChecks(); } }, "Rest pose"),
     el("button", { class: "small", onclick: () => { S.sel.size ? frameBox(selectionBox()) : frameAll(); } }, "Frame"));
   const views = { Back: [0, 0.15], Side: [Math.PI / 2, 0.1], Top: [0, 1.5], Front: [Math.PI, 0.15] };
   for (const [n, [y, pch]] of Object.entries(views)) vb.append(el("button", { class: "small", onclick: () => { orbit.yaw = y; orbit.pitch = pch; redraw(); } }, n));
@@ -2467,3 +2668,77 @@ if (new URLSearchParams(location.search).has("proptest")) {
 }
 // test hook: ?scrolltest checks that the outliner scrolls and keeps its place when it redraws
 if (new URLSearchParams(location.search).has("scrolltest")) setTimeout(async () => { const o = $("#outliner"), out = []; out.push(`client ${o.clientHeight} scroll ${o.scrollHeight} overflowY ${getComputedStyle(o).overflowY}`); o.scrollTop = 300; out.push(`after set: ${o.scrollTop}`); renderOutliner(); await new Promise((r) => setTimeout(r, 50)); out.push(`after redraw: ${o.scrollTop}`); outlinerPick("wheel_l_idler", false); await new Promise((r) => setTimeout(r, 50)); out.push(`after selecting a part: ${o.scrollTop}`); const pre = document.createElement("pre"); pre.id = "scrolltest"; pre.textContent = out.join("\n"); document.body.append(pre); }, 3500);
+// test hook: ?tabtest prints the bottom tabs' rectangles
+if (new URLSearchParams(location.search).has("tabtest")) setTimeout(() => { const pre = document.createElement("pre"); pre.id = "tabtest"; pre.textContent = [...document.querySelectorAll("#dtabs button")].map((b) => { const r = b.getBoundingClientRect(); return `${b.textContent.trim()}: x${Math.round(r.x)} w${Math.round(r.width)} scrollW ${b.scrollWidth} cls ${b.className}`; }).join("\n") + "\ndtabs " + JSON.stringify($("#dtabs").getBoundingClientRect()) ; document.body.append(pre); }, 3000);
+// test hook: ?newbody[=part] opens the New body dialog, optionally with a part selected
+if (new URLSearchParams(location.search).has("newbody")) { const t = setInterval(() => { if (!S.scene || !S.project) return; clearInterval(t); setTimeout(() => { const p = new URLSearchParams(location.search).get("newbody"); if (p) S.sel = new Set([p]); newBodyDialog(); }, 600); }, 200); }
+// test hooks: ?ltab=pose|stats picks the bottom-left tab; ?navtest drives the outliner with the keyboard and the reveal-on-select
+{ const q = new URLSearchParams(location.search).get("ltab"); if (q) S.ltab = q; }
+if (new URLSearchParams(location.search).has("navtest")) {
+  const t = setInterval(() => {
+    if (!S.scene || !S.project) return; clearInterval(t);
+    setTimeout(async () => {
+      const out = [], o = $("#outliner"), key = (k) => o.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+      const selName = () => document.querySelector("#outliner .tr.sel .nm")?.textContent;
+      key("ArrowDown"); out.push("down 1: " + selName()); key("ArrowDown"); out.push("down 2: " + selName()); key("ArrowDown"); out.push("down 3: " + selName()); key("ArrowUp"); out.push("up: " + selName());
+      key("End"); out.push("end: " + selName() + ` top ${o.scrollTop}`); key("Home"); out.push("home: " + selName() + ` top ${o.scrollTop}`);
+      o.scrollTop = 0; S.outOpen.add("b:track_frame"); outlinerPick("wheel_r_sprocket", false);
+      await new Promise((r) => setTimeout(r, 80));
+      const row = document.querySelector("#outliner .tr.sel"), ob = o.getBoundingClientRect(), rb = row?.getBoundingClientRect();
+      out.push(`select a far part from outside: row visible ${!!rb && rb.top >= ob.top - 1 && rb.bottom <= ob.bottom + 1} (scrollTop ${o.scrollTop})`);
+      const pre = document.createElement("pre"); pre.id = "navtest"; pre.textContent = out.join("\n"); document.body.append(pre);
+    }, 600);
+  }, 200);
+}
+// test hook: ?graphtest drives the signal graph with mouse events: move a node, link two, add by right-click, disconnect
+if (new URLSearchParams(location.search).has("graphtest")) {
+  const t = setInterval(() => {
+    if (!S.scene || !S.project || !GRAPH_EL?.isConnected || !GRAPH_EL._model) return; clearInterval(t);
+    setTimeout(async () => {
+      const out = [], errs = [], wait = (ms = 80) => new Promise((r) => setTimeout(r, ms));
+      window.addEventListener("error", (e) => errs.push(e.message));
+      const ev = (type, x, y, extra = {}) => new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, ...extra });
+      const node = (key) => GRAPH_EL.querySelector(`g[data-node="${key}"]`);
+      const center = (el2) => { const r = el2.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; };
+      try {
+        // 1. move a node, snapped
+        let c = center(node("control:stick").querySelector("rect"));
+        node("control:stick").dispatchEvent(ev("mousedown", c.x, c.y));
+        window.dispatchEvent(ev("mousemove", c.x + 103, c.y + 47)); window.dispatchEvent(ev("mouseup", c.x + 103, c.y + 47)); await wait(120);
+        const gp = S.project.graphPos?.["control:stick"];
+        out.push(`moved (snap on): ${JSON.stringify(gp)} multiples of 25: ${gp && gp.x % 25 === 0 && gp.y % 25 === 0}`);
+        // 2. the same without snapping
+        S.graphSnap = false; c = center(node("control:stick").querySelector("rect"));
+        node("control:stick").dispatchEvent(ev("mousedown", c.x, c.y)); window.dispatchEvent(ev("mousemove", c.x + 13, c.y + 7)); window.dispatchEvent(ev("mouseup", c.x + 13, c.y + 7)); await wait(120);
+        const gp2 = S.project.graphPos["control:stick"]; out.push(`moved (snap off): ${JSON.stringify(gp2)} (was ${JSON.stringify(gp)})`); S.graphSnap = true;
+        // 3. link: drag from lift's output port onto bucket_ram, choose ask
+        const ramBefore = item().ram.find((r) => r.name === "slew_ram").ask;
+        const port = node("control:lift").querySelector('[data-port="out"]'), pc = center(port), target = center(node("ram:slew_ram").querySelector("rect"));
+        port.dispatchEvent(ev("mousedown", pc.x, pc.y)); window.dispatchEvent(ev("mousemove", target.x, target.y)); await wait(80);
+        out.push(`link preview drawn: ${!!GRAPH_EL.querySelector('path[stroke-dasharray="6 4"]')}`);
+        window.dispatchEvent(ev("mouseup", target.x, target.y)); await wait(80);
+        const items = [...document.querySelectorAll(".menu-pop .mi")].map((b) => b.textContent.trim());
+        out.push(`link menu: ${items.join(" | ")}`);
+        [...document.querySelectorAll(".menu-pop .mi")].find((b) => /^ask ← lift\.value/.test(b.textContent.trim()))?.click(); await wait(120);
+        out.push(`slew_ram.ask: ${ramBefore} -> ${item().ram.find((r) => r.name === "slew_ram").ask}`);
+        // 4. disconnect that edge from its right-click menu
+        const hits = [...GRAPH_EL.querySelectorAll('path[stroke="transparent"]')]; let cleared = false;
+        for (const h of hits.filter((x) => x.dataset.b === "ram:slew_ram")) { const r = h.getBoundingClientRect(); h.dispatchEvent(ev("contextmenu", r.x + r.width / 2, r.y + r.height / 2, { button: 2 })); const mi = [...document.querySelectorAll(".menu-pop .mi")].find((b) => /clear ask/.test(b.textContent)); if (mi) { mi.click(); cleared = true; break; } document.querySelector(".menu-pop")?.remove(); }
+        await wait(120); out.push(`disconnect: cleared=${cleared} ask now ${JSON.stringify(item().ram.find((r) => r.name === "slew_ram").ask)}`);
+        item().ram.find((r) => r.name === "slew_ram").ask = ramBefore; changed(); renderPanel(true); await wait(80);
+        // 5. add a control by right-click on the background
+        const nControl = (item().control || []).length, svg = GRAPH_EL.querySelector("svg"), sr = svg.getBoundingClientRect();
+        svg.dispatchEvent(ev("contextmenu", sr.x + 60, sr.y + sr.height - 60, { button: 2 })); await wait(60);
+        const addItems = [...document.querySelectorAll(".menu-pop .mi")].map((b) => b.textContent.trim());
+        out.push(`add menu: ${addItems.slice(0, 6).join(", ")} ... (${addItems.length})`);
+        [...document.querySelectorAll(".menu-pop .mi")].find((b) => b.textContent.trim() === "Control" || /^Controls?$/.test(b.textContent.trim()))?.click(); await wait(150);
+        const newRow = (item().control || []).slice(-1)[0], key = `control:${newRow?.name}`;
+        out.push(`controls ${nControl} -> ${(item().control || []).length}; new "${newRow?.name}" at ${JSON.stringify(S.project.graphPos?.[key])}; node drawn: ${!!node(key)}`);
+        // 6. reset the layout
+        [...document.querySelectorAll(".dock-tools button")].find((b) => b.textContent === "Auto layout")?.click(); await wait(120);
+        out.push(`auto layout: graphPos ${JSON.stringify(S.project.graphPos)}`);
+      } catch (e) { errs.push(e.stack || String(e)); }
+      const pre = document.createElement("pre"); pre.id = "graphtest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
+    }, 800);
+  }, 200);
+}

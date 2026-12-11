@@ -234,3 +234,33 @@ canvas.wave{background:#101116;border-radius:4px;width:160px;height:26px}
 .pgroup{margin:6px 0 10px}
 .pparts{max-height:150px;overflow:auto;border:1px solid var(--line);border-radius:6px;background:var(--bg);margin:4px 0}
 .pparts .pr{display:flex;gap:8px;padding:2px 8px}.pparts .pr span:last-child{margin-left:auto;color:var(--dim);font-size:11px}
+
+#dhead .sp{display:none}
+.wiz .row>label{width:128px}.wiz .wizgo{margin-top:12px}.wiz [hidden]{display:none}
+.row[hidden]{display:none}
+#viewbar{flex-wrap:wrap}#viewbar label,#viewbar button,#viewbar select{white-space:nowrap}
+
+/* ---- bottom-left: checks, pose, stats */
+#lhead{padding:0 4px 0 6px}#lhead .sp{display:none}
+#ltabs{display:flex;align-items:stretch;height:100%;flex:1;min-width:0}
+#ltabs button.dt{padding:0 10px;flex:none}
+#console .row>label{width:78px;font-size:11.5px}#console .row .dim{font-size:11px}
+#console input[type=range]{min-width:0;flex:1}
+.sgh{display:flex;align-items:center;gap:6px;padding:7px 4px 3px;margin-top:4px;color:var(--dim);font-size:10px;text-transform:uppercase;letter-spacing:.09em;cursor:pointer;user-select:none}
+.sgh .ch{width:12px;font-size:9px;text-align:center}.sgh:hover{color:var(--fg)}
+.stat{display:flex;align-items:baseline;gap:8px;padding:3px 6px;border-radius:4px;position:relative;--f:0%}
+.stat.hasbar{background:linear-gradient(to right,#2fd3a01f var(--f),transparent var(--f))}
+.stat.hasbar.warn{background:linear-gradient(to right,#f0b8402e var(--f),transparent var(--f))}
+.stat.hasbar.over{background:linear-gradient(to right,#ff65722e var(--f),transparent var(--f))}
+.stat .sl{flex:1;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.stat .sv{color:var(--fg);font-variant-numeric:tabular-nums;white-space:nowrap}
+.stat .sv.bad{color:var(--err)}.stat .so{color:var(--dim);font-size:10.5px;min-width:56px;text-align:right}
+#outliner:focus{outline:none}#outliner:focus-visible{box-shadow:inset 0 0 0 1px #2fd3a044}
+
+/* ---- audio tool: two columns */
+#dockbody.wide>*{max-width:none}
+.audio-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:12px 36px;align-items:start}
+.audio-cols .acol{min-width:0}.audio-cols .acol>h3:first-child{margin-top:0;padding-top:0;border-top:0}
+
+/* ---- editable graph */
+#graph svg [data-port]{opacity:.9}#graph svg [data-port]:hover{fill:#2fd3a0}
+.dock-tools input[type=checkbox]{margin-right:4px}
