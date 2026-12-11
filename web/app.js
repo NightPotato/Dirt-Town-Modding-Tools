@@ -1091,8 +1091,6 @@ function drawGraph(host) {
   svg.append(svgEl("defs", {}, minor, major), svgEl("rect", { width: "100%", height: "100%", fill: "url(#ggrid)" }), svgEl("rect", { width: "100%", height: "100%", fill: "url(#ggrid5)" }), world);
   const applyPan = () => { const t = `translate(${pan.x} ${pan.y}) scale(${pan.k})`; const zl = host.querySelector(".zoomlbl"); if (zl) zl.textContent = Math.round(pan.k * 100) + "%"; world.setAttribute("transform", t); minor.setAttribute("patternTransform", t); major.setAttribute("patternTransform", t); };
   applyPan(); host._applyPan = applyPan;
-  const titles = ["Controls", "Travel mix", "Drive, rams, hitch", "Skeleton, engine, pump", "Voices and screens"];
-  used.forEach(([ci], xi) => world.append(svgEl("text", { x: PAD + xi * GX, y: PAD, fill: "#7f8490", "font-size": 11 }, titles[ci])));
   const edgeEls = [];
   g.edges.forEach(([a, b, label, kind, field], ei) => {
     const pa = pos.get(a), pb = pos.get(b); if (!pa || !pb) return;
