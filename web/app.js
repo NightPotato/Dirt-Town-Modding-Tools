@@ -3418,3 +3418,5 @@ if (new URLSearchParams(location.search).has("updatetest")) {
     const pre = document.createElement("pre"); pre.id = "updatetest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
   }, 800);
 }
+// test hook: ?libtest opens the project library dialog (for a screenshot of it)
+if (new URLSearchParams(location.search).has("libtest")) setTimeout(() => libraryDialog(), 900);

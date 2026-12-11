@@ -320,3 +320,8 @@ canvas.wave{background:#101116;border-radius:4px;width:160px;height:26px}
 .mzone{padding:6px 12px;border:1px dashed var(--acc);border-radius:8px;color:var(--acc);font-size:11.5px;cursor:pointer;user-select:none}
 .ctools label{white-space:nowrap}.ctools .lg{display:flex;align-items:center;gap:4px}
 .row>label.lg{width:auto;overflow:visible;text-overflow:clip;color:var(--fg)}
+/* the start card fits the room the viewport has (the bottom dock can take most of it) and scrolls inside itself */
+#welcome{box-sizing:border-box;padding:12px}
+#welcome .card{box-sizing:border-box;max-height:100%;overflow:auto;display:flex;flex-direction:column}
+#welcome .start-card .lib{display:flex;flex-direction:column;min-height:0}
+#welcome .start-card .lib .recent{max-height:none;overflow:visible}
