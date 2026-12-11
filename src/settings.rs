@@ -13,6 +13,8 @@ pub struct Settings {
     #[serde(default)] pub skip_version: Option<String>,
     /// Leave the Outliner's "Left out of the model" section out of the tree.
     #[serde(default)] pub hide_left_out: Option<bool>,
+    /// How many edits Undo can step back through (0 turns it off); 50 when not set.
+    #[serde(default)] pub undo_steps: Option<u32>,
 }
 
 pub fn home() -> PathBuf {

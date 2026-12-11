@@ -280,7 +280,7 @@ fn state_json(st: &State) -> Value {
            "mesh": st.mesh_info, "rig": st.rig, "hasScene": st.scene["objects"].as_array().map(|a| !a.is_empty()).unwrap_or(false),
            "blender": blender::find(st.settings.blender.as_deref()).map(|p| p.to_string_lossy().to_string()),
            "official": {"tools": official::find_tools(st.settings.official_tools.as_deref()).map(|p| p.to_string_lossy().to_string()), "uv": official::find_uv().map(|p| p.to_string_lossy().to_string())},
-           "settings": {"checkUpdates": st.settings.check_updates.unwrap_or(true), "hideLeftOut": st.settings.hide_left_out.unwrap_or(false), "blender": st.settings.blender, "lastDir": st.settings.last_dir, "officialTools": st.settings.official_tools,
+           "settings": {"checkUpdates": st.settings.check_updates.unwrap_or(true), "hideLeftOut": st.settings.hide_left_out.unwrap_or(false), "undoSteps": st.settings.undo_steps.unwrap_or(50), "blender": st.settings.blender, "lastDir": st.settings.last_dir, "officialTools": st.settings.official_tools,
                          "recent": st.settings.recent.iter().map(|r| { let mut r = r.clone(); r["exists"] = json!(r["path"].as_str().map(|p| Path::new(p).exists()).unwrap_or(false)); r }).collect::<Vec<_>>()}})
 }
 
@@ -343,6 +343,7 @@ pub fn handle(st: &Mutex<State>, method: &Method, url: &str, body: &[u8]) -> Rep
             s.settings.official_tools = b["officialTools"].as_str().filter(|x| !x.is_empty()).map(String::from);
             if let Some(c) = b["checkUpdates"].as_bool() { s.settings.check_updates = Some(c); }
             if let Some(c) = b["hideLeftOut"].as_bool() { s.settings.hide_left_out = Some(c); }
+            if let Some(n) = b["undoSteps"].as_u64() { s.settings.undo_steps = Some(n.min(500) as u32); }
             s.settings.save();
             json_reply(state_json(&s))
         }

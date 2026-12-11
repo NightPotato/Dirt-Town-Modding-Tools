@@ -50,6 +50,7 @@ const S = { schema: null, project: null, path: null, findings: [], mesh: null, b
 let saveTimer = null, dirty = false;
 
 function changed(rebuild = true) {
+  undoSoon();
   // the model's axes or offset moved: draw its geometry again where they put it
   { const sig = JSON.stringify([item().model?.axes, item().model?.offset]);
     if (S.scene && S.project && S.modelSig !== sig) { S.modelSig = sig; clearTimeout(S.reloadT); S.reloadT = setTimeout(() => loadScene().then(() => { buildOverlays(); applyObjectStyles(); }), 200); } }
@@ -67,9 +68,50 @@ async function pushProject() {
     if (S.rtab === "check") renderPanel(true);
   } catch (e) { toast(e.message, true); }
 }
+// ---- undo and redo: a snapshot of the whole project before each burst of edits (edits less than UNDO_GAP ms apart are one step)
+S.undo = { past: [], future: [], cur: null, at: 0, timer: 0, busy: false };
+const UNDO_GAP = 600;
+const undoLimit = () => Math.max(0, Math.min(500, Math.floor(Number(S.settings?.undoSteps ?? 50)) || 0));
+function undoReset() { const u = S.undo; clearTimeout(u.timer); u.timer = 0; u.past = []; u.future = []; u.at = 0; u.cur = S.project && undoLimit() ? JSON.stringify(S.project) : null; }
+function undoSoon() { const u = S.undo; if (u.busy || u.timer) return; u.timer = setTimeout(undoRecord, 120); }
+function undoRecord() {
+  const u = S.undo; clearTimeout(u.timer); u.timer = 0; if (u.busy || !S.project) return;
+  if (!undoLimit()) { u.cur = null; u.past = []; u.future = []; return; }
+  const now = JSON.stringify(S.project);
+  if (u.cur === null) { u.cur = now; return; }
+  if (now === u.cur) return;
+  const t = performance.now();
+  if (!u.past.length || t - u.at > UNDO_GAP) { u.past.push(u.cur); if (u.past.length > undoLimit()) u.past.splice(0, u.past.length - undoLimit()); }
+  u.cur = now; u.at = t; u.future = [];
+}
+function undoTrim() { const u = S.undo, lim = undoLimit(); if (!lim) { u.past = []; u.future = []; u.cur = null; return; } if (u.cur === null && S.project) u.cur = JSON.stringify(S.project); if (u.past.length > lim) u.past.splice(0, u.past.length - lim); if (u.future.length > lim) u.future.splice(0, u.future.length - lim); }
+function undoStep(dir) { // -1 undoes, +1 redoes
+  const u = S.undo; if (!S.project || S.project.source.kind === "none") return false; undoRecord();
+  const from = dir < 0 ? u.past : u.future, to = dir < 0 ? u.future : u.past;
+  if (!from.length) { toast(undoLimit() ? (dir < 0 ? "Nothing to undo." : "Nothing to redo.") : "Undo is switched off (Settings → Undo steps).", false); return false; }
+  to.push(u.cur); if (to.length > undoLimit()) to.splice(0, to.length - undoLimit());
+  u.cur = from.pop(); u.at = 0; u.busy = true;
+  try {
+    S.project = JSON.parse(u.cur);
+    if (S.osel && !item()[S.osel.table]?.[S.osel.index]) S.osel = null;
+    if (S.selOverlay && !item()[S.selOverlay.table]?.[S.selOverlay.index]) S.selOverlay = null;
+    changed(); renderTabs(); renderPanel(true); renderOutliner(); renderChecks(); refreshFloats();
+    toast(dir < 0 ? `Undone (${u.past.length} more)` : `Redone (${u.future.length} more)`);
+  } finally { u.busy = false; }
+  return true;
+}
+function editMenu(anchor) {
+  const u = S.undo, on = !!S.project && S.project.source.kind !== "none"; undoRecord();
+  menu(anchor, [
+    { label: "Undo", hint: "Ctrl+Z", disabled: !on || !u.past.length, run: () => undoStep(-1) },
+    { label: "Redo", hint: "Ctrl+Shift+Z", disabled: !on || !u.future.length, run: () => undoStep(1) },
+    "-", { head: !undoLimit() ? "Undo is off (Settings)" : `${u.past.length} step${u.past.length === 1 ? "" : "s"} back, ${u.future.length} forward · keeps ${undoLimit()}` },
+  ]);
+}
 function applyState(st) {
   S.items = st.items || []; S.activeItem = st.activeItem || 0; S.rig = st.rig || null; S.project = st.project; S.path = st.path; S.findings = st.findings; S.mesh = st.mesh; S.blender = st.blender; S.official = st.official || {}; S.settings = st.settings;
   $("#status").textContent = S.path ? S.path.split(/[\\/]/).pop() : "not saved";
+  if (!S.undo.cur || JSON.stringify(S.project) !== S.undo.cur) undoReset(); // a project that came from the server starts a fresh history (a settings reply with the same project keeps it)
 }
 const item = () => S.project.item;
 const tbl = (name) => item()[name];
@@ -2755,9 +2797,10 @@ function settingsDialog() {
   const inp = el("input", { type: "text", value: S.settings.blender || "", placeholder: S.blender || "auto-detect", style: "width:100%" });
   const upd = el("input", { type: "checkbox" }); upd.checked = S.settings.checkUpdates !== false;
   const hideLeft = el("input", { type: "checkbox" }); hideLeft.checked = S.settings.hideLeftOut === true;
+  const undoN = el("input", { type: "number", min: 0, max: 500, step: 1, value: S.settings.undoSteps ?? 50, style: "width:80px" });
   const tin = el("input", { type: "text", value: S.settings.officialTools || "", placeholder: (S.official && S.official.tools) || "folder holding mod_build.py", style: "width:100%" });
-  modal("Settings", el("div", {}, el("div", { class: "row" }, el("label", {}, "Blender"), inp), el("div", { class: "row" }, el("label", {}, "Official tools"), tin), el("div", { class: "row" }, el("label", {}, "Outliner"), el("label", { class: "lg", style: "width:auto", title: "Parts you have left out of the model stay in the project; they just are not listed" }, hideLeft, "hide the “Left out of the model” section")), el("div", { class: "row" }, el("label", {}, "Updates"), el("label", { class: "lg", style: "width:auto" }, upd, "look for a new release when the program starts"), el("button", { class: "small", onclick: () => checkForUpdates(true) }, "Check now")), el("div", { class: "help" }, `Tools: ${(S.official && S.official.tools) || "not found"}. uv: ${(S.official && S.official.uv) || "not found"} (needed for the walk surface and far copy).`), el("div", { class: "help" }, S.blender ? `Using: ${S.blender}` : "Blender was not found. Install it (3.6 or newer) or enter the path to the blender executable.")),
-    [{ label: "Cancel" }, { label: "Save", primary: true, run: async (c) => { try { applyState(await api("settings", { blender: inp.value, officialTools: tin.value, checkUpdates: upd.checked, hideLeftOut: hideLeft.checked })); c(); toast("Saved."); } catch (e) { toast(e.message, true); } } }]);
+  modal("Settings", el("div", {}, el("div", { class: "row" }, el("label", {}, "Blender"), inp), el("div", { class: "row" }, el("label", {}, "Official tools"), tin), el("div", { class: "row" }, el("label", {}, "Undo steps"), undoN, el("span", { class: "dim" }, "edits Undo can step back through (0 turns it off)")), el("div", { class: "row" }, el("label", {}, "Outliner"), el("label", { class: "lg", style: "width:auto", title: "Parts you have left out of the model stay in the project; they just are not listed" }, hideLeft, "hide the “Left out of the model” section")), el("div", { class: "row" }, el("label", {}, "Updates"), el("label", { class: "lg", style: "width:auto" }, upd, "look for a new release when the program starts"), el("button", { class: "small", onclick: () => checkForUpdates(true) }, "Check now")), el("div", { class: "help" }, `Tools: ${(S.official && S.official.tools) || "not found"}. uv: ${(S.official && S.official.uv) || "not found"} (needed for the walk surface and far copy).`), el("div", { class: "help" }, S.blender ? `Using: ${S.blender}` : "Blender was not found. Install it (3.6 or newer) or enter the path to the blender executable.")),
+    [{ label: "Cancel" }, { label: "Save", primary: true, run: async (c) => { try { applyState(await api("settings", { blender: inp.value, officialTools: tin.value, checkUpdates: upd.checked, hideLeftOut: hideLeft.checked, undoSteps: Math.max(0, Math.min(500, Math.floor(Number(undoN.value)) || 0)) })); undoTrim(); renderOutliner(); c(); toast("Saved."); } catch (e) { toast(e.message, true); } } }]);
 }
 
 // ---------------------------------------------------------------- top bar, view bar, boot
@@ -2850,6 +2893,7 @@ function fileMenu(anchor) {
 }
 function setupShell() {
   $("#m-file").onclick = (e) => fileMenu(e.currentTarget);
+  $("#m-edit").onclick = (e) => editMenu(e.currentTarget);
   $("#b-settings").onclick = settingsDialog;
   $("#q-save").onclick = saveProject;
   $("#q-export").onclick = () => goTab("check");
@@ -2858,6 +2902,10 @@ function setupShell() {
   addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); e.shiftKey ? saveAsDialog() : saveProject(); }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "o") { e.preventDefault(); libraryDialog(); }
+    // undo and redo (a text box keeps its own: Ctrl+Z there undoes typing)
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key.toLowerCase() === "z" || e.key.toLowerCase() === "y") && !e.target.closest?.("input, textarea, select, [contenteditable]") && $("#modal")?.hidden !== false) {
+      e.preventDefault(); undoStep(e.key.toLowerCase() === "y" || e.shiftKey ? 1 : -1);
+    }
   });
   if (!TAURI) { $("#winctl").hidden = true; return; }
   // the window has no frame of its own: this bar drags it, and thin edges resize it
@@ -3548,6 +3596,49 @@ if (new URLSearchParams(location.search).has("bigtest")) {
         out.push(`hideLeftOut off: rows ${S.outRows.length}`); bindOf = origBind;
       } catch (e) { errs.push(e.stack || String(e)); }
       const pre = document.createElement("pre"); pre.id = "bigtest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
+    }, 800);
+  }, 200);
+}
+// test hook: ?undotest edits, undoes, redoes and checks the limit and what the server holds
+if (new URLSearchParams(location.search).has("undotest")) {
+  const t = setInterval(() => {
+    if (!S.scene || !S.project) return; clearInterval(t);
+    setTimeout(async () => {
+      const out = [], errs = [], wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const mass = () => item().body[0].mass, onServer = async () => (await api("state")).project.item.body[0].mass;
+      try {
+        const m0 = mass(); out.push(`start: mass ${m0}, history ${S.undo.past.length}/${S.undo.future.length}, limit ${undoLimit()}`);
+        item().body[0].mass = m0 + 100; changed(); await wait(900);   // a pause: its own step
+        item().body[0].mass = m0 + 200; changed(); await wait(1000);   // a pause: a new step
+        out.push(`after two edits: mass ${mass()}, past ${S.undo.past.length}`);
+        undoStep(-1); await wait(600); out.push(`undo: mass ${mass()} (want ${m0 + 100}), server has ${await onServer()}, future ${S.undo.future.length}`);
+        undoStep(-1); await wait(600); out.push(`undo again: mass ${mass()} (want ${m0}), server has ${await onServer()}`);
+        const none = undoStep(-1); out.push(`nothing left: returned ${none}`);
+        undoStep(1); undoStep(1); await wait(600); out.push(`redo twice: mass ${mass()} (want ${m0 + 200}), server has ${await onServer()}`);
+        // a new edit after an undo drops the redo branch
+        undoStep(-1); item().body[0].mass = m0 + 7; changed(); await wait(1000); out.push(`edit after undo: future cleared ${S.undo.future.length === 0}`);
+        // two quick edits are one step
+        const p = S.undo.past.length; item().body[0].mass = m0 + 8; changed(); await wait(150); item().body[0].mass = m0 + 9; changed(); await wait(1000);
+        out.push(`two quick edits: ${S.undo.past.length - p} step(s)`);
+        // the limit
+        S.settings.undoSteps = 3; undoTrim(); for (let i = 1; i <= 6; i++) { item().body[0].mass = m0 + 1000 + i; changed(); await wait(900); }
+        out.push(`limit 3 after 6 edits: past ${S.undo.past.length}`);
+        for (let i = 0; i < 5; i++) undoStep(-1);
+        out.push(`five undos reach mass ${mass()} (want ${m0 + 1003}, three steps back)`);
+        // the keyboard
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true })); await wait(300);
+        const kz = mass(); window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true })); await wait(300);
+        out.push(`Ctrl+Z then Ctrl+Shift+Z: ${kz} -> ${mass()}`);
+        // typing in a field keeps the browser's own undo
+        const inp = document.createElement("input"); document.body.append(inp); inp.focus(); const before = S.undo.past.length;
+        inp.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true })); inp.remove();
+        out.push(`Ctrl+Z in a text box left the history alone: ${S.undo.past.length === before}`);
+        // switched off
+        S.settings.undoSteps = 0; undoTrim(); item().body[0].mass = m0 + 55; changed(); await wait(300);
+        out.push(`off: past ${S.undo.past.length}, undo returns ${undoStep(-1)}`);
+        S.settings.undoSteps = 50; undoTrim(); item().body[0].mass = m0; changed(); await wait(300);
+      } catch (e) { errs.push(e.stack || String(e)); }
+      const pre = document.createElement("pre"); pre.id = "undotest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
     }, 800);
   }, 200);
 }
