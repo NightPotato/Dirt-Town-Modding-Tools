@@ -146,6 +146,17 @@ The **Drive** tab opens with *How the drive is wired*: the seat, engine, drive a
 * **drag from the dot on one node's edge onto another node** to link them; a menu lists the inputs of the target that take it (for example `ask ← lift.value`);
 * right-click a line to disconnect it, or a node to edit or delete it.
 
+### Trucks and other road machines
+
+A machine on wheels has two kinds of drive. The **wheel drive** is the loader's and hauler's: an engine turns the axles through gears it picks itself. The **road drive** (Drive tab → *Road drive* → **+ Add**) is the game truck's: the *first* axle steers (both wheels at one angle, up to `steer_max_deg`), the axles behind it are driven, and the gear is chosen off the speed. A machine has one drive, never two.
+
+* A road drive reads the **axles in the file's order**: the steered one first, then the driven ones. They must be the machine's first axles (body by body, each body's axles in the order they are listed); **+ Add** fills them in for you.
+* Its engine has **no `power` and no governor**: the push is the road drive's own `engine_torque` through the `gear_ratios`. Adding a road drive removes those two keys from the engine, and the check refuses them if you put them back.
+* Wire its inputs like any unit: `throttle` from the drive control, `brake`, `park` (the handbrake) and `steer`. It publishes `speed`, `load`, `brake` and `pedal`.
+* A driver on a steering wheel (**Extras → Driver → + Steering wheel rim**) needs a road drive: the wheel turns with its steer and the hands go over it. A shift lever can be given to the right hand.
+
+Other rows the truck uses, all under **Drive** and **Extras**: **Passenger seats** (up to 32, one by the window with `sill`), a **Winch** (a drum on the first body, worked by a control's value), a **Deck** that carries a loose dirt bike, **Tow rings** on recovery points that name a ring part, and up to eight things hanging in the cab (a key fob, shoulder belts). The seat also takes the chase-camera keys (`chase_set`, `chase_speed_full` ...). The ranges and rules are the developers'; every one is checked, so the **Checks** list tells you what a row still needs.
+
 ### Controls: what the player presses
 
 **Tools → Controls…** opens the Controls window: one row per control with its keyboard & mouse, gamepad and joystick/wheel bindings.
@@ -186,6 +197,8 @@ The game takes **mono, 16-bit PCM WAV, 8 to 96 kHz, 0.05 to 30 s, up to 4 MB a f
 **Tools → Scripts…** opens the script editor: three tabs for the three entry points (**Step**, **Cab**, **Render**). Each tab shows the file, a plain text editor with line numbers, the cursor position and the size against the 64 KB limit, and a hint when the file lacks its function (a step script needs `function step(dt)`, and so on).
 
 ![The Scripts window](images/09-scripts-window.png)
+
+The text is coloured as Luau (comments, strings, numbers, keywords, built-ins such as `machine`, and function names), and dragging the window is smooth because it moves as one layer.
 
 *Create the … script* makes the file from a small template. Your edits live in the project and are written into the exported mod; the original file is never changed. **Reload from file** drops your edits; **Remove** stops using the script.
 
@@ -238,6 +251,7 @@ Copy the exported folder into the game's mods folder and start the game. If the 
 | `H` / `Shift+H` / `Alt+H` | Hide the selection / isolate it / show everything |
 | `W` `E` `R` | Move, size, rotate handles on a selected box |
 | `Delete` / `Ctrl+D` | Delete / duplicate the selected box |
+| `Ctrl+Z` / `Ctrl+Shift+Z` (or `Ctrl+Y`) | Undo / redo (Edit menu). Inside a text box they undo typing instead. |
 | `Space` over the graph | Add a unit where the mouse is |
 | `↑` `↓` `Home` `End` in the Outliner | Move the selection; `←` `→` close and open a body |
 | Right-click | Context menus in the viewport, Outliner and graph |
@@ -253,6 +267,8 @@ Copy the exported folder into the game's mods folder and start the game. If the 
 | A body's parts do not move with its joint in the Pose tab | They ride another body: select them and **Assign to body**. |
 | Parts missing from the Outliner | A `.blend` object hidden in Blender starts out *left out*: look under "Left out of the model" and drag it onto a body. |
 | The mesh is over 16 MB | The export log shows its size (the Stats tab shows it for a mod you opened). Remove parts you do not need, or lower detail in Blender. |
+| A mistake you cannot find | **Edit → Undo** steps back through your edits (how many it keeps is **Settings → Undo steps**). |
+| A long parts list is slow to scroll | It is drawn a window at a time, so thousands of parts are fine. **Settings → Outliner** can hide the *Left out of the model* section entirely. |
 | A sound is refused | Audio tab: use **Convert to game format**. |
 | Walk surface or far copy "skipped" | Install `uv` (and a C++ compiler for the far copy), or run inside `nix develop`. |
 | The check says a name is not an id | Ids are 1 to 32 of `a-z 0-9 _`, starting with a letter, not ending in `_` or a digit. |

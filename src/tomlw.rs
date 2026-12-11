@@ -148,7 +148,7 @@ mod tests {
 
     #[test]
     fn real_items_survive() {
-        for p in ["/home/devon/Downloads/dirt-town-mods/examples/crawler_dozer/crawler_dozer.toml"] { roundtrip(p); }
+        for p in ["../../Ref/official/examples_f2/crawler_dozer/crawler_dozer.toml", "../../Ref/official/examples_f2/articulated_hauler/articulated_hauler.toml", "../../Ref/official/examples_f2/flatbed_truck/flatbed_truck.toml"] { roundtrip(p); }
     }
 }
 

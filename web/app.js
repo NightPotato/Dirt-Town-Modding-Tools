@@ -967,6 +967,8 @@ function card(title, bodyEl, { sel, onSelect, actions = [], collapsed } = {}) {
   const c = el("div", { class: "card" + (sel ? " sel" : "") + (collapsed ? " collapsed" : "") }, hd, el("div", { class: "bd" }, bodyEl));
   return c;
 }
+// the axles in the order a road drive reads them: body by body in the file's order, each body's axles in theirs
+function roadAxleOrder() { const ax = item().axle || []; return bodies().flatMap((b) => ax.filter((a) => a.body === b.name).map((a) => a.name)); }
 function arraySection(table, { child, parentObj, parentIndex, titleOf, extra, only } = {}) {
   const spec = specOf(table, child);
   const arr = child ? parentObj[child] || [] : item()[table] || []; // not stored until a row is added: an empty list is not a valid value
@@ -990,6 +992,12 @@ function arraySection(table, { child, parentObj, parentIndex, titleOf, extra, on
     if (table === "axle") { const last = arr[arr.length - 1]; o.name = uniqueId("axle", arr.map((x) => x.name)); o.body = last?.body || bn[0]?.name; o.z = last ? r3(last.z - 1.5) : 0; o.y = last?.y ?? 0.8; o.track = last?.track ?? 2; if (last?.mount) o.mount = last.mount; }
     if (table === "bogie") { const ax = item().axle || []; o.name = uniqueId("bogie", arr.map((x) => x.name)); o.axles = ax.slice(-2).map((a) => a.name); o.pitch_max_deg = 20; o.rate = 0.6; }
     if (table === "wheel_drive") { o.name = "drive"; o.engine = item().engine?.[0]?.name || ""; o.axles = (item().axle || []).map((a) => a.name); o.throttle = "throttle.value"; o.brake = signalList().find((s) => s === "brake.value") || undefined; o.rimpull = 100000; o.top_speed = 12; if (o.brake === undefined) delete o.brake; }
+    if (table === "road_drive") {
+      o.name = "drive"; o.engine = item().engine?.[0]?.name || ""; o.axles = roadAxleOrder().slice(0, 2); o.throttle = "throttle.value";
+      for (const k of ["brake", "park", "steer"]) { const sg = signalList().find((x) => x === k + ".value"); if (sg) o[k] = sg; }
+      const e = item().engine?.[0]; if (e && (e.power !== undefined || e.governor)) { delete e.power; delete e.governor; toast("An engine on a road drive has no power or governor: removed them from the engine."); }
+    }
+    if (table === "passenger_seat") { o.body = item().seat?.[0]?.body || bn[0]?.name; o.at = [-0.45, 0.2, 0.8]; }
     if (table === "steer") { const j = joints().find((x) => x.kind === "articulation"); const m = (j?.axes || []).find((a) => a.hz); o.name = uniqueId("steering", arr.map((x) => x.name)); o.joint = j && m ? `${j.name}.${m.name}` : ""; o.engine = item().engine?.[0]?.name; o.ask = signalList().find((s) => s === "steer.value"); if (!o.ask) delete o.ask; o.torque = 250000; o.rate_deg = 30; }
     if (table === "roll_spring") { const j = joints().find((x) => x.kind === "articulation"); const f = (j?.axes || []).find((a) => !a.hz); o.name = uniqueId("roll_spring", arr.map((x) => x.name)); o.joint = j && f ? `${j.name}.${f.name}` : ""; o.body = bn[0]?.name; o.axle = item().axle?.[0]?.name || ""; o.k = 10; o.from_deg = 0.5; o.to_deg = 3; o.max = 0.3; }
     if (table === "container") { o.name = "bed"; o.body = bn.find((b) => (b.shape || []).some((s) => s.hopper))?.name || bn[0]?.name; o.crown = 1; o.load_rise = 0.5; }
@@ -1040,6 +1048,8 @@ function singleSection(table, label) {
       const d = defaults(spec);
       if (table === "model") d.file = (S.project.itemId || "vehicle") + ".mesh";
       if (table === "wipers") Object.assign(d, { sweep_deg: 60, period_s: 1.3 });
+      if (table === "deck") d.body = bodies()[0]?.name || "";
+      if (table === "winch") { Object.assign(d, { mount: [0, 0.4, (item().body?.[0]?.shape?.[0]?.box?.[2] ?? 2) + 0.1], remote_mount: [1, 0.55, 0.2] }); const l = (item().control || []).find((c) => c.kind === "axis" && /winch/i.test(c.name)); if (l) d.lever = l.name + ".value"; }
       if (table === "exhaust") Object.assign(d, { part: partNames()[0] || "", at: [0, 0, 0], aim: [0, 1, 0] });
       item()[table] = d; changed(); renderPanel(true);
     } }, "+ Add")));
@@ -1053,10 +1063,10 @@ function singleSection(table, label) {
 }
 
 // ---------------------------------------------------------------- signal graph: which unit feeds which
-const GRAPH_COL = { control: 0, filter: 1, hydrostatic_drive: 2, wheel_drive: 2, steer: 2, roll_spring: 3, container: 3, tailgate: 3, bed_voice: 4, jolt_voice: 4, drive_voice: 4, ram: 2, hitch: 2, grade_hold: 2, joint: 3, pump: 3, engine: 3, seat: 3, track_pair: 3,
+const GRAPH_COL = { control: 0, filter: 1, hydrostatic_drive: 2, wheel_drive: 2, road_drive: 2, steer: 2, roll_spring: 3, container: 3, tailgate: 3, bed_voice: 4, jolt_voice: 4, drive_voice: 4, ram: 2, hitch: 2, grade_hold: 2, joint: 3, pump: 3, engine: 3, seat: 3, track_pair: 3,
                     engine_voice: 4, pump_voice: 4, track_voice: 4, klonk: 4, horn: 4, screen: 4, light_bar: 4, driver: 4 };
-const GRAPH_COLOR = { control: "#5aa7ff", wheel_drive: "#4fb89a", steer: "#e08f5f", roll_spring: "#b0a070", container: "#c9a066", tailgate: "#c9a066", filter: "#56d4dd", hydrostatic_drive: "#6fcf8f", ram: "#c678dd", hitch: "#66e0a3", grade_hold: "#d0d05a", joint: "#8a7aa8", pump: "#f2a33a", engine: "#ff6b6b", seat: "#ffe066", track_pair: "#4fb89a" };
-const GRAPH_TAB = { control: "controls", filter: "controls", wheel_drive: "drive", steer: "joints", roll_spring: "joints", container: "extras", tailgate: "extras", joint: "joints", ram: "joints", pump: "joints", seat: "drive", engine: "drive", track_pair: "drive", hydrostatic_drive: "drive", hitch: "drive", grade_hold: "drive" };
+const GRAPH_COLOR = { control: "#5aa7ff", wheel_drive: "#4fb89a", road_drive: "#3fc9b0", steer: "#e08f5f", roll_spring: "#b0a070", container: "#c9a066", tailgate: "#c9a066", filter: "#56d4dd", hydrostatic_drive: "#6fcf8f", ram: "#c678dd", hitch: "#66e0a3", grade_hold: "#d0d05a", joint: "#8a7aa8", pump: "#f2a33a", engine: "#ff6b6b", seat: "#ffe066", track_pair: "#4fb89a" };
+const GRAPH_TAB = { control: "controls", filter: "controls", wheel_drive: "drive", road_drive: "drive", steer: "joints", roll_spring: "joints", container: "extras", tailgate: "extras", joint: "joints", ram: "joints", pump: "joints", seat: "drive", engine: "drive", track_pair: "drive", hydrostatic_drive: "drive", hitch: "drive", grade_hold: "drive" };
 // every connection the item makes: [source node key, target node key, label, kind]; kind is "signal" (a unit.output read), "ref" (a named link), or "bad" (names nothing)
 function graphModel() {
   const it = item(), sch = S.schema;
@@ -1325,7 +1335,7 @@ function scheduleGraphDraw() {
   requestAnimationFrame(run); setTimeout(run, 40);
 }
 const snapV = (v) => (S.graphSnap ? Math.round(v / GRAPH_GRID) * GRAPH_GRID : Math.round(v));
-const GRAPH_ADD = [["Controls and mixes", ["control", "filter"]], ["Drive and hydraulics", ["engine", "pump", "ram", "hydrostatic_drive", "wheel_drive", "grade_hold", "hitch", "steer", "roll_spring"]],
+const GRAPH_ADD = [["Controls and mixes", ["control", "filter"]], ["Drive and hydraulics", ["engine", "pump", "ram", "hydrostatic_drive", "wheel_drive", "road_drive", "grade_hold", "hitch", "steer", "roll_spring"]],
   ["Machine", ["seat", "track_pair", "joint", "container", "tailgate"]], ["Voices", ["engine_voice", "pump_voice", "track_voice", "klonk", "horn", "bed_voice", "jolt_voice", "drive_voice"]], ["Other", ["screen", "light_bar", "driver"]]];
 function graphAddMenu(clientX, clientY) {
   if (!S.project || S.project.source.kind === "none") return;
@@ -1859,7 +1869,7 @@ function renderDock(keepScroll) {
   ({ signals: panelSignals, audio: panelAudio, paint: panelPaint, joints: panelJoints, drive: panelDrive, controls: panelControls, extras: panelExtras })[S.dock](p);
   if (keepScroll) p.scrollTop = top;
 }
-const WHERE_TAB = { sound: "audio", engine_voice: "audio", pump_voice: "audio", track_voice: "audio", klonk: "audio", horn: "audio", bed_voice: "audio", jolt_voice: "audio", drive_voice: "audio", body: "bodies", wheels: "drive", axle: "drive", bogie: "drive", wheel_drive: "drive", steer: "joints", roll_spring: "joints", container: "extras", tailgate: "extras", parts: "props", joint: "joints", ram: "joints", pump: "joints", seat: "drive", engine: "drive", track_pair: "drive", hydrostatic_drive: "drive", hitch: "drive", grade_hold: "drive", control: "controls", filter: "controls", mod: "mod", item: "mod", model: "mod", recovery: "extras" };
+const WHERE_TAB = { sound: "audio", engine_voice: "audio", pump_voice: "audio", track_voice: "audio", klonk: "audio", horn: "audio", bed_voice: "audio", jolt_voice: "audio", drive_voice: "audio", body: "bodies", wheels: "drive", axle: "drive", bogie: "drive", wheel_drive: "drive", road_drive: "drive", passenger_seat: "drive", winch: "drive", deck: "extras", rings: "extras", steer: "joints", roll_spring: "joints", container: "extras", tailgate: "extras", parts: "props", joint: "joints", ram: "joints", pump: "joints", seat: "drive", engine: "drive", track_pair: "drive", hydrostatic_drive: "drive", hitch: "drive", grade_hold: "drive", control: "controls", filter: "controls", mod: "mod", item: "mod", model: "mod", recovery: "extras" };
 const tabOfWhere = (w) => WHERE_TAB[(w || "").split(/[\[. ]/)[0]] || "extras";
 let panelScroll = 0;
 // the right-hand tab strip follows S.rtab (a selection switches it back to Properties)
@@ -2481,10 +2491,11 @@ function panelPaint(p) {
 
 function panelDrive(p) {
   p.append(driveChain());
-  p.append(el("div", { class: "help" }, "A machine you sit in stands on a pair of tracks (driven by a hydrostatic drive) or on wheels (driven by a wheel drive), never both. A seat needs an engine and one of those. Each unit row has a name, and rows talk through signals written \"unit.output\" (e.g. travel.left)."));
-  for (const t of ["seat", "engine", "track_pair", "hydrostatic_drive"]) p.append(arraySection(t));
-  p.append(el("h3", {}, "Wheels"), el("div", { class: "help" }, "Wheels are mirrored pairs on axles (a machine rolls on tracks or on axles, not both) and stand on exactly two axle lines: each axle that is no bogie's, and each bogie. A wheel does not steer: a wheeled machine steers by an articulation (Joints tab) with a steer row."), singleSection("wheels"), arraySection("axle", { titleOf: (a) => `${a.name || "axle"} on ${a.body || "?"}, z ${a.z ?? "?"}` }), arraySection("bogie"), arraySection("wheel_drive"));
+  p.append(el("div", { class: "help" }, "A machine you sit in stands on a pair of tracks (driven by a hydrostatic drive) or on wheels (driven by a wheel drive, or a road drive for a truck), never both. A seat needs an engine and one of those. Each unit row has a name, and rows talk through signals written \"unit.output\" (e.g. travel.left)."));
+  for (const t of ["seat", "passenger_seat", "engine", "track_pair", "hydrostatic_drive"]) p.append(arraySection(t));
+  p.append(el("h3", {}, "Wheels"), el("div", { class: "help" }, "Wheels are mirrored pairs on axles (a machine rolls on tracks or on axles, not both) and stand on exactly two axle lines: each axle that is no bogie's, and each bogie. A wheel does not steer: a wheeled machine steers by an articulation (Joints tab) with a steer row."), singleSection("wheels"), arraySection("axle", { titleOf: (a) => `${a.name || "axle"} on ${a.body || "?"}, z ${a.z ?? "?"}` }), arraySection("bogie"), arraySection("wheel_drive"), el("div", { class: "help" }, "A road drive is the game truck's: the first axle steers, the ones behind are driven through a box of gears chosen off the speed. It names the axles in the file's order and an engine with no power or governor. A machine has one drive."), arraySection("road_drive"));
   for (const t of ["hitch", "grade_hold"]) p.append(arraySection(t));
+  p.append(singleSection("winch"));
 }
 // ---- handle mode and fitting boxes to a part
 function setGizmoMode(m) { S.gizmoMode = m; buildGizmo(); renderPanel(true); redraw(); }
@@ -2573,7 +2584,7 @@ function boxFromSelection() {
 }
 // sliders that pose the joints so you can see (and place points on) a part that moves
 // ---------------------------------------------------------------- shapes, joint placement and connections: the tools that go with a selected row
-const RELEVANT_UNITS = ["seat", "engine", "pump", "hydrostatic_drive", "wheel_drive", "track_pair", "steer", "roll_spring", "hitch", "grade_hold", "control", "filter", "ram"];
+const RELEVANT_UNITS = ["seat", "engine", "pump", "hydrostatic_drive", "wheel_drive", "road_drive", "track_pair", "steer", "roll_spring", "hitch", "grade_hold", "control", "filter", "ram"];
 function fitBodyShapes(row, mine, n, axis) {
   if (isPosed()) { toast("Reset the pose first: boxes are fitted to the model at rest.", true); return; }
   const pts = selectedPoints(60000, new Set(mine));
@@ -2647,11 +2658,11 @@ function driveChain() {
   const wrap = el("div", { class: "drivechain" });
   wrap.append(el("h3", {}, "How the drive is wired"), el("div", { class: "help" }, "Each unit with what it reads and what reads it, from the signal graph. Click a name to edit that unit; ✕ disconnects an input. Amber means a required input is empty."));
   let any = false;
-  for (const t of ["seat", "engine", "hydrostatic_drive", "wheel_drive", "track_pair", "steer", "hitch", "grade_hold"]) for (const row of item()[t] || []) {
+  for (const t of ["seat", "engine", "hydrostatic_drive", "wheel_drive", "road_drive", "track_pair", "steer", "hitch", "grade_hold"]) for (const row of item()[t] || []) {
     any = true; const miss = missingInputs(t, row);
     wrap.append(el("div", { class: "dchead", onclick: () => selectUnit(t, row.name) }, el("b", {}, row.name), el("span", { class: "dim" }, t.replace(/_/g, " ")), miss.length ? el("span", { class: "warnchip", title: "required but empty" }, "needs " + miss.join(", ")) : null), connectionsView(t, row));
   }
-  if (!any) wrap.append(el("div", { class: "note" }, "No drive units yet: a machine you sit in needs a seat, an engine, and tracks with a hydrostatic drive or wheels with a wheel drive. Auto-setup (Mod tab) builds a starter set."));
+  if (!any) wrap.append(el("div", { class: "note" }, "No drive units yet: a machine you sit in needs a seat, an engine, and tracks with a hydrostatic drive or wheels with a wheel or road drive. Auto-setup (Mod tab) builds a starter set."));
   return wrap;
 }
 function poseControls() {
@@ -2677,7 +2688,7 @@ const panelControls = (p) => {
   p.append(arraySection("control", { titleOf: (c) => `${c.name || "control"} (${c.kind || "axis"})` }), arraySection("filter"));
 };
 function panelExtras(p) {
-  p.append(arraySection("recovery", { titleOf: (r, i) => `tow point ${i + 1} (${r.side})` }));
+  p.append(arraySection("recovery", { titleOf: (r, i) => `tow point ${i + 1} (${r.side})` }), singleSection("rings"), singleSection("deck"));
   p.append(singleSection("scripts"), el("div", { class: "row" }, el("button", { class: "small", onclick: () => openScripts() }, "Open the script editor…")), singleSection("tune"));
   p.append(el("div", { class: "row" }, el("button", { class: "small", onclick: () => pickFile("Pick a .luau, .wav, .toml (rig/walk) or .coarse file to include", [".luau", ".wav", ".toml", ".coarse", ".jpg"], async (path) => {
     const name = path.split(/[\\/]/).pop();
@@ -3639,6 +3650,30 @@ if (new URLSearchParams(location.search).has("undotest")) {
         S.settings.undoSteps = 50; undoTrim(); item().body[0].mass = m0; changed(); await wait(300);
       } catch (e) { errs.push(e.stack || String(e)); }
       const pre = document.createElement("pre"); pre.id = "undotest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
+    }, 800);
+  }, 200);
+}
+// test hook: ?roadtest adds a road drive, a passenger seat, a winch, a deck and rings through the panels' buttons
+if (new URLSearchParams(location.search).has("roadtest")) {
+  const t = setInterval(() => {
+    if (!S.scene || !S.project) return; clearInterval(t);
+    setTimeout(async () => {
+      const out = [], errs = [], wait = (ms = 150) => new Promise((r) => setTimeout(r, ms));
+      const addBtn = (title) => { const h = [...document.querySelectorAll("#panel h3, .dockbody h3, h3")].find((x) => x.firstChild?.textContent === title); return h?.querySelector("button"); };
+      try {
+        delete item().wheel_drive; changed(); goTab("drive"); await wait();
+        out.push(`engine power before: ${item().engine[0].power}`);
+        addBtn("Road drive")?.click(); await wait();
+        const rd = item().road_drive?.[0]; out.push(`road drive added: ${JSON.stringify(rd)}`);
+        out.push(`engine power now: ${item().engine[0].power}, governor ${item().engine[0].governor}`);
+        addBtn("Passenger seat")?.click(); await wait(); out.push(`passenger seat: ${JSON.stringify(item().passenger_seat)}`);
+        goTab("drive"); await wait(); addBtn("Winch")?.click(); await wait(); out.push(`winch: ${JSON.stringify(item().winch)}`);
+        goTab("extras"); await wait(); addBtn("Deck")?.click(); await wait(); out.push(`deck: ${JSON.stringify(item().deck)}`);
+        addBtn("Tow rings")?.click(); await wait(); out.push(`rings: ${JSON.stringify(item().rings)}`);
+        await pushProjectNow();
+        out.push(`findings: ${S.findings.map((f) => f.where + ": " + f.msg).filter((m) => /road_drive|passenger|winch|deck|rings|power|engine/.test(m)).join(" | ") || "none about the new rows"}`);
+      } catch (e) { errs.push(e.stack || String(e)); }
+      const pre = document.createElement("pre"); pre.id = "roadtest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
     }, 800);
   }, 200);
 }

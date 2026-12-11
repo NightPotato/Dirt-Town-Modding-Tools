@@ -7,6 +7,7 @@
     "body",
     "joint",
     "seat",
+    "passenger_seat",
     "engine",
     "control",
     "filter",
@@ -20,11 +21,15 @@
     "bogie",
     "hydrostatic_drive",
     "wheel_drive",
+    "road_drive",
     "grade_hold",
     "hitch",
+    "winch",
+    "deck",
     "container",
     "tailgate",
     "recovery",
+    "rings",
     "model",
     "lamp",
     "wipers",
@@ -80,6 +85,7 @@
     "pump",
     "hydrostatic_drive",
     "wheel_drive",
+    "road_drive",
     "grade_hold",
     "hitch",
     "container",
@@ -114,6 +120,12 @@
       "coupled"
     ],
     "wheel_drive": [
+      "speed",
+      "load",
+      "brake",
+      "pedal"
+    ],
+    "road_drive": [
       "speed",
       "load",
       "brake",
@@ -568,6 +580,41 @@
           "help": "{ body, at = [x,y,z], up = -5..5 }"
         },
         {
+          "key": "chase_set",
+          "type": "enum",
+          "enum": [
+            "work",
+            "drive"
+          ],
+          "help": "which of the player's two chase settings the orbit rests by: work (diggers, loaders) or drive (trucks, haulers); default work"
+        },
+        {
+          "key": "chase_speed_full",
+          "type": "num",
+          "min": 1,
+          "max": 50,
+          "step": 1,
+          "unit": "m/s",
+          "help": "the speed at which the orbit's rest has blended fully to its fast pair; default 10 (hauler 12, truck 25)"
+        },
+        {
+          "key": "chase_distance_scale",
+          "type": "num",
+          "min": 0.2,
+          "max": 2,
+          "step": 0.05,
+          "help": "a multiplier on the player's chase distances; default 1 (loader); 1.2 hauler, 1.8 feeder"
+        },
+        {
+          "key": "chase_elevation_offset_deg",
+          "type": "num",
+          "min": -20,
+          "max": 40,
+          "step": 1,
+          "unit": "°",
+          "help": "degrees added to the set's resting elevation; default 0"
+        },
+        {
           "key": "float",
           "type": "ref",
           "ref": "toggle",
@@ -598,9 +645,9 @@
           "max": 2000000,
           "step": 1000,
           "default": 150000,
-          "req": true,
+          "req": false,
           "unit": "W",
-          "help": "the engine's power at the tracks"
+          "help": "the engine's power at the tracks or the wheels (none on a road drive)"
         },
         {
           "key": "start_s",
@@ -1299,6 +1346,12 @@
           "max": 1,
           "step": 0.1,
           "help": "unit vector: the way the point faces out of the machine (default its side's)"
+        },
+        {
+          "key": "ring",
+          "type": "ref",
+          "ref": "part",
+          "help": "a ring of the model that hangs on a pin here (needs [model] and <ring>_tip, <ring>_hinge, <ring>_face parts)"
         }
       ]
     },
@@ -1489,9 +1542,9 @@
       ]
     },
     "key_fob": {
-      "title": "Key fob",
+      "title": "Hanging in the cab",
       "array": true,
-      "max": 1,
+      "max": 8,
       "fields": [
         {
           "key": "part",
@@ -1558,8 +1611,224 @@
           "key": "feet",
           "type": "any",
           "req": true
+        },
+        {
+          "key": "turns",
+          "type": "any",
+          "help": "turns laid on the clip's joints, at most 32: { joint = [x, y, z] degrees }"
         }
-      ]
+      ],
+      "children": {
+        "rim": {
+          "title": "Steering wheel rim",
+          "array": false,
+          "help": "both hands on a steering wheel's rim, hand over hand (needs a road drive)",
+          "fields": [
+            {
+              "key": "wheel_ratio",
+              "type": "num",
+              "min": 0,
+              "max": 40,
+              "default": 15,
+              "help": "radians the wheel turns a radian of the front wheels' steer",
+              "step": 0.1
+            },
+            {
+              "key": "wheel_rate_deg",
+              "type": "num",
+              "min": 100,
+              "max": 2000,
+              "default": 365,
+              "help": "the most degrees a second the drawn wheel turns",
+              "step": 5
+            },
+            {
+              "key": "wheel_accel_deg",
+              "type": "num",
+              "min": 0,
+              "max": 6000,
+              "default": 0,
+              "help": "degrees a second each second the wheel speeds up and slows down at most; 0 steady",
+              "step": 10
+            },
+            {
+              "key": "hand_over_deg",
+              "type": "num",
+              "min": 0,
+              "max": 150,
+              "default": 120,
+              "help": "how far past the top the pushing hand is carried before it goes home",
+              "step": 1
+            },
+            {
+              "key": "hand_down_deg",
+              "type": "num",
+              "min": 30,
+              "max": 180,
+              "default": 105,
+              "help": "how far past the top the pulling hand is before it takes the rim at home",
+              "step": 1
+            },
+            {
+              "key": "hand_gap_deg",
+              "type": "num",
+              "min": 0,
+              "max": 90,
+              "default": 30,
+              "help": "how far from the other hand a hand going home keeps",
+              "step": 1
+            },
+            {
+              "key": "hand_move_s",
+              "type": "num",
+              "min": 0.05,
+              "max": 1,
+              "default": 0.22,
+              "help": "seconds a hand takes from the rim to the rim",
+              "step": 0.01
+            },
+            {
+              "key": "hand_home_s",
+              "type": "num",
+              "min": 0.05,
+              "max": 2,
+              "default": 0.5,
+              "help": "seconds a hand going home takes across the wheel",
+              "step": 0.05
+            },
+            {
+              "key": "hand_rest_open",
+              "type": "num",
+              "min": 0,
+              "max": 1,
+              "default": 0.6,
+              "help": "how far the hands open resting on the let-go rim",
+              "step": 0.05
+            },
+            {
+              "key": "hand_shuffle_deg",
+              "type": "num",
+              "min": 0,
+              "max": 90,
+              "default": 0,
+              "help": "where set, how far either side of the top no hand holds (the hands shuffle)",
+              "step": 1
+            },
+            {
+              "key": "hand_top_deg",
+              "type": "num",
+              "min": 0,
+              "max": 120,
+              "default": 0,
+              "help": "how far past the top a hand has all of its hand_top_l or hand_top_r",
+              "step": 1
+            },
+            {
+              "key": "hand_top_l",
+              "type": "vec3",
+              "min": -180,
+              "max": 180,
+              "step": 1,
+              "default": [
+                0,
+                0,
+                0
+              ],
+              "unit": "°",
+              "help": "the left hand's turn about its grip mark on top of the rim's carry"
+            },
+            {
+              "key": "hand_top_r",
+              "type": "vec3",
+              "min": -180,
+              "max": 180,
+              "step": 1,
+              "default": [
+                0,
+                0,
+                0
+              ],
+              "unit": "°",
+              "help": "the right hand's turn about its grip mark on top of the rim's carry"
+            },
+            {
+              "key": "hand_fast_from",
+              "type": "num",
+              "min": 50,
+              "max": 1000,
+              "default": 200,
+              "help": "degrees a second of the wheel up to which the hands keep the cycle as set",
+              "step": 5
+            },
+            {
+              "key": "hand_fast_at",
+              "type": "num",
+              "min": 100,
+              "max": 1500,
+              "default": 365,
+              "help": "degrees a second from which they crank hardest",
+              "step": 5
+            },
+            {
+              "key": "hand_down_fast_deg",
+              "type": "num",
+              "min": 60,
+              "max": 180,
+              "default": 150,
+              "help": "the pulling hand's stroke there",
+              "step": 1
+            },
+            {
+              "key": "hand_move_fast_s",
+              "type": "num",
+              "min": 0.05,
+              "max": 1,
+              "default": 0.14,
+              "help": "a move's seconds there",
+              "step": 0.01
+            },
+            {
+              "key": "hand_lift_over",
+              "type": "num",
+              "min": 0,
+              "max": 0.3,
+              "default": 0.06,
+              "help": "how far toward the driver a moving hand rises reaching back over the other arm",
+              "step": 0.01,
+              "unit": "m"
+            },
+            {
+              "key": "hand_lift_under",
+              "type": "num",
+              "min": 0,
+              "max": 0.3,
+              "default": 0.02,
+              "help": "and going under it, or home",
+              "step": 0.01,
+              "unit": "m"
+            },
+            {
+              "key": "hand_open",
+              "type": "num",
+              "min": 0,
+              "max": 1,
+              "default": 0.8,
+              "help": "how far a moving hand opens at its middle",
+              "step": 0.05
+            },
+            {
+              "key": "hand_elbow",
+              "type": "num",
+              "min": 0,
+              "max": 1,
+              "default": 0.6,
+              "help": "how far each elbow is drawn down and out to its own side",
+              "step": 0.05
+            }
+          ]
+        }
+      },
+      "help": "hands may say shift = { part, reach_s, throw_s, sweep_deg, pull_deg, lift } on the right hand of a rim"
     },
     "screen": {
       "title": "Grade screen",
@@ -2088,6 +2357,24 @@
           "step": 0.1
         },
         {
+          "key": "longitudinal_friction",
+          "type": "num",
+          "min": 0.1,
+          "max": 5,
+          "step": 0.05,
+          "default": 1,
+          "help": "the tyre's share of the grip along its roll: under 1 a tyre spins sooner (the game's truck 0.5)"
+        },
+        {
+          "key": "lateral_friction",
+          "type": "num",
+          "min": 0.1,
+          "max": 5,
+          "step": 0.05,
+          "default": 1,
+          "help": "the tyre's share of the grip across its roll: under 1 a tyre slides sooner (the game's truck 0.5)"
+        },
+        {
           "key": "wear",
           "type": "int",
           "min": 0,
@@ -2110,6 +2397,15 @@
           "max": 10,
           "step": 0.1,
           "help": "default 5"
+        },
+        {
+          "key": "slide_shear",
+          "type": "num",
+          "min": 0,
+          "max": 10,
+          "step": 0.1,
+          "default": 0,
+          "help": "how much a tyre sliding across its roll ploughs and throws the strip it sweeps (the game's truck 1)"
         },
         {
           "key": "color",
@@ -2643,6 +2939,432 @@
       "max": 1,
       "open": true,
       "fields": []
+    },
+    "passenger_seat": {
+      "title": "Passenger seat",
+      "array": true,
+      "max": 32,
+      "fields": [
+        {
+          "key": "body",
+          "type": "ref",
+          "ref": "body",
+          "req": true,
+          "help": "the body the seat rides"
+        },
+        {
+          "key": "at",
+          "type": "vec3",
+          "min": -20,
+          "max": 20,
+          "step": 0.05,
+          "req": true,
+          "default": [
+            -0.45,
+            0.2,
+            0.8
+          ],
+          "unit": "m",
+          "help": "where the rider sits: the figure is drawn 0.936 m under this point, facing the body's +z"
+        },
+        {
+          "key": "sill",
+          "type": "bool",
+          "help": "the seat by a window: its rider rests the right arm on the sill (one a machine at most)"
+        }
+      ]
+    },
+    "road_drive": {
+      "title": "Road drive",
+      "array": true,
+      "max": 1,
+      "fields": [
+        {
+          "key": "name",
+          "type": "id",
+          "req": true,
+          "help": "outputs speed, load, brake, pedal"
+        },
+        {
+          "key": "engine",
+          "type": "ref",
+          "ref": "engine",
+          "req": true,
+          "help": "an engine with no governor and no power"
+        },
+        {
+          "key": "axles",
+          "type": "any",
+          "req": true,
+          "help": "the steered axle, then the driven ones: the machine's first axles in the file's order"
+        },
+        {
+          "key": "throttle",
+          "type": "signal",
+          "min": -1,
+          "max": 1,
+          "req": true,
+          "help": "the pedal, reverse below 0"
+        },
+        {
+          "key": "brake",
+          "type": "signal",
+          "min": 0,
+          "max": 1,
+          "help": "the service brake (default none)"
+        },
+        {
+          "key": "park",
+          "type": "signal",
+          "min": 0,
+          "max": 1,
+          "help": "the parking brake's press, and the handbrake behind the first axle"
+        },
+        {
+          "key": "steer",
+          "type": "signal",
+          "min": -1,
+          "max": 1,
+          "help": "a share of the lock, plus to the left"
+        },
+        {
+          "key": "steer_max_deg",
+          "type": "num",
+          "min": 1,
+          "max": 60,
+          "step": 1,
+          "default": 35,
+          "unit": "°",
+          "help": "the lock, each way"
+        },
+        {
+          "key": "steer_rate",
+          "type": "num",
+          "min": 0.05,
+          "max": 20,
+          "step": 0.05,
+          "default": 1.5,
+          "unit": "rad/s",
+          "help": "how fast the wheels turn at a full ask"
+        },
+        {
+          "key": "brake_torque",
+          "type": "num",
+          "min": 0,
+          "max": 200000,
+          "step": 100,
+          "default": 3000,
+          "unit": "N m",
+          "help": "each road wheel's brake"
+        },
+        {
+          "key": "max_speed",
+          "type": "num",
+          "min": 0.1,
+          "max": 60,
+          "step": 0.5,
+          "default": 15,
+          "unit": "m/s",
+          "help": "the drive tapers off under it"
+        },
+        {
+          "key": "four_wheel_drive",
+          "type": "bool",
+          "help": "the first axle is driven too"
+        },
+        {
+          "key": "limited_slip",
+          "type": "num",
+          "min": 1,
+          "max": 10,
+          "step": 0.05,
+          "default": 1.1,
+          "help": "how many times faster one wheel of a pair spins before the torque goes to the other; 1 is open"
+        },
+        {
+          "key": "engine_torque",
+          "type": "num",
+          "min": 1,
+          "max": 100000,
+          "step": 10,
+          "default": 800,
+          "unit": "N m",
+          "help": "the engine's torque at its peak"
+        },
+        {
+          "key": "torque_curve",
+          "type": "any",
+          "help": "three numbers 0..2: the torque's share at idle, at its peak and at rated_rpm (default [0.8, 1.0, 0.8])"
+        },
+        {
+          "key": "torque_peak_at",
+          "type": "num",
+          "min": 0.01,
+          "max": 0.99,
+          "step": 0.01,
+          "default": 0.66,
+          "help": "where between idle and rated rpm the peak stands"
+        },
+        {
+          "key": "shift_up_frac",
+          "type": "num",
+          "min": 0.1,
+          "max": 1,
+          "step": 0.01,
+          "default": 0.85,
+          "help": "the share of rated_rpm a gear shifts up past"
+        },
+        {
+          "key": "shift_down_idle",
+          "type": "num",
+          "min": 0,
+          "max": 5,
+          "step": 0.1,
+          "default": 1.5,
+          "help": "how many times idle_rpm a gear shifts down under"
+        },
+        {
+          "key": "engine_inertia",
+          "type": "num",
+          "min": 0,
+          "max": 100,
+          "step": 0.1,
+          "default": 2,
+          "unit": "kg m²",
+          "help": "the flywheel's, felt at the driven wheels"
+        },
+        {
+          "key": "gear_ratios",
+          "type": "any",
+          "help": "1..9 forward gears, 0.01..100, lowest first (default [1.8])"
+        },
+        {
+          "key": "reverse_ratios",
+          "type": "any",
+          "help": "1..9 reverse gears, -100..-0.01 (default [-1.8])"
+        },
+        {
+          "key": "differential_ratio",
+          "type": "num",
+          "min": 0.1,
+          "max": 200,
+          "step": 0.1,
+          "default": 25,
+          "help": "the final drive"
+        }
+      ]
+    },
+    "winch": {
+      "title": "Winch",
+      "array": false,
+      "help": "a drum on the first body: a rope to a hook a player on foot takes and hooks onto a recovery point or a tree",
+      "fields": [
+        {
+          "key": "mount",
+          "type": "vec3",
+          "min": -20,
+          "max": 20,
+          "step": 0.05,
+          "default": [
+            0,
+            0,
+            0
+          ],
+          "unit": "m",
+          "help": "the fairlead's mouth, in the item's frame"
+        },
+        {
+          "key": "rated",
+          "type": "num",
+          "min": 5000,
+          "max": 200000,
+          "step": 1000,
+          "default": 73000,
+          "unit": "N",
+          "help": "the pull the drum stalls at"
+        },
+        {
+          "key": "rate",
+          "type": "num",
+          "min": 0.02,
+          "max": 1,
+          "step": 0.01,
+          "default": 0.24,
+          "unit": "m/s",
+          "help": "line taken in under load, falling to nothing at rated"
+        },
+        {
+          "key": "free_rate",
+          "type": "num",
+          "min": 0.02,
+          "max": 3,
+          "step": 0.01,
+          "default": 1.35,
+          "unit": "m/s",
+          "help": "line taken in slack, and paid out"
+        },
+        {
+          "key": "slack_n",
+          "type": "num",
+          "min": 0,
+          "max": 20000,
+          "step": 100,
+          "default": 2000,
+          "unit": "N",
+          "help": "the pull under which the line counts as slack"
+        },
+        {
+          "key": "spool_n",
+          "type": "num",
+          "min": 0,
+          "max": 500,
+          "step": 1,
+          "default": 30,
+          "unit": "N",
+          "help": "the free-spooling drum's drag"
+        },
+        {
+          "key": "max_length",
+          "type": "num",
+          "min": 3,
+          "max": 60,
+          "step": 1,
+          "default": 25,
+          "unit": "m",
+          "help": "line on the drum"
+        },
+        {
+          "key": "rope_radius",
+          "type": "num",
+          "min": 0.003,
+          "max": 0.03,
+          "step": 0.001,
+          "default": 0.0125,
+          "unit": "m",
+          "help": "half the rope's thickness"
+        },
+        {
+          "key": "rope_kg_m",
+          "type": "num",
+          "min": 0.1,
+          "max": 4,
+          "step": 0.1,
+          "default": 1,
+          "unit": "kg/m",
+          "help": "the rope's mass a metre"
+        },
+        {
+          "key": "rope_kn",
+          "type": "num",
+          "min": 200,
+          "max": 85000,
+          "step": 100,
+          "default": 3600,
+          "unit": "kN",
+          "help": "the pull a stretch of the rope's own length takes"
+        },
+        {
+          "key": "remote_mount",
+          "type": "vec3",
+          "min": -20,
+          "max": 20,
+          "step": 0.05,
+          "default": [
+            0,
+            0,
+            0
+          ],
+          "unit": "m",
+          "help": "where the remote hangs when nobody holds it"
+        },
+        {
+          "key": "home_m",
+          "type": "num",
+          "min": 0.1,
+          "max": 0.8,
+          "step": 0.01,
+          "default": 0.12,
+          "unit": "m",
+          "help": "line under which a loose hook goes home into the fairlead"
+        },
+        {
+          "key": "home_ease_s",
+          "type": "num",
+          "min": 0,
+          "max": 1.5,
+          "step": 0.05,
+          "default": 0.3,
+          "unit": "s",
+          "help": "how long the hook gone home eases into the fairlead"
+        },
+        {
+          "key": "lever",
+          "type": "signal",
+          "min": -1,
+          "max": 1,
+          "help": "the seat's drum lever, a control's value: in above 0, out below (left out: the remote alone works it)"
+        }
+      ]
+    },
+    "deck": {
+      "title": "Deck",
+      "array": false,
+      "help": "a flat deck that carries: a dirt bike standing on it is loosened onto it as the machine's load",
+      "fields": [
+        {
+          "key": "body",
+          "type": "ref",
+          "ref": "body",
+          "req": true,
+          "help": "the body that is the deck"
+        }
+      ]
+    },
+    "rings": {
+      "title": "Tow rings",
+      "array": false,
+      "help": "swings every ring a [[recovery]] names (needs a recovery point with a ring)",
+      "fields": [
+        {
+          "key": "length",
+          "type": "num",
+          "min": 0.005,
+          "max": 0.5,
+          "step": 0.005,
+          "default": 0.09,
+          "unit": "m",
+          "help": "the pendulum's length"
+        },
+        {
+          "key": "damping",
+          "type": "num",
+          "min": 0,
+          "max": 2,
+          "step": 0.01,
+          "default": 0.12,
+          "help": "its rub on the pin"
+        },
+        {
+          "key": "max_deg",
+          "type": "num",
+          "min": 1,
+          "max": 180,
+          "step": 1,
+          "default": 170,
+          "unit": "°",
+          "help": "how far from straight down it swings"
+        },
+        {
+          "key": "tug",
+          "type": "num",
+          "min": 0,
+          "max": 50,
+          "step": 0.5,
+          "default": 10,
+          "unit": "g",
+          "help": "how hard a chain hooked on it pulls its bow toward the chain's far end"
+        }
+      ]
     }
   }
 }

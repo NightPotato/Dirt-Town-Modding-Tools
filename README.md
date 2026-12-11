@@ -14,7 +14,9 @@ Turn a Blender model into a **Dirt Town** machine mod, and edit it visually: bod
 - **Edit the machine as a graph**: every unit (controls, mixes, rams, pump, engine, drive ...) is a node you can move, add, and link by dragging; every unit also lists what it reads and what reads it.
 - **Controls window**: click a binding and press the key, mouse button, gamepad stick or joystick input; it writes the game's binding text for you.
 - **Audio tool**: voices and their sound files side by side, with a waveform, a player, and a one-click conversion to the game's WAV format.
-- **Script window**: a basic editor for the step, cab and render scripts.
+- **Script window**: a basic editor for the step, cab and render scripts, with Luau colouring.
+- **Trucks too**: the game's road drive (steered front axle, geared rear), passenger seats, winch, deck, tow rings, cab belts and the driver's steering-wheel hands are all supported and checked, with the developers' pickup truck as one of the test cases.
+- **Undo and redo** (Edit menu, Ctrl+Z), with how many steps to keep set in Settings.
 - **Checks as you go** against the game's documented rules, with the same refusal reasons the game gives.
 - **Exports a complete mod folder** (`mod.toml`, the item file, the `.mesh`, sounds, scripts). The mesh is packed by the developers' own `mod_build.py`, so their checks run on your model; the optional walk surface and far copy use their tools too.
 
