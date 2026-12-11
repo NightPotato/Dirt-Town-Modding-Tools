@@ -1,2 +1,90 @@
-# Dirt Town Modding Suite
-Information about this repo is coming soon. Its very heavily a work in progress.
+# Dirt Town Mod Suite
+
+Turn a Blender model into a **Dirt Town** machine mod, and edit it visually: bodies, collision boxes, joints and rams, drive and controls, paint, sounds and scripts. One desktop program for **Linux and Windows**. It reads and writes the game's **mod format 2**, checks your work against the game's rules before you ever start the game, and exports a mod folder the game can load.
+
+![The Mod Suite with a tracked loader open](docs/images/02-opened.png)
+
+> **Work in progress.** The rules the program checks come from the developers' mod README, but nothing here can run the game. A machine's *behaviour* (its drive, hydraulics, sounds) is only known once you load it, and the numbers auto-setup starts you with are guesses to tune. See [Status](#status).
+
+## What it does
+
+- **Opens a `.blend`** (Blender reads it for you in the background), draws it in a 3D viewport, and builds a starter machine from it: parts, bodies, a hull box, a seat, an engine, tracks or wheels, controls and a drive, paint areas and material slots.
+- **Opens a finished mod** (a folder or a `.zip` with a `mod.toml`) so you can see and change everything in it. One mod can hold **several items**.
+- **Edit in the viewport**: select parts and put them on a body, fit collision boxes to them, place joints by clicking the model, swing the joints to try them, drag points and boxes.
+- **Edit the machine as a graph**: every unit (controls, mixes, rams, pump, engine, drive ...) is a node you can move, add, and link by dragging; every unit also lists what it reads and what reads it.
+- **Controls window**: click a binding and press the key, mouse button, gamepad stick or joystick input; it writes the game's binding text for you.
+- **Audio tool**: voices and their sound files side by side, with a waveform, a player, and a one-click conversion to the game's WAV format.
+- **Script window**: a basic editor for the step, cab and render scripts.
+- **Checks as you go** against the game's documented rules, with the same refusal reasons the game gives.
+- **Exports a complete mod folder** (`mod.toml`, the item file, the `.mesh`, sounds, scripts). The mesh is packed by the developers' own `mod_build.py`, so their checks run on your model; the optional walk surface and far copy use their tools too.
+
+## Get started
+
+**New to it? Read the [step-by-step guide](docs/how-to-use.md)**: it takes one `.blend` all the way to an exported mod, with screenshots.
+
+### Run it
+
+| Platform | How |
+|---|---|
+| **Linux (nix)** | `./dt-studio.sh` (or `./dt-studio.sh my_machine.blend` to open a file). It builds on first run. |
+| **Linux (other)** | Install webkit2gtk-4.1 and GTK3, then `cargo run --release`. |
+| **Windows** | Run `dt-studio-windows-x86_64.exe`. It needs the WebView2 runtime, which Windows 10 and 11 already include. |
+| **Browser / command line** | The window-less builds (`dt-studio-cli-*`): `dt-studio --serve` opens the same editor in your browser (on your own computer only). |
+
+### What you need
+
+- **Blender 3.6 or newer**, to open a `.blend` (not needed to edit a mod that is already built). It is found on `PATH` and in the usual install folders; set it under **Settings** if it is not.
+- **The developers' tools folder** (`mod_build.py`, `mod_walk.py`, `mod_coarse.py` from the mod zip). Set it under **Settings**; the Export tab shows what was found.
+- **`uv`, a C/C++ compiler and `make`**, only for the two optional extras (walk surface and far copy). `nix develop` provides them.
+
+### Command line
+
+```
+dt-studio                       open the desktop editor
+dt-studio model.blend           open it with a file
+dt-studio --serve [file]        the same editor in your browser (127.0.0.1 only)
+dt-studio check <mod folder>    check a mod (every item in it) against the game's rules; exit code 1 on errors
+dt-studio export p.dtproj out   write the mod folder without the editor
+dt-studio blender               show which Blender will be used
+```
+
+## Status
+
+**Checked here:** the checker passes the developers' example mods and 34 tests that break an example in one way and expect the matching error; the writer round-trips real items; a `.blend` goes through auto-setup, the developers' packer and the checker (`tests/e2e.sh`); several items in one mod open, switch, save and export together (`tests/multi_item.sh`); the interface runs every tab, menu and window without a script error.
+
+**Not checked:** nothing has been run in Dirt Town itself (the game cannot be started from the development machine), and the Windows build has been cross-compiled but not run on Windows. Treat the first export of any machine as a first draft.
+
+Mod **format 2** only. The game refuses format 1, so format 1 mods are not opened: re-export such a mod from its `.blend`.
+
+## Updates
+
+A moment after it starts, the program asks this project's [GitHub releases](https://github.com/NightPotato/Dirt-Town-Modding-Tools/releases) for the latest version. If it is newer than the one you run, a dialog shows the release notes and offers **Update now**, **Later** or **Skip this version**. *Update now* downloads the program, checks it against the release's **SHA-256 checksum**, puts it in place of the running one and asks you to restart. **File → Check for updates…** asks on demand, and **Settings → Updates** turns the start-up check off. It needs `curl`, which Windows 10 and 11 and most Linux systems already have.
+
+A release is only installed from inside the program when it carries the right download **and** a checksum for it. To publish one:
+
+- Tag it `vX.Y.Z` (a number higher than the running program's version).
+- Attach the programs under these exact names: `dt-studio-windows-x86_64.exe` (the desktop program), `dt-studio-cli-windows-x86_64.exe` and `dt-studio-cli-linux-x86_64` (the window-less builds).
+- Publish a checksum for each: GitHub shows one for every uploaded file already (the program reads it), or attach a `<name>.sha256` file or one `SHA256SUMS` file listing them.
+
+Without a matching download or a checksum the release is still announced, with a link to its page, but it is not installed for you. `tests/update.sh` runs the whole flow against a local stand-in for GitHub.
+
+## Files
+
+- **`.dtproj`**: your project (JSON). It keeps every item, your bodies, bindings, script edits and the graph layout. It is not the mod: use Export to write the folder the game loads.
+- **An exported mod**: `mod.toml`, one `<id>.toml` per item, the `.mesh`, sounds, scripts and (if you add one) a picture. The program never writes into the game's folders; copy the folder across yourself.
+- **Settings** live in `~/.config/dirt-town-studio/` on Linux and `%APPDATA%\dirt-town-studio\` on Windows.
+
+## Build from source
+
+```
+cargo build --release              # a Rust toolchain; the UI and the Blender scripts are embedded
+nix develop                        # a shell with cargo, webkit2gtk, Blender, uv and the compilers
+nix build .#windows-gui            # the Windows desktop program (cross-built)
+nix build .#windows-cli .#linux-static-cli
+cargo test --release               # the checker and writer tests
+tests/e2e.sh model.blend out/      # .blend -> export -> check through the real HTTP API (needs jq)
+tests/multi_item.sh                # multi-item mods through the HTTP API
+tests/update.sh                    # the updater against a mock release server
+```
+
+Layout: `src/` (the window, the API, the checker, the TOML writer, the `.mesh` reader, project logic, auto-setup), `blender/` (the scripts run inside headless Blender: scan, export, pack), `web/` (the interface, three.js), `schema.json` (every table, key and range of the format), `docs/` (the guide).
