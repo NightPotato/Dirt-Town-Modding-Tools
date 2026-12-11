@@ -11,6 +11,8 @@ pub struct Settings {
     /// Look for a newer release when the program starts (on unless turned off), and the version the user chose to skip.
     #[serde(default)] pub check_updates: Option<bool>,
     #[serde(default)] pub skip_version: Option<String>,
+    /// Leave the Outliner's "Left out of the model" section out of the tree.
+    #[serde(default)] pub hide_left_out: Option<bool>,
 }
 
 pub fn home() -> PathBuf {

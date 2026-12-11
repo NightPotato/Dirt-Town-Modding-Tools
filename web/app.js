@@ -1521,6 +1521,7 @@ function initLayout() {
   $("#outliner").addEventListener("contextmenu", (e) => outlinerMenu(e, null));
   $("#outl-filter").addEventListener("input", () => renderOutliner());
   $("#outliner").addEventListener("keydown", outlinerKeys);
+  $("#outliner").addEventListener("scroll", () => { if (S.outVirt) paintOutliner(false); }, { passive: true });
   $("#outliner").addEventListener("mousedown", () => $("#outliner").focus({ preventScroll: true }));
   applyLayout();
 }
@@ -1645,9 +1646,9 @@ function outlinerMenu(ev, ctx) {
 // ---- outliner: bodies with their joints and the model parts that ride them, then the machine's other units
 S.outOpen = new Set(); S.outClosed = new Set(); // outOpen: bodies unfolded; outClosed: the Bodies / Units groups folded away (kept apart, so unfolding restores the tree)
 function renderOutliner() {
-  const box = $("#outliner"); if (!box) return; const keepTop = box.scrollTop; box.textContent = "";
+  const box = $("#outliner"); if (!box) return; const keepTop = box.scrollTop;
   const sig = JSON.stringify([S.osel, [...S.sel].slice(0, 200)]), reveal = sig !== S.outSig; S.outSig = sig;
-  if (!S.project || S.project.source.kind === "none") { box.append(el("div", { class: "empty" }, "Nothing open yet. Use File → Project library.")); return; }
+  if (!S.project || S.project.source.kind === "none") { S.outRows = []; S.outVirt = false; box.replaceChildren(el("div", { class: "empty" }, "Nothing open yet. Use File → Project library.")); return; }
   const it = item(), bs = it.body || [], blend = S.project.source.kind === "blend", filt = ($("#outl-filter").value || "").trim().toLowerCase();
   const groups = new Map(bs.map((b) => [b.name, []])), left = [];
   for (const o of S.scene?.objects || []) {
@@ -1656,7 +1657,7 @@ function renderOutliner() {
   }
   if (reveal && S.sel.size) for (const n of [...S.sel].slice(0, 60)) { const left0 = blend && (assignOf(n).exclude || !assignOf(n).part); S.outOpen.add(left0 ? "left" : "b:" + bindOf(n).body); }
   if (S.outOpenInit !== S.project.itemId + "|" + S.project.source.path) { S.outOpenInit = S.project.itemId + "|" + S.project.source.path; S.outOpen = new Set(bs[0] ? ["b:" + bs[0].name] : []); }
-  const row = (depth, o) => {
+  const rows = [], rowEl = (depth, o) => {
     const r = el("div", { class: "tr" + (o.sel ? " sel" : "") + (o.sub ? " sub" : "") + (o.ex ? " ex" : ""), style: `--d:${depth}`, title: o.title || "", onclick: o.onclick },
       el("span", { class: "ch", onclick: o.toggle ? (e) => { e.stopPropagation(); o.toggle(); } : null }, o.toggle ? (o.open ? "▼" : "▶") : ""),
       o.color ? el("span", { class: "sw", style: `background:${o.color}` }) : null, el("span", { class: "nm" }, o.name), o.ct != null ? el("span", { class: "ct" }, o.ct) : null);
@@ -1667,18 +1668,17 @@ function renderOutliner() {
       r.addEventListener("drop", (e) => { e.preventDefault(); r.classList.remove("drop"); try { const d = JSON.parse(e.dataTransfer.getData("text/plain")); if (d.dt === "parts") o.drop(d.names); } catch { /* not ours */ } });
     }
     if (o.ctx) r.addEventListener("contextmenu", (e) => outlinerMenu(e, o.ctx));
-    r._o = o; box.append(r);
+    r._o = o; return r;
   };
+  const row = (depth, o) => rows.push({ h: OUT_ROW_H, o, make: () => rowEl(depth, o) });
   const flip = (k) => () => { S.outOpen.has(k) ? S.outOpen.delete(k) : S.outOpen.add(k); renderOutliner(); };
   const partRows = (names, depth, bodyName) => {
-    const shown = names.filter((n) => !filt || n.toLowerCase().includes(filt)).slice(0, 160);
+    const shown = names.filter((n) => !filt || n.toLowerCase().includes(filt));
     for (const n of shown) row(depth, { name: n, sel: S.sel.has(n), sub: true, ex: blend && assignOf(n).exclude, drag: n, drop: bodyName ? (names) => dropParts(names, bodyName) : null, ctx: { part: n }, onclick: (e) => outlinerPick(n, e.ctrlKey || e.metaKey) });
-    const more = names.filter((n) => !filt || n.toLowerCase().includes(filt)).length - shown.length;
-    if (more > 0) row(depth, { name: `… ${more} more (use the filter)`, sub: true });
   };
   const grpHead = (key, label, n) => {
     const closed = S.outClosed.has(key) && !filt; // a filter shows its matches whatever is folded
-    box.append(el("div", { class: "tgrp clk", title: closed ? "Unfold: the tree comes back as it was" : "Fold away", onclick: () => { S.outClosed.has(key) ? S.outClosed.delete(key) : S.outClosed.add(key); renderOutliner(); } }, el("span", { class: "ch" }, closed ? "▶" : "▼"), label, el("span", { class: "ct" }, n)));
+    rows.push({ h: OUT_GRP_H, grp: true, o: {}, make: () => el("div", { class: "tgrp clk", title: closed ? "Unfold: the tree comes back as it was" : "Fold away", onclick: () => { S.outClosed.has(key) ? S.outClosed.delete(key) : S.outClosed.add(key); renderOutliner(); } }, el("span", { class: "ch" }, closed ? "▶" : "▼"), label, el("span", { class: "ct" }, n)) });
     return !closed;
   };
   const showBodies = grpHead("bodies", "Bodies", bs.length);
@@ -1692,19 +1692,40 @@ function renderOutliner() {
       partRows(parts, 1, b.name);
     }
   });
-  if (showBodies && left.length) { const open = S.outOpen.has("left") || !!filt; row(0, { name: blend ? "Left out of the model" : "Other parts", ct: left.length, open, toggle: flip("left"), onclick: flip("left"), drop: (names) => dropParts(names, "") }); if (open) partRows(left, 1, null); }
+  if (showBodies && left.length && S.settings.hideLeftOut !== true) { const open = S.outOpen.has("left") || !!filt; row(0, { name: blend ? "Left out of the model" : "Other parts", ct: left.length, open, toggle: flip("left"), onclick: flip("left"), drop: (names) => dropParts(names, "") }); if (open) partRows(left, 1, null); }
   const units = unitRows();
   if (units.length && grpHead("units", "Units", units.length)) {
     for (const u of units) { if (filt && !u.name.toLowerCase().includes(filt)) continue; row(0, { name: u.name, ct: u.table.replace(/_/g, " "), sel: S.osel?.table === u.table && item()[u.table]?.[S.osel.index]?.name === u.name && !S.sel.size, onclick: () => selectUnit(u.table, u.name) }); }
   }
-  box.scrollTop = keepTop;
-  if (reveal) box.querySelector(".tr.sel")?.scrollIntoView({ block: "nearest" });
+  S.outRows = rows; S.outTops = [0]; for (const r of rows) S.outTops.push(S.outTops[S.outTops.length - 1] + r.h);
+  S.outVirt = rows.length > OUT_VIRTUAL_AT; S.outA = S.outB = -1;
+  box.scrollTop = keepTop; paintOutliner(true);
+  if (reveal) { const i = rows.findIndex((r) => r.o.sel); if (i >= 0) outlinerShow(i); }
+}
+// a long list is drawn a window at a time (spacers stand for the rest); a short one is drawn whole
+const OUT_ROW_H = 24, OUT_GRP_H = 30, OUT_VIRTUAL_AT = 300;
+function paintOutliner(force) {
+  const box = $("#outliner"), rows = S.outRows || [], tops = S.outTops || [0];
+  if (!S.outVirt) { if (force) box.replaceChildren(...rows.map((r) => r.make())); return; }
+  const at = (y) => { let lo = 0, hi = rows.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (tops[m + 1] > y) hi = m; else lo = m + 1; } return lo; };
+  const keep = box.scrollTop, vh = box.clientHeight || 600, pad = OUT_ROW_H * 12;
+  const a = at(Math.max(0, keep - 4 - pad)), b = Math.min(rows.length, at(Math.max(0, keep - 4 + vh + pad)) + 1);
+  if (!force && a === S.outA && b === S.outB) return; S.outA = a; S.outB = b;
+  const gap = (h) => el("div", { style: `height:${Math.max(0, h)}px;flex:none` });
+  box.replaceChildren(gap(tops[a]), ...rows.slice(a, b).map((r) => r.make()), gap(tops[rows.length] - tops[b]));
+  if (box.scrollTop !== keep) box.scrollTop = keep;
+}
+// scroll row i into view (rows have fixed heights, so this works on rows that are not drawn)
+function outlinerShow(i) {
+  const box = $("#outliner"), tops = S.outTops || [], y = (tops[i] ?? 0) + 4, h = S.outRows[i]?.h || OUT_ROW_H, vh = box.clientHeight;
+  if (y < box.scrollTop) box.scrollTop = Math.max(0, y - 2 * OUT_ROW_H); else if (y + h > box.scrollTop + vh) box.scrollTop = y + h - vh + OUT_ROW_H;
+  paintOutliner(false);
 }
 // arrow keys move through the rows; left and right close and open a body
 function outlinerKeys(e) {
-  const rows = [...document.querySelectorAll("#outliner .tr")]; if (!rows.length) return;
-  let i = rows.findIndex((r) => r.classList.contains("sel")); const cur = rows[i];
-  const go = (j) => { j = Math.max(0, Math.min(rows.length - 1, j)); const o = rows[j]._o; if (o?.onclick) { e.preventDefault(); o.onclick({ ctrlKey: false, metaKey: false }); } };
+  const rows = (S.outRows || []).filter((r) => !r.grp).map((r) => ({ _o: r.o, row: r })); if (!rows.length) return;
+  let i = rows.findIndex((r) => r._o.sel); const cur = rows[i];
+  const go = (j) => { j = Math.max(0, Math.min(rows.length - 1, j)); const o = rows[j]._o; if (o?.onclick) { e.preventDefault(); o.onclick({ ctrlKey: false, metaKey: false }); const k = S.outRows.findIndex((r) => r.o.sel); if (k >= 0) outlinerShow(k); } };
   if (e.key === "ArrowDown") go(i < 0 ? 0 : i + 1);
   else if (e.key === "ArrowUp") go(i < 0 ? 0 : i - 1);
   else if (e.key === "Home") go(0);
@@ -2733,9 +2754,10 @@ async function openPath(path, item) {
 function settingsDialog() {
   const inp = el("input", { type: "text", value: S.settings.blender || "", placeholder: S.blender || "auto-detect", style: "width:100%" });
   const upd = el("input", { type: "checkbox" }); upd.checked = S.settings.checkUpdates !== false;
+  const hideLeft = el("input", { type: "checkbox" }); hideLeft.checked = S.settings.hideLeftOut === true;
   const tin = el("input", { type: "text", value: S.settings.officialTools || "", placeholder: (S.official && S.official.tools) || "folder holding mod_build.py", style: "width:100%" });
-  modal("Settings", el("div", {}, el("div", { class: "row" }, el("label", {}, "Blender"), inp), el("div", { class: "row" }, el("label", {}, "Official tools"), tin), el("div", { class: "row" }, el("label", {}, "Updates"), el("label", { class: "lg", style: "width:auto" }, upd, "look for a new release when the program starts"), el("button", { class: "small", onclick: () => checkForUpdates(true) }, "Check now")), el("div", { class: "help" }, `Tools: ${(S.official && S.official.tools) || "not found"}. uv: ${(S.official && S.official.uv) || "not found"} (needed for the walk surface and far copy).`), el("div", { class: "help" }, S.blender ? `Using: ${S.blender}` : "Blender was not found. Install it (3.6 or newer) or enter the path to the blender executable.")),
-    [{ label: "Cancel" }, { label: "Save", primary: true, run: async (c) => { try { applyState(await api("settings", { blender: inp.value, officialTools: tin.value, checkUpdates: upd.checked })); c(); toast("Saved."); } catch (e) { toast(e.message, true); } } }]);
+  modal("Settings", el("div", {}, el("div", { class: "row" }, el("label", {}, "Blender"), inp), el("div", { class: "row" }, el("label", {}, "Official tools"), tin), el("div", { class: "row" }, el("label", {}, "Outliner"), el("label", { class: "lg", style: "width:auto", title: "Parts you have left out of the model stay in the project; they just are not listed" }, hideLeft, "hide the “Left out of the model” section")), el("div", { class: "row" }, el("label", {}, "Updates"), el("label", { class: "lg", style: "width:auto" }, upd, "look for a new release when the program starts"), el("button", { class: "small", onclick: () => checkForUpdates(true) }, "Check now")), el("div", { class: "help" }, `Tools: ${(S.official && S.official.tools) || "not found"}. uv: ${(S.official && S.official.uv) || "not found"} (needed for the walk surface and far copy).`), el("div", { class: "help" }, S.blender ? `Using: ${S.blender}` : "Blender was not found. Install it (3.6 or newer) or enter the path to the blender executable.")),
+    [{ label: "Cancel" }, { label: "Save", primary: true, run: async (c) => { try { applyState(await api("settings", { blender: inp.value, officialTools: tin.value, checkUpdates: upd.checked, hideLeftOut: hideLeft.checked })); c(); toast("Saved."); } catch (e) { toast(e.message, true); } } }]);
 }
 
 // ---------------------------------------------------------------- top bar, view bar, boot
@@ -3470,8 +3492,8 @@ if (new URLSearchParams(location.search).has("updatetest")) {
 }
 // test hook: ?libtest opens the project library dialog (for a screenshot of it)
 if (new URLSearchParams(location.search).has("libtest")) setTimeout(() => libraryDialog(), 900);
-// test hook: ?dragtest drags a floating window by its title bar
-if (new URLSearchParams(location.search).has("dragtest")) {
+// test hook: ?floatdragtest drags a floating window by its title bar
+if (new URLSearchParams(location.search).has("floatdragtest")) {
   setTimeout(async () => {
     const out = [], errs = [], wait = (ms = 60) => new Promise((r) => setTimeout(r, ms));
     try {
@@ -3489,6 +3511,43 @@ if (new URLSearchParams(location.search).has("dragtest")) {
       out.push(`after: transform "${w.el.style.transform}", class dragging ${w.el.classList.contains("dragging")}`);
       out.push(`saved: ${localStorage.getItem("dt-float-scripts")}`);
     } catch (e) { errs.push(e.stack || String(e)); }
-    const pre = document.createElement("pre"); pre.id = "dragtest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
+    const pre = document.createElement("pre"); pre.id = "floatdragtest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
   }, 1500);
+}
+// test hook: ?bigtest puts thousands of parts in the outliner and checks the windowed list and the hide-left-out setting
+if (new URLSearchParams(location.search).has("bigtest")) {
+  const t = setInterval(() => {
+    if (!S.scene || !S.project) return; clearInterval(t);
+    setTimeout(async () => {
+      const out = [], errs = [], wait = (ms = 120) => new Promise((r) => setTimeout(r, ms));
+      try {
+        const N = 5000, box = $("#outliner"), trs = () => [...box.querySelectorAll(".tr")], names = () => trs().map((r) => r.querySelector(".nm")?.textContent);
+        const small = S.outRows.length, origBind = bindOf; bindOf = (n) => (n.startsWith("zpart_") ? { body: null, src: "test" } : origBind(n)); // these parts belong to no body
+        for (let i = 0; i < N; i++) S.scene.objects.push({ name: "zpart_" + String(i).padStart(4, "0") });
+        S.outOpen.add("left"); renderOutliner(); await wait();
+        out.push(`rows in the list: ${S.outRows.length} (was ${small}); drawn in the page: ${trs().length}; virtual ${S.outVirt}`);
+        out.push(`scroll height ${box.scrollHeight} ≈ total ${S.outTops[S.outTops.length - 1]}`);
+        box.scrollTop = box.scrollHeight; box.dispatchEvent(new Event("scroll")); await wait();
+        const nm = names(); out.push(`group row names: ${S.outRows.filter((r) => /Other parts|Left out/.test(r.o.name || "")).map((r) => r.o.name + " (" + r.o.ct + ")")}`); out.push(`at the bottom the last row is ${nm[nm.length - 1]}; drawn ${trs().length}`);
+        const lastRect = trs().pop().getBoundingClientRect(), br = box.getBoundingClientRect(); out.push(`last row inside the box: ${lastRect.bottom <= br.bottom + 1 && lastRect.top >= br.top}`);
+        box.scrollTop = 0; box.dispatchEvent(new Event("scroll")); await wait();
+        const idx = S.outRows.findIndex((r) => r.o.name === "zpart_2500"); outlinerShow(idx); await wait();
+        out.push(`jump to zpart_2500: drawn ${names().includes("zpart_2500")}`);
+        // a filter narrows 5000 parts to a few
+        const f = $("#outl-filter"); f.value = "zpart_4999"; f.dispatchEvent(new Event("input")); await wait();
+        out.push(`filter zpart_4999: rows ${S.outRows.length}, shows ${names().filter((n) => n && n.startsWith("zpart")).join(",")}`);
+        f.value = ""; f.dispatchEvent(new Event("input")); await wait();
+        // keys walk the list, not just the drawn rows
+        S.sel = new Set(["zpart_0000"]); renderOutliner(); await wait();
+        const before = S.outRows.filter((r) => !r.grp).findIndex((r) => r.o.sel);
+        out.push(`selected row index ${before}`);
+        // the setting
+        S.settings.hideLeftOut = true; renderOutliner(); await wait();
+        out.push(`hideLeftOut on: rows ${S.outRows.length}, other-parts group present ${S.outRows.some((r) => /Other parts|Left out/.test(r.o.name || ""))}, drawn parts ${names().filter((n) => n && n.startsWith("zpart")).length}`);
+        S.settings.hideLeftOut = false; renderOutliner(); await wait();
+        out.push(`hideLeftOut off: rows ${S.outRows.length}`); bindOf = origBind;
+      } catch (e) { errs.push(e.stack || String(e)); }
+      const pre = document.createElement("pre"); pre.id = "bigtest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
+    }, 800);
+  }, 200);
 }

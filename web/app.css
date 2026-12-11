@@ -333,3 +333,6 @@ canvas.wave{background:#101116;border-radius:4px;width:160px;height:26px}
 .ed .edw textarea.code{color:transparent;caret-color:var(--fg);background:transparent;overflow:auto;flex:none}
 .ed .edw textarea.code::selection{background:#3b5b8c99;color:transparent}
 .t-c{color:#6b7385;font-style:italic}.t-s{color:#9ccc8a}.t-n{color:#f2a76b}.t-k{color:#c58af0}.t-k2{color:#f08a7e}.t-g{color:#6fb3f2}.t-f{color:#e9d27a}.t-fd{color:#e9d27a;font-weight:600}
+/* the outliner's rows have fixed heights (24 and 30 px) so a long list can be drawn a window at a time */
+#outliner .tgrp.clk{box-sizing:border-box;height:30px;margin:0;padding-top:8px}
+#outliner .tr{box-sizing:border-box;flex:none}
