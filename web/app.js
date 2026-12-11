@@ -64,11 +64,11 @@ async function pushProject() {
     const r = await api("project", S.project);
     S.findings = r.findings;
     renderTabs();
-    if (S.dock === "check") renderDock(true);
+    if (S.rtab === "check") renderPanel(true);
   } catch (e) { toast(e.message, true); }
 }
 function applyState(st) {
-  S.rig = st.rig || null; S.project = st.project; S.path = st.path; S.findings = st.findings; S.mesh = st.mesh; S.blender = st.blender; S.official = st.official || {}; S.settings = st.settings;
+  S.items = st.items || []; S.activeItem = st.activeItem || 0; S.rig = st.rig || null; S.project = st.project; S.path = st.path; S.findings = st.findings; S.mesh = st.mesh; S.blender = st.blender; S.official = st.official || {}; S.settings = st.settings;
   $("#status").textContent = S.path ? S.path.split(/[\\/]/).pop() : "not saved";
 }
 const item = () => S.project.item;
@@ -651,6 +651,7 @@ cv.addEventListener("pointerup", (ev) => {
   if (gdrag) { gdrag = null; changed(false); renderPanel(true); return; }
   const d = drag; drag = null;
   if (d && !d.moved && d.btn === 0) { setRay(ev); clickAt(d.ctrl); }
+  if (d && !d.moved && d.btn === 2) { setRay(ev); viewportMenu(ev); }
 });
 cv.addEventListener("wheel", (ev) => { ev.preventDefault(); orbit.dist = Math.max(0.5, Math.min(400, orbit.dist * Math.exp(ev.deltaY * 0.0012))); redraw(); }, { passive: false });
 addEventListener("keydown", (ev) => {
@@ -681,7 +682,7 @@ function clickAt(additive) {
 }
 function selectOverlay(ud) {
   S.selOverlay = { table: ud.table, index: ud.index, sub: ud.sub, si: ud.si, field: ud.field };
-  S.osel = { table: ud.table, index: ud.index };
+  S.osel = { table: ud.table, index: ud.index }; S.rtab = "props";
   S.sel.clear(); applyObjectStyles();
   buildOverlays(); renderTabs(); renderPanel();
   setTimeout(() => $("#panel .card.sel")?.scrollIntoView({ block: "nearest" }), 0);
@@ -1062,7 +1063,7 @@ function svgEl(tag, attrs = {}, ...kids) {
 function drawGraph(host) {
   host.textContent = "";
   const g = graphModel(); host._model = g;
-  if (!g.nodes.length) { host.append(el("div", { class: "help", style: "padding:20px" }, "Nothing to connect yet: add a seat, engine and controls on the Drive and Controls tabs.")); return g; }
+  if (!g.nodes.length) { host.append(el("div", { class: "help", style: "padding:20px" }, "Nothing to connect yet: add a seat, engine and controls (the Drive and Controls tabs in the bottom panel), or right-click here.")); return g; }
   const W = 170, H = 36, GX = 250, GY = 50, PAD = 30;
   const cols = [[], [], [], [], []];
   for (const n of g.nodes) cols[Math.min(4, n.col)].push(n);
@@ -1459,14 +1460,17 @@ function panelAudio(host) {
 
 // ---------------------------------------------------------------- tabs and panels
 // ---------------------------------------------------------------- docked workspace: outliner + checks (left), viewport + bottom dock (centre), properties (right)
-const RIGHT_TABS = [];
-const DOCK_TABS = [["signals", "Signals"], ["audio", "Audio"], ["model", "Model"], ["parts", "Parts"], ["paint", "Paint"], ["joints", "Joints & rams"], ["drive", "Drive"], ["controls", "Controls"], ["extras", "Extras"], ["check", "Export"]];
+const RIGHT_TABS = [["props", "Properties"], ["mod", "Mod"], ["check", "Export"]];
+const DOCK_TABS = [["signals", "Signals"], ["audio", "Audio"], ["paint", "Paint"], ["joints", "Joints & rams"], ["drive", "Drive"], ["controls", "Controls"], ["extras", "Extras"]];
 const TABS = [...RIGHT_TABS, ...DOCK_TABS];
-S.dock = "signals";
+S.dock = "signals"; S.rtab = "props";
 const isDockTab = (id) => DOCK_TABS.some(([d]) => d === id);
+const isRightTab = (id) => RIGHT_TABS.some(([d]) => d === id);
 function goTab(id) {
   if (id === "bodies") { if (bodies().length) selectItem("body", 0); return; }
-  if (!isDockTab(id)) id = "model";
+  if (id === "model" || id === "parts") id = "props";
+  if (isRightTab(id)) { S.rtab = id; if (!L.right) { L.right = true; applyLayout(); } renderTabs(); renderPanel(); return; }
+  if (!isDockTab(id)) id = "signals";
   S.dock = id; if (!L.bottom || L.bc) { L.bottom = true; L.bc = false; applyLayout(); }
   renderTabs(); renderDock();
 }
@@ -1515,7 +1519,7 @@ function initLayout() {
 S.osel = null; // { table, index }: a row of the item (a body, a joint, a unit) chosen in the outliner or the viewport
 function selectItem(table, index) {
   const field = { body: "center_of_mass", seat: "eye" }[table] || "at";
-  S.osel = { table, index }; S.sel = new Set(); S.selOverlay = { table, index, field };
+  S.osel = { table, index }; S.sel = new Set(); S.selOverlay = { table, index, field }; S.rtab = "props";
   applyObjectStyles(); buildOverlays(); renderPanel(); renderOutliner();
 }
 function selectUnit(table, name) { const i = (item()[table] || []).findIndex((r) => r.name === name); if (i >= 0) selectItem(table, i); else goTab("extras"); }
@@ -1556,6 +1560,10 @@ function panelProperties(p) {
       p.append(el("h3", {}, "Shapes"), modeButtons(), el("div", { class: "row" }, el("button", { title: "Set the selected shape to the bounding box of the selected objects", onclick: boxFromSelection }, "Selected shape ← selected objects")), fitTool());
       const mine = (S.scene?.objects || []).map((o) => o.name).filter((n) => { const a = S.project.source.kind === "blend" ? assignOf(n) : { part: true }; return a.part && bindOf(n).body === row.name; });
       p.append(el("h3", {}, "Parts on this body", el("span", { class: "sp" }), el("span", { class: "dim" }, mine.length)), el("div", { class: "pparts" }, ...mine.slice(0, 120).map((n) => el("div", { class: "pr", style: "cursor:pointer", onclick: () => outlinerPick(n, false) }, el("span", {}, n)))));
+      if (S.project.source.kind === "blend") {
+        const pi = S.project.parts.findIndex((q) => q.name === row.part);
+        p.append(el("h3", {}, "Model part"), pi >= 0 ? partEditor(S.project.parts[pi], pi) : el("div", { class: "help" }, "No model part yet: move some parts onto this body (drag them in the outliner, or right-click them) and one is made."));
+      }
     }
     if (table === "joint") {
       (it.ram || []).forEach((r, ri) => { if (r.joint === row.name) p.append(el("h3", {}, "Ram on this joint"), arraySection("ram", { only: ri })); });
@@ -1564,7 +1572,7 @@ function panelProperties(p) {
   }
   title.textContent = "";
   const n = (k) => (it[k] || []).length;
-  p.append(el("h3", {}, "Nothing selected"), el("div", { class: "help" }, "Pick a body, a joint, a unit or some parts in the Outliner (or click them in the viewport) and edit them here. The other sections — model, parts, paint, joints and ram tables, drive, controls and extras — are the tabs of the panel along the bottom."),
+  p.append(el("h3", {}, "Nothing selected"), el("div", { class: "help" }, "Pick a body, a joint, a unit or some parts in the Outliner (or click them in the viewport) and edit them here. Paint, the joints and ram tables, drive, controls and extras are the tabs of the panel along the bottom; the mod's details and its items are under Mod, and the exporter is under Export."),
     el("div", { class: "help" }, `${n("body")} bodies · ${n("joint")} joints · ${n("ram")} rams · ${n("control")} controls · ${n("engine")} engines`),
     el("div", { class: "row" }, el("button", { onclick: () => newBodyDialog() }, "New body…")));
 }
@@ -1615,6 +1623,7 @@ function outlinerMenu(ev, ctx) {
     if (S.sel.size) items.push({ label: `Move ${S.sel.size} selected part${S.sel.size > 1 ? "s" : ""} here`, run: () => dropParts([...S.sel], b.name) });
     items.push("-", { label: "Delete body", run: () => deleteBody(ctx.body) });
   } else {
+    if (S.sel.size) { items.push({ head: `${S.sel.size} selected` }); for (const b of bs) items.push({ label: "Assign to " + b.name, run: () => dropParts([...S.sel], b.name) }); items.push("-"); }
     items.push({ label: "New body…", run: () => newBodyDialog() });
     if (S.sel.size) items.push({ label: "New body from the selected parts…", run: () => newBodyDialog() });
   }
@@ -1686,7 +1695,7 @@ function outlinerKeys(e) {
 }
 function outlinerPick(name, additive) {
   if (additive) { S.sel.has(name) ? S.sel.delete(name) : S.sel.add(name); } else S.sel = new Set([name]);
-  S.selOverlay = null; S.osel = null; applyObjectStyles(); buildOverlays(); renderPanel(true); renderOutliner();
+  S.selOverlay = null; S.osel = null; S.rtab = "props"; applyObjectStyles(); buildOverlays(); renderPanel(true); renderOutliner();
 }
 // ---- the bottom-left panel: Checks, Pose and Stats
 S.ltab = "checks"; S.statClosed = new Set();
@@ -1754,6 +1763,9 @@ function renderChecks() {
 }
 function renderTabs() {
   const badge = (id) => { const fs = S.findings.filter((f) => tabOfWhere(f.where) === id), ne = fs.filter((f) => f.level === "error").length, nw = fs.length - ne; return ne ? el("span", { class: "badge" }, ne) : nw ? el("span", { class: "badge w" }, nw) : null; };
+  const rt = $("#rtabs"); rt.textContent = "";
+  const nErr = (S.findings || []).filter((f) => f.level === "error").length;
+  for (const [id, label] of RIGHT_TABS) rt.append(el("button", { class: "dt" + (S.rtab === id ? " on" : ""), onclick: () => goTab(id) }, label, id === "check" ? (nErr ? el("span", { class: "badge" }, nErr) : null) : id === "props" ? null : badge(id)));
   const dt = $("#dtabs"); dt.textContent = "";
   for (const [id, label] of DOCK_TABS) dt.append(el("button", { class: "dt" + (S.dock === id ? " on" : ""), onclick: () => goTab(id) }, label, badge(id)));
   $("#vt-name").textContent = S.project?.item?.name || "Untitled";
@@ -1763,36 +1775,50 @@ function renderDock(keepScroll) {
   const p = $("#dockbody"); if (!p || !S.project || !L.bottom || L.bc) return;
   const top = keepScroll ? p.scrollTop : 0;
   p.textContent = ""; p.classList.toggle("sig", S.dock === "signals"); p.classList.toggle("wide", S.dock === "audio");
-  ({ signals: panelSignals, audio: panelAudio, model: panelModel, parts: panelParts, paint: panelPaint, joints: panelJoints, drive: panelDrive, controls: panelControls, extras: panelExtras, check: panelCheck })[S.dock](p);
+  ({ signals: panelSignals, audio: panelAudio, paint: panelPaint, joints: panelJoints, drive: panelDrive, controls: panelControls, extras: panelExtras })[S.dock](p);
   if (keepScroll) p.scrollTop = top;
 }
-const WHERE_TAB = { sound: "audio", engine_voice: "audio", pump_voice: "audio", track_voice: "audio", klonk: "audio", horn: "audio", bed_voice: "audio", jolt_voice: "audio", drive_voice: "audio", body: "bodies", wheels: "drive", axle: "drive", bogie: "drive", wheel_drive: "drive", steer: "joints", roll_spring: "joints", container: "extras", tailgate: "extras", parts: "parts", joint: "joints", ram: "joints", pump: "joints", seat: "drive", engine: "drive", track_pair: "drive", hydrostatic_drive: "drive", hitch: "drive", grade_hold: "drive", control: "controls", filter: "controls", mod: "extras", item: "extras", model: "extras", recovery: "extras" };
+const WHERE_TAB = { sound: "audio", engine_voice: "audio", pump_voice: "audio", track_voice: "audio", klonk: "audio", horn: "audio", bed_voice: "audio", jolt_voice: "audio", drive_voice: "audio", body: "bodies", wheels: "drive", axle: "drive", bogie: "drive", wheel_drive: "drive", steer: "joints", roll_spring: "joints", container: "extras", tailgate: "extras", parts: "props", joint: "joints", ram: "joints", pump: "joints", seat: "drive", engine: "drive", track_pair: "drive", hydrostatic_drive: "drive", hitch: "drive", grade_hold: "drive", control: "controls", filter: "controls", mod: "mod", item: "mod", model: "extras", recovery: "extras" };
 const tabOfWhere = (w) => WHERE_TAB[(w || "").split(/[\[. ]/)[0]] || "extras";
 let panelScroll = 0;
 function renderPanel(keepScroll) {
   const p = $("#panel");
   if (keepScroll) panelScroll = p.scrollTop;
-  p.textContent = "";
+  p.textContent = ""; $("#prop-title").textContent = "";
   if (!S.project) return;
-  panelProperties(p);
+  ({ props: panelProperties, mod: panelMod, check: panelCheck })[S.rtab || "props"](p);
   if (keepScroll) p.scrollTop = panelScroll;
   $("#welcome").hidden = !!(S.scene && S.scene.objects.length) || S.project.source.kind !== "none";
   renderDock(keepScroll); renderOutliner(); renderChecks();
 }
 
-function panelModel(p) {
+// ---------------------------------------------------------------- the mod: its details, its items, and the active item's source
+S.items = []; S.activeItem = 0;
+async function afterItemChange(st) {
+  applyState(st); S.notes = st.notes || []; S.sel = new Set(); S.osel = null; S.selOverlay = null; S.pose = {}; S.lastLog = ""; S.outSig = null; S.audio = {};
+  await loadScene(); frameAll(); renderTabs(); renderPanel(); buildOverlays();
+  document.title = `${S.project.item.name} — Dirt Town Vehicle Studio`;
+}
+async function switchItem(i) {
+  if (i === S.activeItem) return;
+  await busy("Switching item…", async () => { try { await pushProjectNow(); await afterItemChange(await api("item/switch", { index: i })); } catch (e) { toast(e.message, true); } });
+}
+async function addItem(path) {
+  await busy(path ? "Adding the item… (a .blend is read by Blender)" : "Adding an item…", async () => { try { await pushProjectNow(); await afterItemChange(await api("item/add", path ? { path } : {})); S.rtab = "mod"; renderTabs(); renderPanel(); } catch (e) { toast(e.message, true); } });
+}
+function removeItem(i) {
+  const it = S.items[i]; if (!it) return;
+  modal("Remove item", el("div", {}, `Remove “${it.name || it.id}” from this mod? Its model and settings are dropped from the project (the files on disk are not touched).`),
+    [{ label: "Cancel" }, { label: "Remove", primary: true, run: async (close) => { close(); await busy("Removing…", async () => { try { await pushProjectNow(); await afterItemChange(await api("item/remove", { index: i })); } catch (e) { toast(e.message, true); } }); } }]);
+}
+function addItemMenu(anchor) {
+  menu(anchor, [{ label: "Blank item", run: () => addItem(null) }, { label: "From a Blender file…", run: () => browse({ title: "Add an item from a Blender file", start: S.settings.lastDir || "", accept: [".blend"], hint: "The model is read by Blender and set up like a new vehicle.", onPick: addItem }) },
+    { label: "From a built mod (.zip or folder)…", run: () => browse({ title: "Add the items of a built mod", start: S.settings.lastDir || "", accept: "open-mod", hint: "Every item of that mod is added to this one.", onPick: addItem }) }]);
+}
+function sourceSection(p) {
   const src = S.project.source;
-  p.append(el("h3", {}, "Source"));
-  if (src.kind === "none") {
-    p.append(el("div", { class: "note" }, "No model loaded. Start from a .blend, or open a built mod (.zip or folder) to edit it."),
-      el("div", { class: "row" }, el("button", { class: "primary", onclick: libraryDialog }, "Project library…")));
-    return;
-  }
-  if (src.items && src.items.length > 1) {
-    const sel = el("select", {}, ...src.items.map((i) => el("option", { value: i, selected: i === S.project.itemId }, i)));
-    sel.onchange = () => openPath(src.path, sel.value);
-    p.append(el("div", { class: "row" }, el("label", {}, "item"), sel), el("div", { class: "help" }, "This mod holds several items; each opens on its own."));
-  }
+  p.append(el("h3", {}, "Model source"));
+  if (src.kind === "none") { p.append(el("div", { class: "note" }, "This item has no model yet. Open one with File → Project library (a .blend or a built mod), or add this item from a Blender file.")); return; }
   p.append(el("div", { class: "row" }, el("label", {}, "kind"), el("span", {}, src.kind === "blend" ? "Blender file" : "Mod folder (mesh)")),
     el("div", { class: "row" }, el("label", {}, "path"), el("span", { class: "dim", style: "word-break:break-all" }, src.path)));
   if (S.notes.length) p.append(...S.notes.map((n) => el("div", { class: "note" }, n)));
@@ -1803,97 +1829,30 @@ function panelModel(p) {
     sc.addEventListener("change", () => { src.scale = Number(sc.value) || 1; reloadSceneAfterFrameChange(); });
     p.append(el("div", { class: "row" }, el("label", { title: "The Blender axis the front of the vehicle points along" }, "front faces"), el("div", { class: "f" }, fw)),
       el("div", { class: "row" }, el("label", { title: "Multiplies the whole model" }, "scale"), el("div", { class: "f" }, sc)),
-      el("div", { class: "row" }, ...["x", "y", "z"].map((a, i) => { const inp = el("input", { type: "number", step: "0.05", value: src.shift?.[i] ?? 0 }); inp.addEventListener("change", () => { src.shift ||= [0, 0, 0]; src.shift[i] = Number(inp.value) || 0; reloadSceneAfterFrameChange(); }); return el("div", { class: "f" }, inp); }), el("span", { class: "dim" }, "shift (m)")),
+      el("div", { class: "row" }, ...["x", "y", "z"].map((a, i) => { const inp = el("input", { type: "number", step: "0.05", value: src.shift?.[i] ?? 0 }); inp.addEventListener("change", () => { src.shift ||= [0, 0, 0]; src.shift[i] = Number(inp.value) || 0; reloadSceneAfterFrameChange(); }); return el("label", { class: "dim", style: "display:flex;gap:3px;align-items:center;width:auto" }, "shift " + a, inp); })),
       el("div", { class: "row" },
         el("button", { title: "Re-read the .blend (after you saved it in Blender)", onclick: rescan }, "Re-read .blend"),
         el("button", { title: "Rebuild parts, body, tracks, seat, engine and drive from the model (replaces your current item)", onclick: autoSetup }, "Auto-setup…")));
     p.append(el("div", { class: "help" }, "Shift moves the model so the origin sits on the ground at its centre, the frame working mods use."));
-  } else if (S.mesh) {
-    p.append(el("div", { class: "help" }, S.mesh.error ? "Mesh problem: " + S.mesh.error : `Mesh: ${(S.mesh.bytes / 1e6).toFixed(2)} MB, ${S.mesh.parts.length} parts, ${S.mesh.triangles} triangles, ${S.mesh.areas.length} paint areas. The mesh is kept as is; edit the item numbers in the other tabs.`));
-  }
-  if (src.kind !== "blend") { buildSceneInfo(p); return; }
-  // outliner
-  p.append(el("h3", {}, `Objects (${S.scene?.objects.length || 0})`));
-  const filt = el("input", { type: "text", placeholder: "filter…", value: S.filter || "" });
-  const list = el("div", { class: "ol" });
-  const fill = () => {
-    list.textContent = "";
-    const q = (S.filter || "").toLowerCase();
-    const objs = (S.scene?.objects || []).filter((o) => !q || o.name.toLowerCase().includes(q));
-    for (const o of objs.slice(0, 400)) {
-      const a = assignOf(o.name), out = a.exclude || !a.part;
-      list.append(el("div", { class: "it" + (S.sel.has(o.name) ? " sel" : "") + (out ? " ex" : ""), onclick: (e) => {
-        if (e.ctrlKey || e.metaKey) { S.sel.has(o.name) ? S.sel.delete(o.name) : S.sel.add(o.name); } else S.sel = new Set([o.name]);
-        S.selOverlay = null; applyObjectStyles(); buildOverlays(); fill(); selInfo.replaceWith(selInfo = mkSelInfo());
-      } }, el("span", { class: "sw", style: `background:#${(a.part ? partColor(a.part) : 0x555555).toString(16).padStart(6, "0")}` }), el("span", { class: "n", title: o.name }, o.name), el("span", { class: "p" }, a.exclude ? "left out" : a.part || "—")));
-    }
-    if (objs.length > 400) list.append(el("div", { class: "help", style: "padding:4px 8px" }, `${objs.length - 400} more: use the filter`));
-  };
-  filt.addEventListener("input", () => { S.filter = filt.value; fill(); });
-  const mkSelInfo = () => {
-    const n = S.sel.size, parts = partNames();
-    const to = el("select", {}, ...parts.map((x) => el("option", { value: x }, x)));
-    const apply = (f) => { for (const name of S.sel) (S.project.assign ||= {})[name] = f(S.project.assign[name]); changed(); renderPanel(true); };
-    return el("div", {}, el("div", { class: "help" }, n ? `${n} selected` : "Click objects in the viewport or the list (Ctrl adds)."),
-      bindControls(S.sel),
-      el("div", { class: "row" }, to, el("button", { disabled: !n, onclick: () => apply(() => ({ part: to.value })) }, "Assign to part"),
-        el("button", { disabled: !n, onclick: () => apply(() => ({ exclude: true })) }, "Leave out")),
-      el("div", { class: "row" }, el("button", { onclick: () => { S.sel = new Set((S.scene.objects).filter((o) => o.name.toLowerCase().includes((S.filter || "").toLowerCase())).map((o) => o.name)); applyObjectStyles(); renderPanel(true); } }, "Select filtered"),
-        el("button", { disabled: !n, onclick: () => frameBox(selectionBox()) }, "Frame (F)")));
-  };
-  let selInfo = mkSelInfo();
-  p.append(filt, list, selInfo);
-  fill();
-  p.append(el("div", { class: "help" }, "Objects hidden in Blender start out left out (a hidden parent does not hide its children, as in Blender). Left-out objects are drawn faint (View > show left-out)."));
+  } else p.append(el("div", { class: "help" }, "The mesh is kept as it is; edit the item's numbers, colours, boxes and points. Mesh sizes are on the Stats tab."));
 }
-// ---- binding model parts to the bodies they ride, by hand
-// A blend project: the objects move into the body's part (a part is made for the body if it has none, hung where its joint hangs it).
-// An opened mod: a manual binding, kept in the project, shown in the preview, and written into the mod's rig file as [[posed]] rows on export.
-function bindToBody(names, bodyName) {
-  const list = [...names]; if (!list.length) { toast("Select some parts first (click them in the viewport or the list).", true); return; }
-  if (S.project.source.kind === "blend") {
-    const b = bodies().find((x) => x.name === bodyName); if (!b) return;
-    if (!b.part) {
-      const j = joints().find((x) => x.child === b.name), parentBody = j && bodies().find((x) => x.name === j.parent);
-      let nm = b.name.slice(0, 31); for (let n = 2; S.project.parts.some((p) => p.name === nm); n++) nm = (b.name.slice(0, 28) + n);
-      S.project.parts.push({ name: nm, parent: parentBody?.part || S.project.parts[0]?.name || null, origin: j?.at ? clone(j.at) : [0, 0, 0], keep: false });
-      b.part = nm;
-    }
-    for (const n of list) (S.project.assign ||= {})[n] = { part: b.part };
-    toast(`${list.length} object(s) now ride ${bodyName}.`);
-  } else {
-    const m = (S.project.bind ||= {});
-    for (const n of list) { if (bodyName) m[n] = bodyName; else delete m[n]; }
-    toast(bodyName ? `${list.length} part(s) bound to ${bodyName}.` : `${list.length} part(s) back to automatic.`);
-  }
-  changed(); renderPanel(true); renderOutliner();
+function panelMod(p) {
+  const it = item(), m = S.project.mod;
+  p.append(el("h3", {}, "Mod"));
+  p.append(row("mod id", textInput(m.id, (v) => { m.id = v; changed(false); }), "a-z 0-9 _"), row("mod name", textInput(m.name, (v) => { m.name = v; changed(false); })), row("author", textInput(m.author, (v) => { m.author = v; changed(false); })),
+    row("version", (() => { const i = el("input", { type: "number", step: 1, value: m.version }); i.addEventListener("change", () => { m.version = Math.max(0, Math.round(Number(i.value) || 1)); changed(false); }); return i; })()));
+  p.append(el("div", { class: "help" }, "These belong to the whole mod, shared by all its items. Ids are 1 to 32 of a-z 0-9 _, starting with a letter, not ending in _ and digits."));
+  p.append(el("h3", {}, `Items (${S.items.length})`, el("span", { class: "sp" }), el("button", { class: "small", onclick: (e) => addItemMenu(e.currentTarget) }, "+ Add item")));
+  const list = el("div", { class: "itemlist" });
+  S.items.forEach((x, i) => list.append(el("div", { class: "itm" + (i === S.activeItem ? " on" : ""), onclick: () => switchItem(i) },
+    el("span", { class: "dot" }), el("span", { class: "nm", title: x.id }, x.name || x.id), el("span", { class: "dim" }, x.id), el("span", { class: "dim" }, x.kind === "blend" ? "blend" : x.kind === "mesh" ? "mod" : "empty"),
+    S.items.length > 1 ? el("button", { class: "small danger", title: "Remove this item", onclick: (e) => { e.stopPropagation(); removeItem(i); } }, "✕") : null)));
+  p.append(list, el("div", { class: "help" }, "One mod can hold several machines. Click an item to edit it; Export writes every item and one mod.toml that lists them."));
+  p.append(el("h3", {}, "This item"));
+  p.append(row("item name", textInput(it.name, (v) => { it.name = v; changed(false); renderTabs(); }), "shown at the station"), row("item id", textInput(S.project.itemId, (v) => { S.project.itemId = v; changed(false); renderTabs(); }), "a-z 0-9 _; files are named after it"));
+  p.append(el("div", { class: "help" }, "The item id is what the mod's files are named after; every item in a mod needs its own."));
+  sourceSection(p);
 }
-function bindControls(names) {
-  const sel = el("select", {}, ...bodies().map((b) => el("option", { value: b.name }, b.name)));
-  return el("div", { class: "row" }, el("label", { title: "The body the selected parts move with" }, "ride body"), el("div", { class: "f" }, sel),
-    el("button", { disabled: !names.size, onclick: () => bindToBody(names, sel.value) }, "Bind selected"),
-    S.project.source.kind === "blend" ? null : el("button", { disabled: !names.size, title: "Drop the manual binding: back to what the rig file, a body's part or the tree gives", onclick: () => bindToBody(names, "") }, "Auto"));
-}
-function buildSceneInfo(p) {
-  p.append(el("h3", {}, "Parts and the bodies they ride"));
-  p.append(el("div", { class: "help" }, "Click parts in the viewport or the list (Ctrl adds), choose the body they ride and press Bind. The pose preview moves each part with its body. For an opened mod the binding is written into its rig file as [[posed]] rows when you export. A part that is only on the first body by default is marked."));
-  p.append(bindControls(S.sel));
-  const list = el("div", { class: "ol", style: "max-height:420px" });
-  const multi = bodies().length > 1;
-  for (const o of S.scene.objects) {
-    const b = bindOf(o.name), manual = b.src.startsWith("manual");
-    const warn = multi && b.src.startsWith("default");
-    list.append(el("div", { class: "it" + (S.sel.has(o.name) ? " sel" : ""), onclick: (e) => {
-      if (e.ctrlKey || e.metaKey) { S.sel.has(o.name) ? S.sel.delete(o.name) : S.sel.add(o.name); } else S.sel = new Set([o.name]);
-      S.selOverlay = null; applyObjectStyles(); buildOverlays(); renderPanel(true);
-    } }, el("span", { class: "sw", style: `background:#${partColor(o.name).toString(16).padStart(6, "0")}` }), el("span", { class: "n", title: o.name }, o.name),
-      el("span", { class: "p", style: `max-width:170px;${manual ? "color:var(--acc)" : warn ? "color:var(--warn)" : ""}`, title: b.src }, `${b.body} · ${b.src.split(" (")[0]}`)));
-  }
-  p.append(list);
-  const manualN = Object.keys(S.project.bind || {}).length;
-  if (manualN) p.append(el("div", { class: "help" }, `${manualN} manual binding(s) in this project.`));
-}
-
 async function reloadSceneAfterFrameChange() {
   changed(false); await loadScene(); frameAll(); renderPanel(true);
 }
@@ -1923,26 +1882,54 @@ async function autoSetup() {
 async function pushProjectNow() { clearTimeout(saveTimer); const r = await api("project", S.project); S.findings = r.findings; }
 
 // -- parts
-function panelParts(p) {
-  const src = S.project.source;
-  p.append(el("h3", {}, "Mesh parts", el("span", { class: "sp" }), src.kind === "blend" ? el("button", { class: "small", onclick: () => { S.project.parts.push({ name: "part" + S.project.parts.length, parent: S.project.parts[0]?.name || null, origin: [0, 0, 0], keep: false }); changed(); renderPanel(true); } }, "+ Add") : null));
-  p.append(el("div", { class: "help" }, "A part is a piece of the mesh that a body (or a gimbal axis, or the seat) names with `part`; parts under it ride with it. Vertices are stored relative to the part's origin. Make one part per moving body, origin at its joint pivot; the first part is the root."));
-  if (src.kind !== "blend") { buildSceneInfo(p); return; }
-  const counts = {};
-  for (const [n, a] of Object.entries(S.project.assign || {})) if (a.part) counts[a.part] = (counts[a.part] || 0) + 1;
-  S.project.parts.forEach((pt, i) => {
-    const body = el("div");
-    const upd = () => changed();
-    body.append(
-      row("name", textInput(pt.name, (v) => { const old = pt.name; pt.name = v; for (const a of Object.values(S.project.assign)) if (a.part === old) a.part = v; for (const q of S.project.parts) if (q.parent === old) q.parent = v; renameRefs(old, v); upd(); })),
-      i === 0 ? el("div", { class: "help" }, "root part (origin is the model's origin)") : row("parent", select(["", ...S.project.parts.filter((q, j) => j < i).map((q) => q.name)], pt.parent || "", (v) => { pt.parent = v || null; upd(); })),
-      row("keep detail", checkbox(!!pt.keep, (v) => { pt.keep = v; upd(); }), "never decimate"));
-    body.append(fieldRow({ key: "origin", type: "vec3", step: 0.05, min: -20, max: 20 }, pt, upd, { label: `${pt.name} origin` }));
-    body.append(el("div", { class: "row" }, el("button", { class: "small", disabled: !S.sel.size, onclick: () => { const b = selectionBox(); const c = b.getCenter(new THREE.Vector3()); pt.origin = [r3(c.x), r3(c.y), r3(c.z)]; upd(); renderPanel(true); } }, "origin → selection centre"),
-      el("button", { class: "small", disabled: !S.sel.size, onclick: () => { for (const n of S.sel) S.project.assign[n] = { part: pt.name }; changed(); renderPanel(true); } }, "assign selection here"),
-      el("span", { class: "dim" }, `${counts[pt.name] || 0} objects`)));
-    p.append(card(pt.name + (i === 0 ? " (root)" : ""), body, { collapsed: S.project.parts.length > 3, actions: i === 0 ? [] : [el("button", { class: "small danger", onclick: () => { const old = pt.name; S.project.parts.splice(i, 1); for (const a of Object.values(S.project.assign)) if (a.part === old) a.part = S.project.parts[0].name; changed(); renderPanel(true); } }, "✕")] }));
-  });
+// the part of a .blend project a body is drawn from (its name, parent, origin and detail)
+// ---- binding model parts to the bodies they ride, by hand
+// A blend project: the objects move into the body's part (a part is made for the body if it has none, hung where its joint hangs it).
+// An opened mod: a manual binding, kept in the project, shown in the preview, and written into the mod's rig file as [[posed]] rows on export.
+function bindToBody(names, bodyName) {
+  const list = [...names]; if (!list.length) { toast("Select some parts first (click them in the viewport or the list).", true); return; }
+  if (S.project.source.kind === "blend") {
+    const b = bodies().find((x) => x.name === bodyName); if (!b) return;
+    if (!b.part) {
+      const j = joints().find((x) => x.child === b.name), parentBody = j && bodies().find((x) => x.name === j.parent);
+      let nm = b.name.slice(0, 31); for (let n = 2; S.project.parts.some((p) => p.name === nm); n++) nm = (b.name.slice(0, 28) + n);
+      S.project.parts.push({ name: nm, parent: parentBody?.part || S.project.parts[0]?.name || null, origin: j?.at ? clone(j.at) : [0, 0, 0], keep: false });
+      b.part = nm;
+    }
+    for (const n of list) (S.project.assign ||= {})[n] = { part: b.part };
+    toast(`${list.length} object(s) now ride ${bodyName}.`);
+  } else {
+    const m = (S.project.bind ||= {});
+    for (const n of list) { if (bodyName) m[n] = bodyName; else delete m[n]; }
+    toast(bodyName ? `${list.length} part(s) bound to ${bodyName}.` : `${list.length} part(s) back to automatic.`);
+  }
+  changed(); renderPanel(true); renderOutliner();
+}
+function bindControls(names) {
+  const sel = el("select", {}, ...bodies().map((b) => el("option", { value: b.name }, b.name)));
+  return el("div", { class: "row" }, el("label", { title: "The body the selected parts move with" }, "ride body"), el("div", { class: "f" }, sel),
+    el("button", { disabled: !names.size, onclick: () => bindToBody(names, sel.value) }, "Bind selected"),
+    S.project.source.kind === "blend" ? null : el("button", { disabled: !names.size, title: "Drop the manual binding: back to what the rig file, a body's part or the tree gives", onclick: () => bindToBody(names, "") }, "Auto"));
+}
+function partEditor(pt, i) {
+  const upd = () => changed(), body = el("div");
+  const count = Object.values(S.project.assign || {}).filter((a) => a.part === pt.name).length;
+  body.append(
+    row("name", textInput(pt.name, (v) => { const old = pt.name; pt.name = v; for (const a of Object.values(S.project.assign)) if (a.part === old) a.part = v; for (const q of S.project.parts) if (q.parent === old) q.parent = v; renameRefs(old, v); upd(); renderPanel(true); })),
+    i === 0 ? el("div", { class: "help" }, "root part (origin is the model's origin)") : row("parent", select(["", ...S.project.parts.filter((q, j) => j < i).map((q) => q.name)], pt.parent || "", (v) => { pt.parent = v || null; upd(); })),
+    row("keep detail", checkbox(!!pt.keep, (v) => { pt.keep = v; upd(); }), "never decimate"));
+  body.append(fieldRow({ key: "origin", type: "vec3", step: 0.05, min: -20, max: 20 }, pt, upd, { label: `${pt.name} origin` }));
+  body.append(el("div", { class: "row" }, el("button", { class: "small", disabled: !S.sel.size, onclick: () => { const b = selectionBox(); const c = b.getCenter(new THREE.Vector3()); pt.origin = [r3(c.x), r3(c.y), r3(c.z)]; upd(); renderPanel(true); } }, "origin → selection centre"), el("span", { class: "dim" }, `${count} objects`)));
+  return body;
+}
+function viewportMenu(ev) {
+  const hit = ray.intersectObjects([...objMeshes.values()].filter((m) => m.visible), false)[0];
+  if (hit) { const n = hit.object.userData.name; if (!S.sel.has(n)) { S.sel = new Set([n]); S.selOverlay = null; S.osel = null; applyObjectStyles(); buildOverlays(); renderPanel(true); } }
+  if (!S.sel.size || !bodies().length) return;
+  const n = S.sel.size, items = [{ head: `${n} selected part${n === 1 ? "" : "s"}` }];
+  for (const b of bodies()) items.push({ label: "Assign to " + b.name, run: () => bindToBody(new Set(S.sel), b.name) });
+  items.push("-", { label: "New body from the selection…", run: () => newBodyDialog() }, { label: "Clear the selection", run: () => { S.sel.clear(); applyObjectStyles(); buildOverlays(); renderPanel(true); } });
+  menu({ x: ev.clientX, y: ev.clientY }, items);
 }
 function renameRefs(old, nw) {
   const it = item();
@@ -2131,13 +2118,6 @@ const panelControls = (p) => {
   p.append(arraySection("control", { titleOf: (c) => `${c.name || "control"} (${c.kind || "axis"})` }), arraySection("filter"));
 };
 function panelExtras(p) {
-  const it = item(), m = S.project.mod;
-  p.append(el("h3", {}, "Item and mod"));
-  p.append(row("item name", textInput(it.name, (v) => { it.name = v; changed(false); })), el("div", { class: "help" }, "Shown at the station and on the Mods page (up to 64 bytes)."));
-  p.append(row("mod id", textInput(m.id, (v) => { m.id = v; changed(false); })), row("mod name", textInput(m.name, (v) => { m.name = v; changed(false); })), row("author", textInput(m.author, (v) => { m.author = v; changed(false); })),
-    row("version", (() => { const i = el("input", { type: "number", step: 1, value: m.version }); i.addEventListener("change", () => { m.version = Math.max(0, Math.round(Number(i.value) || 1)); changed(false); }); return i; })()),
-    row("item id", textInput(S.project.itemId, (v) => { S.project.itemId = v; changed(false); }), "a-z 0-9 _"));
-  p.append(el("div", { class: "help" }, "Ids are 1 to 32 of a-z 0-9 _, starting with a letter, not ending in _ and digits. Files are named after the item id."));
   p.append(arraySection("recovery", { titleOf: (r, i) => `tow point ${i + 1} (${r.side})` }));
   p.append(singleSection("model"), singleSection("scripts"), singleSection("tune"));
   p.append(el("div", { class: "row" }, el("button", { class: "small", onclick: () => pickFile("Pick a .luau, .wav, .toml (rig/walk) or .coarse file to include", [".luau", ".wav", ".toml", ".coarse", ".jpg"], async (path) => {
@@ -2250,7 +2230,7 @@ async function openPath(path, item) {
       applyState(st); S.notes = st.notes || []; S.sel.clear(); S.selOverlay = null; S.lastLog = "";
       await loadScene(); frameAll();
       S.osel = null; renderTabs(); renderPanel(); buildOverlays();
-      document.title = `${S.project.item.name} — Dirt Town Vehicle Studio`; $("#wtitle").textContent = S.project.item.name || "";
+      document.title = `${S.project.item.name} — Dirt Town Vehicle Studio`;
     } catch (e) { toast(e.message, true); }
   });
 }
@@ -2398,12 +2378,12 @@ function welcome() {
     welcome();
     if (!S.settings.blender && !S.blender) toast("Blender was not found. Set its path under Settings to read .blend files.", true);
     await loadScene(); frameAll();
-    { const q = new URLSearchParams(location.search).get("tab"); if (q === "bodies") S.pendingSel = ["body", 0]; else if (q && isDockTab(q)) S.dock = q; }
+    { const q = new URLSearchParams(location.search).get("tab"); if (q === "bodies") S.pendingSel = ["body", 0]; else if (q && isDockTab(q)) S.dock = q; else if (q === "mod" || q === "check") S.rtab = q; }
     { const q = new URLSearchParams(location.search).get("pose"); if (q) { S.pose = Object.fromEntries(q.split(",").map((kv) => { const [k, v] = kv.split(":"); return [k, Number(v)]; })); } }
     { const g = new URLSearchParams(location.search).get("pan"); if (g) { const [x, y] = g.split(",").map(Number); S.graphPan = { x, y }; } }
     { const g = new URLSearchParams(location.search).get("yaw"); if (g) { orbit.yaw = Number(g); orbit.pitch = 0.15; setTimeout(() => { frameAll(); orbit.yaw = Number(g); redraw(); }, 50); } }
     renderTabs(); renderPanel(); buildOverlays(); resize(); if (S.pendingSel) selectItem(...S.pendingSel);
-    if (S.project.source.kind !== "none") { document.title = `${S.project.item.name} — Dirt Town Vehicle Studio`; $("#wtitle").textContent = S.project.item.name || ""; }
+    if (S.project.source.kind !== "none") { document.title = `${S.project.item.name} — Dirt Town Vehicle Studio`; }
   } catch (e) { toast(e.message, true); }
 })();
 addEventListener("error", (e) => toast("Script error: " + e.message + " | " + String(e.error?.stack || "").split("\n").slice(1, 4).join(" | "), true));
@@ -2740,5 +2720,51 @@ if (new URLSearchParams(location.search).has("graphtest")) {
       } catch (e) { errs.push(e.stack || String(e)); }
       const pre = document.createElement("pre"); pre.id = "graphtest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
     }, 800);
+  }, 200);
+}
+// test hook: ?itemtest drives the Mod tab: items list, switch, add, remove
+if (new URLSearchParams(location.search).has("itemtest")) {
+  const t = setInterval(() => {
+    if (!S.scene || !S.project) return; clearInterval(t);
+    setTimeout(async () => {
+      const out = [], errs = [], wait = (ms = 200) => new Promise((r) => setTimeout(r, ms));
+      window.addEventListener("error", (e) => errs.push(e.message));
+      try {
+        goTab("mod"); await wait(100);
+        out.push(`tabs: ${[...document.querySelectorAll("#rtabs button")].map((b) => b.textContent.trim()).join(" | ")}`);
+        out.push(`rows: ${[...document.querySelectorAll("#panel .itm")].map((r) => r.querySelector(".nm").textContent + (r.classList.contains("on") ? "*" : "")).join(", ")}`);
+        const row2 = document.querySelectorAll("#panel .itm")[1]; row2.click(); await wait(1500);
+        out.push("toasts: " + [...document.querySelectorAll(".toast")].map((t) => t.textContent).join(" | ")); out.push(`after click: active ${S.activeItem} id ${S.project.itemId}, scene objects ${S.scene.objects.length}, outliner rows ${document.querySelectorAll("#outliner .tr").length}`);
+        addItem(null); await wait(1500);
+        out.push(`after add blank: ${S.items.length} items, active ${S.activeItem} (${S.project.itemId}), tab ${S.rtab}`);
+        removeItem(S.activeItem); await wait(100); [...document.querySelectorAll("#modal button")].find((b) => b.textContent === "Remove")?.click(); await wait(1500);
+        out.push(`after remove: ${S.items.length} items, active ${S.activeItem}`);
+        goTab("check"); out.push(`export tab shows: ${!!document.querySelector("#panel .log, #panel button.primary")} (${document.querySelector("#panel h3")?.textContent})`);
+        goTab("props"); selectItem("body", 0); out.push(`properties: ${$("#prop-title").textContent}`);
+      } catch (e) { errs.push(e.stack || String(e)); }
+      const pre = document.createElement("pre"); pre.id = "itemtest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
+    }, 600);
+  }, 200);
+}
+// test hook: ?vptest right-clicks the viewport with a part selected and assigns it to a body from the menu
+if (new URLSearchParams(location.search).has("vptest")) {
+  const t = setInterval(() => {
+    if (!S.scene || !S.project) return; clearInterval(t);
+    setTimeout(async () => {
+      const out = [], errs = [], wait = (ms = 120) => new Promise((r) => setTimeout(r, ms));
+      try {
+        S.sel = new Set(["lift_l_rod"]); applyObjectStyles(); renderPanel(true);
+        const before = bindOf("lift_l_rod").body;
+        ray.set(new THREE.Vector3(1e6, 1e6, 1e6), new THREE.Vector3(0, 1, 0)); // aims at nothing: the selection stays as it is
+        viewportMenu({ clientX: 600, clientY: 300 }); await wait();
+        out.push("menu: " + [...document.querySelectorAll(".menu-pop .mi")].map((b) => b.textContent.trim()).join(" | "));
+        [...document.querySelectorAll(".menu-pop .mi")].find((b) => b.textContent.trim() === "Assign to boom")?.click(); await wait();
+        out.push(`lift_l_rod rides: ${before} -> ${bindOf("lift_l_rod").body}; outliner shows it under boom: ${[...document.querySelectorAll("#outliner .tr")].some((r) => r.querySelector(".nm")?.textContent === "lift_l_rod")}`);
+        // the outliner's empty-space menu with a selection
+        document.querySelector("#outliner").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 100, clientY: 400 })); await wait();
+        out.push("outliner menu: " + [...document.querySelectorAll(".menu-pop .mi")].map((b) => b.textContent.trim()).slice(0, 4).join(" | "));
+      } catch (e) { errs.push(e.stack || String(e)); }
+      const pre = document.createElement("pre"); pre.id = "vptest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
+    }, 600);
   }, 200);
 }

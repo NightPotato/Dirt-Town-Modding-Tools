@@ -107,7 +107,7 @@ pub fn auto_setup(scene: &Value, base: &Value, template: &str) -> (Value, Vec<St
     let template = if template.is_empty() { suggest(scene, base) } else { template };
     if base["source"]["kind"] == "blend" {
         if let Some(f) = detect_forward(scene) {
-            if p["source"]["forward"] != f { notes.push(format!("the tracks show the machine faces along {} (the front is assumed at the negative end: flip it under Model if the model is backwards)", f)); }
+            if p["source"]["forward"] != f { notes.push(format!("the tracks show the machine faces along {} (the front is assumed at the negative end: flip it under Mod → Model source if the model is backwards)", f)); }
             p["source"]["forward"] = json!(f);
         }
     }
@@ -202,7 +202,7 @@ pub fn auto_setup(scene: &Value, base: &Value, template: &str) -> (Value, Vec<St
         rams.push(json!({"name": "tilt_ram", "joint": "tilt", "pump": "pump", "ask": "bucket_tilt.value", "rate_deg": 25, "relief": 5000000}));
         extra_controls.push(json!({"name": "arm_lift", "label": "Lift arms", "kind": "axis", "ends": ["Lower", "Raise"], "key": "Up / Down", "pad": "-RS y"}));
         extra_controls.push(json!({"name": "bucket_tilt", "label": "Bucket tilt", "kind": "axis", "ends": ["Dump", "Curl"], "key": "E / Q", "pad": "RS x"}));
-        notes.push("the arm and bucket pivots, masses, limits and ram figures are guesses from the parts' boxes: use the Pose preview on the Joints tab to check them".into());
+        notes.push("the arm and bucket pivots, masses, limits and ram figures are guesses from the parts' boxes: use the Pose tab (bottom left) to check them".into());
     }
     item.insert("body".into(), Value::Array(bodies));
     if !joints.is_empty() { item.insert("joint".into(), Value::Array(joints)); }

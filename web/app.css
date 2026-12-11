@@ -264,3 +264,11 @@ canvas.wave{background:#101116;border-radius:4px;width:160px;height:26px}
 /* ---- editable graph */
 #graph svg [data-port]{opacity:.9}#graph svg [data-port]:hover{fill:#2fd3a0}
 .dock-tools input[type=checkbox]{margin-right:4px}
+
+/* ---- right dock tabs, items list */
+#rhead{padding:0 6px}#rtabs{display:flex;align-items:stretch;height:100%;flex:none}#rtabs button.dt{padding:0 12px}
+.itemlist{border:1px solid var(--line);border-radius:7px;background:var(--bg);margin:4px 0;overflow:hidden}
+.itm{display:flex;align-items:center;gap:8px;padding:6px 10px;cursor:pointer;border-bottom:1px solid var(--line)}.itm:last-child{border-bottom:0}
+.itm:hover{background:var(--bg3)}.itm.on{background:#1d3a35}
+.itm .dot{width:7px;height:7px;border-radius:50%;background:var(--line2);flex:none}.itm.on .dot{background:var(--acc)}
+.itm .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}.itm .dim{font-size:11px}
