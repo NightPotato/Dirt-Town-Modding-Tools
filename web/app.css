@@ -272,3 +272,11 @@ canvas.wave{background:#101116;border-radius:4px;width:160px;height:26px}
 .itm:hover{background:var(--bg3)}.itm.on{background:#1d3a35}
 .itm .dot{width:7px;height:7px;border-radius:50%;background:var(--line2);flex:none}.itm.on .dot{background:var(--acc)}
 .itm .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}.itm .dim{font-size:11px}
+
+/* ---- selection bar and box select */
+#selbar{position:absolute;top:10px;left:50%;transform:translateX(-50%);display:flex;gap:4px;align-items:center;background:#1d1e24ee;backdrop-filter:blur(8px);padding:4px 8px;border-radius:9px;border:1px solid var(--line2);box-shadow:0 8px 24px #0009;z-index:4;white-space:nowrap}
+#selbar[hidden],#marquee[hidden]{display:none}
+#selbar .cnt{color:var(--acc);font-size:11.5px;padding:0 6px;font-weight:600}
+#selbar button.small{border-color:transparent}#selbar button.small:hover{background:var(--bg4)}
+#marquee{position:absolute;border:1px solid var(--acc);background:#2fd3a022;pointer-events:none;z-index:4}
+

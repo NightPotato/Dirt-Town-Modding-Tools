@@ -192,7 +192,7 @@ function applyObjectStyles() {
   for (const [name, m] of objMeshes) {
     const a = assignOf(name);
     const out = a.exclude || !a.part;
-    m.visible = (S.showExcluded || !out) && !instanced.has(name);
+    m.visible = (S.showExcluded || !out) && !instanced.has(name) && !S.hid.has(name);
     const selected = S.sel.has(name);
     const mats = m.material;
     const matInfo = S.scene.materials;
@@ -207,6 +207,7 @@ function applyObjectStyles() {
       mt.emissive.setHex(selected ? 0x7a4a00 : 0x000000);
     });
   }
+  renderSelBar();
   redraw();
 }
 function frameAll() {
@@ -631,7 +632,7 @@ cv.addEventListener("pointerdown", (ev) => {
     const hit = ray.intersectObjects(gizmo.children, true)[0];
     if (hit) { startGizmoDrag(hit.object.userData); return; }
   }
-  drag = { x: ev.clientX, y: ev.clientY, moved: false, mode: ev.button === 0 && !ev.shiftKey ? "orbit" : "pan", btn: ev.button, ctrl: ev.ctrlKey || ev.metaKey };
+  drag = { x: ev.clientX, y: ev.clientY, x0: ev.clientX, y0: ev.clientY, moved: false, mode: ev.button === 0 && (ev.ctrlKey || ev.metaKey) ? "marquee" : ev.button === 0 && !ev.shiftKey ? "orbit" : "pan", btn: ev.button, ctrl: ev.ctrlKey || ev.metaKey };
 });
 cv.addEventListener("pointermove", (ev) => {
   if (gdrag) { moveGizmoDrag(ev); return; }
@@ -639,6 +640,7 @@ cv.addEventListener("pointermove", (ev) => {
   const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
   if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
   drag.x = ev.clientX; drag.y = ev.clientY;
+  if (drag.mode === "marquee") { if (Math.abs(ev.clientX - drag.x0) + Math.abs(ev.clientY - drag.y0) > 5) { drag.moved = true; drawMarquee(drag, ev); } else drag.moved = false; return; }
   if (drag.mode === "orbit") { orbit.yaw -= dx * 0.006; orbit.pitch = Math.max(-1.5, Math.min(1.5, orbit.pitch + dy * 0.006)); }
   else {
     const k = orbit.dist * 0.0016;
@@ -650,6 +652,7 @@ cv.addEventListener("pointermove", (ev) => {
 cv.addEventListener("pointerup", (ev) => {
   if (gdrag) { gdrag = null; changed(false); renderPanel(true); return; }
   const d = drag; drag = null;
+  if (d && d.mode === "marquee" && d.moved) { marqueeSelect(d, ev); return; }
   if (d && !d.moved && d.btn === 0) { setRay(ev); clickAt(d.ctrl); }
   if (d && !d.moved && d.btn === 2) { setRay(ev); viewportMenu(ev); }
 });
@@ -657,6 +660,7 @@ cv.addEventListener("wheel", (ev) => { ev.preventDefault(); orbit.dist = Math.ma
 addEventListener("keydown", (ev) => {
   if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || "")) return;
   if (!ev.ctrlKey && !ev.metaKey && !ev.altKey) { const m = { w: "move", e: "size", r: "rot" }[ev.key.toLowerCase()]; if (m && shapeIsBox(targetOf(S.selOverlay))) { setGizmoMode(m); return; } }
+  if (!ev.ctrlKey && !ev.metaKey && ev.key.toLowerCase() === "h") { if (ev.altKey) showAll(); else if (ev.shiftKey) isolateSelected(); else if (S.sel.size) hideSelected(); return; }
   if (ev.key === "f" || ev.key === "F") { S.sel.size ? frameBox(selectionBox()) : frameAll(); }
   if (ev.key === "Escape") { cancelPick(); S.selOverlay = null; S.sel.clear(); applyObjectStyles(); buildOverlays(); renderPanel(true); }
 });
@@ -1616,7 +1620,8 @@ function outlinerMenu(ev, ctx) {
     const names = S.sel.has(ctx.part) ? [...S.sel] : [ctx.part];
     items.push({ head: names.length > 1 ? `${names.length} parts` : ctx.part });
     for (const b of bs) items.push({ label: "Move to " + b.name, run: () => dropParts(names, b.name) });
-    items.push("-", { label: "New body from these parts…", run: () => { S.sel = new Set(names); renderPanel(true); newBodyDialog(); } });
+    items.push("-", { label: `Select all “${nameToken(ctx.part)}…” (${similarTo(ctx.part).length})`, run: () => setSelection(similarTo(ctx.part), false) }, { label: "Hide", run: () => { S.sel = new Set(names); hideSelected(); } },
+      { label: "New body from these parts…", run: () => { S.sel = new Set(names); renderPanel(true); newBodyDialog(); } });
   } else if (ctx?.body != null) {
     const b = bs[ctx.body];
     items.push({ head: b.name }, { label: "New child body…", run: () => newBodyDialog(b.name) });
@@ -1922,13 +1927,89 @@ function partEditor(pt, i) {
   body.append(el("div", { class: "row" }, el("button", { class: "small", disabled: !S.sel.size, onclick: () => { const b = selectionBox(); const c = b.getCenter(new THREE.Vector3()); pt.origin = [r3(c.x), r3(c.y), r3(c.z)]; upd(); renderPanel(true); } }, "origin → selection centre"), el("span", { class: "dim" }, `${count} objects`)));
   return body;
 }
+// ---------------------------------------------------------------- defining parts quickly: a bar over the selection, box select, hide, select similar, paint areas
+S.hid = new Set();
+function clearSel() { S.sel = new Set(); S.selOverlay = null; applyObjectStyles(); buildOverlays(); renderPanel(true); }
+function setSelection(names, add) {
+  S.sel = add ? new Set([...S.sel, ...names]) : new Set(names); S.selOverlay = null; S.osel = null; S.rtab = "props";
+  applyObjectStyles(); buildOverlays(); renderPanel(true);
+}
+function hideSelected() { for (const n of S.sel) S.hid.add(n); S.sel = new Set(); applyObjectStyles(); buildOverlays(); renderPanel(true); }
+function isolateSelected() { if (!S.sel.size) return; for (const n of objMeshes.keys()) if (!S.sel.has(n)) S.hid.add(n); applyObjectStyles(); }
+function showAll() { S.hid.clear(); applyObjectStyles(); }
+function leaveOutSelected() { for (const n of S.sel) (S.project.assign ||= {})[n] = { exclude: true }; toast(`${S.sel.size} object(s) left out.`); changed(); clearSel(); }
+const nameToken = (n) => n.split(/[_\-. ]/)[0];
+function similarTo(name) { const tok = nameToken(name); return [...objMeshes.keys()].filter((n) => nameToken(n) === tok); }
+function onBody(name) { const b = bindOf(name).body; return [...objMeshes.keys()].filter((n) => bindOf(n).body === b); }
+function renderSelBar() {
+  const bar = $("#selbar"); if (!bar) return;
+  const n = S.sel.size, blend = S.project?.source.kind === "blend";
+  const sa = $("#vb-showall"); if (sa) { sa.hidden = !S.hid.size; sa.textContent = `Show all (${S.hid.size} hidden)`; }
+  bar.hidden = !n || !S.project || S.project.source.kind === "none"; if (bar.hidden) return;
+  bar.textContent = "";
+  bar.append(el("span", { class: "cnt" }, `${n} selected`),
+    el("button", { class: "small", title: "Make the selected parts ride a body", onclick: (e) => menu(e.currentTarget, [...bodies().map((b) => ({ label: b.name, run: () => bindToBody(new Set(S.sel), b.name) })), ...(bodies().length ? ["-"] : []), { label: "New body…", run: () => newBodyDialog() }]) }, "Assign to body ▾"),
+    el("button", { class: "small", onclick: () => newBodyDialog() }, "New body"),
+    blend ? el("button", { class: "small", title: "Make the paint-slot materials these parts use part of a paint area", onclick: (e) => paintAreaMenu(e.currentTarget) }, "Paint area ▾") : null,
+    el("button", { class: "small", title: "Hide them in the viewport (H); Alt+H shows everything, Shift+H isolates", onclick: hideSelected }, "Hide"),
+    blend ? el("button", { class: "small", title: "Leave these objects out of the exported model", onclick: leaveOutSelected }, "Leave out") : null,
+    el("button", { class: "small", title: "Clear the selection (Esc)", onclick: clearSel }, "✕"));
+}
+// the materials a part's triangles use
+function partMaterialNames(name) { const o = S.scene?.objects.find((x) => x.name === name); return [...new Set((o?.groups || []).map((g) => S.scene.materials[g[2]]?.name).filter(Boolean))]; }
+function paintAreaMenu(anchor) {
+  const areas = Object.keys(paintMap());
+  menu(anchor, [{ head: "Paint area" }, ...areas.map((a) => ({ label: a, run: () => assignPaintArea(a) })), ...(areas.length ? ["-"] : []), { label: "New area…", run: newAreaDialog }, { label: "Not paintable (keep its own colour)", run: () => assignPaintArea("") }]);
+}
+function assignPaintArea(area) {
+  const mats = new Set(); for (const n of S.sel) for (const m of partMaterialNames(n)) mats.add(m);
+  if (!mats.size) { toast("The selected parts use no materials.", true); return; }
+  if (area && !paintMap()[area] && Object.keys(paintMap()).length >= 32) { toast("A model has at most 32 paint areas: give several materials the same area.", true); return; }
+  (S.project.areas ||= {}); (S.project.slots ||= {});
+  for (const m of mats) {
+    if (area) { S.project.slots[m] = "paint"; S.project.areas[m] = area; paintMap()[area] ||= (S.scene.materials.find((x) => x.name === m)?.color || [0.6, 0.6, 0.6]).map((x) => r3(x)); } else S.project.areas[m] = "";
+  }
+  const sharing = (S.scene.objects || []).filter((o) => !S.sel.has(o.name) && partMaterialNames(o.name).some((m) => mats.has(m))).length;
+  changed(); applyObjectStyles(); renderPanel(true);
+  toast(`${mats.size} material${mats.size > 1 ? "s" : ""} ${area ? "now in paint area “" + area + "”" : "no longer paintable"}${sharing ? `; ${sharing} other part${sharing > 1 ? "s share" : " shares"} them` : ""}.`);
+}
+function newAreaDialog() {
+  const inp = el("input", { type: "text", value: "body", style: "width:100%" });
+  const go = (close) => { const v = inp.value.trim().toLowerCase().replace(/[^a-z0-9_]/g, "_").slice(0, 31); if (!v) return; close(); assignPaintArea(v); };
+  modal("New paint area", el("div", {}, el("div", { class: "help" }, "A paint area is a colour the player can repaint. Parts whose materials are in it change together."), inp), [{ label: "Cancel" }, { label: "Create", primary: true, run: go }]);
+  setTimeout(() => inp.select(), 50);
+}
+// box select: Ctrl + drag a rectangle; every part wholly inside it is selected (Shift adds to the selection)
+function drawMarquee(d, ev) {
+  const m = $("#marquee"), r = $("#view").getBoundingClientRect();
+  m.hidden = false; m.style.left = Math.min(d.x0, ev.clientX) - r.left + "px"; m.style.top = Math.min(d.y0, ev.clientY) - r.top + "px"; m.style.width = Math.abs(ev.clientX - d.x0) + "px"; m.style.height = Math.abs(ev.clientY - d.y0) + "px";
+}
+function marqueeSelect(d, ev) {
+  $("#marquee").hidden = true;
+  const cr = renderer.domElement.getBoundingClientRect(), x0 = Math.min(d.x0, ev.clientX), x1 = Math.max(d.x0, ev.clientX), y0 = Math.min(d.y0, ev.clientY), y1 = Math.max(d.y0, ev.clientY);
+  camera.updateMatrixWorld(true); scene3.updateMatrixWorld(true);
+  const hit = [], v = new THREE.Vector3();
+  for (const [name, m] of objMeshes) {
+    if (!m.visible || !m.geometry.boundingBox) continue;
+    const b = m.geometry.boundingBox; let inside = true;
+    for (let i = 0; i < 8 && inside; i++) {
+      v.set(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).applyMatrix4(m.matrixWorld).project(camera);
+      const px = cr.left + ((v.x + 1) / 2) * cr.width, py = cr.top + ((1 - v.y) / 2) * cr.height;
+      if (v.z < -1 || v.z > 1 || px < x0 || px > x1 || py < y0 || py > y1) inside = false;
+    }
+    if (inside) hit.push(name);
+  }
+  setSelection(hit, ev.shiftKey); toast(hit.length ? `${hit.length} part${hit.length > 1 ? "s" : ""} selected.` : "Nothing wholly inside the box: draw it around whole parts.");
+}
 function viewportMenu(ev) {
   const hit = ray.intersectObjects([...objMeshes.values()].filter((m) => m.visible), false)[0];
   if (hit) { const n = hit.object.userData.name; if (!S.sel.has(n)) { S.sel = new Set([n]); S.selOverlay = null; S.osel = null; applyObjectStyles(); buildOverlays(); renderPanel(true); } }
   if (!S.sel.size || !bodies().length) return;
   const n = S.sel.size, items = [{ head: `${n} selected part${n === 1 ? "" : "s"}` }];
   for (const b of bodies()) items.push({ label: "Assign to " + b.name, run: () => bindToBody(new Set(S.sel), b.name) });
-  items.push("-", { label: "New body from the selection…", run: () => newBodyDialog() }, { label: "Clear the selection", run: () => { S.sel.clear(); applyObjectStyles(); buildOverlays(); renderPanel(true); } });
+  const one = [...S.sel][0], tok = nameToken(one);
+  items.push("-", { label: `Select all “${tok}…” (${similarTo(one).length})`, run: () => setSelection(similarTo(one), false) }, { label: `Select everything on ${bindOf(one).body}`, run: () => setSelection(onBody(one), false) },
+    "-", { label: "New body from the selection…", run: () => newBodyDialog() }, { label: "Hide", run: hideSelected }, { label: "Clear the selection", run: clearSel });
   menu({ x: ev.clientX, y: ev.clientY }, items);
 }
 function renameRefs(old, nw) {
@@ -1949,6 +2030,8 @@ function panelPaint(p) {
   const it = item();
   const areas = Object.keys(paintMap());
   const blend = S.project.source.kind === "blend";
+  if (blend && S.sel.size) { const used = [...new Set([...S.sel].flatMap(partMaterialNames).map((m) => S.project.areas?.[m] || "(none)"))];
+    p.append(el("h3", {}, "Selected parts"), el("div", { class: "row" }, el("span", { class: "dim" }, `${S.sel.size} selected · in area: ${used.join(", ") || "—"}`), el("button", { class: "small", onclick: (e) => paintAreaMenu(e.currentTarget) }, "Assign to area ▾"))); }
   p.append(el("h3", {}, `Paint areas (${areas.length} of 32)`, el("span", { class: "sp" }), blend ? el("button", { class: "small", onclick: () => { let n = 1; while (paintMap()["area" + n]) n++; paintMap()["area" + n] = [0.6, 0.6, 0.6]; changed(); renderPanel(true); } }, "+ Add") : null));
   p.append(el("div", { class: "help" }, "The game has no textures. Each material goes in one of its slots; a paint area is a colour the player can repaint, and the model's other colours are vertex colours under their slot. A [paint] key must name an area of the model."));
   const hex = (c) => "#" + c.map((x) => Math.round(Math.max(0, Math.min(1, x)) * 255).toString(16).padStart(2, "0")).join("");
@@ -2363,7 +2446,7 @@ addEventListener("beforeunload", (e) => { if (dirty) { e.preventDefault(); e.ret
   const gr = el("input", { type: "checkbox", checked: true }); gr.onchange = () => { grid.visible = axes.visible = gr.checked; redraw(); };
   vb.append(mode, el("label", {}, ex, "left-out"), el("label", {}, ov, "boxes"), el("label", {}, gr, "grid"),
     el("button", { class: "small", title: "Put every joint back to 0", onclick: () => { S.pose = {}; buildOverlays(); renderChecks(); } }, "Rest pose"),
-    el("button", { class: "small", onclick: () => { S.sel.size ? frameBox(selectionBox()) : frameAll(); } }, "Frame"));
+    el("button", { class: "small", onclick: () => { S.sel.size ? frameBox(selectionBox()) : frameAll(); } }, "Frame"), el("button", { class: "small", id: "vb-showall", hidden: true, onclick: showAll }, "Show all"));
   const views = { Back: [0, 0.15], Side: [Math.PI / 2, 0.1], Top: [0, 1.5], Front: [Math.PI, 0.15] };
   for (const [n, [y, pch]] of Object.entries(views)) vb.append(el("button", { class: "small", onclick: () => { orbit.yaw = y; orbit.pitch = pch; redraw(); } }, n));
 })();
@@ -2766,5 +2849,36 @@ if (new URLSearchParams(location.search).has("vptest")) {
       } catch (e) { errs.push(e.stack || String(e)); }
       const pre = document.createElement("pre"); pre.id = "vptest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
     }, 600);
+  }, 200);
+}
+// test hook: ?seltest exercises the selection bar, hiding, select-similar, the box select and (for a .blend) paint areas
+if (new URLSearchParams(location.search).has("seltest")) {
+  const t = setInterval(() => {
+    if (!S.scene || !S.project) return; clearInterval(t);
+    setTimeout(async () => {
+      const out = [], errs = [], wait = (ms = 100) => new Promise((r) => setTimeout(r, ms));
+      window.addEventListener("error", (e) => errs.push(e.message));
+      try {
+        const names = [...objMeshes.keys()], blend = S.project.source.kind === "blend", a = names[3], b = names[4];
+        setSelection([a], false); await wait();
+        out.push(`bar visible: ${!$("#selbar").hidden}; buttons: ${[...document.querySelectorAll("#selbar button")].map((x) => x.textContent.trim()).join(" | ")}`);
+        $("#selbar").querySelectorAll("button")[2 + (blend ? 1 : 0)].click(); await wait();   // Hide
+        out.push(`hid ${[...S.hid]}: mesh visible ${objMeshes.get(a).visible}; show-all button ${!$("#vb-showall").hidden}`);
+        showAll(); await wait(); out.push(`after show all: visible ${objMeshes.get(a).visible}, hidden set ${S.hid.size}`);
+        const sim = similarTo(a); out.push(`similar to "${a}": ${sim.length} (token ${nameToken(a)})`);
+        setSelection(onBody(a), false); out.push(`everything on ${bindOf(a).body}: ${S.sel.size}`);
+        const cr = renderer.domElement.getBoundingClientRect();
+        marqueeSelect({ x0: cr.left + 2, y0: cr.top + 2 }, { clientX: cr.right - 2, clientY: cr.bottom - 2, shiftKey: false }); await wait();
+        out.push(`box select over the whole view: ${S.sel.size} of ${names.length} parts`);
+        if (blend) {
+          setSelection(names.slice(0, 12), false);
+          const mats = new Set(S.sel.size ? [...S.sel].flatMap(partMaterialNames) : []);
+          assignPaintArea("quicktest"); await wait();
+          out.push(`paint area: ${mats.size} materials -> area ${JSON.stringify([...mats].slice(0, 3).map((m) => [m, S.project.slots[m], S.project.areas[m]]))}; area colour ${JSON.stringify(paintMap().quicktest)}`);
+          assignPaintArea(""); out.push(`cleared: ${[...mats].slice(0, 2).map((m) => JSON.stringify(S.project.areas[m]))}`);
+        }
+      } catch (e) { errs.push(e.stack || String(e)); }
+      const pre = document.createElement("pre"); pre.id = "seltest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
+    }, 700);
   }, 200);
 }
