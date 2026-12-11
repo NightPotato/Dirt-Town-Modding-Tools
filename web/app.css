@@ -344,3 +344,4 @@ canvas.wave{background:#101116;border-radius:4px;width:160px;height:26px}
 .ttable .trow{display:contents}.ttable .thead>div{color:var(--dim);font-size:10px;text-transform:uppercase;letter-spacing:.08em}
 .ttable input{width:100%;min-width:0}.ttable .trow.bad input{border-color:var(--err)}.ttable .tnote{grid-column:1/-1;color:var(--err);font-size:11px;margin:-4px 0 2px;min-height:0}.ttable .tnote:empty{display:none}
 .tused{margin-top:16px}.tused .tu{padding:3px 0;font-size:12px}.tused .tu.bad code{color:#ff7b72}.tused .tbad{color:var(--err)}
+.jsum{flex:1;min-width:0;color:var(--dim);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 4px}

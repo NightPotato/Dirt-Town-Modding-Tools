@@ -957,9 +957,8 @@ function fieldRow(f, obj, onChange, ctx = {}) {
     };
     draw(); wrap.append(box, el("datalist", { id }, ...opts.map((o) => el("option", { value: o }))));
   } else if (f.type === "any") {
-    const inp = el("input", { type: "text", value: cur === undefined ? "" : JSON.stringify(cur), placeholder: "JSON" });
-    inp.addEventListener("change", () => { try { set(inp.value === "" ? undefined : JSON.parse(inp.value)); inp.classList.remove("bad"); } catch { inp.classList.add("bad"); } });
-    wrap.append(inp, cur === undefined ? null : el("button", { class: "small", title: "Edit this in the editor window, with line numbers and colouring", onclick: () => openDataField(obj, f.key) }, "⤢"));
+    // JSON is not shown in the form: a short summary, and the script editor opens on the data
+    wrap.append(el("span", { class: "jsum", title: f.help || "" }, jsonSummary(cur)), el("button", { class: "small", title: "Edit this in the script editor, with line numbers and colouring", onclick: () => { if (obj[f.key] === undefined) { obj[f.key] = /^\s*\[/.test(f.help || "") ? [] : {}; onChange(f.key); } openDataField(obj, f.key); } }, "Edit…"));
   } else if (f.type === "signal") {
     const id = "dl" + ++dlN;
     const inp = el("input", { type: "text", value: cur ?? "", list: id, placeholder: "unit.output or a number" });
@@ -1088,9 +1087,7 @@ function singleSection(table, label) {
   if (table === "winch" && o) root.append(el("div", { class: "row" }, el("button", { class: "small", title: "Select the winch in the viewport", onclick: () => { selectItem("winch", 0); } }, "Show in the viewport"), el("span", { class: "dim" }, "orange: fairlead and hook · blue: remote")));
   if (!o) { root.append(el("div", { class: "help" }, spec.help || "not used")); return root; }
   if (spec.free) {
-    const ta = el("textarea", { rows: 6, style: "width:100%;font:12px ui-monospace,monospace" }, JSON.stringify(o, null, 2));
-    ta.addEventListener("change", () => { try { const v = JSON.parse(ta.value); item()[table] = v; ta.classList.remove("bad"); changed(); } catch { ta.classList.add("bad"); } });
-    root.append(ta, el("div", { class: "help" }, spec.help || ""));
+    root.append(el("div", { class: "row" }, el("span", { class: "jsum" }, jsonSummary(o)), el("button", { class: "small", title: "Edit in the script editor", onclick: () => openDataField(item(), table) }, "Edit…")), el("div", { class: "help" }, spec.help || ""));
   } else root.append(formFor(spec, o, () => changed(), { label: spec.title, table }));
   return root;
 }
@@ -3936,7 +3933,7 @@ function dataTargets() {
   for (const [tn, spec] of Object.entries(S.schema.tables)) {
     const v = it[tn]; if (v === undefined || v === null) continue;
     const rows = Array.isArray(v) ? v : [v];
-    if (spec.free && tn === "tune") { out.push({ id: "tune", label: "tune · the whole table", obj: it, key: "tune", help: spec.help, table: tn, index: 0 }); continue; }
+    if (spec.free) { out.push({ id: tn, label: `${tn} · the whole table`, obj: it, key: tn, help: spec.help, table: tn, index: 0 }); continue; }
     rows.forEach((row, ri) => {
       for (const f of spec.fields || []) if (f.type === "any" && row && row[f.key] !== undefined) out.push({ id: `${tn}|${ri}|${f.key}`, label: `${tn}${Array.isArray(v) ? `[${ri + 1}]` : ""}${row.name ? " " + row.name : ""} · ${f.key}`, obj: row, key: f.key, help: f.help, table: tn, index: ri });
     });
@@ -3950,6 +3947,13 @@ function dataAbsent() { // any-fields a present row could still take
     (Array.isArray(v) ? v : [v]).forEach((row, ri) => { for (const f of spec.fields || []) if (f.type === "any" && row && row[f.key] === undefined) out.push({ id: `${tn}|${ri}|${f.key}`, label: `${tn}${Array.isArray(v) ? `[${ri + 1}]` : ""}${row.name ? " " + row.name : ""} · ${f.key}`, obj: row, key: f.key, help: f.help, table: tn, index: ri, f }); });
   }
   return out;
+}
+// a few words for what a JSON field holds
+function jsonSummary(v) {
+  if (v === undefined || v === null) return "not set";
+  if (Array.isArray(v)) return v.length ? `list of ${v.length}` + (v.every((x) => typeof x === "number") ? ": " + v.slice(0, 6).join(", ") + (v.length > 6 ? " …" : "") : "") : "empty list";
+  if (typeof v === "object") { const k = Object.keys(v); return k.length ? `${k.length} key${k.length > 1 ? "s" : ""}: ${k.slice(0, 5).join(", ")}${k.length > 5 ? " …" : ""}` : "empty"; }
+  return String(v);
 }
 function openDataField(obj, key) {
   const w = openScripts("data"); const t = dataTargets().find((x) => x.obj === obj && x.key === key); if (t) w.dataId = t.id; w.render(); return w;
@@ -3976,7 +3980,7 @@ function renderData(body, w) {
     let ok = true, parsed; try { parsed = JSON.parse(v); } catch (e) { ok = false; hint.textContent = `Not valid JSON yet (${jsonErrorAt(v, e) || e.message.replace(/ in JSON.*/, "")}): the item keeps its last good value.`; }
     hint.classList.toggle("bad", !ok); status.classList.toggle("bad", !ok); status.textContent = ok ? `valid · applied · ${bytes} bytes` : "not applied";
     if (ok) {
-      const found = (S.findings || []).filter((f) => f.where.startsWith(tg.table === "tune" ? "tune" : `${tg.table}[${tg.index + 1}]`) && (tg.table === "tune" || f.msg.includes(tg.key)));
+      const found = (S.findings || []).filter((f) => f.where.startsWith(S.schema.tables[tg.table]?.free ? tg.table : `${tg.table}[${tg.index + 1}]`) && (S.schema.tables[tg.table]?.free || f.msg.includes(tg.key)));
       hint.textContent = found.length ? found[0].level.toUpperCase() + ": " + found[0].msg : (tg.help || "A valid value. The checker's verdict appears here after a moment.");
       hint.classList.toggle("bad", found.some((f) => f.level === "error"));
     }
@@ -4039,7 +4043,7 @@ if (new URLSearchParams(location.search).has("scripttest")) {
         if (k0) { const nv = { ...val, [k0]: val[k0] }; ta.value = JSON.stringify(nv); ta.dispatchEvent(new Event("input")); await wait(700); out.push(`edited and applied: ${JSON.stringify(tgt.obj[tgt.key]).slice(0, 60)}`); }
         // the arrow on a field's own box
         w.close(); goTab("drive"); await wait(300);
-        const arrow = [...document.querySelectorAll("button")].find((b) => b.textContent === "⤢"); out.push(`field has an open-in-editor arrow: ${!!arrow}`);
+        const arrow = [...document.querySelectorAll("button")].find((b) => b.textContent === "Edit…"); out.push(`a JSON field has an Edit… button: ${!!arrow}; raw JSON boxes left in the panels: ${[...document.querySelectorAll("input[placeholder=JSON]")].length}`);
         arrow?.click(); await wait(500); const w2 = S.floats.scripts; out.push(`it opened the Data tab on ${w2?.dataId}`);
       } catch (e) { errs.push(e.stack || String(e)); }
       const pre = document.createElement("pre"); pre.id = "scripttest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
