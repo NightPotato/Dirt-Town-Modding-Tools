@@ -28,7 +28,7 @@ fn len3(v: &Value) -> f64 { nums(v).iter().map(|x| x * x).sum::<f64>().sqrt() }
 fn s<'a>(v: &'a Value, k: &str) -> &'a str { v[k].as_str().unwrap_or("") }
 fn arr<'a>(v: &'a Value, k: &str) -> &'a [Value] { v[k].as_array().map(|a| a.as_slice()).unwrap_or(&[]) }
 
-/// An id: 1 to 32 of a-z 0-9 _, starting with a letter, not ending in _ and digits.
+/// An id: 1 to 32 of a-z 0-9 _, starting with a letter, not ending in _ followed by digits (_2).
 pub fn id_ok(id: &str) -> bool {
     let b = id.as_bytes();
     if b.is_empty() || b.len() > 32 || !b[0].is_ascii_lowercase() || !b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'_') { return false; }
@@ -71,7 +71,7 @@ fn check_table(o: &mut Out, spec: &Value, d: &Value, path: &str, tname: &str) {
             "signal" => if !v.is_string() && !v.is_number() { o.err(path, format!("{} must be a signal \"unit.output\" or a number", k)); },
             "id" => match v.as_str() {
                 None => o.err(path, format!("{} must be a string", k)),
-                Some(t) => if !id_ok(t) { o.err(path, format!("{} '{}' is not an id: 1 to 32 characters of a-z, 0-9 and _, starting with a letter, not ending in _ and digits", k, t)); },
+                Some(t) => if !id_ok(t) { o.err(path, format!("{} '{}' is not an id: 1 to 32 characters of a-z, 0-9 and _, starting with a letter, and not ending in _ followed by digits such as _2", k, t)); },
             },
             "str" | "ref" => match v.as_str() {
                 None => o.err(path, format!("{} must be a string", k)),
@@ -160,12 +160,12 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
     let schema = ctx.schema;
     // ---- mod.toml and ids
     let mid = s(mod_info, "id");
-    if !id_ok(mid) { o.err("mod", format!("mod id '{}' is not an id (1 to 32 of a-z 0-9 _, a letter first, not ending in _ and digits)", mid)); }
+    if !id_ok(mid) { o.err("mod", format!("mod id '{}' is not an id (1 to 32 of a-z 0-9 _, a letter first, and not ending in _ followed by digits such as _2: the game names a second machine that way)", mid)); }
     let mname = s(mod_info, "name");
     if mname.is_empty() || mname.len() > 64 { o.err("mod", "mod name must be 1 to 64 bytes".into()); }
     if s(mod_info, "author").len() > 64 { o.err("mod", "author is over 64 bytes".into()); }
     match mod_info["version"].as_i64() { Some(v) if (0..=2147483647).contains(&v) => {}, _ => o.err("mod", "version must be a whole number, 0 to 2147483647".into()) }
-    if !id_ok(item_id) { o.err("mod", format!("item id '{}' is not an id (1 to 32 of a-z 0-9 _, a letter first, not ending in _ and digits)", item_id)); }
+    if !id_ok(item_id) { o.err("mod", format!("item id '{}' is not an id (1 to 32 of a-z 0-9 _, a letter first, and not ending in _ followed by digits such as _2: the game names a second machine that way)", item_id)); }
     if RESERVED_ITEM_IDS.contains(&item_id) { o.err("mod", format!("item id '{}' is the game's own", item_id)); }
     match item["name"].as_str() { None => o.err("item", "name is missing".into()), Some(n) if n.is_empty() || n.len() > 64 => o.err("item", "name must be 1 to 64 bytes".into()), _ => {} }
 
@@ -1113,4 +1113,13 @@ mod truck_tests {
     #[test] fn seat_chase_range() { assert!(has(&mutated(|i| i["seat"][0]["chase_speed_full"] = json!(99)), "outside")); }
     #[test] fn seat_chase_set_values() { assert!(has(&mutated(|i| i["seat"][0]["chase_set"] = json!("sport")), "is none of")); }
     #[test] fn wheel_friction_range() { assert!(has(&mutated(|i| i["wheels"]["lateral_friction"] = json!(9)), "outside")); }
+}
+
+#[cfg(test)]
+mod id_tests {
+    use super::id_ok;
+    #[test] fn ids_with_digits() {
+        for good in ["mod1", "a1", "truck2000", "my_mod", "my_mod3", "a_b1c", "t1_x"] { assert!(id_ok(good), "{} should be an id", good); }
+        for bad in ["1mod", "Mod", "mod_2", "a_12", "", "has space"] { assert!(!id_ok(bad), "{} should not be an id", bad); }
+    }
 }

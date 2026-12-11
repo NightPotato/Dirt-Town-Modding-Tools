@@ -336,3 +336,4 @@ canvas.wave{background:#101116;border-radius:4px;width:160px;height:26px}
 /* the outliner's rows have fixed heights (24 and 30 px) so a long list can be drawn a window at a time */
 #outliner .tgrp.clk{box-sizing:border-box;height:30px;margin:0;padding-top:8px}
 #outliner .tr{box-sizing:border-box;flex:none}
+.idwrap{flex:1;min-width:0}.idwrap input{width:100%}.idwrap input.bad{border-color:var(--err)}.idnote{color:var(--err);font-size:11px;margin-top:3px;line-height:1.35}.idnote[hidden]{display:none}

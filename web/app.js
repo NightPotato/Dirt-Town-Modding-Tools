@@ -1968,9 +1968,9 @@ function sourceSection(p) {
 function panelMod(p) {
   const it = item(), m = S.project.mod;
   p.append(el("h3", {}, "Mod"));
-  p.append(row("mod id", textInput(m.id, (v) => { m.id = v; changed(false); }), "a-z 0-9 _"), row("mod name", textInput(m.name, (v) => { m.name = v; changed(false); })), row("author", textInput(m.author, (v) => { m.author = v; changed(false); })),
+  p.append(row("mod id", idInput(m.id, (v) => { m.id = v; changed(false); }), "a-z 0-9 _, no _2 tail"), row("mod name", textInput(m.name, (v) => { m.name = v; changed(false); })), row("author", textInput(m.author, (v) => { m.author = v; changed(false); })),
     row("version", (() => { const i = el("input", { type: "number", step: 1, value: m.version }); i.addEventListener("change", () => { m.version = Math.max(0, Math.round(Number(i.value) || 1)); changed(false); }); return i; })()));
-  p.append(el("div", { class: "help" }, "These belong to the whole mod, shared by all its items. Ids are 1 to 32 of a-z 0-9 _, starting with a letter, not ending in _ and digits."));
+  p.append(el("div", { class: "help" }, "These belong to the whole mod, shared by all its items. Ids are 1 to 32 of a-z 0-9 _, starting with a letter. Digits are fine anywhere (mod2, a1_b); only a tail of _ and digits such as _2 is refused, because the game names a second machine that way."));
   p.append(el("h3", {}, `Items (${S.items.length})`, el("span", { class: "sp" }), el("button", { class: "small", onclick: (e) => addItemMenu(e.currentTarget) }, "+ Add item")));
   const list = el("div", { class: "itemlist" });
   S.items.forEach((x, i) => list.append(el("div", { class: "itm" + (i === S.activeItem ? " on" : ""), onclick: () => switchItem(i) },
@@ -1978,7 +1978,7 @@ function panelMod(p) {
     S.items.length > 1 ? el("button", { class: "small danger", title: "Remove this item", onclick: (e) => { e.stopPropagation(); removeItem(i); } }, "✕") : null)));
   p.append(list, el("div", { class: "help" }, "One mod can hold several machines. Click an item to edit it; Export writes every item and one mod.toml that lists them."));
   p.append(el("h3", {}, "This item"));
-  p.append(row("item name", textInput(it.name, (v) => { it.name = v; changed(false); renderTabs(); }), "shown at the station"), row("item id", textInput(S.project.itemId, (v) => { S.project.itemId = v; changed(false); renderTabs(); }), "a-z 0-9 _; files are named after it"));
+  p.append(row("item name", textInput(it.name, (v) => { it.name = v; changed(false); renderTabs(); }), "shown at the station"), row("item id", idInput(S.project.itemId, (v) => { S.project.itemId = v; changed(false); renderTabs(); }), "a-z 0-9 _, no _2 tail; files are named after it"));
   p.append(el("div", { class: "help" }, "The item id is what the mod's files are named after; every item in a mod needs its own."));
   p.append(singleSection("model"));
   sourceSection(p);
@@ -2427,6 +2427,21 @@ function renameRefs(old, nw) {
 }
 const row = (label, ctl, help) => el("div", { class: "row" }, el("label", {}, label), el("div", { class: "f" }, ctl), help ? el("span", { class: "dim", style: "font-size:11px" }, help) : null);
 const textInput = (v, cb) => { const i = el("input", { type: "text", value: v ?? "" }); i.addEventListener("change", () => cb(i.value)); return i; };
+// an id field: lower-cases what is typed, and says at once what is wrong with it (digits are fine; only a tail like _2 is not)
+function idProblem(t) {
+  if (!t) return "an id is 1 to 32 characters";
+  if (t.length > 32) return "at most 32 characters";
+  if (!/^[a-z]/.test(t)) return "start with a letter (a-z)";
+  const bad = t.match(/[^a-z0-9_]/); if (bad) return `“${bad[0]}” is not allowed: only a-z, 0-9 and _`;
+  if (/_[0-9]+$/.test(t)) return `ends in “_” and digits (${t.match(/_[0-9]+$/)[0]}): the game names a second machine that way. Write “${t.replace(/_([0-9]+)$/, "$1")}” or “${t.replace(/_[0-9]+$/, "")}_two” instead`;
+  return "";
+}
+const idInput = (v, cb) => {
+  const i = el("input", { type: "text", value: v ?? "", spellcheck: false }), note = el("div", { class: "idnote", hidden: true });
+  const show = () => { const p = idProblem(i.value.toLowerCase().replace(/ /g, "_")); note.hidden = !p; note.textContent = p; i.classList.toggle("bad", !!p); };
+  i.addEventListener("input", show); i.addEventListener("change", () => { i.value = i.value.trim().toLowerCase().replace(/ /g, "_"); show(); cb(i.value); });
+  show(); return el("div", { class: "idwrap" }, i, note);
+};
 const checkbox = (v, cb) => { const i = el("input", { type: "checkbox", checked: v }); i.addEventListener("change", () => cb(i.checked)); return i; };
 const select = (opts, v, cb) => { const s = el("select", {}, ...opts.map((o) => el("option", { value: o, selected: o === v }, o === "" ? "(none)" : o))); s.addEventListener("change", () => cb(s.value)); return s; };
 
@@ -3674,6 +3689,27 @@ if (new URLSearchParams(location.search).has("roadtest")) {
         out.push(`findings: ${S.findings.map((f) => f.where + ": " + f.msg).filter((m) => /road_drive|passenger|winch|deck|rings|power|engine/.test(m)).join(" | ") || "none about the new rows"}`);
       } catch (e) { errs.push(e.stack || String(e)); }
       const pre = document.createElement("pre"); pre.id = "roadtest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
+    }, 800);
+  }, 200);
+}
+// test hook: ?idtest types ids into the Mod Info id fields
+if (new URLSearchParams(location.search).has("idtest")) {
+  const t = setInterval(() => {
+    if (!S.scene || !S.project) return; clearInterval(t);
+    setTimeout(async () => {
+      const out = [], errs = [], wait = (ms = 120) => new Promise((r) => setTimeout(r, ms));
+      try {
+        goTab("mod"); await wait();
+        const wrap = [...document.querySelectorAll("#panel .row")].find((r) => r.querySelector("label")?.textContent === "mod id").querySelector(".idwrap");
+        const inp = wrap.querySelector("input"), note = wrap.querySelector(".idnote");
+        for (const v of ["abc12", "Test9", "my_mod_3", "9lives", "a-b", "x".repeat(33), "has space"]) {
+          inp.value = v; inp.dispatchEvent(new Event("input")); const live = note.hidden ? "ok" : note.textContent;
+          inp.dispatchEvent(new Event("change")); out.push(`${JSON.stringify(v.length > 20 ? v.slice(0, 8) + "…" : v)} -> stored ${JSON.stringify(S.project.mod.id.slice(0, 12))}; ${live}`);
+        }
+        inp.value = "mod7"; inp.dispatchEvent(new Event("change")); await pushProjectNow();
+        out.push(`mod7: findings about the mod id: ${S.findings.filter((f) => f.where === "mod" && /mod id/.test(f.msg)).length}`);
+      } catch (e) { errs.push(e.stack || String(e)); }
+      const pre = document.createElement("pre"); pre.id = "idtest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
     }, 800);
   }, 200);
 }
