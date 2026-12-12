@@ -110,7 +110,7 @@ fn check_table(o: &mut Out, gate: &Gate, spec: &Value, d: &Value, path: &str, tn
             "signal" => if !v.is_string() && !v.is_number() { o.err(path, format!("{} must be a signal \"unit.output\" or a number", k)); },
             "id" => match v.as_str() {
                 None => o.err(path, format!("{} must be a string", k)),
-                Some(t) => if !id_ok(t) { o.err(path, format!("{} '{}' is not an id: 1 to 32 characters of a-z, 0-9 and _, starting with a letter, and not ending in _ followed by digits such as _2", k, t)); },
+                Some(t) => if !id_ok(t) { o.err(path, format!("{} '{}' is not an id: use 1 to 32 characters (a-z, 0-9, _), begin with a letter, and do not finish with _ plus digits such as _2", k, t)); },
             },
             "str" | "ref" => match v.as_str() {
                 None => o.err(path, format!("{} must be a string", k)),
@@ -199,12 +199,12 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
     let schema = ctx.schema;
     // ---- mod.toml and ids
     let mid = s(mod_info, "id");
-    if !id_ok(mid) { o.err("mod", format!("mod id '{}' is not an id (1 to 32 of a-z 0-9 _, a letter first, and not ending in _ followed by digits such as _2: the game names a second machine that way)", mid)); }
+    if !id_ok(mid) { o.err("mod", format!("mod id '{}' is not an id (1 to 32 characters from a-z, 0-9 and _, first one a letter, and no ending of _ plus digits such as _2, which the game uses for a second machine)", mid)); }
     let mname = s(mod_info, "name");
     if mname.is_empty() || mname.len() > 64 { o.err("mod", "mod name must be 1 to 64 bytes".into()); }
     if s(mod_info, "author").len() > 64 { o.err("mod", "author is over 64 bytes".into()); }
     match mod_info["version"].as_i64() { Some(v) if (0..=2147483647).contains(&v) => {}, _ => o.err("mod", "version must be a whole number, 0 to 2147483647".into()) }
-    if !id_ok(item_id) { o.err("mod", format!("item id '{}' is not an id (1 to 32 of a-z 0-9 _, a letter first, and not ending in _ followed by digits such as _2: the game names a second machine that way)", item_id)); }
+    if !id_ok(item_id) { o.err("mod", format!("item id '{}' is not an id (1 to 32 characters from a-z, 0-9 and _, first one a letter, and no ending of _ plus digits such as _2, which the game uses for a second machine)", item_id)); }
     if RESERVED_ITEM_IDS.contains(&item_id) { o.err("mod", format!("item id '{}' is the game's own", item_id)); }
     match item["name"].as_str() { None => o.err("item", "name is missing".into()), Some(n) if n.is_empty() || n.len() > 64 => o.err("item", "name must be 1 to 64 bytes".into()), _ => {} }
 
@@ -295,7 +295,7 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
                 boxes += 1;
                 match sh["profile"].as_array() {
                     Some(p) if (2..=17).contains(&p.len()) && p.iter().all(|x| nums(x).len() == 2 && nums(x).iter().all(|c| c.abs() <= 20.0)) => {}
-                    _ => o.err(&sw, "profile is 2 to 17 [height, depth] points, each -20 to 20 m".into()),
+                    _ => o.err(&sw, "a profile needs 2 to 17 points [height, depth], every value within +-20 m".into()),
                 }
                 for k in ["width", "thickness"] { if sh.get(k).is_none() { o.err(&sw, format!("a profile needs {}", k)); } }
             }
@@ -306,12 +306,12 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
         if let Some(ib) = b.get("inertia_box") {
             let single = nums(ib).len() == 3 && ib.is_array() && nums(ib).iter().all(|x| (0.01..=20.0).contains(x));
             let list = ib.as_array().map(|a| !a.is_empty() && a.len() <= 32 && a.iter().all(|x| x.is_object() && nums(&x["box"]).len() == 3 && nums(&x["box"]).iter().all(|c| (0.01..=20.0).contains(c)) && nums(&x["at"]).len() == 3)).unwrap_or(false);
-            if !single && !list { o.err(&w, "inertia_box is three half extents (0.01..20), or 1 to 32 boxes { box = [x,y,z], at = [x,y,z] }".into()); }
+            if !single && !list { o.err(&w, "inertia_box takes three half sizes (0.01..20), or a list of 1 to 32 { box, at } entries".into()); }
         }
         let bears = b["bears"] == true;
         if bears {
             if b.get("cut").is_some() { o.err(&w, "bears is not with cut".into()); }
-            if b["hull"] == true { o.err(&w, "a hull does not bear: hull is not on a body that cuts, bears or meets no ground".into()); }
+            if b["hull"] == true { o.err(&w, "hull cannot be set on a body that cuts, bears, or never touches the ground".into()); }
             for k in ["friction", "damping", "sleeps", "solver"] { if b.get(k).is_some() { o.err(&w, format!("a bearing body has no {}: it is built as the game's soil tools are", k)); } }
             for sh in shapes { if let Some(bx) = sh.get("box") { if nums(bx).iter().cloned().fold(f64::MAX, f64::min) < 0.02 { o.err(&w, format!("body '{}' bears: every box half size is at least 0.02", bn)); break; } } }
         }
@@ -325,7 +325,7 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
                         let hb = nums(&f["box"]);
                         if hb.len() == 3 && (nz["run"].as_f64().unwrap() > 2.0 * hb[2] || nz["rise"].as_f64().unwrap() > 2.0 * hb[1]) { o.err(&w, "the nose's run is within the first box's length and its rise within its height".into()); }
                     }
-                    _ => o.err(&w, "the nose is cut on the body's first shape, which must be a box with no rot_deg".into()),
+                    _ => o.err(&w, "a nose is shaped from the body's first shape, which has to be an unrotated box".into()),
                 }
             }
         }
@@ -339,11 +339,11 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
             let ok = ["velocity_steps", "position_steps"].iter().all(|k| sv.get(*k).and_then(|x| x.as_i64()).map(|x| (1..=255).contains(&x)).unwrap_or(false)) && sv.len() == 2;
             if !ok { o.err(&w, "solver is { velocity_steps = 1..255, position_steps = 1..255 }, both required".into()); }
         }
-        // ground: a body that does not cut meets the ground with all its shapes or none
+        // ground contact: the shapes of a non-cutting body must agree
         let cut = b.get("cut");
         if cut.is_none() && !bears {
             let g: Vec<bool> = shapes.iter().map(|x| x["ground"].as_bool().unwrap_or(true)).collect();
-            if g.iter().any(|x| *x) && g.iter().any(|x| !*x) { o.err(&w, format!("body '{}': a body that does not cut meets the ground with all its shapes or none: its shapes' ground must agree", bn)); }
+            if g.iter().any(|x| *x) && g.iter().any(|x| !*x) { o.err(&w, format!("body '{}': its shapes must agree on ground contact (all touch the ground, or none do) unless the body cuts", bn)); }
         }
         if let Some(c) = cut {
             if bi == 0 { o.err(&w, "the root does not cut".into()); }
@@ -380,7 +380,7 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
         jn.push(name);
         for k in ["parent", "child"] { if !bnames.contains(&s(j, k)) { o.err(&w, format!("{} '{}' names no body", k, s(j, k))); } }
         if s(j, "child") == bnames.first().cloned().unwrap_or("") { o.err(&w, "the child may not be the first body".into()); }
-        if !seen.contains(&s(j, "parent")) { o.err(&w, format!("parent '{}' is neither the root nor the child of a [[joint]] written before this one", s(j, "parent"))); }
+        if !seen.contains(&s(j, "parent")) { o.err(&w, format!("parent '{}' must be the first body or the child of an earlier joint", s(j, "parent"))); }
         seen.push(s(j, "child"));
         *child_of.entry(s(j, "child")).or_default() += 1;
         let kind = s(j, "kind");
@@ -400,7 +400,7 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
                 let ax = nums(&a["axis"]);
                 let idx = ax.iter().position(|x| x.abs() > 0.5);
                 let unit = ax.len() == 3 && ax.iter().filter(|x| x.abs() == 1.0).count() == 1 && ax.iter().filter(|x| **x == 0.0).count() == 2;
-                if !unit { o.err(&w, format!("axis '{}' is exactly [1,0,0], [0,1,0] or [0,0,1], or one negated", an)); }
+                if !unit { o.err(&w, format!("axis '{}' has to be one of the coordinate axes, along x, y or z in either direction", an)); }
                 if a["set"] == true {
                     set_axes += 1;
                     if seen_ram { o.err(&w, "set axes come first".into()); }
@@ -411,7 +411,7 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
                             _ => o.err(&w, format!("axis '{}' reads '{}': a hinge, written before this joint", an, r)),
                         },
                     }
-                    if !has_step { o.err(&w, format!("axis '{}' is set = true and the item has no [scripts] step: a set axis stands where the step script sets it", an)); }
+                    if !has_step { o.err(&w, format!("axis '{}' is marked set but the item has no step script to position it", an)); }
                     if a.get("min_deg").is_some() || a.get("max_deg").is_some() { }
                 } else {
                     seen_ram = true;
@@ -419,11 +419,11 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
                     ram_axis_names.push(format!("{}.{}", name, an));
                     match (a["min_deg"].as_f64(), a["max_deg"].as_f64()) {
                         (Some(l), Some(h)) if l <= 0.0 && 0.0 <= h && l < h => {}
-                        (Some(_), Some(_)) => o.err(&w, format!("axis '{}' stops must satisfy min_deg <= 0 <= max_deg and min_deg under max_deg", an)),
+                        (Some(_), Some(_)) => o.err(&w, format!("axis '{}': min_deg has to be below max_deg with 0 between them", an)),
                         _ => o.err(&w, format!("ram axis '{}' needs min_deg and max_deg", an)),
                     }
                     if let Some(i) = idx {
-                        if turned.contains(&i) { o.err(&w, format!("each of x, y and z is turned by one ram axis at most ('{}')", an)); }
+                        if turned.contains(&i) { o.err(&w, format!("no direction (x, y or z) may be turned by more than one ram axis ('{}')", an)); }
                         turned.push(i);
                         let rank = match i { 1 => 0, 2 => 1, _ => 2 };
                         if rank < last_rank { order_ok = false; }
@@ -432,7 +432,7 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
                 }
                 if let Some(p) = a["part"].as_str() { if !has_model { o.err(&w, "a part needs [model]".into()); } else if !part_known(p) { o.err(&w, format!("axis '{}' part '{}' names no part of the model", an, p)); } }
             }
-            if !order_ok { o.err(&w, "the ram axes follow in the order y, z, x, any left out".into()); }
+            if !order_ok { o.err(&w, "list the ram axes in y, z, x order (leave out any you do not use)".into()); }
             if axes.iter().all(|a| a["set"] == true) && !axes.is_empty() { o.err(&w, "a gimbal has at least one ram axis".into()); }
         } else if kind == "articulation" {
             axes_total += 2;
@@ -471,7 +471,7 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
     if axes_total > 32 { o.err("joint", format!("{} joint axes: a machine has at most 32", axes_total)); }
     for b in bnames.iter().skip(1) {
         match child_of.get(b).copied().unwrap_or(0) {
-            0 => o.err("body", format!("body '{}' is no [[joint]]'s child: every body but the first hangs from one joint", b)),
+            0 => o.err("body", format!("body '{}' hangs from no joint: every body except the first must be the child of one", b)),
             1 => {}
             _ => o.err("body", format!("body '{}' is the child of more than one joint", b)),
         }
@@ -502,7 +502,7 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
         if r.get("relief").is_some() && (r.get("force").is_some() || r.get("lever").is_some()) { o.err(&w, "relief is not beside force and lever".into()); }
         if r.get("force").is_some() != r.get("lever").is_some() { o.err(&w, "force and lever go together: the relief is their product".into()); }
         if let Some(p) = r["pump"].as_str() { if !pumps.iter().any(|x| s(x, "name") == p) { o.err(&w, format!("pump '{}' names no [[pump]]", p)); } }
-        if let Some(a) = r.get("ask") { if r.get("pump").is_none() { o.err(&w, "has an ask and no pump: a ram is asked through the pump it draws on".into()); } units.signal(&mut o, &w, "ask", a, -1.0, 1.0); }
+        if let Some(a) = r.get("ask") { if r.get("pump").is_none() { o.err(&w, "has an ask but no pump: the request reaches a ram through a pump".into()); } units.signal(&mut o, &w, "ask", a, -1.0, 1.0); }
     }
     for n in &ram_axis_names { if !ram_on.iter().any(|x| x == n) { o.err("ram", format!("gimbal axis '{}' is a ram axis and has no [[ram]]", n)); } }
     // ---- controls
@@ -515,12 +515,12 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
             if c.get("label").is_none() { o.err(&w, format!("control '{}' needs a label", s(c, "name"))); }
             if c.get("positions").is_some() || c.get("start").is_some() { o.err(&w, "positions and start are a select's".into()); }
         } else {
-            if c.get("label").is_some() || c.get("ends").is_some() || c.get("key").is_some() || c.get("pad").is_some() || c.get("stick").is_some() { o.err(&w, "a select takes no label, ends or bindings: it is the game's own Speed range rows".into()); }
+            if c.get("label").is_some() || c.get("ends").is_some() || c.get("key").is_some() || c.get("pad").is_some() || c.get("stick").is_some() { o.err(&w, "a select cannot have a label, ends or bindings: it stands for the game's built-in speed range controls".into()); }
             match c["positions"].as_array() {
                 Some(p) if (1..=9).contains(&p.len()) && p.iter().all(|x| x.as_f64().map(|v| v > 0.0 && v <= 1.0).unwrap_or(false)) => {
                     if let Some(st) = c["start"].as_i64() { if st < 0 || st as usize >= p.len() { o.err(&w, "start is an index of positions".into()); } }
                 }
-                _ => o.err(&w, "a select needs positions: 1 to 9 shares, each over 0 and up to 1".into()),
+                _ => o.err(&w, "a select needs a positions list of 1 to 9 fractions above 0 and at most 1".into()),
             }
         }
         if c.get("ends").is_some() && kind != "axis" { o.err(&w, "only an axis has ends".into()); }
@@ -538,7 +538,7 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
     if !seats.is_empty() {
         let st = &seats[0];
         if engines.is_empty() { o.err("seat", format!("[[seat]] '{}' with no [[engine]]: every seat has its engine", seat_name)); }
-        if pairs.is_empty() && arr(item, "wheel_drive").is_empty() && arr(item, "road_drive").is_empty() { o.err("seat", format!("[[seat]] '{}' on a machine with no [[track_pair]], [[wheel_drive]] or [[road_drive]]: a seat drives its tracks or its wheels", seat_name)); }
+        if pairs.is_empty() && arr(item, "wheel_drive").is_empty() && arr(item, "road_drive").is_empty() { o.err("seat", format!("[[seat]] '{}': this machine has no [[track_pair]], [[wheel_drive]] or [[road_drive]], so there is nothing for the seat to drive", seat_name)); }
         if !bnames.contains(&s(st, "body")) { o.err("seat", format!("body '{}' names no [[body]]", s(st, "body"))); }
         if st.get("part").is_some() && st.get("spring").is_none() { o.err("seat", "the seat's part needs spring".into()); }
         if st.get("part").is_some() && !has_model { o.err("seat", "the seat's part needs [model]".into()); }
@@ -552,12 +552,12 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
         if !engines.is_empty() { o.err("engine", "an engine needs the seat: it is cranked when a player takes it".into()); }
         if !controls.is_empty() { o.err("control", "controls need a [[seat]]".into()); }
         if has("hitch") { o.err("hitch", "a hitch needs a seat".into()); }
-        for t in ["engine_voice", "pump_voice", "track_voice", "klonk", "horn"] { if has(t) { o.err(t, format!("[[{}]] needs a seat: voices all need one", t)); } }
+        for t in ["engine_voice", "pump_voice", "track_voice", "klonk", "horn"] { if has(t) { o.err(t, format!("[[{}]] needs a seat: every voice row requires a seat", t)); } }
     }
     let on_road = !arr(item, "road_drive").is_empty();
     for e in engines {
         if on_road {
-            if e.get("power").is_some() { o.err("engine", "a road drive's engine has no power: its push is the road drive's engine_torque".into()); }
+            if e.get("power").is_some() { o.err("engine", "an engine on a road drive has no power key; the road drive's engine_torque supplies the push".into()); }
             if e.get("governor").is_some() { o.err("engine", "a road drive's engine has no governor: its revs are its wheels' spin through the gear".into()); }
         } else if e.get("power").is_none() { o.err("engine", "engine power is missing".into()); }
         if !seats.iter().any(|x| s(x, "name") == s(e, "seat")) { o.err("engine", format!("seat '{}' names no [[seat]]", s(e, "seat"))); }
@@ -568,7 +568,7 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
                 Some(r) => {
                     units.signal(&mut o, "engine", "governor.range", &json!(r), 0.0, 8.0);
                     let sel = selects.first();
-                    if r.split_once('.').map(|(u, out)| Some(u) != sel.map(|c| s(c, "name")) || out != "position").unwrap_or(true) { o.err("engine", "a governor's range is a select's position".into()); }
+                    if r.split_once('.').map(|(u, out)| Some(u) != sel.map(|c| s(c, "name")) || out != "position").unwrap_or(true) { o.err("engine", "a governor's range must be a select control's position output".into()); }
                     if let (Some(c), Some(rr)) = (sel, g["range_rpm"].as_array()) {
                         if arr(c, "positions").len() != rr.len() { o.err("engine", "range_rpm has one figure a select position".into()); }
                         if rr.iter().any(|x| !x.as_f64().map(|v| v >= idle && v <= rated).unwrap_or(false)) { o.err("engine", "each range_rpm figure lies between idle_rpm and rated_rpm".into()); }
@@ -618,7 +618,7 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
         }
         if st["held"] == true {
             let ok = st["ask"].as_str().and_then(|a| a.strip_suffix(".value")).map(|c| ckind(c) == "axis").unwrap_or(false);
-            if !ok { o.err(&w, "held needs an ask that is an axis control's value".into()); }
+            if !ok { o.err(&w, "held only works when ask is an axis control's value".into()); }
         }
     }
     for m in &motored { if !steered.contains(&m.as_str()) { o.err("joint", format!("motored axis '{}' has no [[steer]]", m)); } }
@@ -638,7 +638,7 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
     if !axles.is_empty() || has_wheels {
         if axles.is_empty() { o.warn("wheels", "[wheels] without an [[axle]]: the shared figures stand for no wheels".into()); }
         if !axles.is_empty() && !has_wheels { o.err("axle", "an [[axle]] needs [wheels]: the figures every wheel shares".into()); }
-        if !pairs.is_empty() && !axles.is_empty() { o.err("axle", "a machine rolls on its tracks or on its axles, not both".into()); }
+        if !pairs.is_empty() && !axles.is_empty() { o.err("axle", "tracks and axles cannot be combined: choose one way to roll".into()); }
         let w = &item["wheels"];
         if let (Some(r), rim) = (w["radius"].as_f64(), w["rim_radius"].as_f64().unwrap_or(0.3)) { if rim >= r { o.err("wheels", format!("rim_radius {} must be under radius {}: set rim_radius", rim, r)); } }
         if w["suspension_min"].as_f64().unwrap_or(0.05) > w["suspension_max"].as_f64().unwrap_or(0.35) { o.err("wheels", "suspension_min is not over suspension_max".into()); }
@@ -672,7 +672,7 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
     }
     if !axles.is_empty() {
         let lines = axles.iter().filter(|a| !in_bogie.contains(&s(a, "name"))).count() + bogies.len();
-        if lines != 2 { o.err("axle", format!("a machine on axles has exactly two axle lines (each axle that is no bogie's is one, each bogie one): this has {}", lines)); }
+        if lines != 2 { o.err("axle", format!("wheels need exactly two axle lines (a lone axle counts as one, so does a bogie); this item has {}", lines)); }
     }
     for sp in springs {
         // on the first axle line: the first axle row, or its bogie's other axle
@@ -688,8 +688,8 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
         match engines.iter().find(|x| s(x, "name") == s(d, "engine")) {
             None => o.err(&w, format!("engine '{}' names no [[engine]]", s(d, "engine"))),
             Some(e) => {
-                if e.get("governor").is_some() { o.err(&w, "a wheel drive's engine has no governor: its revs are read off the gears".into()); }
-                if let Some(sr) = d["stall_rpm"].as_f64() { let (a, b) = (e["idle_rpm"].as_f64().unwrap_or(900.0), e["rated_rpm"].as_f64().unwrap_or(2200.0)); if sr != 0.0 && !(a..=b).contains(&sr) { o.err(&w, "stall_rpm is 0, or between the engine's idle_rpm and rated_rpm".into()); } }
+                if e.get("governor").is_some() { o.err(&w, "an engine under a wheel drive cannot have a governor (its revs follow the gearing)".into()); }
+                if let Some(sr) = d["stall_rpm"].as_f64() { let (a, b) = (e["idle_rpm"].as_f64().unwrap_or(900.0), e["rated_rpm"].as_f64().unwrap_or(2200.0)); if sr != 0.0 && !(a..=b).contains(&sr) { o.err(&w, "stall_rpm must be 0 or lie between the engine's idle_rpm and rated_rpm".into()); } }
             }
         }
         let names: Vec<&str> = d["axles"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect()).unwrap_or_default();
@@ -703,7 +703,7 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
             if let Some(g) = d.get(k) { let v = nums(g); if v.is_empty() || v.len() > 9 || v.iter().any(|x| *x < lo || *x > hi || (neg && *x >= 0.0)) { o.err(&w, format!("{} is 1 to 9 numbers from {} to {}", k, lo, hi)); } }
         }
     }
-    // the road drive: a steered first axle, driven ones behind it, the machine's first wheels in their order
+    // road drive: the first axle steers, the axles after it are driven, and together they lead the machine's wheel order
     let roads = arr(item, "road_drive");
     for (i, d) in roads.iter().enumerate() {
         let w = format!("road_drive[{}]", i + 1);
@@ -713,7 +713,7 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
         let order: Vec<&str> = bodies.iter().flat_map(|b| axles.iter().filter(move |a| s(a, "body") == s(b, "name")).map(|a| s(a, "name"))).collect();
         if names.len() < 2 { o.err(&w, "axles names two or more axles: the steered one first, then the driven ones".into()); }
         else if names.iter().any(|n| !axles.iter().any(|a| s(a, "name") == *n)) { o.err(&w, "axles names an [[axle]] that does not exist".into()); }
-        else if order.len() < names.len() || order[..names.len()] != names[..] { o.err(&w, format!("axles are the machine's first wheels in their order (the wheels are laid body by body in the file's order, each body's axles in theirs): they would be {}", order.iter().take(names.len()).cloned().collect::<Vec<_>>().join(", "))); }
+        else if order.len() < names.len() || order[..names.len()] != names[..] { o.err(&w, format!("the road drive's axles must come first among the machine's wheels, in this order (bodies as listed, each body's axles as listed); expected {}", order.iter().take(names.len()).cloned().collect::<Vec<_>>().join(", "))); }
         units.signal(&mut o, &w, "throttle", &d["throttle"], -1.0, 1.0);
         for (k, lo) in [("brake", 0.0), ("park", 0.0)] { if let Some(v) = d.get(k) { units.signal(&mut o, &w, k, v, lo, 1.0); } }
         if let Some(v) = d.get("steer") { units.signal(&mut o, &w, "steer", v, -1.0, 1.0); }
@@ -743,9 +743,9 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
         let Some(c) = containers.iter().find(|c| s(c, "name") == s(g, "container")) else { o.err(w, format!("container '{}' names no [[container]]", s(g, "container"))); continue };
         let b = bodies.iter().find(|b| s(b, "name") == s(c, "body"));
         if let Some(b) = b {
-            if b.get("cut").is_none() && b["bears"] != true { o.err(w, "the container's body must bear or cut (its plates are built again as the gate turns)".into()); }
+            if b.get("cut").is_none() && b["bears"] != true { o.err(w, "the container's body has to bear or cut, because the gate rebuilds its plates as it swings".into()); }
             if b.get("center_of_mass").is_some() { o.err(w, "the container's body states no center_of_mass".into()); }
-            if b.get("inertia").is_some() && b["inertia"] != "shapes" { o.err(w, "the container's body states its inertia as \"shapes\" or not at all".into()); }
+            if b.get("inertia").is_some() && b["inertia"] != "shapes" { o.err(w, "the container's body may set inertia only to \"shapes\" (or leave it out)".into()); }
             if b["grains"] != true { o.err(w, "the container's body meets the grains whole: set grains = true on the body".into()); }
         }
         if let Some(t) = c["tip"].as_str() {
@@ -781,7 +781,7 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
     for v in arr(item, "jolt_voice") {
         let names: Vec<&str> = v["bodies"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect()).unwrap_or_default();
         if names.is_empty() || names.len() > 4 || names.iter().any(|n| !bnames.contains(n)) { o.err("jolt_voice", "bodies is 1 to 4 names of bodies".into()); }
-        if has("klonk") { o.err("jolt_voice", "a jolt voice and a [[klonk]] are never both on a machine".into()); }
+        if has("klonk") { o.err("jolt_voice", "[[jolt_voice]] and [[klonk]] exclude each other".into()); }
     }
     for (t, m) in [("warning_light", "[warning_light]"), ("tell_tale", "[[tell_tale]]")] { if has(t) && !has_model { o.err(t, format!("{} needs [model]", m)); } }
     for t in arr(item, "tell_tale") { if let Some(p) = t["part"].as_str() { if !ctx.parts.is_empty() && !part_names.iter().any(|n| n.starts_with(p)) { o.err("tell_tale", format!("part '{}' must begin some part's name", p)); } } }
@@ -792,7 +792,7 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
         if !engines.iter().any(|x| s(x, "name") == s(h, "engine")) { o.err("grade_hold", format!("engine '{}' names no [[engine]]", s(h, "engine"))); }
         let e = &h["edge"];
         let ok = e["body"].as_str().map(|b| bnames.contains(&b)).unwrap_or(false) && (nums(&e["across"]) == [1.0, 0.0, 0.0] || nums(&e["across"]) == [-1.0, 0.0, 0.0]) && e["width"].as_f64().map(|x| (0.1..=20.0).contains(&x)).unwrap_or(false);
-        if !ok { o.err("grade_hold", "edge is { body (a body), across = [1,0,0] or [-1,0,0], width = 0.1..20 }, all required".into()); }
+        if !ok { o.err("grade_hold", "edge needs a body, across (x or -x) and a width of 0.1..20".into()); }
         if let Some(r) = h["releases"].as_str() { if ckind(r) != "toggle" { o.err("grade_hold", format!("releases = '{}' names no toggle control", r)); } }
     }
     // ---- hitch, recovery
@@ -824,7 +824,7 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
         if let Some(rg) = r["ring"].as_str() {
             if !has_model { o.err(&w, "a ring needs [model]".into()); }
             else if !part_known(rg) { o.err(&w, format!("ring '{}' names no part of the model", rg)); }
-            else if !ctx.parts.is_empty() && !part_known(&format!("{}_tip", rg)) { o.err(&w, format!("ring '{}' needs a part named '{}_tip' in the model: the ring's bow as it hangs at rest", rg, rg)); }
+            else if !ctx.parts.is_empty() && !part_known(&format!("{}_tip", rg)) { o.err(&w, format!("ring '{}' needs a model part called '{}_tip' marking where the ring's bow hangs at rest", rg, rg)); }
         }
         if r.get("body").is_some() && !bnames.contains(&s(r, "body")) { o.err(&w, format!("body '{}' names no [[body]]", s(r, "body"))); }
         if let Some(f) = r.get("through") { if (len3(f) - 1.0).abs() > 0.01 { o.err(&w, "through must have length 1 within 1%".into()); } }
@@ -837,7 +837,7 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
             if v.len() != 3 || a.len() != 3 { o.err("model", "axes is three of forward, back, left, right, up, down".into()); }
             else {
                 let c = [v[0][1] * v[1][2] - v[0][2] * v[1][1], v[0][2] * v[1][0] - v[0][0] * v[1][2], v[0][0] * v[1][1] - v[0][1] * v[1][0]];
-                if (0..3).any(|i| (c[i] - v[2][i]).abs() > 1e-9) { o.err("model", "axes must be a right-handed turn, never a mirror: +x across +y must be +z".into()); }
+                if (0..3).any(|i| (c[i] - v[2][i]).abs() > 1e-9) { o.err("model", "axes cannot mirror the model: x crossed with y has to give z".into()); }
             }
         }
         for k in ["rig", "walk"] { if let Some(f) = m[k].as_str() { plain_file(&mut o, ctx, "model", f, ".toml", true); } }
@@ -845,7 +845,7 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
         if let Some(f) = m["file"].as_str() { plain_file(&mut o, ctx, "model", f, ".mesh", true); }
         for k in ["inside", "lit"] {
             if let Some(l) = m[k].as_array() {
-                if l.is_empty() || l.len() > 64 { o.err("model", format!("{} is 1 to 64 part names or name beginnings", k)); }
+                if l.is_empty() || l.len() > 64 { o.err("model", format!("{} takes 1 to 64 entries, each a part name or the start of one", k)); }
                 for e in l { match e.as_str() { Some(t) => if !ctx.parts.is_empty() && !part_names.iter().any(|p| p.starts_with(t)) { o.err("model", format!("{} entry '{}' must begin some part's name", k, t)); }, None => o.err("model", format!("{} entries are texts", k)) } }
             }
         }
@@ -866,7 +866,7 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
         for r in arr(item, "recovery") { if let Some(p) = r["ring"].as_str() { named.push((p, "a recovery point's ring".into())); } }
         if let Some(d) = arr(item, "driver").first() { if d.get("rim").is_some() { if let Some(p) = d["hands"][0]["part"].as_str() { named.push((p, "the driver's rim".into())); } } if let Some(p) = d["hands"][1]["shift"]["part"].as_str() { named.push((p, "the driver's shift lever".into())); } }
         for (i, (p, who)) in named.iter().enumerate() { if named[..i].iter().any(|(q, _)| q == p) { o.err("parts", format!("part '{}' is named by more than one row ({})", p, who)); } }
-        if named.is_empty() { o.warn("model", "no body or gimbal axis names a part: the model is not drawn and the machine is drawn as its boxes".into()); }
+        if named.is_empty() { o.warn("model", "no body or gimbal axis refers to a model part, so the model will not be drawn (the boxes are shown instead)".into()); }
         for l in arr(item, "lamp") { if let Some(p) = l["part"].as_str() { if !part_known(p) { o.err("lamp", format!("part '{}' names no part of the model", p)); } } }
     } else {
         for t in ["lamp", "wipers", "exhaust", "key_fob", "driver", "screen"] { if has(t) { o.err(t, format!("[{}] needs [model]", t)); } }
@@ -874,7 +874,7 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
     if has("driver") && seats.is_empty() { o.err("driver", "a driver needs the seat".into()); }
     for d in arr(item, "driver") {
         if let (Some(st), Some(on)) = (seats.first(), d["on"].as_str()) {
-            if st["part"].as_str() != Some(on) || st.get("spring").is_none() { o.err("driver", "the driver's on is the seat's part, which needs the seat's spring (of travel = 0 on a bench that has none)".into()); }
+            if st["part"].as_str() != Some(on) || st.get("spring").is_none() { o.err("driver", "the driver's on must be the seat's part, and the seat needs a spring for it (use travel = 0 on a plain bench)".into()); }
         }
         // every hand and foot goes to a mark of the model: a part named <part>_<mark>
         let mark_problem = |what: &str, part: &str, mark: &str| -> Option<String> {
@@ -894,16 +894,16 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
             if let Some(p) = f["cross"]["part"].as_str() { if let Some(m) = mark_problem(&format!("{}'s cross step", w), p, f["cross"]["mark"].as_str().unwrap_or("")) { o.err("driver", m); } }
         }
         let rim = d.get("rim").is_some();
-        if rim && roads.is_empty() { o.err("driver", "the driver's rim needs a [[road_drive]]: the wheel turns with its steer".into()); }
+        if rim && roads.is_empty() { o.err("driver", "a driver rim needs a [[road_drive]], whose steering turns the wheel".into()); }
         if rim {
             let ok = d["hands"].as_array().map(|h| h.len() == 2 && h[0]["part"] == h[1]["part"] && h[0]["part"].is_string() && h[0]["mark"] != h[1]["mark"] && h.iter().all(|x| x["spinner"] != true && x["ball"] != true && x["mark"].as_str() != Some("grip"))).unwrap_or(false);
-            if !ok { o.err("driver", "with a rim, both hands are on one part, each at a mark of its own, neither a spinner, a ball nor a grip".into()); }
+            if !ok { o.err("driver", "a rim puts both hands on one part with a different mark each, and neither may be a spinner, a ball or a grip".into()); }
         }
         if let Some(h) = d["hands"].as_array() {
-            if h.first().map(|x| x.get("shift").is_some()).unwrap_or(false) { o.err("driver", "a hand's shift is the right hand's".into()); }
+            if h.first().map(|x| x.get("shift").is_some()).unwrap_or(false) { o.err("driver", "a shift lever belongs to the right hand's entry".into()); }
             if let Some(sh) = h.get(1).and_then(|x| x.get("shift")) {
                 if gate.lacks_key("driver", "shift") { o.err("driver", gate.why("a hand's shift lever")); }
-                if !rim { o.err("driver", "a hand's shift is the right hand's, on a rim".into()); }
+                if !rim { o.err("driver", "a shift lever belongs to the right hand's entry and needs the driver's rim".into()); }
                 let r = |k: &str, lo: f64, hi: f64| sh.get(k).map(|v| v.as_f64().map(|x| x >= lo && x <= hi).unwrap_or(false)).unwrap_or(true);
                 if !sh["part"].is_string() || !(r("reach_s", 0.05, 1.5) && r("throw_s", 0.05, 2.0) && r("sweep_deg", -60.0, 60.0) && r("pull_deg", 0.0, 30.0) && r("lift", 0.0, 0.2)) { o.err("driver", "shift is { part, reach_s 0.05..1.5, throw_s 0.05..2, sweep_deg -60..60, pull_deg 0..30, lift 0..0.2 }, part required".into()); }
                 if let Some(p) = sh["part"].as_str() { if !part_known(p) { o.err("driver", format!("shift part '{}' names no part of the model", p)); } }
@@ -916,7 +916,7 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
     for v in arr(item, "pump_voice") { if !pumps.iter().any(|x| s(x, "name") == s(v, "pump")) { o.err("pump_voice", format!("pump '{}' names no [[pump]]", s(v, "pump"))); } }
     for v in arr(item, "horn") { if let Some(c) = v["control"].as_str() { if ckind(c) != "hold" { o.err("horn", format!("control '{}' names no hold control", c)); } } }
     for v in arr(item, "track_voice") {
-        for k in ["left", "right"] { match v["speeds"].get(k) { Some(x) if x.is_string() => units.signal(&mut o, "track_voice", &format!("speeds.{}", k), x, 0.0, 0.0), _ => o.err("track_voice", "speeds is { left = a signal, right = a signal }: both required, not numbers".into()) } }
+        for k in ["left", "right"] { match v["speeds"].get(k) { Some(x) if x.is_string() => units.signal(&mut o, "track_voice", &format!("speeds.{}", k), x, 0.0, 0.0), _ => o.err("track_voice", "speeds needs left and right, each a signal (not a number)".into()) } }
     }
     let _ = cnames;
     // ---- scripts
@@ -966,7 +966,7 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
     for v in arr(item, "bed_voice") { for k in ["bed_down", "bed_up"] { for f in arr(v, k) { push(f); } } push(&v["hydraulic_raise"]); push(&v["hydraulic_lower"]); }
     for v in arr(item, "jolt_voice") { for f in arr(v, "jolt_klonks") { push(f); } }
     for v in arr(item, "drive_voice") { for k in ["brake_hiss", "park_brake", "ground_asphalt", "ground_dirt", "ground_grass", "ground_gravel", "ground_mud", "ground_snow"] { push(&v[k]); } }
-    if files.len() > 64 { o.err("sound", format!("the voice rows name {} WAV files: an item's voices have at most 64", files.len())); }
+    if files.len() > 64 { o.err("sound", format!("the voice rows use {} different WAV files; the limit is 64", files.len())); }
     let mut total = 0u64;
     for f in &files {
         if !plain_file(&mut o, ctx, "sound", f, ".wav", true) { continue; }
@@ -1045,7 +1045,7 @@ mod tests {
     #[test]
     fn wrong_output() { assert!(has(&mutated(|i| i["ram"][0]["ask"] = json!("blade_lift.val")), "its outputs are value")); }
     #[test]
-    fn ram_ask_without_pump() { assert!(has(&mutated(|i| { i["ram"][0].as_object_mut().unwrap().remove("pump"); }), "an ask and no pump")); }
+    fn ram_ask_without_pump() { assert!(has(&mutated(|i| { i["ram"][0].as_object_mut().unwrap().remove("pump"); }), "an ask but no pump")); }
     #[test]
     fn seat_without_engine() { assert!(has(&mutated(|i| { i.as_object_mut().unwrap().remove("engine"); }), "with no [[engine]]")); }
     #[test]
@@ -1053,9 +1053,9 @@ mod tests {
     #[test]
     fn tracks_without_drive() { assert!(has(&mutated(|i| { i.as_object_mut().unwrap().remove("hydrostatic_drive"); }), "with no [[hydrostatic_drive]]")); }
     #[test]
-    fn body_without_joint() { assert!(has(&mutated(|i| { i.as_object_mut().unwrap().remove("joint"); }), "is no [[joint]]'s child")); }
+    fn body_without_joint() { assert!(has(&mutated(|i| { i.as_object_mut().unwrap().remove("joint"); }), "hangs from no joint")); }
     #[test]
-    fn set_axis_without_step() { assert!(has(&mutated(|i| { i["scripts"].as_object_mut().unwrap().remove("step"); }), "no [scripts] step")); }
+    fn set_axis_without_step() { assert!(has(&mutated(|i| { i["scripts"].as_object_mut().unwrap().remove("step"); }), "no step script")); }
     #[test]
     fn format_in_item() { assert!(has(&mutated(|i| i["format"] = json!(2)), "unknown key 'format'")); }
     #[test]
@@ -1107,11 +1107,11 @@ mod wheel_tests {
     #[test]
     fn roll_spring_on_a_free_axis() { assert!(has(&mutated(|i| i["roll_spring"][0]["joint"] = json!("hitch.steer")), "names no free axis")); }
     #[test]
-    fn no_wheel_drive_on_a_governed_engine() { assert!(has(&mutated(|i| i["engine"][0]["governor"] = json!({"range": "x.position", "range_rpm": [1000]})), "no governor")); }
+    fn no_wheel_drive_on_a_governed_engine() { assert!(has(&mutated(|i| i["engine"][0]["governor"] = json!({"range": "x.position", "range_rpm": [1000]})), "cannot have a governor")); }
     #[test]
-    fn tracks_and_axles_not_both() { assert!(has(&mutated(|i| i["track_pair"] = json!([{"name": "t", "x": 1, "axle_y": 0.4, "stations": 3, "spacing": 0.5, "radius": 0.3, "width": 0.5}])), "not both")); }
+    fn tracks_and_axles_not_both() { assert!(has(&mutated(|i| i["track_pair"] = json!([{"name": "t", "x": 1, "axle_y": 0.4, "stations": 3, "spacing": 0.5, "radius": 0.3, "width": 0.5}])), "cannot be combined")); }
     #[test]
-    fn tailgate_needs_a_bearing_body() { assert!(has(&mutated(|i| { i["body"][2].as_object_mut().unwrap().remove("bears"); }), "must bear or cut")); }
+    fn tailgate_needs_a_bearing_body() { assert!(has(&mutated(|i| { i["body"][2].as_object_mut().unwrap().remove("bears"); }), "has to bear or cut")); }
     #[test]
     fn hopper_keys_in_order() { assert!(has(&mutated(|i| i["body"][2]["shape"][0]["hopper"]["knee_y"] = json!(0.1)), "each stand over the one before")); }
     #[test]
@@ -1171,7 +1171,7 @@ mod truck_tests {
     #[test] fn seat_with_no_drive() { assert!(has(&mutated(|i| { i.as_object_mut().unwrap().remove("road_drive"); }), "no [[track_pair]], [[wheel_drive]] or [[road_drive]]")); }
     #[test] fn road_engine_has_no_power() { assert!(has(&mutated(|i| i["engine"][0]["power"] = json!(100000)), "has no power")); }
     #[test] fn engine_needs_power_off_the_road() { assert!(has(&mutated(|i| { i.as_object_mut().unwrap().remove("road_drive"); }), "engine power is missing")); }
-    #[test] fn road_axles_in_the_first_order() { assert!(has(&mutated(|i| { let a = i["road_drive"][0]["axles"].as_array().unwrap().clone(); i["road_drive"][0]["axles"] = json!([a[1], a[0]]); }), "first wheels in their order")); }
+    #[test] fn road_axles_in_the_first_order() { assert!(has(&mutated(|i| { let a = i["road_drive"][0]["axles"].as_array().unwrap().clone(); i["road_drive"][0]["axles"] = json!([a[1], a[0]]); }), "must come first among the machine's wheels")); }
     #[test] fn road_drive_wants_two_axles() { assert!(has(&mutated(|i| { let a = i["road_drive"][0]["axles"][0].clone(); i["road_drive"][0]["axles"] = json!([a]); }), "two or more axles")); }
     #[test] fn road_drive_unknown_axle() { assert!(has(&mutated(|i| i["road_drive"][0]["axles"] = json!(["front_axle", "nope"])), "does not exist")); }
     #[test] fn one_drive_only() { assert!(has(&mutated(|i| i["wheel_drive"] = json!([{"name": "wd", "engine": "engine", "axles": ["a"], "throttle": 0}])), "one drive")); }

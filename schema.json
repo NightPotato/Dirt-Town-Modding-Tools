@@ -1,5 +1,5 @@
 {
-  "_source": "the developers' Dirt Town mod README for mod format 2 (vehicle-api-research/official/README_format2.md); ranges are theirs. Format 1 is not supported.",
+  "_source": "keys, ranges and limits of mod format 2 as the developers publish them; the descriptions are this project's own wording",
   "format": 2,
   "order": [
     "scripts",
@@ -141,13 +141,13 @@
           "key": "step",
           "type": "str",
           "max": 64,
-          "help": "step(dt): on the game that simulates the machine (a plain .luau name)"
+          "help": "step(dt) script, run on the machine's simulating game (a plain .luau file name)"
         },
         {
           "key": "render",
           "type": "str",
           "max": 64,
-          "help": "render(dt): on every game that has the machine (voices, parts drawn outside the cab)"
+          "help": "render(dt) script, for what is seen and heard of the machine from anywhere"
         },
         {
           "key": "cab",
@@ -173,7 +173,7 @@
           "key": "name",
           "type": "id",
           "req": true,
-          "help": "what every other row names the body by"
+          "help": "the name other rows use to refer to this body"
         },
         {
           "key": "mass",
@@ -198,7 +198,7 @@
           "max": 20,
           "step": 0.05,
           "unit": "m",
-          "help": "where the body's own frame stands (not on the first body)"
+          "help": "where this body's own frame sits (not on the first body)"
         },
         {
           "key": "center_of_mass",
@@ -212,12 +212,12 @@
         {
           "key": "inertia_box",
           "type": "any",
-          "help": "[x,y,z] half extents (0.01..20), or 1 to 32 boxes { box = [x,y,z], at = [x,y,z] }; not beside inertia"
+          "help": "stand-in solid for mass and inertia: one box's half sizes, or a list of boxes; not together with inertia"
         },
         {
           "key": "inertia",
           "type": "any",
-          "help": "\"shapes\" or [ix, iy, iz] each 0.01..10000000"
+          "help": "\"shapes\", or three moments of inertia [ix, iy, iz]"
         },
         {
           "key": "friction",
@@ -245,7 +245,7 @@
         {
           "key": "hull",
           "type": "bool",
-          "help": "bears on the soil as a machine's hull does"
+          "help": "marks the body that rides on the ground and presses soft soil down"
         },
         {
           "key": "cut",
@@ -255,17 +255,17 @@
         {
           "key": "nose",
           "type": "any",
-          "help": "a hull's chamfered nose: { run = 0.01..10, rise = 0.01..10 }, cut on the first shape (a box with no rot_deg)"
+          "help": "chamfer on a hull's front edge: run and rise, cut from the first shape (a plain box)"
         },
         {
           "key": "bears",
           "type": "bool",
-          "help": "a soil tool that cuts nothing: it bears on what it lies on (a hauler's bed). Not with cut or hull"
+          "help": "a body that rests on the soil without cutting it (a bed, say); not with cut or hull"
         },
         {
           "key": "grains",
           "type": "bool",
-          "help": "every part of the body meets loose dirt, gravel and snow"
+          "help": "all of the body's boxes push loose material"
         }
       ],
       "children": {
@@ -314,7 +314,7 @@
             {
               "key": "grains",
               "type": "bool",
-              "help": "loose dirt, gravel and snow rest on it and are pushed by it"
+              "help": "loose material lies on this box and is pushed by it"
             },
             {
               "key": "profile",
@@ -340,7 +340,7 @@
             {
               "key": "hopper",
               "type": "any",
-              "help": "a bed: { floor_half_width, rail_half_width, floor_y, knee_y, rail_y, front_z, chute_z, lip_z, lip_rise, front_lean_deg, thickness } all required"
+              "help": "a bed shape: eleven size figures, all required (floor, rail, knee, chute, lip, lean, thickness)"
             }
           ]
         }
@@ -373,7 +373,7 @@
           "type": "ref",
           "ref": "body",
           "req": true,
-          "help": "the first body or the child of an earlier joint"
+          "help": "parent body: the root, or the child of an earlier joint"
         },
         {
           "key": "child",
@@ -395,7 +395,7 @@
           ],
           "req": true,
           "unit": "m",
-          "help": "a hinge's pivot, a gimbal's pivot, a slider's anchor"
+          "help": "pivot of a hinge or gimbal, anchor of a slider"
         },
         {
           "key": "axis",
@@ -491,18 +491,18 @@
             {
               "key": "set",
               "type": "bool",
-              "help": "no ram: stands where the step script sets it"
+              "help": "no ram on this axis: the step script sets its position"
             },
             {
               "key": "reads",
               "type": "str",
-              "help": "a hinge's name (required on a set axis)"
+              "help": "name of the hinge this axis follows (needed on a set axis)"
             },
             {
               "key": "part",
               "type": "ref",
               "ref": "part",
-              "help": "the model part drawn in the frame this axis turns"
+              "help": "model part that moves with this axis"
             },
             {
               "key": "hz",
@@ -510,7 +510,7 @@
               "min": 0.1,
               "max": 100,
               "step": 0.1,
-              "help": "articulation: a motored axis, held by a motor at this frequency where its [[steer]] asks; without it the axis turns free"
+              "help": "articulation only: makes this axis motored (stiffness in Hz, steered by a [[steer]]); left out, it turns free"
             },
             {
               "key": "damping",
@@ -577,7 +577,7 @@
         {
           "key": "chase_focus",
           "type": "any",
-          "help": "{ body, at = [x,y,z], up = -5..5 }"
+          "help": "point the chase camera aims at: body, offset, extra height"
         },
         {
           "key": "chase_set",
@@ -586,7 +586,7 @@
             "work",
             "drive"
           ],
-          "help": "which of the player's two chase settings the orbit rests by: work (diggers, loaders) or drive (trucks, haulers); default work"
+          "help": "chase-camera preset: work (diggers, loaders) or drive (road machines)"
         },
         {
           "key": "chase_speed_full",
@@ -595,7 +595,7 @@
           "max": 50,
           "step": 1,
           "unit": "m/s",
-          "help": "the speed at which the orbit's rest has blended fully to its fast pair; default 10 (hauler 12, truck 25)"
+          "help": "speed at which the chase camera reaches its moving position"
         },
         {
           "key": "chase_distance_scale",
@@ -603,7 +603,7 @@
           "min": 0.2,
           "max": 2,
           "step": 0.05,
-          "help": "a multiplier on the player's chase distances; default 1 (loader); 1.2 hauler, 1.8 feeder"
+          "help": "scales how far the chase camera stands back"
         },
         {
           "key": "chase_elevation_offset_deg",
@@ -612,7 +612,7 @@
           "max": 40,
           "step": 1,
           "unit": "°",
-          "help": "degrees added to the set's resting elevation; default 0"
+          "help": "raises or lowers the chase camera's angle"
         },
         {
           "key": "float",
@@ -647,7 +647,7 @@
           "default": 150000,
           "req": false,
           "unit": "W",
-          "help": "the engine's power at the tracks or the wheels (none on a road drive)"
+          "help": "output power; a road drive's engine has none"
         },
         {
           "key": "start_s",
@@ -692,7 +692,7 @@
           "key": "name",
           "type": "id",
           "req": true,
-          "help": "what signals and scripts name it by; its output is <name>.value"
+          "help": "name used in signals and scripts; its output is <name>.value"
         },
         {
           "key": "kind",
@@ -737,7 +737,7 @@
         {
           "key": "positions",
           "type": "any",
-          "help": "select: 1..9 shares, each over 0 and up to 1 of the drive's top_speed"
+          "help": "steps of the speed range (1 to 9), each between 0 and 1 of top speed"
         },
         {
           "key": "start",
@@ -745,7 +745,7 @@
           "min": 0,
           "max": 8,
           "step": 1,
-          "help": "select: the range a fresh machine starts in"
+          "help": "select only: which range a new machine starts in"
         }
       ]
     },
@@ -808,7 +808,7 @@
           "key": "joint",
           "type": "str",
           "req": true,
-          "help": "a hinge's or slider's name, or <joint>.<axis> of a gimbal's ram axis"
+          "help": "joint this ram moves (<joint>.<axis> on a gimbal)"
         },
         {
           "key": "pump",
@@ -820,7 +820,7 @@
           "type": "signal",
           "min": -1,
           "max": 1,
-          "help": "how hard the ram is asked; needs a pump"
+          "help": "request that drives the ram; needs a pump"
         },
         {
           "key": "rate_deg",
@@ -844,7 +844,7 @@
           "min": 1,
           "max": 10000000,
           "step": 1000,
-          "help": "N m (N on a slider); none = a hold"
+          "help": "relief setting, N m on a hinge and N on a slider; left out, the ram just holds"
         },
         {
           "key": "force",
@@ -884,7 +884,7 @@
         {
           "key": "load",
           "type": "any",
-          "help": "{ container, reach }: the container's load carried in the ram's inertia, reach 0.01..20 m from the hinge"
+          "help": "{ container, reach }: carries a container's load as inertia at the given distance from the hinge"
         }
       ]
     },
@@ -1168,7 +1168,7 @@
           "key": "edge",
           "type": "any",
           "req": true,
-          "help": "{ body, across = [1,0,0] or [-1,0,0], width = 0.1..20 }"
+          "help": "the cutting edge being held: body, sideways direction, width"
         },
         {
           "key": "engine",
@@ -1247,7 +1247,7 @@
           "min": 0,
           "max": 1,
           "req": true,
-          "help": "how hard the trailer is braked, e.g. drive.brake"
+          "help": "brake signal applied to the trailer, for example drive.brake"
         },
         {
           "key": "ask_reach",
@@ -1272,19 +1272,19 @@
             "whole",
             "brake"
           ],
-          "help": "with the seat empty, the trailer braked whole (default) or by brake"
+          "help": "how the trailer brakes when nobody sits in the seat"
         },
         {
           "key": "outlet",
           "type": "signal",
           "min": -1,
           "max": 1,
-          "help": "the rear outlets' spool a coupled tipping trailer's ram works off"
+          "help": "signal for the rear hydraulic outlets that a tipping trailer's ram follows"
         },
         {
           "key": "takes",
           "type": "any",
-          "help": "trailer, bale_trailer, forward_station, wheeled_crusher, screener (default the first three)"
+          "help": "kinds of trailer the hitch accepts (by default the first three)"
         }
       ]
     },
@@ -1310,7 +1310,7 @@
           ],
           "default": "front",
           "req": true,
-          "help": "the way the drawn tow eye faces"
+          "help": "which side the drawn tow eye faces"
         },
         {
           "key": "at",
@@ -1332,12 +1332,12 @@
           "min": -1,
           "max": 1,
           "step": 0.1,
-          "help": "unit vector: the way a hook passes through it"
+          "help": "direction a hook passes through the point (unit vector)"
         },
         {
           "key": "drawn",
           "type": "bool",
-          "help": "the game draws a tow eye (default true)"
+          "help": "draw the game's tow eye here? (default true)"
         },
         {
           "key": "face",
@@ -1345,7 +1345,7 @@
           "min": -1,
           "max": 1,
           "step": 0.1,
-          "help": "unit vector: the way the point faces out of the machine (default its side's)"
+          "help": "direction the tow eye points, if not the way of its side"
         },
         {
           "key": "ring",
@@ -1369,7 +1369,7 @@
         {
           "key": "axes",
           "type": "any",
-          "help": "what the model's +x +y +z are in the item's frame; default [\"left\",\"up\",\"forward\"]"
+          "help": "which model axes are the item's x, y, z; default [\"left\",\"up\",\"forward\"]"
         },
         {
           "key": "offset",
@@ -1378,7 +1378,7 @@
           "max": 1000,
           "step": 0.05,
           "unit": "m",
-          "help": "where the model's origin stands in the item's frame"
+          "help": "where the model's own origin sits in the item's frame"
         },
         {
           "key": "rig",
@@ -1401,7 +1401,7 @@
         {
           "key": "inside",
           "type": "strlist",
-          "help": "parts drawn only in the cab view (names or name beginnings)",
+          "help": "parts shown only from the cab (names or beginnings of names)",
           "items": 64
         },
         {
@@ -1441,7 +1441,7 @@
         {
           "key": "see",
           "type": "bool",
-          "help": "the model's glass drawn so the driver shows through it from outside; needs inside"
+          "help": "glass parts that let the driver show through from outside (needs inside)"
         }
       ],
       "children": {
@@ -1617,14 +1617,14 @@
         {
           "key": "turns",
           "type": "any",
-          "help": "turns laid on the clip's joints, at most 32: { joint = [x, y, z] degrees }"
+          "help": "extra turns for the figure's joints (at most 32): { joint = [x, y, z] in degrees }"
         }
       ],
       "children": {
         "rim": {
           "title": "Steering wheel rim",
           "array": false,
-          "help": "both hands on a steering wheel's rim, hand over hand (needs a road drive)",
+          "help": "both hands grip the steering wheel's rim and pass over each other (needs a road drive)",
           "fields": [
             {
               "key": "wheel_ratio",
@@ -1632,7 +1632,7 @@
               "min": 0,
               "max": 40,
               "default": 15,
-              "help": "radians the wheel turns a radian of the front wheels' steer",
+              "help": "how many times the wheel turns per turn of the front wheels",
               "step": 0.1
             },
             {
@@ -1641,7 +1641,7 @@
               "min": 100,
               "max": 2000,
               "default": 365,
-              "help": "the most degrees a second the drawn wheel turns",
+              "help": "fastest the drawn wheel may turn, degrees per second",
               "step": 5
             },
             {
@@ -1650,7 +1650,7 @@
               "min": 0,
               "max": 6000,
               "default": 0,
-              "help": "degrees a second each second the wheel speeds up and slows down at most; 0 steady",
+              "help": "how quickly the wheel's turning speed may change; 0 for steady",
               "step": 10
             },
             {
@@ -1659,7 +1659,7 @@
               "min": 0,
               "max": 150,
               "default": 120,
-              "help": "how far past the top the pushing hand is carried before it goes home",
+              "help": "how far the pushing hand carries on past the top before letting go",
               "step": 1
             },
             {
@@ -1668,7 +1668,7 @@
               "min": 30,
               "max": 180,
               "default": 105,
-              "help": "how far past the top the pulling hand is before it takes the rim at home",
+              "help": "reach of the pulling hand beyond the top before it regrips",
               "step": 1
             },
             {
@@ -1677,7 +1677,7 @@
               "min": 0,
               "max": 90,
               "default": 30,
-              "help": "how far from the other hand a hand going home keeps",
+              "help": "gap a returning hand keeps from the other hand",
               "step": 1
             },
             {
@@ -1686,7 +1686,7 @@
               "min": 0.05,
               "max": 1,
               "default": 0.22,
-              "help": "seconds a hand takes from the rim to the rim",
+              "help": "time for a hand to move to its next grip on the rim",
               "step": 0.01
             },
             {
@@ -1704,7 +1704,7 @@
               "min": 0,
               "max": 1,
               "default": 0.6,
-              "help": "how far the hands open resting on the let-go rim",
+              "help": "how open the hands are when resting on a still wheel",
               "step": 0.05
             },
             {
@@ -1713,7 +1713,7 @@
               "min": 0,
               "max": 90,
               "default": 0,
-              "help": "where set, how far either side of the top no hand holds (the hands shuffle)",
+              "help": "if set, a no-go arc at the top: hands shuffle either side of it",
               "step": 1
             },
             {
@@ -1722,7 +1722,7 @@
               "min": 0,
               "max": 120,
               "default": 0,
-              "help": "how far past the top a hand has all of its hand_top_l or hand_top_r",
+              "help": "arc past the top where a hand takes its full hand_top turn",
               "step": 1
             },
             {
@@ -1737,7 +1737,7 @@
                 0
               ],
               "unit": "°",
-              "help": "the left hand's turn about its grip mark on top of the rim's carry"
+              "help": "extra turn of the left hand about its grip mark near the top"
             },
             {
               "key": "hand_top_r",
@@ -1751,7 +1751,7 @@
                 0
               ],
               "unit": "°",
-              "help": "the right hand's turn about its grip mark on top of the rim's carry"
+              "help": "extra turn of the right hand about its grip mark near the top"
             },
             {
               "key": "hand_fast_from",
@@ -1759,7 +1759,7 @@
               "min": 50,
               "max": 1000,
               "default": 200,
-              "help": "degrees a second of the wheel up to which the hands keep the cycle as set",
+              "help": "wheel speed below which the hands keep their normal rhythm",
               "step": 5
             },
             {
@@ -1795,7 +1795,7 @@
               "min": 0,
               "max": 0.3,
               "default": 0.06,
-              "help": "how far toward the driver a moving hand rises reaching back over the other arm",
+              "help": "how high a hand lifts passing over the other arm",
               "step": 0.01,
               "unit": "m"
             },
@@ -1815,7 +1815,7 @@
               "min": 0,
               "max": 1,
               "default": 0.8,
-              "help": "how far a moving hand opens at its middle",
+              "help": "how open a hand is midway through a move",
               "step": 0.05
             },
             {
@@ -1824,13 +1824,13 @@
               "min": 0,
               "max": 1,
               "default": 0.6,
-              "help": "how far each elbow is drawn down and out to its own side",
+              "help": "how far the elbows swing down and out",
               "step": 0.05
             }
           ]
         }
       },
-      "help": "hands may say shift = { part, reach_s, throw_s, sweep_deg, pull_deg, lift } on the right hand of a rim"
+      "help": "a driver on a rim may also throw a shift lever with the right hand (the shift table's keys)"
     },
     "screen": {
       "title": "Grade screen",
@@ -2037,7 +2037,7 @@
           "max": 1,
           "step": 0.01,
           "default": 0.4,
-          "help": "The share of its exhaust's level that only arrives with load: higher makes idle quieter without changing full load."
+          "help": "how much of the exhaust level appears only under load (higher: quieter idle)"
         },
         {
           "key": "cab_fan",
@@ -2046,17 +2046,17 @@
           "max": 10,
           "step": 0.05,
           "default": 1,
-          "help": "The cab's ventilation blower in the cab view; 0 none."
+          "help": "level of the cab blower heard from the cab; 0 for none"
         },
         {
           "key": "firing_order",
           "type": "any",
-          "help": "Each cylinder once; an order that repeats one falls back to the conventional order."
+          "help": "order the cylinders fire in, each once; a repeat reverts to the usual order"
         },
         {
           "key": "runners_m",
           "type": "any",
-          "help": "Each exhaust runner's length; longer delays the pulse and loses it runner_loss_db a metre."
+          "help": "length of each exhaust runner; longer delays and softens the pulse"
         },
         {
           "key": "runner_loss_db",
@@ -2065,7 +2065,7 @@
           "max": 60,
           "step": 0.5,
           "default": 0,
-          "help": "dB a metre of runner takes off a pulse."
+          "help": "loss per metre of runner, in dB"
         },
         {
           "key": "pipe_m",
@@ -2075,7 +2075,7 @@
           "step": 0.05,
           "unit": "m",
           "default": 1.4,
-          "help": "The downpipe to the muffler; longer lowers its resonances."
+          "help": "pipe length from the manifold to the muffler"
         },
         {
           "key": "muffler_m",
@@ -2095,7 +2095,7 @@
           "step": 0.05,
           "unit": "m",
           "default": 1.1,
-          "help": "The tailpipe and stack up to the outlet."
+          "help": "pipe length from the muffler to the outlet"
         },
         {
           "key": "muffler_area",
@@ -2104,7 +2104,7 @@
           "max": 100,
           "step": 0.5,
           "default": 6,
-          "help": "The chamber's section over the pipe's: larger is more muffled."
+          "help": "muffler cross-section relative to the pipe: bigger is quieter"
         },
         {
           "key": "stack_area",
@@ -2113,7 +2113,7 @@
           "max": 100,
           "step": 0.5,
           "default": 1,
-          "help": "The stack's section over the pipe's."
+          "help": "outlet stack cross-section relative to the pipe"
         },
         {
           "key": "packing_hz",
@@ -2122,7 +2122,7 @@
           "max": 24000,
           "step": 1,
           "default": 1200,
-          "help": "The chamber packing's high cut: lower is duller."
+          "help": "high cut of the muffler packing: lower sounds duller"
         },
         {
           "key": "outlet_hz",
@@ -2140,12 +2140,12 @@
           "max": 20,
           "step": 0.05,
           "default": 1,
-          "help": "How hard combustion rings the engine block."
+          "help": "loudness of the combustion knock in the block"
         },
         {
           "key": "block_modes_hz",
           "type": "any",
-          "help": "The block's resonances; lower sounds like a larger engine."
+          "help": "five resonant pitches of the engine block: lower sounds like a bigger engine"
         },
         {
           "key": "mode_q",
@@ -2163,7 +2163,7 @@
           "max": 20,
           "step": 0.05,
           "default": 1,
-          "help": "The valve train's level; four-stroke only, 0 none."
+          "help": "valve-train noise level (four-stroke only); 0 for none"
         },
         {
           "key": "turbo",
@@ -2172,7 +2172,7 @@
           "max": 20,
           "step": 0.05,
           "default": 1,
-          "help": "The turbo's whistle and hiss; 0 is no turbo."
+          "help": "turbo whistle level; 0 for no turbo"
         },
         {
           "key": "spool_s",
@@ -2182,7 +2182,7 @@
           "step": 0.05,
           "unit": "s",
           "default": 1,
-          "help": "How long the turbo takes to spool up."
+          "help": "turbo spin-up time"
         },
         {
           "key": "fan",
@@ -2200,7 +2200,7 @@
           "max": 20,
           "step": 0.05,
           "default": 0,
-          "help": "The induction roar through the air box, opening with the throttle; 0 none."
+          "help": "intake roar level, opening with the throttle; 0 for none"
         },
         {
           "key": "intake_hz",
@@ -2209,7 +2209,7 @@
           "max": 24000,
           "step": 1,
           "default": 110,
-          "help": "The air box's resonance; a bigger box is lower."
+          "help": "air-box resonance pitch: a bigger box is lower"
         },
         {
           "key": "rocking",
@@ -2218,7 +2218,7 @@
           "max": 20,
           "step": 0.05,
           "default": 1.4,
-          "help": "The block rocking on its mounts at the firing rate."
+          "help": "level of the engine rocking on its mounts at firing rate"
         },
         {
           "key": "idle_charge",
@@ -2227,7 +2227,7 @@
           "max": 20,
           "step": 0.05,
           "default": 0.25,
-          "help": "A spark engine's charge with the throttle shut."
+          "help": "spark-engine charge noise with the throttle closed"
         },
         {
           "key": "wander",
@@ -2236,12 +2236,12 @@
           "max": 1,
           "step": 0.01,
           "default": 0.012,
-          "help": "The governor's hunt at idle, a share of the revs."
+          "help": "slow revs hunting at idle, as a share of the revs"
         },
         {
           "key": "sample_db",
           "type": "any",
-          "help": "Each loop's level over sample_gain, in the order samples lists them."
+          "help": "per-loop level offsets in dB, in the order the loops are listed"
         },
         {
           "key": "sample_load_db",
@@ -2250,7 +2250,7 @@
           "max": 40,
           "step": 0.5,
           "default": 0,
-          "help": "How much louder the loops play at full load than at none."
+          "help": "how much louder the loops get at full load"
         },
         {
           "key": "sample_stretch",
@@ -2258,7 +2258,7 @@
           "min": 0,
           "max": 10,
           "step": 0.05,
-          "help": "How far a loop is ever sped up or slowed from its recorded speed."
+          "help": "limit on speeding up or slowing a loop relative to its recording"
         },
         {
           "key": "sample_model",
@@ -2267,7 +2267,7 @@
           "max": 10,
           "step": 0.05,
           "default": 0,
-          "help": "The synthesized engine kept under the loops at this multiple of its own level."
+          "help": "level of the synthesized engine underneath the loops"
         }
       ]
     },
@@ -2291,7 +2291,7 @@
         {
           "key": "whine",
           "type": "bool",
-          "help": "false hears the relief valve alone"
+          "help": "off plays only the relief valve sound"
         }
       ]
     },
@@ -2334,7 +2334,7 @@
           "max": 20,
           "step": 0.05,
           "default": 1,
-          "help": "The beds' level; 0 the hits alone."
+          "help": "loudness of the bed loops; 0 leaves just the hits"
         },
         {
           "key": "bed_stretch",
@@ -2343,7 +2343,7 @@
           "max": 4,
           "step": 0.05,
           "default": 1.25,
-          "help": "How far a bed is sped up or slowed from its recorded speed."
+          "help": "how far a bed loop may be sped up or slowed"
         },
         {
           "key": "full_speed",
@@ -2353,7 +2353,7 @@
           "step": 0.05,
           "unit": "m/s",
           "default": 1.5,
-          "help": "The belt speed of the hardest hits; slower is softer."
+          "help": "belt speed that plays the hardest hits"
         },
         {
           "key": "pick_spread",
@@ -2362,7 +2362,7 @@
           "max": 1,
           "step": 0.01,
           "default": 0.35,
-          "help": "How widely a hit is picked about the one its speed names, a share of the bank."
+          "help": "randomness in choosing a hit from the bank"
         },
         {
           "key": "pitch_spread",
@@ -2371,7 +2371,7 @@
           "max": 1,
           "step": 0.01,
           "default": 0.04,
-          "help": "How far each hit's pitch varies."
+          "help": "random pitch variation of each hit"
         },
         {
           "key": "level_spread_db",
@@ -2380,7 +2380,7 @@
           "max": 20,
           "step": 0.05,
           "default": 2,
-          "help": "How far each hit's level varies, either way."
+          "help": "random level variation per hit, in dB"
         },
         {
           "key": "asphalt_hz",
@@ -2389,7 +2389,7 @@
           "max": 24000,
           "step": 1,
           "default": 20000,
-          "help": "The low pass on each ground; 20000 is none."
+          "help": "low-pass on the asphalt sound; 20000 means none"
         },
         {
           "key": "dirt_hz",
@@ -2398,7 +2398,7 @@
           "max": 24000,
           "step": 1,
           "default": 5000,
-          "help": "The low pass on each ground; 20000 is none."
+          "help": "low-pass on the dirt sound; 20000 means none"
         },
         {
           "key": "grass_hz",
@@ -2407,7 +2407,7 @@
           "max": 24000,
           "step": 1,
           "default": 4500,
-          "help": "The low pass on each ground; 20000 is none."
+          "help": "low-pass on the grass sound; 20000 means none"
         },
         {
           "key": "gravel_hz",
@@ -2416,7 +2416,7 @@
           "max": 24000,
           "step": 1,
           "default": 8000,
-          "help": "The low pass on each ground; 20000 is none."
+          "help": "low-pass on the gravel sound; 20000 means none"
         },
         {
           "key": "mud_hz",
@@ -2425,7 +2425,7 @@
           "max": 24000,
           "step": 1,
           "default": 2500,
-          "help": "The low pass on each ground; 20000 is none."
+          "help": "low-pass on the mud sound; 20000 means none"
         },
         {
           "key": "snow_hz",
@@ -2434,7 +2434,7 @@
           "max": 24000,
           "step": 1,
           "default": 3000,
-          "help": "The low pass on each ground; 20000 is none."
+          "help": "low-pass on the snow sound; 20000 means none"
         },
         {
           "key": "asphalt_gain",
@@ -2443,7 +2443,7 @@
           "max": 20,
           "step": 0.05,
           "default": 1,
-          "help": "How loud the tracks are on each ground."
+          "help": "loudness of the tracks on asphalt"
         },
         {
           "key": "dirt_gain",
@@ -2452,7 +2452,7 @@
           "max": 20,
           "step": 0.05,
           "default": 1,
-          "help": "How loud the tracks are on each ground."
+          "help": "loudness of the tracks on dirt"
         },
         {
           "key": "grass_gain",
@@ -2461,7 +2461,7 @@
           "max": 20,
           "step": 0.05,
           "default": 1,
-          "help": "How loud the tracks are on each ground."
+          "help": "loudness of the tracks on grass"
         },
         {
           "key": "gravel_gain",
@@ -2470,7 +2470,7 @@
           "max": 20,
           "step": 0.05,
           "default": 1,
-          "help": "How loud the tracks are on each ground."
+          "help": "loudness of the tracks on gravel"
         },
         {
           "key": "mud_gain",
@@ -2479,7 +2479,7 @@
           "max": 20,
           "step": 0.05,
           "default": 1,
-          "help": "How loud the tracks are on each ground."
+          "help": "loudness of the tracks on mud"
         },
         {
           "key": "snow_gain",
@@ -2488,7 +2488,7 @@
           "max": 20,
           "step": 0.05,
           "default": 1,
-          "help": "How loud the tracks are on each ground."
+          "help": "loudness of the tracks on snow"
         }
       ]
     },
@@ -2523,7 +2523,7 @@
           "max": 1,
           "step": 0.01,
           "default": 0,
-          "help": "Each klonk's pitch drawn at random within this share either way; 0 as recorded."
+          "help": "random pitch variation of each klonk; 0 plays as recorded"
         },
         {
           "key": "spread",
@@ -2532,7 +2532,7 @@
           "max": 1,
           "step": 0.01,
           "default": 0,
-          "help": "How widely a take is picked about the one its hardness names, a share of the bank."
+          "help": "randomness in choosing a take from the bank by hardness"
         },
         {
           "key": "rattle_s",
@@ -2542,7 +2542,7 @@
           "step": 0.05,
           "unit": "s",
           "default": 0.12,
-          "help": "The seconds after a landing's klonk that the tool's rattle on the bounce follows; under 0 none."
+          "help": "delay of the rattle after a landing klonk; negative for none"
         }
       ]
     },
@@ -2556,7 +2556,7 @@
           "key": "control",
           "type": "ref",
           "ref": "hold",
-          "help": "a hold control's name; none: the game's own Horn binding"
+          "help": "hold control that sounds the horn; unset uses the game's horn key"
         },
         {
           "key": "file",
@@ -2572,7 +2572,7 @@
           "max": 30,
           "step": 0.05,
           "req": true,
-          "help": "where the take's own release begins, before its end"
+          "help": "point in the take where its release tail starts, counted back from the end"
         },
         {
           "key": "pitch",
@@ -2596,7 +2596,7 @@
           "key": "joint",
           "type": "str",
           "req": true,
-          "help": "<joint>.<axis> of an articulation's motored axis"
+          "help": "<joint>.<axis> of the articulation's motored axis"
         },
         {
           "key": "torque",
@@ -2621,19 +2621,19 @@
           "key": "engine",
           "type": "ref",
           "ref": "engine",
-          "help": "the engine whose running it steers on; none: it holds"
+          "help": "engine that must be running for it to steer; left out, it stays put"
         },
         {
           "key": "ask",
           "type": "signal",
           "min": -1,
           "max": 1,
-          "help": "how far the target goes, a share of the stop; needs engine"
+          "help": "steering request as a share of the axis's stop; needs engine"
         },
         {
           "key": "held",
           "type": "bool",
-          "help": "the seat holds the steer as the game's articulated machines do; needs an ask that is an axis control's value"
+          "help": "keeps the steer held like the game's articulated machines; needs an axis control as ask"
         }
       ]
     },
@@ -2650,7 +2650,7 @@
           "key": "joint",
           "type": "str",
           "req": true,
-          "help": "<joint>.<axis> of an articulation's free axis"
+          "help": "<joint>.<axis> of the articulation's free axis"
         },
         {
           "key": "body",
@@ -2804,7 +2804,7 @@
           "max": 5,
           "step": 0.05,
           "default": 1,
-          "help": "the tyre's share of the grip along its roll: under 1 a tyre spins sooner (the game's truck 0.5)"
+          "help": "grip along the roll direction, as a multiple; below 1 spins sooner (a truck uses 0.5)"
         },
         {
           "key": "lateral_friction",
@@ -2813,7 +2813,7 @@
           "max": 5,
           "step": 0.05,
           "default": 1,
-          "help": "the tyre's share of the grip across its roll: under 1 a tyre slides sooner (the game's truck 0.5)"
+          "help": "grip across the roll direction, as a multiple; below 1 slides sooner (a truck uses 0.5)"
         },
         {
           "key": "wear",
@@ -2846,7 +2846,7 @@
           "max": 10,
           "step": 0.1,
           "default": 0,
-          "help": "how much a tyre sliding across its roll ploughs and throws the strip it sweeps (the game's truck 1)"
+          "help": "how much a sideways-sliding tyre ploughs the soil it sweeps (a truck uses 1)"
         },
         {
           "key": "color",
@@ -2854,7 +2854,7 @@
           "min": 0,
           "max": 1,
           "step": 0.01,
-          "help": "the tyres' colour (the model's tyre slot); not with [model] station_color"
+          "help": "tyre paint colour; conflicts with [model] station_color"
         },
         {
           "key": "rolling_resistance",
@@ -2883,14 +2883,14 @@
           "key": "name",
           "type": "id",
           "req": true,
-          "help": "what a bogie names the axle by"
+          "help": "name a bogie uses to pick this axle"
         },
         {
           "key": "body",
           "type": "ref",
           "ref": "body",
           "req": true,
-          "help": "not a body that cuts or bears"
+          "help": "body carrying the axle (not a cutting or bearing body)"
         },
         {
           "key": "z",
@@ -2901,7 +2901,7 @@
           "default": 0,
           "req": true,
           "unit": "m",
-          "help": "the axle's middle along the item's frame at rest"
+          "help": "position of the axle along the item's length at rest"
         },
         {
           "key": "y",
@@ -2923,7 +2923,7 @@
           "default": 2,
           "req": true,
           "unit": "m",
-          "help": "one wheel's middle to the other's; the first axle's is the machine's track"
+          "help": "distance between the wheel centres; the first axle's gives the machine's track"
         },
         {
           "key": "mount",
@@ -2932,7 +2932,7 @@
             "strut",
             "tyre"
           ],
-          "help": "strut (default): the wheel slides on a spring under the axle; tyre: the hub is fixed and the tyre's give is the spring"
+          "help": "strut: the wheel hangs on a spring below the axle; tyre: the hub is fixed and the tyre gives"
         }
       ]
     },
@@ -2950,7 +2950,7 @@
           "key": "axles",
           "type": "strlist",
           "req": true,
-          "help": "two axle names, the front first: neighbouring rows of one body, alike in y, track and mount",
+          "help": "two axles, front first, on one body: same y, track and mount",
           "ref": "axle",
           "items": 2
         },
@@ -2997,7 +2997,7 @@
           "key": "axles",
           "type": "strlist",
           "req": true,
-          "help": "the axles it drives, every one on one shaft: their wheels come one after another",
+          "help": "axles it drives, listed together in file order, all on one shaft",
           "ref": "axle"
         },
         {
@@ -3104,7 +3104,7 @@
           "min": 0,
           "max": 10000,
           "step": 50,
-          "help": "0, or between the engine's idle and rated"
+          "help": "0, or a value between the engine's idle and rated revs"
         },
         {
           "key": "gear_ratios",
@@ -3135,7 +3135,7 @@
           "key": "name",
           "type": "id",
           "req": true,
-          "help": "what a ram's load names it by"
+          "help": "name a ram uses to refer to this load"
         },
         {
           "key": "body",
@@ -3153,7 +3153,7 @@
           "default": 1,
           "req": true,
           "unit": "m",
-          "help": "how high over the rails the load heaps before it sheds"
+          "help": "height the load may heap above the rails before spilling"
         },
         {
           "key": "load_rise",
@@ -3173,7 +3173,7 @@
           "key": "tip",
           "type": "ref",
           "ref": "joint",
-          "help": "the hinge the body tips on; its child must be the container's body"
+          "help": "hinge the body tips on; the container's body is its child"
         },
         {
           "key": "sells",
@@ -3274,7 +3274,7 @@
           "key": "chain_anchor",
           "type": "any",
           "req": true,
-          "help": "{ body, at = [x,y,z] } with x over 0"
+          "help": "chain mount: { body, at } with a positive x"
         },
         {
           "key": "removable",
@@ -3318,7 +3318,7 @@
           "type": "str",
           "max": 64,
           "req": true,
-          "help": "a part name or name beginning"
+          "help": "part name, or the start of one"
         },
         {
           "key": "when",
@@ -3380,19 +3380,19 @@
           "max": 1,
           "step": 0.01,
           "default": 0.3,
-          "help": "The share of a full lever's rate from which a stop klonks; a full lever plays the hardest."
+          "help": "share of full lever rate above which a stop makes a klonk"
         },
         {
           "key": "hydraulic_raise",
           "type": "str",
           "max": 64,
-          "help": "a WAV name: Loops played while the bed rises and comes down, louder the faster."
+          "help": "WAV name: hydraulic loop while the bed rises"
         },
         {
           "key": "hydraulic_lower",
           "type": "str",
           "max": 64,
-          "help": "a WAV name: Loops played while the bed rises and comes down, louder the faster."
+          "help": "WAV name: hydraulic loop while the bed lowers"
         },
         {
           "key": "hydraulic_gain",
@@ -3401,7 +3401,7 @@
           "max": 20,
           "step": 0.05,
           "default": 0.04,
-          "help": "Their level at a full lever's rate."
+          "help": "level of the hydraulic loops at full lever rate"
         },
         {
           "key": "plate_gain",
@@ -3410,7 +3410,7 @@
           "max": 20,
           "step": 0.05,
           "default": 0,
-          "help": "The steel floor's ring as material lands on it bare; 0 none."
+          "help": "ring of the steel floor when material lands on it; 0 for none"
         },
         {
           "key": "plate_hz",
@@ -3419,7 +3419,7 @@
           "max": 24000,
           "step": 1,
           "default": 90,
-          "help": "The floor's lowest and highest modes."
+          "help": "lowest ring frequency of the floor"
         },
         {
           "key": "plate_top_hz",
@@ -3428,7 +3428,7 @@
           "max": 24000,
           "step": 1,
           "default": 4000,
-          "help": "The floor's lowest and highest modes."
+          "help": "highest ring frequency of the floor"
         },
         {
           "key": "plate_modes",
@@ -3437,7 +3437,7 @@
           "max": 32,
           "step": 1,
           "default": 16,
-          "help": "How many modes ring between them."
+          "help": "number of ring modes spread between those two"
         },
         {
           "key": "plate_decay_s",
@@ -3457,7 +3457,7 @@
           "step": 0.05,
           "unit": "m",
           "default": 0.04,
-          "help": "The mean depth on the floor that damps it to a third."
+          "help": "depth of material that damps the floor's ring to a third"
         },
         {
           "key": "land_full_kg_s",
@@ -3466,7 +3466,7 @@
           "max": 100000,
           "step": 1,
           "default": 400,
-          "help": "The fill rate, kg/s, that rings it whole."
+          "help": "fill rate that makes the floor ring fully"
         },
         {
           "key": "plate_delay_s",
@@ -3476,12 +3476,12 @@
           "step": 0.05,
           "unit": "s",
           "default": 0.45,
-          "help": "From material entering the bed to striking the floor."
+          "help": "lag between material entering and striking the floor"
         },
         {
           "key": "bed_sounds",
           "type": "any",
-          "help": "By material, the game's material sound the bed pours and fills with in place of the material's own: sand_bed and rockmix_bed are sand and stone slidin"
+          "help": "per material, which game sound the bed uses instead of the material's own"
         },
         {
           "key": "klonk_pitch",
@@ -3490,7 +3490,7 @@
           "max": 1,
           "step": 0.01,
           "default": 0,
-          "help": "Each klonk's pitch drawn within this share either way; the jolts' too."
+          "help": "random pitch variation of each klonk (also applies to the jolts)"
         },
         {
           "key": "bang_from",
@@ -3499,7 +3499,7 @@
           "max": 20,
           "step": 0.05,
           "default": 0.2,
-          "help": "The closing speed of another machine's bang from which the bed klonks and the hardest; the jolts' too."
+          "help": "speed of a bump from another machine at which klonks begin (also used by the jolts)"
         },
         {
           "key": "bang_hard",
@@ -3509,7 +3509,7 @@
           "step": 0.5,
           "unit": "m/s",
           "default": 1.5,
-          "help": "The closing speed of another machine's bang from which the bed klonks and the hardest; the jolts' too."
+          "help": "closing speed that gives the hardest klonk (also the jolts)"
         }
       ]
     },
@@ -3549,7 +3549,7 @@
           "max": 20,
           "step": 0.05,
           "default": 1,
-          "help": "The jolt from which one plays, under way faster than 0.5 m/s, and the hardest."
+          "help": "lowest jolt that plays one, while moving above 0.5 m/s"
         },
         {
           "key": "jolt_hard",
@@ -3559,7 +3559,7 @@
           "step": 0.5,
           "unit": "m/s",
           "default": 3,
-          "help": "The jolt from which one plays, under way faster than 0.5 m/s, and the hardest."
+          "help": "jolt that plays the hardest take, while moving"
         },
         {
           "key": "crash_from",
@@ -3568,7 +3568,7 @@
           "max": 20,
           "step": 0.05,
           "default": 1,
-          "help": "The knock from which one plays, standing or moving, and the hardest."
+          "help": "lowest knock that plays one, standing or moving"
         },
         {
           "key": "crash_hard",
@@ -3578,7 +3578,7 @@
           "step": 0.5,
           "unit": "m/s",
           "default": 2.5,
-          "help": "The knock from which one plays, standing or moving, and the hardest."
+          "help": "knock that plays the hardest take"
         },
         {
           "key": "crash_gain",
@@ -3587,7 +3587,7 @@
           "max": 20,
           "step": 0.05,
           "default": 1,
-          "help": "A knock's take at this share of jolt_gain."
+          "help": "a knock's level relative to jolt_gain"
         },
         {
           "key": "land_from",
@@ -3596,7 +3596,7 @@
           "max": 20,
           "step": 0.05,
           "default": 0.4,
-          "help": "The speed the standing machine loses landing from which one plays, and the hardest."
+          "help": "lowest speed lost on landing that plays one (machine standing)"
         },
         {
           "key": "land_hard",
@@ -3606,7 +3606,7 @@
           "step": 0.5,
           "unit": "m/s",
           "default": 1.5,
-          "help": "The speed the standing machine loses landing from which one plays, and the hardest."
+          "help": "speed lost on landing that plays the hardest take"
         },
         {
           "key": "land_rattle_s",
@@ -3616,7 +3616,7 @@
           "step": 0.05,
           "unit": "s",
           "default": 0.12,
-          "help": "The seconds after a landing's klonk that the bed's rattle follows, from bed_down; under 0 none."
+          "help": "delay of the bed's rattle after a landing klonk; negative for none"
         },
         {
           "key": "klonk_pitch",
@@ -3625,7 +3625,7 @@
           "max": 1,
           "step": 0.01,
           "default": 0,
-          "help": "Each klonk's pitch drawn within this share either way; the jolts' too.: Shared with the bed's klonks: stated in both rows they must agree."
+          "help": "random pitch variation of each klonk; must equal the bed voice's if both state it"
         },
         {
           "key": "bang_from",
@@ -3634,7 +3634,7 @@
           "max": 20,
           "step": 0.05,
           "default": 0.2,
-          "help": "The closing speed of another machine's bang from which the bed klonks and the hardest; the jolts' too.: Shared with the bed's klonks: stated in both rows they must agree."
+          "help": "closing speed where bump klonks start; must equal the bed voice's if both state it"
         },
         {
           "key": "bang_hard",
@@ -3644,7 +3644,7 @@
           "step": 0.5,
           "unit": "m/s",
           "default": 1.5,
-          "help": "The closing speed of another machine's bang from which the bed klonks and the hardest; the jolts' too.: Shared with the bed's klonks: stated in both rows they must agree."
+          "help": "closing speed of the hardest bump klonk; must equal the bed voice's if both state it"
         }
       ]
     },
@@ -3661,7 +3661,7 @@
           "max": 1,
           "step": 0.01,
           "default": 0,
-          "help": "The gear whine's and the hiss's level at driveline_speed."
+          "help": "level of the gear whine at driveline_speed"
         },
         {
           "key": "driveline_hiss",
@@ -3670,7 +3670,7 @@
           "max": 1,
           "step": 0.01,
           "default": 0,
-          "help": "The gear whine's and the hiss's level at driveline_speed."
+          "help": "level of the driveline hiss at driveline_speed"
         },
         {
           "key": "driveline_hz",
@@ -3679,7 +3679,7 @@
           "max": 24000,
           "step": 1,
           "default": 1050,
-          "help": "The whine's pitch at driveline_speed, following the ground speed."
+          "help": "pitch of the whine at driveline_speed (rises with ground speed)"
         },
         {
           "key": "driveline_speed",
@@ -3707,13 +3707,13 @@
           "max": 10,
           "step": 0.05,
           "default": 1,
-          "help": "How much louder both play with the pedal up under way."
+          "help": "extra loudness of whine and hiss when coasting"
         },
         {
           "key": "brake_hiss",
           "type": "str",
           "max": 64,
-          "help": "a WAV name: The air brake's take as the machine comes to rest with the pedal up."
+          "help": "WAV name: air-brake hiss when the machine stops with the pedal released"
         },
         {
           "key": "brake_hiss_gain",
@@ -3722,7 +3722,7 @@
           "max": 20,
           "step": 0.05,
           "default": 0.3,
-          "help": "Its level, the speed it must have rolled at since it last played, and its pitch drawn within this share either way."
+          "help": "level of the brake hiss"
         },
         {
           "key": "brake_hiss_from",
@@ -3732,7 +3732,7 @@
           "step": 0.5,
           "unit": "m/s",
           "default": 2,
-          "help": "Its level, the speed it must have rolled at since it last played, and its pitch drawn within this share either way."
+          "help": "speed the machine must have reached since the last hiss for another"
         },
         {
           "key": "brake_hiss_pitch",
@@ -3741,13 +3741,13 @@
           "max": 1,
           "step": 0.01,
           "default": 0,
-          "help": "Its level, the speed it must have rolled at since it last played, and its pitch drawn within this share either way."
+          "help": "random pitch variation of the brake hiss"
         },
         {
           "key": "park_brake",
           "type": "str",
           "max": 64,
-          "help": "a WAV name: The parking brake set or released."
+          "help": "WAV name: sound of setting or releasing the parking brake"
         },
         {
           "key": "park_brake_gain",
@@ -3762,37 +3762,37 @@
           "key": "ground_asphalt",
           "type": "str",
           "max": 64,
-          "help": "a WAV name: A loop of driving on that ground, played by the speed while the wheels roll on it."
+          "help": "WAV name: driving loop on asphalt"
         },
         {
           "key": "ground_dirt",
           "type": "str",
           "max": 64,
-          "help": "a WAV name: A loop of driving on that ground, played by the speed while the wheels roll on it."
+          "help": "WAV name: driving loop on dirt"
         },
         {
           "key": "ground_grass",
           "type": "str",
           "max": 64,
-          "help": "a WAV name: A loop of driving on that ground, played by the speed while the wheels roll on it."
+          "help": "WAV name: driving loop on grass"
         },
         {
           "key": "ground_gravel",
           "type": "str",
           "max": 64,
-          "help": "a WAV name: A loop of driving on that ground, played by the speed while the wheels roll on it."
+          "help": "WAV name: driving loop on gravel"
         },
         {
           "key": "ground_mud",
           "type": "str",
           "max": 64,
-          "help": "a WAV name: A loop of driving on that ground, played by the speed while the wheels roll on it."
+          "help": "WAV name: driving loop on mud"
         },
         {
           "key": "ground_snow",
           "type": "str",
           "max": 64,
-          "help": "a WAV name: A loop of driving on that ground, played by the speed while the wheels roll on it."
+          "help": "WAV name: driving loop on snow"
         },
         {
           "key": "ground_asphalt_gain",
@@ -3801,7 +3801,7 @@
           "max": 20,
           "step": 0.05,
           "default": 1,
-          "help": "Each one's level."
+          "help": "loudness of the asphalt loop"
         },
         {
           "key": "ground_dirt_gain",
@@ -3810,7 +3810,7 @@
           "max": 20,
           "step": 0.05,
           "default": 1,
-          "help": "Each one's level."
+          "help": "loudness of the dirt loop"
         },
         {
           "key": "ground_grass_gain",
@@ -3819,7 +3819,7 @@
           "max": 20,
           "step": 0.05,
           "default": 1,
-          "help": "Each one's level."
+          "help": "loudness of the grass loop"
         },
         {
           "key": "ground_gravel_gain",
@@ -3828,7 +3828,7 @@
           "max": 20,
           "step": 0.05,
           "default": 1,
-          "help": "Each one's level."
+          "help": "loudness of the gravel loop"
         },
         {
           "key": "ground_mud_gain",
@@ -3837,7 +3837,7 @@
           "max": 20,
           "step": 0.05,
           "default": 1,
-          "help": "Each one's level."
+          "help": "loudness of the mud loop"
         },
         {
           "key": "ground_snow_gain",
@@ -3846,7 +3846,7 @@
           "max": 20,
           "step": 0.05,
           "default": 1,
-          "help": "Each one's level."
+          "help": "loudness of the snow loop"
         },
         {
           "key": "ground_speed",
@@ -3856,7 +3856,7 @@
           "step": 0.5,
           "unit": "m/s",
           "default": 3,
-          "help": "The speed at which they play whole."
+          "help": "speed at which the ground loops reach full level"
         },
         {
           "key": "rolling_gain",
@@ -3894,12 +3894,12 @@
             0.8
           ],
           "unit": "m",
-          "help": "where the rider sits: the figure is drawn 0.936 m under this point, facing the body's +z"
+          "help": "where the rider sits (the figure hangs 0.936 m below this point, facing +z)"
         },
         {
           "key": "sill",
           "type": "bool",
-          "help": "the seat by a window: its rider rests the right arm on the sill (one a machine at most)"
+          "help": "marks the window seat so its rider leans an arm on the sill (max one)"
         }
       ]
     },
@@ -3919,13 +3919,13 @@
           "type": "ref",
           "ref": "engine",
           "req": true,
-          "help": "an engine with no governor and no power"
+          "help": "engine to use: no governor and no power key"
         },
         {
           "key": "axles",
           "type": "strlist",
           "req": true,
-          "help": "the steered axle, then the driven ones: the machine's first axles in the file's order",
+          "help": "axle names: the steered one first, then the driven ones, as the machine's first axles in order",
           "ref": "axle"
         },
         {
@@ -3948,14 +3948,14 @@
           "type": "signal",
           "min": 0,
           "max": 1,
-          "help": "the parking brake's press, and the handbrake behind the first axle"
+          "help": "parking-brake press; also the handbrake behind the first axle"
         },
         {
           "key": "steer",
           "type": "signal",
           "min": -1,
           "max": 1,
-          "help": "a share of the lock, plus to the left"
+          "help": "steering request as a share of full lock (positive turns left)"
         },
         {
           "key": "steer_max_deg",
@@ -3975,7 +3975,7 @@
           "step": 0.05,
           "default": 1.5,
           "unit": "rad/s",
-          "help": "how fast the wheels turn at a full ask"
+          "help": "speed the wheels swing to a full request"
         },
         {
           "key": "brake_torque",
@@ -4009,7 +4009,7 @@
           "max": 10,
           "step": 0.05,
           "default": 1.1,
-          "help": "how many times faster one wheel of a pair spins before the torque goes to the other; 1 is open"
+          "help": "ratio of wheel speeds at which a pair passes torque across; 1 is an open differential"
         },
         {
           "key": "engine_torque",
@@ -4019,12 +4019,12 @@
           "step": 10,
           "default": 800,
           "unit": "N m",
-          "help": "the engine's torque at its peak"
+          "help": "peak engine torque"
         },
         {
           "key": "torque_curve",
           "type": "any",
-          "help": "three numbers 0..2: the torque's share at idle, at its peak and at rated_rpm (default [0.8, 1.0, 0.8])"
+          "help": "three shares 0..2 of peak torque: at idle, at the peak, at rated rpm (default [0.8, 1.0, 0.8])"
         },
         {
           "key": "torque_peak_at",
@@ -4033,7 +4033,7 @@
           "max": 0.99,
           "step": 0.01,
           "default": 0.66,
-          "help": "where between idle and rated rpm the peak stands"
+          "help": "position of the torque peak between idle and rated rpm"
         },
         {
           "key": "shift_up_frac",
@@ -4042,7 +4042,7 @@
           "max": 1,
           "step": 0.01,
           "default": 0.85,
-          "help": "the share of rated_rpm a gear shifts up past"
+          "help": "share of rated rpm above which it shifts up"
         },
         {
           "key": "shift_down_idle",
@@ -4051,7 +4051,7 @@
           "max": 5,
           "step": 0.1,
           "default": 1.5,
-          "help": "how many times idle_rpm a gear shifts down under"
+          "help": "multiple of idle rpm below which it shifts down"
         },
         {
           "key": "engine_inertia",
@@ -4061,7 +4061,7 @@
           "step": 0.1,
           "default": 2,
           "unit": "kg m²",
-          "help": "the flywheel's, felt at the driven wheels"
+          "help": "flywheel inertia felt at the driven wheels"
         },
         {
           "key": "gear_ratios",
@@ -4087,7 +4087,7 @@
     "winch": {
       "title": "Winch",
       "array": false,
-      "help": "a drum on the first body: a rope to a hook a player on foot takes and hooks onto a recovery point or a tree",
+      "help": "a rope drum on the first body; a player on foot hooks its end to a recovery point or a tree",
       "fields": [
         {
           "key": "mount",
@@ -4121,7 +4121,7 @@
           "step": 0.01,
           "default": 0.24,
           "unit": "m/s",
-          "help": "line taken in under load, falling to nothing at rated"
+          "help": "pull-in speed under load, falling to zero at the rated pull"
         },
         {
           "key": "free_rate",
@@ -4131,7 +4131,7 @@
           "step": 0.01,
           "default": 1.35,
           "unit": "m/s",
-          "help": "line taken in slack, and paid out"
+          "help": "speed of slack line, both reeling in and paying out"
         },
         {
           "key": "slack_n",
@@ -4141,7 +4141,7 @@
           "step": 100,
           "default": 2000,
           "unit": "N",
-          "help": "the pull under which the line counts as slack"
+          "help": "line tension counted as slack below this"
         },
         {
           "key": "spool_n",
@@ -4191,7 +4191,7 @@
           "step": 100,
           "default": 3600,
           "unit": "kN",
-          "help": "the pull a stretch of the rope's own length takes"
+          "help": "stiffness of the rope (pull taken by a stretch its own length)"
         },
         {
           "key": "remote_mount",
@@ -4205,7 +4205,7 @@
             0
           ],
           "unit": "m",
-          "help": "where the remote hangs when nobody holds it"
+          "help": "resting place of the hand remote"
         },
         {
           "key": "home_m",
@@ -4215,7 +4215,7 @@
           "step": 0.01,
           "default": 0.12,
           "unit": "m",
-          "help": "line under which a loose hook goes home into the fairlead"
+          "help": "length of line left when a loose hook returns to the fairlead"
         },
         {
           "key": "home_ease_s",
@@ -4225,7 +4225,7 @@
           "step": 0.05,
           "default": 0.3,
           "unit": "s",
-          "help": "how long the hook gone home eases into the fairlead"
+          "help": "time the returning hook takes to settle into the fairlead"
         },
         {
           "key": "lever",
@@ -4239,7 +4239,7 @@
     "deck": {
       "title": "Deck",
       "array": false,
-      "help": "a flat deck that carries: a dirt bike standing on it is loosened onto it as the machine's load",
+      "help": "a flat load deck: a loose dirt bike standing on it is carried as the machine's load",
       "fields": [
         {
           "key": "body",
@@ -4282,7 +4282,7 @@
           "step": 1,
           "default": 170,
           "unit": "°",
-          "help": "how far from straight down it swings"
+          "help": "largest angle the ring swings away from hanging straight down"
         },
         {
           "key": "tug",
@@ -4292,14 +4292,14 @@
           "step": 0.5,
           "default": 10,
           "unit": "g",
-          "help": "how hard a chain hooked on it pulls its bow toward the chain's far end"
+          "help": "pull of a hooked chain on the ring's bow, in g"
         }
       ]
     }
   },
   "branches": {
     "default": "staging2",
-    "_source": "generated by scripts/branch_profile.js from README_format2_truck.md (staging2) and README_format2_wheels.md (stable)",
+    "_source": "generated by scripts/branch_profile.js from the developers' two published documents for the newer and the older build",
     "staging2": {
       "label": "staging2",
       "build": "27314317",

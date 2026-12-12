@@ -332,14 +332,14 @@ function rigBindings() {
   const set = (part, body) => { if (part && body) map.set(part, body); };
   for (const t of ["posed", "rigid_axle", "beam", "chain"]) for (const r of rig[t] || []) set(r.part, frameBody(r.frame));
   for (const r of rig.pinned_ram || []) for (const k of ["barrel", "rod", "sleeve"]) set(r[k], frameBody(r.frame));
-  const hubs = []; // a track pair's stations first, then each body's axles in the bodies' order: the right wheel of each pair, then the left
+  const hubs = []; // wheel hubs in game order: track stations first, then axles body by body; within a pair the right wheel (-x) comes first
   for (const t of it.track_pair || []) for (let i = 0; i < 2 * (t.stations || 0); i++) hubs.push(null);
   for (const b of it.body || []) for (const a of (it.axle || []).filter((x) => x.body === b.name)) hubs.push(b.name, b.name);
   for (const r of rig.road_wheel || []) set(r.part, hubs[r.wheel]);
   for (const r of rig.cylinder || []) { set(r.barrel, bindOf(r.base).body); set(r.shaft, bindOf(r.end).body); }
   return map;
 }
-// which body carries a model object, and why: a manual binding, the rig file, a body's `part`, a gimbal axis's part, a parent part's binding, or by default the first body
+// work out which body a model object rides, and the reason: a manual choice, the rig file, a body or gimbal axis naming it, an ancestor part, else the first body
 function bindOf(name) {
   const it = item(), bs = it.body || [];
   if (!bs.length) return { body: null, src: "none" };
@@ -363,7 +363,7 @@ function restPoint(p, objName) {
   const b = objBody(objName); if (!b) return new THREE.Vector3(...p);
   return new THREE.Vector3(...p).applyMatrix4(bodyMat(b).clone().invert());
 }
-// a rig [[cylinder]] row as the game draws it: the barrel stands at the base part's origin aimed at the end part's, the shaft at the end's aimed back and
+// a rig [[cylinder]] row: the barrel sits at the base part and points at the end part, the shaft sits at the end part and points back, and
 // stretched to span the rest. The parts are modelled off to one side, so each is carried from its own origin to the pin by a turn from the way it points
 // (from its origin toward its box's middle) to the way it must aim, and the shaft is scaled along its length.
 // a link between two bodies (a rig cylinder whose base rides an intermediate part of one body and whose end rides another body) holds its rest length: the
@@ -1102,7 +1102,7 @@ function card(title, bodyEl, { sel, onSelect, actions = [], collapsed } = {}) {
   const c = el("div", { class: "card" + (sel ? " sel" : "") + (collapsed ? " collapsed" : "") }, hd, el("div", { class: "bd" }, bodyEl));
   return c;
 }
-// the axles in the order a road drive reads them: body by body in the file's order, each body's axles in theirs
+// axle names in the order a road drive expects: bodies as listed, and each body's axles as listed
 function roadAxleOrder() { const ax = item().axle || []; return bodies().flatMap((b) => ax.filter((a) => a.body === b.name).map((a) => a.name)); }
 function arraySection(table, { child, parentObj, parentIndex, titleOf, extra, only } = {}) {
   const spec = specOf(table, child);
@@ -2215,10 +2215,10 @@ function openFloat(id, title, opt, render, refresh) {
 }
 function refreshFloats() { for (const w of Object.values(S.floats)) if (w.el.isConnected && !w.busy) w.refresh(); }
 // ---- the script window: the item's step, cab and render scripts, edited as text (kept in the project, written on export)
-const SCRIPT_SLOTS = [["step", "Step", "step(dt): what the machine does each tick, before the rams and the physics"], ["cab", "Cab", "cab(dt, fresh): what is seen only from the seat"], ["render", "Render", "render(dt): what is heard or seen of the machine from anywhere"]];
+const SCRIPT_SLOTS = [["step", "Step", "step(dt): per-tick simulation logic, run ahead of the rams and the physics"], ["cab", "Cab", "cab(dt, fresh): what is seen only from the seat"], ["render", "Render", "render(dt): what is heard or seen of the machine from anywhere"]];
 const SCRIPT_TEMPLATE = {
   step: "-- step(dt) runs every tick on the game that simulates the machine, before the rams and the physics.\n-- Make handles once at the top: local lift = machine.ram(\"lift_ram\")\n\nfunction step(dt)\nend\n",
-  cab: "-- cab(dt, fresh) runs every tick in a game whose eye is in this machine's cab.\n-- `fresh` is true on the first tick after the eye was elsewhere.\n\nfunction cab(dt, fresh)\nend\n",
+  cab: "-- cab(dt, fresh): called each tick while the player's view is inside this cab.\n-- fresh is true on the first tick after the view arrives.\n\nfunction cab(dt, fresh)\nend\n",
   render: "-- render(dt) runs every tick in every game that has the machine, after the physics.\n-- What is heard or seen of the machine goes here.\n\nfunction render(dt)\nend\n",
 };
 async function loadScriptText(file) {
@@ -2621,7 +2621,7 @@ const idInput = (v, cb) => {
 const checkbox = (v, cb) => { const i = el("input", { type: "checkbox", checked: v }); i.addEventListener("change", () => cb(i.checked)); return i; };
 const select = (opts, v, cb) => { const s = el("select", {}, ...opts.map((o) => el("option", { value: o, selected: o === v }, o === "" ? "(none)" : o))); s.addEventListener("change", () => cb(s.value)); return s; };
 
-// [model.paint]: a colour for each paint area of the model
+// [model.paint]: one colour per paint area
 function paintMap() { const m = (item().model ||= { file: (S.project.itemId || "vehicle") + ".mesh" }); return (m.paint ||= {}); }
 // -- paint: areas the player can repaint, and what slot each material is in
 const SLOT_HELP = { paint: "the body colour, repaintable through its area", trim: "plastic and trim", rubber: "rubber", steel: "bare metal", dark: "dark parts", glass: "glass", lamp: "lights", beacon: "beacon lights", baked: "baked", mirror: "mirrors (at most 4096 triangles)" };
@@ -2684,7 +2684,7 @@ function panelDrive(p) {
   p.append(driveChain());
   p.append(el("div", { class: "help" }, "A machine you sit in stands on a pair of tracks (driven by a hydrostatic drive) or on wheels (driven by a wheel drive, or a road drive for a truck), never both. A seat needs an engine and one of those. Each unit row has a name, and rows talk through signals written \"unit.output\" (e.g. travel.left)."));
   for (const t of ["seat", "passenger_seat", "engine", "track_pair", "hydrostatic_drive"]) p.append(arraySection(t));
-  p.append(el("h3", {}, "Wheels"), el("div", { class: "help" }, "Wheels are mirrored pairs on axles (a machine rolls on tracks or on axles, not both) and stand on exactly two axle lines: each axle that is no bogie's, and each bogie. A wheel does not steer: a wheeled machine steers by an articulation (Joints tab) with a steer row."), singleSection("wheels"), arraySection("axle", { titleOf: (a) => `${a.name || "axle"} on ${a.body || "?"}, z ${a.z ?? "?"}` }), arraySection("bogie"), arraySection("wheel_drive"), el("div", { class: "help" }, "A road drive is the game truck's: the first axle steers, the ones behind are driven through a box of gears chosen off the speed. It names the axles in the file's order and an engine with no power or governor. A machine has one drive."), arraySection("road_drive"));
+  p.append(el("h3", {}, "Wheels"), el("div", { class: "help" }, "Wheels come in left-right pairs on axles; a machine uses tracks or axles, never both, and needs exactly two axle lines (a single axle or a bogie each make one). Wheels do not steer on their own: use an articulation with a steer row (Joints tab), or a road drive."), singleSection("wheels"), arraySection("axle", { titleOf: (a) => `${a.name || "axle"} on ${a.body || "?"}, z ${a.z ?? "?"}` }), arraySection("bogie"), arraySection("wheel_drive"), el("div", { class: "help" }, "A road drive is the game truck's: the first axle steers, the ones behind are driven through a box of gears chosen off the speed. It names the axles in the file's order and an engine with no power or governor. A machine has one drive."), arraySection("road_drive"));
   for (const t of ["hitch", "grade_hold"]) p.append(arraySection(t));
   p.append(singleSection("winch"));
 }
@@ -2871,7 +2871,7 @@ function poseControls() {
 }
 const panelJoints = (p) => {
   p.append(el("h3", {}, "Joints and rams"), ramTable());
-  p.append(el("div", { class: "help" }, "A joint lets its child body move against its parent: a hinge, a slider, or a gimbal (up to four axes at one point). Write each joint after the joint its parent hangs from. A ram on a joint axis moves it; a pump on the engine feeds the rams."));
+  p.append(el("div", { class: "help" }, "A joint lets a child body move relative to its parent: a hinge, a slider, a gimbal (up to four axes at one point) or an articulation. List a joint after the one its parent hangs from. A ram moves a joint axis, and the engine's pump supplies the rams."));
   p.append(arraySection("joint", { titleOf: (j) => `${j.name || "joint"} (${j.kind}): ${j.parent} → ${j.child}` }), arraySection("pump"), arraySection("ram", { titleOf: (r) => `${r.name || "ram"} on ${r.joint || "?"}` }), arraySection("steer", { extra: articulationNote("steer") }), arraySection("roll_spring", { extra: articulationNote("roll_spring") }));
 };
 // Steers and roll springs belong to an articulation (a hauler's hitch), and are easy to mistake for ordinary steering
@@ -2883,7 +2883,7 @@ function articulationNote(table) {
   return el("div", { class: "note" + (has ? "" : " warn") }, what, has ? null : el("div", { style: "margin-top:4px" }, "This item has no articulation joint, so a row here would be refused."));
 }
 const panelControls = (p) => {
-  p.append(el("div", { class: "help" }, "Each axis, hold, press or toggle is a row of the player's bindings and a named signal `<name>.value`. A select is the speed range. A travel mix turns throttle and steer into the two belts' levers. Controls need a seat."));
+  p.append(el("div", { class: "help" }, "Every control (axis, hold, press, toggle) holds the player's key bindings and exposes a signal called <name>.value. A select picks the speed range. A travel mix converts throttle and steer into left and right belt levers. Controls only work with a seat."));
   p.append(arraySection("control", { titleOf: (c) => `${c.name || "control"} (${c.kind || "axis"})` }), arraySection("filter"));
 };
 function panelExtras(p) {
@@ -4424,7 +4424,7 @@ if (new URLSearchParams(location.search).has("susptest")) {
   }, 200);
 }
 
-// ---------------------------------------------------------------- driver rigging: the figure in the seat, its hands and feet on the model's marks
+// ---------------------------------------------------------------- driver rigging: where the seated figure's hands and feet go
 // A hand or foot goes to a mark: an empty node of the model named <part>_<mark> (cab_wheel_grip_l). This window sets the [[driver]] row, checks every
 // mark against the model, shows where each one is in the viewport, and can find the usual ones by their names.
 const DRIVER_CLIPS = ["Drive_Dozer", "Drive_Hauler", "Drive_Truck"];
@@ -4511,21 +4511,21 @@ function renderDriver(body, w) {
   const handRow = (i) => {
     const h = d.hands[i], name = i ? "Right hand" : "Left hand", marks = h.part ? marksOfPart(h.part) : [];
     const r = el("div", { class: "drow" }, el("b", {}, name), partPick(h.part, (v) => { h.part = v || undefined; const m = marksOfPart(v); if (!m.includes(h.mark)) h.mark = m.find((x) => /^(grip|knob)/.test(x)) || m[0]; changed(); w.render(); }, "(part)"), markPick(h.part, h.mark, (v) => { h.mark = v || undefined; upd(); }),
-      chk("spinner", h.spinner, (v) => { v ? (h.spinner = true) : delete h.spinner; upd(); }, "rides a steering wheel's spinner knob without turning with it"), chk("ball", h.ball, (v) => { v ? (h.ball = true) : delete h.ball; upd(); }, "laid over a ball rather than closed round a bar"));
+      chk("spinner", h.spinner, (v) => { v ? (h.spinner = true) : delete h.spinner; upd(); }, "the hand follows a spinner knob around the wheel without turning with it"), chk("ball", h.ball, (v) => { v ? (h.ball = true) : delete h.ball; upd(); }, "the hand covers a ball instead of closing round a bar"));
     void marks; return r;
   };
   const rimOn = !!d.rim, shiftOn = !!d.hands[1].shift;
   const sh = d.hands[1].shift || {};
   const shiftBox = el("div", { class: "drow" }, el("b", {}, "Shift lever"), chk("the right hand throws a lever", shiftOn, (v) => { if (v) d.hands[1].shift = { part: "", reach_s: 0.25, throw_s: 0.3, sweep_deg: 16, pull_deg: 6, lift: 0.04 }; else delete d.hands[1].shift; changed(); w.render(); }, "needs a rim"));
   if (shiftOn) shiftBox.append(partPick(sh.part, (v) => { sh.part = v; upd(); }, "(lever part)"), ...[["reach_s", "reach s", 0.05], ["throw_s", "throw s", 0.05], ["sweep_deg", "sweep °", 1], ["pull_deg", "pull °", 1], ["lift", "lift m", 0.01]].map(([k, l, st]) => el("label", { class: "dim", style: "display:inline-flex;gap:3px;align-items:center" }, l, num(sh[k], st, (v) => { sh[k] = v; upd(); }))));
-  const hands = sec("Hands", handRow(0), handRow(1), shiftBox, el("div", { class: "help" }, "A hand goes to the mark <part>_<mark> of the model. A mark named grip is held round its handle. A shift lever needs the rim, and its part a mark named grip."));
+  const hands = sec("Hands", handRow(0), handRow(1), shiftBox, el("div", { class: "help" }, "Each hand is sent to the model node called <part>_<mark>. A mark called grip is wrapped around a handle. A shift lever needs the rim option, and its part needs a grip mark."));
   // ---- feet
   const footRow = (i) => {
     const f = d.feet[i], rest = !f.part;
     const r = el("div", { class: "drow" }, el("b", {}, i ? "Right foot" : "Left foot"), chk("rests on the floor", rest, (v) => { if (v) d.feet[i] = {}; else d.feet[i] = { part: withMarks.find((p) => marksOfPart(p).includes("pad")) || "", mark: "pad" }; changed(); w.render(); }, "the clip's own place"));
     if (!rest) {
       r.append(partPick(f.part, (v) => { f.part = v || undefined; const m = marksOfPart(v); if (!m.includes(f.mark)) f.mark = m.includes("pad") ? "pad" : m[0]; changed(); w.render(); }, "(part)"), markPick(f.part, f.mark, (v) => { f.mark = v || undefined; upd(); }),
-        chk("crosses to a second pedal", !!f.cross, (v) => { if (v) f.cross = { part: "", mark: "pad", lift: 0.05 }; else delete f.cross; changed(); w.render(); }, "steps across while the brake is asked more than the throttle"));
+        chk("crosses to a second pedal", !!f.cross, (v) => { if (v) f.cross = { part: "", mark: "pad", lift: 0.05 }; else delete f.cross; changed(); w.render(); }, "moves over to the second pedal when braking harder than accelerating"));
       if (f.cross) r.append(partPick(f.cross.part, (v) => { f.cross.part = v; const m = marksOfPart(v); if (!m.includes(f.cross.mark)) f.cross.mark = m.includes("pad") ? "pad" : m[0]; changed(); w.render(); }, "(part)"), markPick(f.cross.part, f.cross.mark, (v) => { f.cross.mark = v; upd(); }), el("label", { class: "dim", style: "display:inline-flex;gap:3px;align-items:center" }, "lift m", num(f.cross.lift, 0.01, (v) => { f.cross.lift = v; upd(); })));
     }
     return r;
@@ -4546,7 +4546,7 @@ function renderDriver(body, w) {
     tbox.append(el("div", { class: "drow" }, add, el("datalist", { id: "drvbones" }, ...DRIVER_BONES.map((b) => el("option", { value: b }))), el("button", { class: "small", onclick: () => { const n = add.value.trim(); if (!n) return; if (Object.keys(d.turns || {}).length >= 32) { toast("At most 32 joints.", true); return; } (d.turns ||= {})[n] ||= [0, 0, 0]; changed(); drawTurns(); } }, "+ turn a joint")));
   };
   drawTurns();
-  const turnsSec = sec("Joint turns of the figure", el("div", { class: "help" }, "Turns laid on the clip's joints (an arm's before its hand is carried to its hold, a finger's after the hand has closed), degrees about each joint's own x, y, z. At most 32."), tbox);
+  const turnsSec = sec("Joint turns of the figure", el("div", { class: "help" }, "Extra rotations for the animation's joints, in degrees about each joint's x, y and z (arms are applied before the hand reaches its hold, fingers after it closes). Up to 32 joints."), tbox);
   // ---- what the model has
   const statusBox = el("div", { class: "dstatus" });
   function status() {

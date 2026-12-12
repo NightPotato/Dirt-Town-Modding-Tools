@@ -10,11 +10,7 @@ pub fn find_tools(configured: Option<&str>) -> Option<PathBuf> {
     if let Some(p) = configured { if !p.is_empty() { c.push(p.into()); } }
     if let Ok(p) = std::env::var("DT_OFFICIAL_TOOLS") { c.push(p.into()); }
     if let Ok(exe) = std::env::current_exe() { if let Some(d) = exe.parent() { c.push(d.join("tools")); c.push(d.join("../../tools")); } }
-    let home = crate::settings::home();
-    c.push(home.join("Downloads/dirt-town-mods/tools"));
-    c.push(home.join("Downloads/dirt-town-mods/tools"));
-    c.push(home.join("Projects/DirtTownMods/Ref/official/format2/tools"));
-    if let Ok(cwd) = std::env::current_dir() { c.push(cwd.join("tools")); c.push(cwd.join("../../Ref/official/format2/tools")); }
+    if let Ok(cwd) = std::env::current_dir() { c.push(cwd.join("tools")); }
     c.into_iter().find(|p| p.join("mod_build.py").is_file())
 }
 

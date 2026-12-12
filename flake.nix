@@ -17,7 +17,6 @@
           # the prebuilt numpy / scipy wheels uv fetches need the C++ runtime, which NixOS does not put on the default library path
           export LD_LIBRARY_PATH="${pkgs.stdenv.cc.cc.lib}/lib:${pkgs.zlib}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           # the developers' tools (mod_build.py, mod_walk.py, mod_coarse.py): the editor finds this folder by itself when it is set
-          [ -d "$PWD/../../Ref/official/format2/tools" ] && export DT_OFFICIAL_TOOLS="$(cd "$PWD/../../Ref/official/format2/tools" && pwd)"
           export GIO_EXTRA_MODULES="${pkgs.glib-networking}/lib/gio/modules"
           export XDG_DATA_DIRS="${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}:${pkgs.gtk3}/share/gsettings-schemas/${pkgs.gtk3.name}:$XDG_DATA_DIRS"
         '';

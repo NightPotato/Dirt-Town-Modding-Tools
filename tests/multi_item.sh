@@ -3,7 +3,7 @@
 # usage: tests/multi_item.sh [official hauler folder]   (needs jq and the release binary)
 set -u
 HERE="$(cd "$(dirname "$0")/.." && pwd)"; BIN="$HERE/target/release/dt-studio"
-SRC="${1:-$HERE/../../Ref/official/examples_f2/articulated_hauler}"; PORT=7898
+SRC="${1:?usage: tests/multi_item.sh <a built format 2 mod folder>}"; PORT=7898
 T="$(mktemp -d)"; MOD="$T/mod"; mkdir -p "$MOD"; cp -r "$SRC"/. "$MOD"/
 cp "$MOD/articulated_hauler.toml" "$MOD/hauler_b.toml"
 sed -i '0,/^name = .*/s//name = "Hauler B"/' "$MOD/hauler_b.toml"

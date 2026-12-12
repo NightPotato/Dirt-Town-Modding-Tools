@@ -1,4 +1,4 @@
-// Adds to schema.json the keys the developers' README lists for a table but the schema lacks, with the README's ranges, defaults and wording.
+// Adds to schema.json the keys the developers' README lists for a table but the schema lacks: key name, type, range, default and unit (no descriptive text).
 // Re-runnable when a new README drop arrives:  node scripts/schema_from_readme.js <README.md> [table ...]   (default tables: the voice rows)
 // It only adds; it never changes a key that is already there. Keys it cannot read as a number, switch, WAV name or choice become free JSON fields.
 const fs = require("fs");
@@ -38,8 +38,8 @@ for (const t of tables) {
         if (m[3]) f.unit = m[3] === "degrees" ? "°" : m[3];
         const d = Number(dflt); if (dflt !== undefined && /^-?\d+(\.\d+)?$/.test(dflt) && isFinite(d)) f.default = d;
       } else { f.type = "any"; }
-      const meaning = clean(mcell).split(/(?<=\.)\s/)[0].slice(0, 150);
-      f.help = [f.help, meaning].filter(Boolean).join(": ").slice(0, 170);
+      // the README's sentences are not copied into the schema: descriptions are written by hand, in this project's own words
+      if (!f.help) delete f.help;
       spec.fields.push(f); have.add(key); added++;
     });
   }

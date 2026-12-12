@@ -32,7 +32,7 @@ Contents
 | Need | Why |
 |---|---|
 | **Blender 3.6 or newer** | It reads your `.blend` and writes the mesh. The program runs it in the background; you never have to open it. |
-| *Optional:* **the developers' tools folder** (the zip's `tools/`: `mod_build.py`, `mod_walk.py`, `mod_coarse.py`) | Not needed: this program packs the mesh itself. If you have the folder, the program uses its `mod_build.py` to pack (Automatic mode) and its other two scripts for the walk surface and far copy. It looks beside this project and in `~/Downloads/dirt-town-mods/tools`; otherwise set it under Settings. |
+| *Optional:* **the developers' tools folder** (`mod_build.py`, `mod_walk.py`, `mod_coarse.py`) | Not needed: this program packs the mesh itself. If you have the folder, the program uses its `mod_build.py` to pack (Automatic mode) and its other two scripts for the walk surface and far copy. It looks in a `tools` folder beside the program, in the folder named by the `DT_OFFICIAL_TOOLS` environment variable, and in the folder set under Settings; set it there once. |
 | **`uv`, a C/C++ compiler and `make`** (optional) | Only for the two optional extras: the walk surface (`mod_walk.py`) and the far copy (`mod_coarse.py`). `nix develop` provides them. |
 | The game | To try the result. |
 
@@ -95,7 +95,7 @@ If the machine is the wrong kind (it built tracks for a wheeled truck), pick ano
 
 Drag the thin bars between panels to resize them; double-click a bar to reset it. The layout is remembered.
 
-The coloured letters at the top of the viewport (`x left`, `y up`, `z front`) are the game's axes in the colours Blender uses: **red X, blue up, green front**. When you type a position in a form it is in the game's frame: x is the machine's left, y is up, z is forward, in metres.
+The coloured letters at the top of the viewport (`x left`, `y up`, `z front`) are the game's axes in the colours Blender uses: **red X, blue up, green front**. Positions you type into a form use the game's own frame, in metres: +x towards the machine's left, +y up, +z to its front.
 
 ## 5. Check the model is facing the right way
 

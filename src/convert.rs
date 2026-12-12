@@ -382,7 +382,7 @@ mod tests {
     }
     #[test] fn what_cannot_be_converted_is_reported_not_hidden() {
         // a seat with no drive and no tracks or wheels: format 2 has no such machine, and the checker says so after the report said it
-        if let Some(e) = check_converted(&format!("{}/helicopter", EX), "staging2") { assert!(e.iter().any(|x| x.contains("a seat drives its tracks or its wheels")), "{:?}", e); }
+        if let Some(e) = check_converted(&format!("{}/helicopter", EX), "staging2") { assert!(e.iter().any(|x| x.contains("nothing for the seat to drive")), "{:?}", e); }
         let Some(f1) = load(&format!("{}/helicopter/helicopter.toml", EX)) else { return };
         let (_, r) = convert_item(&f1, "staging2"); assert!(r.0.iter().any(|e| e.status == "changed" && e.from.contains("no tracks or driven axles")));
     }

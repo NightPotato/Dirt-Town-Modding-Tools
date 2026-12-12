@@ -350,7 +350,7 @@ pub fn export(p: &Value, schema: &Value, blender_bin: Option<&Path>, outdir: &Pa
                             for l in r.text.lines().filter(|l| !l.trim().is_empty()).take(12) { log.push(format!("mod_coarse: {}", l.trim())); }
                             let f = format!("{}.coarse", stem);
                             if r.ok && outdir.join(&f).is_file() { item["model"]["coarse"] = json!(f.clone()); files.push(f); changed = true; }
-                            else { log.push("Warning: the far copy was not made: the game draws the full model at every distance (the mod still loads)".into()); }
+                            else { log.push("Warning: no far copy was made, so the game will draw the full model at every distance (the mod still loads)".into()); }
                         }
                         if changed { std::fs::write(outdir.join(format!("{}.toml", id)), tomlw::emit(&item, schema, &comment)).map_err(|e| e.to_string())?; }
                     }
