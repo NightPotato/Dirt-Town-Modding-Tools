@@ -106,7 +106,7 @@ pub fn new_from_blend(path: &Path, name_hint: &str) -> Value {
 
 /// Open an exported or installed mod folder (format 2): item toml -> item, DIGM mesh -> preview scene, sounds and scripts stay referenced.
 /// A format 1 mod is refused with the game's own words.
-pub fn import_mod(dir: &Path, want_item: Option<&str>) -> Result<(Value, Vec<u8>, Value), String> {
+pub fn import_mod(dir: &Path, want_item: Option<&str>, branch: &str) -> Result<(Value, Vec<u8>, Value), String> {
     let mt: toml::Value = std::fs::read_to_string(dir.join("mod.toml")).map_err(|e| format!("mod.toml: {}", e))?.parse().map_err(|e| format!("mod.toml: {}", e))?;
     let mt = serde_json::to_value(&mt).map_err(|e| e.to_string())?;
     // a format 1 mod is converted as it is read (see convert.rs); the report of what was and was not converted travels with the project
@@ -121,7 +121,7 @@ pub fn import_mod(dir: &Path, want_item: Option<&str>) -> Result<(Value, Vec<u8>
     let file = it["file"].as_str().ok_or("item has no file")?;
     let t: toml::Value = std::fs::read_to_string(dir.join(file)).map_err(|e| format!("{}: {}", file, e))?.parse().map_err(|e| format!("{}: {}", file, e))?;
     let item = serde_json::to_value(&t).map_err(|e| e.to_string())?;
-    let (item, conversion) = if format == 1 { let (i2, rep) = crate::convert::convert_item(&item, "staging2"); (i2, Some(rep.to_json())) } else { (item, None) };
+    let (item, conversion) = if format == 1 { let (i2, rep) = crate::convert::convert_item(&item, branch); (i2, Some(rep.to_json())) } else { (item, None) };
     let mut p = blank(item["name"].as_str().unwrap_or("Imported"));
     if let Some(c) = conversion { p["conversion"] = c; }
     p["mod"] = json!({"id": mt["id"], "name": mt["name"], "author": mt["author"], "version": mt["version"].as_i64().unwrap_or(1)});

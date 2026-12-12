@@ -11,7 +11,7 @@ Turn a Blender model into a **Dirt Town** machine mod, and edit it visually: bod
 - **Opens a `.blend`** (Blender reads it for you in the background), draws it in a 3D viewport, and builds a starter machine from it: parts, bodies, a hull box, a seat, an engine, tracks or wheels, controls and a drive, paint areas and material slots.
 - **Two game builds**: choose **staging2** (newest) or **stable** (the public build) per vehicle; for stable the editor refuses what only staging2 reads.
 - **Converts format 1 mods**: the old tables become format 2 rows where there is a translation, with a full report of what was and was not converted.
-- **Opens a finished mod** (a folder or a `.zip` with a `mod.toml`) so you can see and change everything in it. One mod can hold **several items**.
+- **Opens a finished mod** (a folder, a `.zip`, or a mod loader's package, with a `mod.toml`; you say which game build it is for) so you can see and change everything in it. One mod can hold **several items**.
 - **Edit in the viewport**: select parts and put them on a body, fit collision boxes to them, place joints by clicking the model, swing the joints to try them, drag points and boxes.
 - **Edit the machine as a graph**: every unit (controls, mixes, rams, pump, engine, drive ...) is a node you can move, add, and link by dragging; every unit also lists what it reads and what reads it.
 - **Controls window**: click a binding and press the key, mouse button, gamepad stick or joystick input; it writes the game's binding text for you.

@@ -3032,14 +3032,24 @@ function menu(anchor, items) {
   { const b = pop.getBoundingClientRect(); if (b.right > innerWidth - 6) pop.style.left = Math.max(6, innerWidth - b.width - 6) + "px"; if (b.bottom > innerHeight - 6) pop.style.top = Math.max(6, innerHeight - b.height - 6) + "px"; }
   addEventListener("mousedown", away, true); addEventListener("keydown", esc, true);
 }
-// New vehicle: which game build it is for, then the Blender file
-function newVehicleDialog() {
+// Which game build is this for? Asked when a vehicle is started or a mod is imported; `onChoose` gets "staging2" or "stable"
+function branchDialog({ title, intro, button, onChoose }) {
   let b = localStorage.getItem("dt-new-branch") === "stable" ? "stable" : "staging2";
   const radios = ["staging2", "stable"].map((v) => { const r = el("input", { type: "radio", name: "nvb", value: v }); r.checked = v === b; r.onchange = () => { b = v; localStorage.setItem("dt-new-branch", v); }; return el("label", { class: "nvb" }, r, el("span", {}, el("b", {}, v), `  (build ${S.schema.branches[v].build})`, el("div", { class: "help" }, v === "staging2" ? "The newest build. Every row and key the developers' latest README describes: road drive, passenger seats, winch, deck, tow rings, the driver's steering hands ..." : "The public build. The editor refuses what only staging2 reads: " + stableLacksText() + "."))); });
-  modal("New vehicle", el("div", {}, el("div", { class: "help" }, "Which game build is this vehicle for? You can change it later under Mod Info."), ...radios),
-    [{ label: "Cancel" }, { label: "Choose the Blender file…", primary: true, run: (close) => { close(); browse({ title: "Open a Blender file", start: S.settings.lastDir || "", accept: [".blend"], hint: "Pick a .blend to turn into a Dirt Town vehicle.", onPick: (p) => openPath(p, undefined, { branch: b }) }); } }]);
+  modal(title, el("div", {}, el("div", { class: "help" }, intro), ...radios), [{ label: "Cancel" }, { label: button, primary: true, run: (close) => { close(); onChoose(b); } }]);
+}
+// New vehicle: which game build, then the Blender file
+function newVehicleDialog() {
+  branchDialog({ title: "New vehicle", intro: "Which game build is this vehicle for? You can change it later under Mod Info.", button: "Choose the Blender file…",
+    onChoose: (b) => browse({ title: "Open a Blender file", start: S.settings.lastDir || "", accept: [".blend"], hint: "Pick a .blend to turn into a Dirt Town vehicle.", onPick: (p) => openPath(p, undefined, { branch: b }) }) });
+}
+// Importing a built mod (.zip, folder, a mod loader's package): which game build, then the mod
+function importModDialog() {
+  branchDialog({ title: "Open a built mod", intro: "Which game build is this mod for? Its Checks are made for that build, and a mod written for format 1 is converted for it (stable has no seat camera keys, for example). You can change it later under Mod Info.", button: "Choose the mod…",
+    onChoose: (b) => browse({ title: "Open a built mod (.zip or folder)", start: S.settings.lastDir || "", accept: "open-mod", hint: "Pick a mod's .zip, or browse into its folder and use “Open this folder as a mod”. A mod loader's package works too: the mod inside it is found.", onPick: (p) => openPath(p, undefined, { branch: b }) }) });
 }
 function openKind(kind) {
+  if (kind === "mod") { importModDialog(); return; }
   const spec = {
     blend: { title: "Open a Blender file", accept: [".blend"], hint: "Pick a .blend to turn into a Dirt Town vehicle." },
     mod: { title: "Open a built mod (.zip or folder)", accept: [".zip", ".toml"], hint: "Pick a mod's .zip, or browse into its folder (the one with mod.toml) and use “Open this folder as a mod”.", folderBtn: true },
@@ -4323,3 +4333,17 @@ if (new URLSearchParams(location.search).has("convtest")) {
     }, 800);
   }, 200);
 }
+// test hook: ?importtest opens the Open a built mod flow: the game-build question, then the file picker
+if (new URLSearchParams(location.search).has("importtest")) setTimeout(async () => {
+  const out = [], errs = [], wait = (ms) => new Promise((r) => setTimeout(r, ms)), box = () => document.querySelector("#modal:not([hidden]) .box");
+  try {
+    openKind("mod"); await wait(200);
+    out.push(`first dialog: "${box()?.querySelector("h2")?.textContent}"; choices: ${[...box().querySelectorAll(".nvb b")].map((b) => b.textContent).join(" / ")}; buttons: ${[...box().querySelectorAll(".ft button")].map((b) => b.textContent).join(" | ")}`);
+    [...box().querySelectorAll(".nvb input")].find((r) => r.value === "stable").click(); out.push(`chose stable; remembered: ${localStorage.getItem("dt-new-branch")}`);
+    [...box().querySelectorAll(".ft button")].find((b) => /Choose the mod/.test(b.textContent)).click(); await wait(500);
+    out.push(`then: "${box()?.querySelector("h2")?.textContent}"`); localStorage.setItem("dt-new-branch", "staging2");
+    box()?.querySelector(".ft button")?.click();
+    out.push(`"New vehicle" still asks too: ${(newVehicleDialog(), await wait(150), box()?.querySelector("h2")?.textContent)}`);
+  } catch (e) { errs.push(e.stack || String(e)); }
+  const pre = document.createElement("pre"); pre.id = "importtest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
+}, 1200);

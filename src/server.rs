@@ -137,7 +137,7 @@ fn slot_for(st: &mut State, proj: Value) -> Result<Slot, String> {
         Some("blend") => { st.project = proj; scan(st)?; Ok(Slot { project: std::mem::take(&mut st.project), scene: std::mem::take(&mut st.scene), geom: std::mem::take(&mut st.geom), mesh_info: Value::Null, rig: Value::Null }) }
         Some("mesh") => {
             let dir = PathBuf::from(proj["source"]["path"].as_str().unwrap_or(""));
-            let (_, geom, extra) = project::import_mod(&dir, proj["itemId"].as_str())?;
+            let (_, geom, extra) = project::import_mod(&dir, proj["itemId"].as_str(), "staging2")?;
             Ok(Slot { project: proj, scene: extra["scene"].clone(), geom, mesh_info: extra["mesh"].clone(), rig: extra["rig"].clone() })
         }
         _ => Ok(Slot { project: proj, scene: empty_scene(), geom: vec![], mesh_info: Value::Null, rig: Value::Null }),
@@ -153,8 +153,8 @@ fn blend_slot(st: &mut State, p: &Path) -> Result<(Slot, Vec<String>), String> {
     Ok((Slot { project: std::mem::take(&mut st.project), scene: std::mem::take(&mut st.scene), geom: std::mem::take(&mut st.geom), mesh_info: Value::Null, rig: Value::Null }, notes))
 }
 /// Every item of a mod folder, and which one to start on (`want`, else the first).
-fn mod_slots(dir: &Path, want: Option<&str>) -> Result<(Vec<Slot>, usize), String> {
-    let (first, geom, extra) = project::import_mod(dir, want)?;
+fn mod_slots(dir: &Path, want: Option<&str>, branch: &str) -> Result<(Vec<Slot>, usize), String> {
+    let (first, geom, extra) = project::import_mod(dir, want, branch)?;
     let ids: Vec<String> = first["source"]["items"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
     let (mut slots, mut active) = (vec![], 0);
     let first_id = id_of(&first);
@@ -162,14 +162,14 @@ fn mod_slots(dir: &Path, want: Option<&str>) -> Result<(Vec<Slot>, usize), Strin
     if ids.len() <= 1 { return Ok((vec![first_slot.take().unwrap()], 0)); }
     for (i, id) in ids.iter().enumerate() {
         if *id == first_id { active = i; slots.push(first_slot.take().unwrap()); continue; }
-        let (proj, geom, extra) = project::import_mod(dir, Some(id))?;
+        let (proj, geom, extra) = project::import_mod(dir, Some(id), branch)?;
         slots.push(Slot { project: proj, scene: extra["scene"].clone(), geom, mesh_info: extra["mesh"].clone(), rig: extra["rig"].clone() });
     }
     Ok((slots, active))
 }
-pub fn load_mod_dir(st: &mut State, dir: &Path) -> Result<(), String> { let (slots, a) = mod_slots(dir, None)?; st.slots = slots; unpark(st, a); Ok(()) }
+pub fn load_mod_dir(st: &mut State, dir: &Path) -> Result<(), String> { let dir = &official::find_mod_root(dir, 5).unwrap_or(dir.to_path_buf()); let (slots, a) = mod_slots(dir, None, "staging2")?; st.slots = slots; unpark(st, a); Ok(()) }
 /// What opening a path gives: the items, which is active, notes for the user, and the project file it came from. `st` must be parked (its fields are scratch).
-fn slots_from_path(st: &mut State, path: &str, item: Option<&str>) -> Result<(Vec<Slot>, usize, Vec<String>, Option<PathBuf>), String> {
+fn slots_from_path(st: &mut State, path: &str, item: Option<&str>, branch: &str) -> Result<(Vec<Slot>, usize, Vec<String>, Option<PathBuf>), String> {
     let p = PathBuf::from(path);
     let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     let mut notes: Vec<String> = vec![];
@@ -181,7 +181,9 @@ fn slots_from_path(st: &mut State, path: &str, item: Option<&str>) -> Result<(Ve
     } else { None };
     if unzipped.is_some() || p.is_dir() || ext == "toml" || ext == "mesh" {
         let dir = unzipped.clone().unwrap_or_else(|| if p.is_dir() { p.clone() } else { p.parent().unwrap().to_path_buf() });
-        let (slots, active) = mod_slots(&dir, item)?;
+        // a mod loader's package keeps the mod in a folder below its own manifest (official/<id>/): open that one
+        let dir = official::find_mod_root(&dir, 5).unwrap_or(dir);
+        let (slots, active) = mod_slots(&dir, item, branch)?;
         notes.push(format!("Opened the mod in {} ({} item{}). Saving writes a .dtproj; Export writes a mod folder.", dir.display(), slots.len(), if slots.len() == 1 { "" } else { "s" }));
         Ok((slots, active, notes, None))
     } else if ext == "blend" {
@@ -196,11 +198,11 @@ fn slots_from_path(st: &mut State, path: &str, item: Option<&str>) -> Result<(Ve
     } else { Err(format!("don't know how to open '{}': pick a .blend, a .dtproj, or a mod folder", path)) }
 }
 
-fn open_path(st: &mut State, path: &str, item: Option<&str>) -> Result<Value, String> {
+fn open_path(st: &mut State, path: &str, item: Option<&str>, branch: &str) -> Result<Value, String> {
     let p = PathBuf::from(path);
     let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     park(st);
-    let res = slots_from_path(st, path, item);
+    let res = slots_from_path(st, path, item, branch);
     let notes = match res {
         Ok((slots, active, notes, proj_path)) => { st.slots = slots; unpark(st, active); st.path = proj_path; notes }
         Err(e) => { let a = st.active; unpark(st, a); return Err(e); }
@@ -222,7 +224,7 @@ fn add_items(st: &mut State, path: Option<&str>) -> Result<Vec<String>, String> 
     let br = st.project["branch"].clone(); // an item added to a mod is for the same game build
     park(st);
     let res = match path.filter(|p| !p.is_empty()) {
-        Some(p) => slots_from_path(st, p, None).map(|(s, _, n, _)| (s, n)),
+        Some(p) => slots_from_path(st, p, None, br.as_str().unwrap_or("staging2")).map(|(s, _, n, _)| (s, n)),
         None => Ok((vec![Slot { project: project::blank("New item"), scene: empty_scene(), geom: vec![], mesh_info: Value::Null, rig: Value::Null }], vec!["Added a blank item: open a model into it with File → New vehicle, or build it in the other tabs.".to_string()])),
     };
     match res {
@@ -322,9 +324,10 @@ pub fn handle(st: &Mutex<State>, method: &Method, url: &str, body: &[u8]) -> Rep
         (Method::Post, "/api/item/add") => { let n = add_items(&mut s, b["path"].as_str())?; let mut v = state_json(&s); v["notes"] = json!(n); json_reply(v) }
         (Method::Post, "/api/item/remove") => { remove_item(&mut s, b["index"].as_u64().unwrap_or(u64::MAX) as usize)?; json_reply(state_json(&s)) }
         (Method::Post, "/api/open") => {
-            let n = open_path(&mut s, b["path"].as_str().unwrap_or(""), b["item"].as_str())?;
-            // a new vehicle can be started for either game build; a saved project keeps the one it has
-            if let Some(br) = b["branch"].as_str().filter(|x| ["stable", "staging2"].contains(x)) { set_branch(&mut s, br); }
+            // a vehicle can be started or imported for either game build (a format 1 conversion drops what stable lacks); a saved project keeps its own
+            let br = b["branch"].as_str().filter(|x| ["stable", "staging2"].contains(x));
+            let n = open_path(&mut s, b["path"].as_str().unwrap_or(""), b["item"].as_str(), br.unwrap_or("staging2"))?;
+            if let Some(br) = br { set_branch(&mut s, br); }
             let mut v = state_json(&s);
             v["notes"] = n["notes"].clone();
             json_reply(v)
@@ -505,4 +508,4 @@ fn respond(st: &Mutex<State>, token: &str, mut req: Request, port: u16) {
     let _ = req.respond(resp);
 }
 
-pub fn open_initial(st: &mut State, f: &str) -> Result<(), String> { open_path(st, f, None).map(|_| ()) }
+pub fn open_initial(st: &mut State, f: &str) -> Result<(), String> { open_path(st, f, None, "staging2").map(|_| ()) }

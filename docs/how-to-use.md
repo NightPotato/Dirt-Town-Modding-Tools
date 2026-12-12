@@ -59,9 +59,11 @@ The start screen is the project library: **New vehicle** (from a Blender file), 
 * **staging2**: the newest build. Everything the developers' latest README describes.
 * **stable**: the public build. It lacks what only the newer README added (the road drive, passenger seats, the winch, the deck, tow rings, the seat's chase-camera keys, the tyres' friction keys, the driver's steering-wheel hands and shift lever, more than one cab hanging), so the editor does not offer those and the Checks list refuses them.
 
-### A mod written for format 1
+### A mod written for format 1, or a mod loader's package
 
-Open it like any built mod (File → Open a built mod, or the start screen). The program **converts it to format 2 as it reads it** and shows a report, which stays available under **Mod Info → Conversion report…**. Nothing is saved or exported until you do it. The report has four parts:
+**Open a built mod** (File menu, or the start screen) asks which game build the mod is for, then the mod: a `.zip`, a folder, or a **mod loader's package**. A loader's package keeps its own `mod.toml` (name, version, loader) on top and the real mod in a folder below it (`official/<id>/`); the program finds the real one by itself, whether you pick the zip, the outer folder or the inner one, so its model, scripts and sounds come with it.
+
+A mod written for format 1 is opened like that too. The program **converts it to format 2 as it reads it** and shows a report, which stays available under **Mod Info → Conversion report…**. Nothing is saved or exported until you do it. The report has four parts:
 
 * **Converted**: translated one to one: `[[body.box]]` is `shape`, `mesh` is `part`, `edge` is a `cut`, `[camera]` is the seat's chase keys, `[[joint]]`, `[[recovery]]`, `[mesh]`, `[paint]`, `[script]` and the controls (a control's `id` is now its name, its `name` its label).
 * **Added so the machine still works**: format 1 had no table for these and format 2 insists on them: an engine for the seat, a pump for any ram, a travel mix for a tracked machine's stick, a press control and its signals for a hitch.
