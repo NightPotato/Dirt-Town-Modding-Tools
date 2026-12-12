@@ -89,6 +89,8 @@ cargo test --release               # the checker and writer tests
 tests/e2e.sh model.blend out/      # .blend -> export -> check through the real HTTP API (needs jq)
 tests/multi_item.sh                # multi-item mods through the HTTP API
 tests/update.sh                    # the updater against a mock release server
+scripts/release.sh                # builds the Windows and Linux programs with checksums and notes (DT_AUDIT_REF=<a reference document> also audits them)
+node scripts/audit_clean.js <reference.md> <paths>   # no copied sentences from the reference, no paths from the author's machine, in files and in built programs
 ```
 
 Layout: `src/` (the window, the API, the checker, the TOML writer, the `.mesh` reader, project logic, auto-setup), `blender/` (the scripts run inside headless Blender: scan, export, pack), `web/` (the interface, three.js), `schema.json` (every table, key and range of the format), `docs/` (the guide).

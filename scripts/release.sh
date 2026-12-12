@@ -39,12 +39,14 @@ Turn a Blender model into a Dirt Town machine mod (mod format 2) and edit it vis
 | \`dt-studio-cli-linux-x86_64\` | **Linux** (any x86-64, nothing to install): opens the editor in your browser. \`chmod +x\` it and run it. |
 | \`SHA256SUMS\` | Checksums. The program checks an update against these before installing it. |
 
-You need **Blender 3.6 or newer** to open a \`.blend\`, and the developers' tools folder (\`mod_build.py\` ...) for packing the mesh: set both under Settings. \`uv\` and a C++ compiler are only needed for the optional walk surface and far copy.
+You need **Blender 3.6 or newer** to open a \`.blend\` (set its path under Settings if it is not found). Nothing else is required: the program packs the mesh itself.
 
 ### Please note
 
 Nothing here has been run in Dirt Town itself, and the Windows program has been cross-built but not run on a Windows machine. Treat the first export of any machine as a first draft.
 NOTES
+# optional: DT_AUDIT_REF=<a reference document> checks the programs and the sources for copied text and for paths from this machine
+if [ -n "${DT_AUDIT_REF:-}" ]; then echo "== audit"; node scripts/audit_clean.js "$DT_AUDIT_REF" "$OUT"/dt-studio-* README.md docs src web schema.json blender scripts || { echo "audit found something: fix it before publishing"; exit 1; }; fi
 echo "== checks"
 ( cd "$OUT" && sha256sum -c SHA256SUMS )
 echo "== $OUT"; ls -la "$OUT"
