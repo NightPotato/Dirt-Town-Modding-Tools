@@ -32,7 +32,7 @@ Contents
 | Need | Why |
 |---|---|
 | **Blender 3.6 or newer** | It reads your `.blend` and writes the mesh. The program runs it in the background; you never have to open it. |
-| **The developers' tools folder** (the zip's `tools/`: `mod_build.py`, `mod_walk.py`, `mod_coarse.py`) | The mesh is packed by their own `mod_build.py`, so the game's own checks run on it. The program finds the folder by itself when it sits beside this project (`Ref/official/format2/tools`) or in `~/Downloads/dirt-town-mods/tools`; otherwise set it under Settings. |
+| *Optional:* **the developers' tools folder** (the zip's `tools/`: `mod_build.py`, `mod_walk.py`, `mod_coarse.py`) | Not needed: this program packs the mesh itself. If you have the folder, the program uses its `mod_build.py` to pack (Automatic mode) and its other two scripts for the walk surface and far copy. It looks beside this project and in `~/Downloads/dirt-town-mods/tools`; otherwise set it under Settings. |
 | **`uv`, a C/C++ compiler and `make`** (optional) | Only for the two optional extras: the walk surface (`mod_walk.py`) and the far copy (`mod_coarse.py`). `nix develop` provides them. |
 | The game | To try the result. |
 
@@ -46,7 +46,7 @@ Your model should already be built as parts you can name (a hull, an arm, a buck
 The first time, open **Settings** (the gear at the top right) and check:
 
 * **Blender**: left empty it is found on its own; if the program says it cannot find Blender, enter the path to the `blender` program.
-* **Official tools**: the folder that holds `mod_build.py`. The Export tab tells you what it found.
+* **Developers' tools** (optional): the folder that holds `mod_build.py`. The Export tab tells you what it found.
 
 ![The start screen](images/01-start.png)
 
@@ -228,9 +228,9 @@ Pick the folder to write the mod into (it defaults to `<name>-DT` beside your `.
 
 | Option | What it does |
 |---|---|
-| **Pack with the developers' tool** (on) | The model is written as a GLB and the developers' own `mod_build.py` packs it into the `.mesh`, so a model the game would refuse (a closed piece wound inside out, a name too long ...) is refused here with the reason. Switch it off to use this program's own writer. Closed pieces wound inside out are turned round automatically. |
-| **Make the walk surface** | Runs `mod_walk.py`: lets a player on foot stand on the machine. Needs `uv`. |
-| **Make the far copy** | Runs `mod_coarse.py`: a cheaper model for distance. Needs `uv` and a C++ compiler. It is made again whenever the mesh changes, because the game refuses a far copy made from another mesh. |
+| **Mesh packer** | **Automatic** (the default) uses the developers' `mod_build.py` when it is on this computer, and this program's own writer otherwise. **Built-in writer** always uses the program's own. **Developers' tools** (offered only when they are found) always uses theirs and refuses if they vanish. Either packer refuses a model the game would refuse, with the reason; closed pieces wound inside out are turned round automatically. For the test model both give byte-identical meshes. |
+| **Make the walk surface** | Only offered when the developers' tools and `uv` are present. Runs `mod_walk.py`: lets a player on foot stand on the machine. |
+| **Make the far copy** | Only offered when the developers' tools and `uv` are present. Runs `mod_coarse.py`: a cheaper model for distance. Needs `uv` and a C++ compiler. It is made again whenever the mesh changes, because the game refuses a far copy made from another mesh. |
 | **Keep the GLB** | Leaves the intermediate `.glb` beside the mesh. |
 
 Press **Export mod**. The log lists what was written: `mod.toml`, the item's `.toml`, the `.mesh`, any sounds, scripts and extra files. Check the log for warnings.
@@ -266,7 +266,7 @@ Copy the exported folder into the game's mods folder and start the game. If the 
 | Symptom | Try |
 |---|---|
 | "Blender was not found" | Set its path under Settings. |
-| "The developers' tools were not found" | Set the folder that holds `mod_build.py` under Settings, or switch off *Pack with the developers' tool* to use the built-in writer. |
+| "You chose the developers' packer, but their tools were not found" | Set the folder that holds `mod_build.py` under Settings, or set **Mesh packer** to Automatic or Built-in writer under Export. |
 | The machine is backwards or sideways | Section 5: change **front faces**. |
 | The packer says a piece is wound inside out | It is turned round automatically; if it still complains, the piece has flipped faces inside the same object: fix the normals in Blender. |
 | A body's parts do not move with its joint in the Pose tab | They ride another body: select them and **Assign to body**. |

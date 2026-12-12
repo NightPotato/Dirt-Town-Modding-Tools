@@ -32,6 +32,19 @@ pub fn clean_name(s: &str, max: usize) -> String {
     if o.is_empty() { "unnamed".into() } else { o }
 }
 
+/// Whether the developers' packer makes the .mesh (true) or this editor's own writer does (false). The editor never needs their tools:
+/// "auto" (the default) uses them only when they are there; "builtin" never does; "official" insists and fails when they are missing.
+/// An older project's export.official true / false means auto / builtin.
+pub fn pick_packer(export: &Value, tools_present: bool) -> Result<bool, String> {
+    let packer = export["packer"].as_str().map(String::from).unwrap_or_else(|| if export["official"] == false { "builtin".into() } else { "auto".into() });
+    match packer.as_str() {
+        "official" if !tools_present => Err("You chose the developers' packer, but their tools were not found. Set the folder that holds mod_build.py in Settings, or choose the built-in writer (or Automatic) under Export.".into()),
+        "official" => Ok(true),
+        "builtin" => Ok(false),
+        _ => Ok(tools_present),
+    }
+}
+
 pub fn id_from(s: &str) -> String {
     let mut o: String = s.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
     while o.contains("__") { o = o.replace("__", "_"); }
@@ -191,10 +204,14 @@ pub fn export(p: &Value, schema: &Value, blender_bin: Option<&Path>, outdir: &Pa
     let kind = p["source"]["kind"].as_str().unwrap_or("none");
     let mut ok = true;
     let mut recolored = false;
-    let official = p["export"]["official"].as_bool().unwrap_or(true);
+    // which packer makes the .mesh: "auto" (the developers' tool when it is there, else the editor's own writer), "builtin", or "official" (their tool, refusing if it is missing).
+    // An older project's export.official true / false means auto / builtin.
+    let official = pick_packer(&p["export"], env.tools.is_some());
     if kind == "blend" {
         let bb = blender_bin.ok_or("Blender was not found: set its path in Settings")?;
-        if official && env.tools.is_none() { return Err("The developers' tools were not found. Set the folder that holds mod_build.py (the zip's tools/ folder) in Settings, or switch to the direct writer under Export.".into()); }
+        if official.is_err() { return Err(official.unwrap_err()); }
+        let official = official.unwrap();
+        log.push(if official { "Packing with the developers' packer (mod_build.py).".to_string() } else { "Packing with the built-in writer.".to_string() });
         let pp = work.join("export_project.json");
         std::fs::write(&pp, serde_json::to_vec(p).unwrap()).map_err(|e| e.to_string())?;
         let r = blender::run(bb, Some(Path::new(p["source"]["path"].as_str().unwrap_or(""))), "export", &[pp.to_string_lossy().into(), outdir.to_string_lossy().into(), mesh_name.clone(), if official { "glb".into() } else { "mesh".into() }], work)?;
@@ -342,4 +359,14 @@ pub fn export(p: &Value, schema: &Value, blender_bin: Option<&Path>, outdir: &Pa
         log.push(format!("Wrote {} files to {}", files.len(), outdir.display()));
     }
     Ok(ExportOut { ok, log, files, item })
+}
+
+#[cfg(test)]
+mod packer_tests {
+    use super::*;
+    use serde_json::json;
+    #[test] fn auto_uses_their_tool_only_when_it_is_there() { assert_eq!(pick_packer(&json!({}), true), Ok(true)); assert_eq!(pick_packer(&json!({}), false), Ok(false)); assert_eq!(pick_packer(&json!({"packer": "auto"}), false), Ok(false)); }
+    #[test] fn builtin_never_uses_it() { assert_eq!(pick_packer(&json!({"packer": "builtin"}), true), Ok(false)); assert_eq!(pick_packer(&json!({"packer": "builtin"}), false), Ok(false)); }
+    #[test] fn official_insists() { assert_eq!(pick_packer(&json!({"packer": "official"}), true), Ok(true)); assert!(pick_packer(&json!({"packer": "official"}), false).unwrap_err().contains("not found")); }
+    #[test] fn an_older_project_keeps_its_meaning() { assert_eq!(pick_packer(&json!({"official": false}), true), Ok(false)); assert_eq!(pick_packer(&json!({"official": true}), true), Ok(true)); assert_eq!(pick_packer(&json!({"official": true}), false), Ok(false)); }
 }

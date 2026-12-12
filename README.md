@@ -18,7 +18,7 @@ Turn a Blender model into a **Dirt Town** machine mod, and edit it visually: bod
 - **Trucks too**: the game's road drive (steered front axle, geared rear), passenger seats, winch, deck, tow rings, cab belts and the driver's steering-wheel hands are all supported and checked, with the developers' pickup truck as one of the test cases.
 - **Undo and redo** (Edit menu, Ctrl+Z), with how many steps to keep set in Settings.
 - **Checks as you go** against the game's documented rules, with the same refusal reasons the game gives.
-- **Exports a complete mod folder** (`mod.toml`, the item file, the `.mesh`, sounds, scripts). The mesh is packed by the developers' own `mod_build.py`, so their checks run on your model; the optional walk surface and far copy use their tools too.
+- **Exports a complete mod folder** (`mod.toml`, the item file, the `.mesh`, sounds, scripts). The mesh is packed by this program's own writer, which checks it against the game's limits, so **nothing else has to be installed**. If you happen to have the developers' tools (`mod_build.py` and friends), the program can use them instead, and can make the optional walk surface and far copy with them.
 
 ## Get started
 
@@ -36,7 +36,7 @@ Turn a Blender model into a **Dirt Town** machine mod, and edit it visually: bod
 ### What you need
 
 - **Blender 3.6 or newer**, to open a `.blend` (not needed to edit a mod that is already built). It is found on `PATH` and in the usual install folders; set it under **Settings** if it is not.
-- **The developers' tools folder** (`mod_build.py`, `mod_walk.py`, `mod_coarse.py` from the mod zip). Set it under **Settings**; the Export tab shows what was found.
+- **Nothing else is required.** *Optional:* the developers' tools folder (`mod_build.py`, `mod_walk.py`, `mod_coarse.py` from their mod zip) if you have it: set it under **Settings**, and the Export tab offers to use it for packing and to make the walk surface and far copy.
 - **`uv`, a C/C++ compiler and `make`**, only for the two optional extras (walk surface and far copy). `nix develop` provides them.
 
 ### Command line
@@ -52,7 +52,7 @@ dt-studio blender               show which Blender will be used
 
 ## Status
 
-**Checked here:** the checker passes the developers' example mods and 34 tests that break an example in one way and expect the matching error; the writer round-trips real items; a `.blend` goes through auto-setup, the developers' packer and the checker (`tests/e2e.sh`); several items in one mod open, switch, save and export together (`tests/multi_item.sh`); the interface runs every tab, menu and window without a script error.
+**Checked here:** the checker passes the developers' example mods and 34 tests that break an example in one way and expect the matching error; the writer round-trips real items; a `.blend` goes through auto-setup, packing (the built-in writer and, when present, the developers' packer, which give identical meshes for the test model) and the checker (`tests/e2e.sh`); several items in one mod open, switch, save and export together (`tests/multi_item.sh`); the interface runs every tab, menu and window without a script error.
 
 **Not checked:** nothing has been run in Dirt Town itself (the game cannot be started from the development machine), and the Windows build has been cross-compiled but not run on Windows. Treat the first export of any machine as a first draft.
 

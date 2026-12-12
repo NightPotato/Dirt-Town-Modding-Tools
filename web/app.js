@@ -2844,10 +2844,22 @@ function exportOptions(p) {
     c.onchange = () => { ex[key] = c.checked; changed(false); };
     return el("div", { style: "margin:6px 0" }, el("label", { style: "display:flex;gap:6px;align-items:center;width:auto" }, c, label), el("div", { class: "help", style: "margin-left:22px" }, help));
   };
-  if (S.project.source.kind === "blend") p.append(tick("official", "Pack with the developers' tool", true, o.tools ? `mod_build.py found (${o.tools}). The model goes out as a GLB and their packer makes the .mesh, with the checks the game makes.` : "Their tools folder was not found: set it in Settings, or untick this to use this editor's own writer."));
-  p.append(tick("walk", "Make the walk surface (mod_walk.py)", false, o.uv && o.tools ? "Lets a player on foot stand on the machine." : "Needs uv and the developers' tools; neither or one is missing."));
-  p.append(tick("coarse", "Make the far copy (mod_coarse.py)", false, o.uv && o.tools ? "A cheaper model for distance. Made again whenever the mesh changes." : "Needs uv, a C++ compiler and the developers' tools."));
-  if (S.project.source.kind === "blend") p.append(tick("keep_glb", "Keep the GLB beside the mesh", false, "The editor's GLB is the input to the developers' packer."));
+  // the mesh is packed by this editor's own writer; the developers' tools are an option when they happen to be on this computer
+  const packer = ex.packer || (ex.official === false ? "builtin" : "auto"), usingOfficial = packer === "official" || (packer === "auto" && !!o.tools);
+  if (S.project.source.kind === "blend") {
+    const sel = el("select", {}, el("option", { value: "auto", selected: packer === "auto" }, o.tools ? "Automatic (the developers' tools are here, so they are used)" : "Automatic (built-in writer)"),
+      el("option", { value: "builtin", selected: packer === "builtin" }, "Built-in writer"),
+      o.tools ? el("option", { value: "official", selected: packer === "official" }, "Developers' tools (mod_build.py)") : null);
+    sel.addEventListener("change", () => { ex.packer = sel.value; delete ex.official; changed(false); renderPanel(true); });
+    p.append(el("div", { class: "row" }, el("label", {}, "Mesh packer"), el("div", { class: "f" }, sel)),
+      el("div", { class: "help" }, usingOfficial ? `Using the developers' packer (${o.tools}): the model goes out as a GLB and their tool makes the .mesh, with the checks the game makes. Choose the built-in writer to skip it.` : "Using this editor's own writer: it makes the .mesh itself and checks it against the game's limits. Nothing else needs to be installed."));
+  }
+  if (o.tools && o.uv) {
+    p.append(tick("walk", "Make the walk surface (mod_walk.py)", false, "Lets a player on foot stand on the machine."), tick("coarse", "Make the far copy (mod_coarse.py)", false, "A cheaper model for distance. Made again whenever the mesh changes."));
+  } else {
+    p.append(el("div", { class: "help" }, "Optional extras, not available here: the walk surface (a player on foot can stand on the machine) and the far copy (a cheaper model at a distance) come from the developers' tools. The mod loads without them."));
+  }
+  if (S.project.source.kind === "blend" && usingOfficial) p.append(tick("keep_glb", "Keep the GLB beside the mesh", false, "The editor's GLB is the input to the developers' packer."));
 }
 function defaultExportDir() {
   const base = S.project.source.path ? S.project.source.path.replace(/[\\/][^\\/]*$/, "") : (S.settings.lastDir || "");
@@ -2865,7 +2877,7 @@ async function doExport(dir, log) {
       S.lastLog = (r.ok ? "EXPORTED\n" : "NOT EXPORTED\n") + (r.log || []).join("\n") + (r.files ? "\n" + r.files.join("\n") : "");
       renderTabs(); renderPanel(); buildOverlays();
       toast(r.ok ? "Mod written." : "Export did not finish: see the log.", !r.ok);
-    } catch (e) { toast(e.message, true); }
+    } catch (e) { failDialog("Could not export", "The mod was not written.", e); }
   });
 }
 
@@ -2932,8 +2944,8 @@ function settingsDialog() {
   const upd = el("input", { type: "checkbox" }); upd.checked = S.settings.checkUpdates !== false;
   const hideLeft = el("input", { type: "checkbox" }); hideLeft.checked = S.settings.hideLeftOut === true;
   const undoN = el("input", { type: "number", min: 0, max: 500, step: 1, value: S.settings.undoSteps ?? 50, style: "width:80px" });
-  const tin = el("input", { type: "text", value: S.settings.officialTools || "", placeholder: (S.official && S.official.tools) || "folder holding mod_build.py", style: "width:100%" });
-  modal("Settings", el("div", {}, el("div", { class: "row" }, el("label", {}, "Blender"), inp), el("div", { class: "row" }, el("label", {}, "Official tools"), tin), el("div", { class: "row" }, el("label", {}, "Undo steps"), undoN, el("span", { class: "dim" }, "edits Undo can step back through (0 turns it off)")), el("div", { class: "row" }, el("label", {}, "Outliner"), el("label", { class: "lg", style: "width:auto", title: "Parts you have left out of the model stay in the project; they just are not listed" }, hideLeft, "hide the “Left out of the model” section")), el("div", { class: "row" }, el("label", {}, "Updates"), el("label", { class: "lg", style: "width:auto" }, upd, "look for a new release when the program starts"), el("button", { class: "small", onclick: () => checkForUpdates(true) }, "Check now")), el("div", { class: "help" }, `Tools: ${(S.official && S.official.tools) || "not found"}. uv: ${(S.official && S.official.uv) || "not found"} (needed for the walk surface and far copy).`), el("div", { class: "help" }, S.blender ? `Using: ${S.blender}` : "Blender was not found. Install it (3.6 or newer) or enter the path to the blender executable.")),
+  const tin = el("input", { type: "text", value: S.settings.officialTools || "", placeholder: (S.official && S.official.tools) || "optional: the folder holding mod_build.py", style: "width:100%" });
+  modal("Settings", el("div", {}, el("div", { class: "row" }, el("label", {}, "Blender"), inp), el("div", { class: "row" }, el("label", {}, "Developers' tools"), tin), el("div", { class: "row" }, el("label", {}, "Undo steps"), undoN, el("span", { class: "dim" }, "edits Undo can step back through (0 turns it off)")), el("div", { class: "row" }, el("label", {}, "Outliner"), el("label", { class: "lg", style: "width:auto", title: "Parts you have left out of the model stay in the project; they just are not listed" }, hideLeft, "hide the “Left out of the model” section")), el("div", { class: "row" }, el("label", {}, "Updates"), el("label", { class: "lg", style: "width:auto" }, upd, "look for a new release when the program starts"), el("button", { class: "small", onclick: () => checkForUpdates(true) }, "Check now")), el("div", { class: "help" }, `Tools: ${(S.official && S.official.tools) || "not found"}. uv: ${(S.official && S.official.uv) || "not found"} (needed for the walk surface and far copy).`), el("div", { class: "help" }, S.blender ? `Using: ${S.blender}` : "Blender was not found. Install it (3.6 or newer) or enter the path to the blender executable.")),
     [{ label: "Cancel" }, { label: "Save", primary: true, run: async (c) => { try { applyState(await api("settings", { blender: inp.value, officialTools: tin.value, checkUpdates: upd.checked, hideLeftOut: hideLeft.checked, undoSteps: Math.max(0, Math.min(500, Math.floor(Number(undoN.value)) || 0)) })); undoTrim(); renderOutliner(); c(); toast("Saved."); } catch (e) { toast(e.message, true); } } }]);
 }
 

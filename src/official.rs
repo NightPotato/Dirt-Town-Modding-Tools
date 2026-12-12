@@ -3,7 +3,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// The developers' tools are optional: the editor exports with its own writer without them. `DT_NO_OFFICIAL=1` pretends they are not there (for tests).
 pub fn find_tools(configured: Option<&str>) -> Option<PathBuf> {
+    if std::env::var_os("DT_NO_OFFICIAL").is_some() { return None; }
     let mut c: Vec<PathBuf> = vec![];
     if let Some(p) = configured { if !p.is_empty() { c.push(p.into()); } }
     if let Ok(p) = std::env::var("DT_OFFICIAL_TOOLS") { c.push(p.into()); }
