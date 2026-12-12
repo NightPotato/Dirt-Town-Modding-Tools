@@ -2016,7 +2016,7 @@ async function switchItem(i) {
   await busy("Switching item…", async () => { try { await pushProjectNow(); await afterItemChange(await api("item/switch", { index: i })); } catch (e) { toast(e.message, true); } });
 }
 async function addItem(path) {
-  await busy(path ? "Adding the item… (a .blend is read by Blender)" : "Adding an item…", async () => { try { await pushProjectNow(); await afterItemChange(await api("item/add", path ? { path } : {})); S.rtab = "mod"; renderTabs(); renderPanel(); } catch (e) { toast(e.message, true); } });
+  await busy(path ? "Adding the item… (a .blend is read by Blender)" : "Adding an item…", async () => { try { await pushProjectNow(); await afterItemChange(await api("item/add", path ? { path } : {})); S.rtab = "mod"; renderTabs(); renderPanel(); } catch (e) { failDialog("Could not add the item", path ? `${String(path).split(/[\\/]/).pop()} could not be added to this mod.` : "A new item could not be added.", e); } });
 }
 function removeItem(i) {
   const it = S.items[i]; if (!it) return;
@@ -2071,7 +2071,7 @@ async function reloadSceneAfterFrameChange() {
 }
 async function rescan() {
   await busy("Reading the .blend in Blender…", async () => {
-    try { await api("rescan", { forward: S.project.source.forward, scale: S.project.source.scale || 1 }); await loadScene(); toast("Re-read the .blend."); } catch (e) { toast(e.message, true); }
+    try { await api("rescan", { forward: S.project.source.forward, scale: S.project.source.scale || 1 }); await loadScene(); toast("Re-read the .blend."); } catch (e) { failDialog("Could not re-read the .blend", "The Blender file could not be read again; the project is as it was.", e); }
   });
 }
 async function autoSetup() {
@@ -2876,6 +2876,15 @@ function modal(title, body, buttons) {
   m.append(el("div", { class: "box" }, el("h2", {}, title), el("div", { class: "body" }, body), el("div", { class: "ft" }, ...buttons.map((b) => el("button", { class: b.primary ? "primary" : "", onclick: () => b.run ? b.run(close) : close() }, b.label)))));
   return close;
 }
+// a failed import is a dialog, not a toast: it stays until it is closed, and its text can be selected and copied
+function failDialog(title, what, err) {
+  const msg = String((err && err.message) || err || "unknown error").trim(), lines = msg.split("\n"), head = lines[0], rest = lines.slice(1).join("\n").trim();
+  const full = `${title}\n${what}\n\n${msg}`;
+  modal(title, el("div", { class: "faildlg" }, el("div", {}, what), el("div", { class: "failhead" }, head),
+    rest ? el("pre", { class: "log failpre" }, rest) : null,
+    el("div", { class: "help" }, "This stays open until you close it.")),
+    [{ label: "Copy the details", run: () => { (navigator.clipboard ? navigator.clipboard.writeText(full) : Promise.reject()).then(() => toast("Copied."), () => toast("Select the text and copy it by hand.", true)); } }, { label: "Close", primary: true }]);
+}
 function browse({ title, start, accept, folderMode, onPick, hint }) {
   let cur = start || "", chosen = null;
   const path = el("input", { type: "text", style: "width:100%" }), list = el("div", { class: "fl" });
@@ -2915,7 +2924,7 @@ async function openPath(path, item) {
       await loadScene(); frameAll();
       S.osel = null; renderTabs(); renderPanel(); buildOverlays();
       document.title = `${S.project.item.name} — Dirt Town Mod Suite`;
-    } catch (e) { toast(e.message, true); }
+    } catch (e) { failDialog("Could not open it", `${String(path).split(/[\\/]/).pop() || path} could not be opened.`, e); }
   });
 }
 function settingsDialog() {
@@ -4164,3 +4173,17 @@ if (new URLSearchParams(location.search).has("voicetest")) setTimeout(async () =
   } catch (e) { errs.push(e.stack || String(e)); }
   const pre = document.createElement("pre"); pre.id = "voicetest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
 }, 2500);
+// test hook: ?failtest opens things that cannot be opened, and checks the failure dialog appears and stays
+if (new URLSearchParams(location.search).has("failtest")) setTimeout(async () => {
+  const out = [], errs = [], wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  try {
+    const box = () => document.querySelector("#modal:not([hidden]) .box");
+    await openPath("/nonexistent/folder/thing.blend"); await wait(300);
+    out.push(`dialog: "${box()?.querySelector("h2")?.textContent}" | ${box()?.querySelector(".faildlg")?.textContent.replace(/\s+/g, " ").slice(0, 150)}`);
+    out.push(`buttons: ${[...box().querySelectorAll(".ft button")].map((b) => b.textContent).join(" | ")}`);
+    await wait(9000); out.push(`still there after 9 s: ${!!box()} (toasts showing: ${document.querySelectorAll(".toast").length})`);
+    box().querySelector(".ft button.primary").click(); out.push(`after Close: ${!box()}`);
+    await openPath("/etc/hostname"); await wait(300); out.push(`a file that is not a model: "${box()?.querySelector(".failhead")?.textContent}"`); box()?.querySelector(".ft button.primary").click();
+  } catch (e) { errs.push(e.stack || String(e)); }
+  const pre = document.createElement("pre"); pre.id = "failtest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
+}, 1500);
