@@ -15,6 +15,18 @@ pub struct Ctx<'a> {
     pub mod_dir: Option<&'a Path>,
     /// extra files by plain name (sounds, scripts) -> source path, for projects not yet exported
     pub files: &'a HashMap<String, PathBuf>,
+    /// which game build the vehicle is for: "staging2" (the newest, everything) or "stable" (without what the newer README added)
+    pub branch: &'a str,
+}
+
+/// What a game build lacks, from the schema's "branches" block (made by scripts/branch_profile.js).
+pub struct Gate<'a> { schema: &'a Value, pub branch: &'a str }
+impl<'a> Gate<'a> {
+    fn prof(&self) -> &Value { &self.schema["branches"][self.branch] }
+    pub fn lacks_table(&self, t: &str) -> bool { self.prof()["missingTables"].as_array().map(|a| a.iter().any(|x| x == t)).unwrap_or(false) }
+    pub fn lacks_key(&self, path: &str, key: &str) -> bool { self.prof()["missingKeys"][path].as_array().map(|a| a.iter().any(|x| x == key || x == "*")).unwrap_or(false) }
+    pub fn max_rows(&self, t: &str) -> Option<u64> { self.prof()["maxRows"][t].as_u64() }
+    fn why(&self, what: &str) -> String { format!("{} is not in the {} build, only in newer ones: take it out, or set this vehicle's game build to staging2 (Mod Info)", what, self.branch) }
 }
 
 struct Out(Vec<Value>);
@@ -61,7 +73,7 @@ pub fn id_ok(id: &str) -> bool {
 }
 const RESERVED_ITEM_IDS: [&str; 6] = ["dozer", "bucket", "none", "planing", "rock", "excavator"];
 
-fn check_table(o: &mut Out, spec: &Value, d: &Value, path: &str, tname: &str) {
+fn check_table(o: &mut Out, gate: &Gate, spec: &Value, d: &Value, path: &str, tname: &str) {
     let Some(m) = d.as_object() else { o.err(path, format!("[{}] must be a table", tname)); return };
     if spec["free"] == true { return; }
     let fields = spec["fields"].as_array().cloned().unwrap_or_default();
@@ -69,14 +81,16 @@ fn check_table(o: &mut Out, spec: &Value, d: &Value, path: &str, tname: &str) {
     let open = spec["open"] == true;
     for (k, v) in m {
         if let Some(c) = kids.get(k) {
+            if gate.lacks_key(&format!("{}.{}", tname, k), "*") { o.err(path, gate.why(&format!("[{}.{}]", tname, k))); continue; }
             if c["array"] == true {
                 let items = v.as_array().cloned().unwrap_or_default();
                 let (mn, mx) = (c["min"].as_u64().unwrap_or(0), c["max"].as_u64().unwrap_or(1000));
                 if !v.is_array() || (items.len() as u64) < mn || items.len() as u64 > mx { o.err(path, format!("{} {}: {} to {} of them", items.len(), k, mn, mx)); }
-                for (i, e) in items.iter().enumerate() { check_table(o, c, e, &format!("{}.{}[{}]", path, k, i + 1), &format!("{}.{}", tname, k)); }
-            } else { check_table(o, c, v, &format!("{}.{}", path, k), &format!("{}.{}", tname, k)); }
+                for (i, e) in items.iter().enumerate() { check_table(o, gate, c, e, &format!("{}.{}[{}]", path, k, i + 1), &format!("{}.{}", tname, k)); }
+            } else { check_table(o, gate, c, v, &format!("{}.{}", path, k), &format!("{}.{}", tname, k)); }
             continue;
         }
+        if gate.lacks_key(tname, k) { o.err(path, gate.why(&format!("{} in [{}]", k, tname))); continue; }
         let Some(f) = fields.iter().find(|f| f["key"] == *k) else {
             if !open { o.err(path, format!("unknown key '{}' in {}", k, tname)); }
             continue;
@@ -197,17 +211,19 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
     // ---- keys and ranges
     let Some(top) = item.as_object() else { return o.0 };
     let tables = &schema["tables"];
+    let gate = Gate { schema, branch: ctx.branch };
     let top_ok: Vec<&str> = schema["order"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect();
     for (t, v) in top {
         if t == "name" { continue; }
         if !top_ok.contains(&t.as_str()) { o.err("item", format!("unknown key '{}': an item reads name, {}", t, top_ok.iter().map(|x| format!("[{}]", x)).collect::<Vec<_>>().join(", "))); continue; }
         let spec = &tables[t];
+        if gate.lacks_table(t) { o.err(t, gate.why(&format!("[{}{}{}]", if spec["array"] == true { "[" } else { "" }, t, if spec["array"] == true { "]" } else { "" }))); continue; }
         if spec["array"] == true {
             let items = v.as_array().cloned().unwrap_or_default();
-            let mx = spec["max"].as_u64().unwrap_or(1000);
+            let mx = gate.max_rows(t).unwrap_or_else(|| spec["max"].as_u64().unwrap_or(1000));
             if items.len() as u64 > mx { o.err(t, format!("{} [[{}]] rows: a machine has at most {}", items.len(), t, mx)); }
-            for (i, e) in items.iter().enumerate() { check_table(&mut o, spec, e, &format!("{}[{}]", t, i + 1), t); }
-        } else { check_table(&mut o, spec, v, t, t); }
+            for (i, e) in items.iter().enumerate() { check_table(&mut o, &gate, spec, e, &format!("{}[{}]", t, i + 1), t); }
+        } else { check_table(&mut o, &gate, spec, v, t, t); }
     }
 
     let has = |t: &str| top.get(t).map(|v| !v.is_null() && v != &json!([]) && v != &json!({})).unwrap_or(false);
@@ -869,6 +885,7 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
         if let Some(h) = d["hands"].as_array() {
             if h.first().map(|x| x.get("shift").is_some()).unwrap_or(false) { o.err("driver", "a hand's shift is the right hand's".into()); }
             if let Some(sh) = h.get(1).and_then(|x| x.get("shift")) {
+                if gate.lacks_key("driver", "shift") { o.err("driver", gate.why("a hand's shift lever")); }
                 if !rim { o.err("driver", "a hand's shift is the right hand's, on a rim".into()); }
                 let r = |k: &str, lo: f64, hi: f64| sh.get(k).map(|v| v.as_f64().map(|x| x >= lo && x <= hi).unwrap_or(false)).unwrap_or(true);
                 if !sh["part"].is_string() || !(r("reach_s", 0.05, 1.5) && r("throw_s", 0.05, 2.0) && r("sweep_deg", -60.0, 60.0) && r("pull_deg", 0.0, 30.0) && r("lift", 0.0, 0.2)) { o.err("driver", "shift is { part, reach_s 0.05..1.5, throw_s 0.05..2, sweep_deg -60..60, pull_deg 0..30, lift 0..0.2 }, part required".into()); }
@@ -985,7 +1002,7 @@ mod tests {
         let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap();
         let files = HashMap::new();
         let dir = Path::new(EX);
-        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files };
+        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch: "staging2" };
         check(item, m, id, &ctx).iter().filter(|f| f["level"] == "error").map(|f| f["msg"].as_str().unwrap().to_string()).collect()
     }
 
@@ -1048,7 +1065,7 @@ mod wheel_tests {
         let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap();
         let files = HashMap::new();
         let dir = Path::new(EX);
-        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files };
+        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch: "staging2" };
         check(item, m, id, &ctx).iter().filter(|f| f["level"] == "error").map(|f| f["msg"].as_str().unwrap().to_string()).collect()
     }
     fn mutated(f: impl Fn(&mut Value)) -> Vec<String> {
@@ -1115,7 +1132,7 @@ mod truck_tests {
         let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap();
         let files = HashMap::new();
         let dir = Path::new(ROOT).join(ex);
-        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(&dir), files: &files };
+        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(&dir), files: &files, branch: "staging2" };
         check(item, m, id, &ctx).iter().filter(|f| f["level"] == "error").map(|f| f["msg"].as_str().unwrap().to_string()).collect()
     }
     fn mutated(f: impl Fn(&mut Value)) -> Vec<String> {
@@ -1197,7 +1214,7 @@ mod tune_tests {
         let it: toml::Value = std::fs::read_to_string(dir.join(mt["item"][0]["file"].as_str().unwrap())).unwrap().parse().unwrap();
         let mut item = serde_json::to_value(&it).unwrap(); item["tune"] = t;
         let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap(); let files = HashMap::new();
-        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files };
+        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch: "staging2" };
         check(&item, &mt, &id, &ctx).iter().filter(|f| f["level"] == "error").map(|f| f["msg"].as_str().unwrap().to_string()).collect()
     }
     fn has(e: &[String], n: &str) -> bool { e == ["SKIP"] || e.iter().any(|x| x.contains(n)) }
@@ -1221,7 +1238,7 @@ mod voice_tests {
         let it: toml::Value = std::fs::read_to_string(dir.join(mt["item"][0]["file"].as_str().unwrap())).unwrap().parse().unwrap();
         let mut item = serde_json::to_value(&it).unwrap(); f(&mut item);
         let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap(); let files = HashMap::new();
-        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files };
+        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch: "staging2" };
         check(&item, &mt, &id, &ctx).iter().filter(|x| x["level"] == "error").map(|x| x["msg"].as_str().unwrap().to_string()).collect()
     }
     fn has(e: &[String], n: &str) -> bool { e == ["SKIP"] || e.iter().any(|x| x.contains(n)) }
@@ -1235,4 +1252,40 @@ mod voice_tests {
     #[test] fn drive_voice_sound_is_a_name() { assert!(has(&errs(|i| i["drive_voice"][0]["park_brake"] = json!(5)), "must be a string")); }
     #[test] fn engine_voice_range() { assert!(has(&errs(|i| i["engine_voice"][0]["knock"] = json!(99)), "outside 0..20")); }
     #[test] fn a_good_drive_voice_with_every_key_style_passes() { let e = errs(|i| { i["drive_voice"][0]["driveline_whine"] = json!(0.2); i["drive_voice"][0]["ground_mud_gain"] = json!(2.0); }); assert!(e == ["SKIP"] || e.is_empty(), "{:?}", e); }
+}
+
+#[cfg(test)]
+mod branch_tests {
+    use super::*;
+    use serde_json::json;
+    const ROOT: &str = "../../Ref/official/examples_f2";
+    fn errs_on(ex: &str, branch: &str, f: impl Fn(&mut Value)) -> Vec<String> {
+        let dir = Path::new(ROOT).join(ex); if !dir.is_dir() { return vec!["SKIP".into()]; }
+        let mt: toml::Value = std::fs::read_to_string(dir.join("mod.toml")).unwrap().parse().unwrap(); let mt = serde_json::to_value(&mt).unwrap();
+        let id = mt["item"][0]["id"].as_str().unwrap().to_string();
+        let it: toml::Value = std::fs::read_to_string(dir.join(mt["item"][0]["file"].as_str().unwrap())).unwrap().parse().unwrap();
+        let mut item = serde_json::to_value(&it).unwrap(); f(&mut item);
+        let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap(); let files = HashMap::new();
+        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(&dir), files: &files, branch };
+        check(&item, &mt, &id, &ctx).iter().filter(|x| x["level"] == "error").map(|x| x["msg"].as_str().unwrap().to_string()).collect()
+    }
+    fn has(e: &[String], n: &str) -> bool { e == ["SKIP"] || e.iter().any(|x| x.contains(n)) }
+    #[test] fn the_dozer_is_fine_on_both() { for b in ["stable", "staging2"] { let e = errs_on("crawler_dozer", b, |_| {}); assert!(e == ["SKIP"] || e.is_empty(), "{}: {:?}", b, e); } }
+    #[test] fn the_truck_is_only_for_staging2() {
+        let e = errs_on("flatbed_truck", "stable", |_| {}); assert!(has(&e, "is not in the stable build"), "{:?}", e);
+        for what in ["[[road_drive]]", "[[passenger_seat]]", "[winch]", "[deck]", "[rings]", "chase_set", "lateral_friction", "[driver.rim]", "at most 1"] { assert!(has(&e, what), "{} not flagged: {:?}", what, e); }
+        let e2 = errs_on("flatbed_truck", "staging2", |_| {}); assert!(e2 == ["SKIP"] || e2.is_empty(), "{:?}", e2);
+    }
+    #[test] fn the_hauler_needs_only_its_camera_keys_taken_out_for_stable() {
+        let e = errs_on("articulated_hauler", "stable", |_| {}); assert!(has(&e, "chase_set"), "{:?}", e);
+        let e = errs_on("articulated_hauler", "stable", |i| { for k in ["chase_set", "chase_speed_full", "chase_distance_scale", "chase_elevation_offset_deg"] { if let Some(s) = i["seat"][0].as_object_mut() { s.remove(k); } } });
+        assert!(e == ["SKIP"] || e.is_empty(), "{:?}", e);
+    }
+    #[test] fn the_message_says_what_to_do() { let e = errs_on("flatbed_truck", "stable", |_| {}); assert!(has(&e, "set this vehicle's game build to staging2")); }
+    #[test] fn a_second_key_fob_is_refused_on_stable_only() {
+        let two = |i: &mut Value| { let k = i["key_fob"][0].clone(); let mut k2 = k.clone(); k2["part"] = json!("cab_belt_l"); i["key_fob"] = json!([k, k2]); };
+        assert!(has(&errs_on("articulated_hauler", "stable", |i| { for k in ["chase_set", "chase_speed_full", "chase_distance_scale"] { if let Some(s) = i["seat"][0].as_object_mut() { s.remove(k); } } two(i); }), "at most 1"));
+        assert!(!errs_on("articulated_hauler", "staging2", two).iter().any(|x| x.contains("at most 1")));
+    }
+    #[test] fn an_unknown_branch_is_the_newest() { let e = errs_on("flatbed_truck", "nonsense", |_| {}); assert!(e == ["SKIP"] || e.is_empty(), "{:?}", e); }
 }

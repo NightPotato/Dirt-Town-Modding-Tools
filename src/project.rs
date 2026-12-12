@@ -58,7 +58,7 @@ pub fn id_from(s: &str) -> String {
 
 pub fn blank(name: &str) -> Value {
     let id = id_from(name);
-    json!({"format": 1, "source": {"kind": "none", "forward": "NEG_Y", "scale": 1.0, "shift": [0, 0, 0]},
+    json!({"format": 1, "branch": "staging2", "source": {"kind": "none", "forward": "NEG_Y", "scale": 1.0, "shift": [0, 0, 0]},
            "mod": {"id": id, "name": name, "author": "", "version": 1}, "itemId": id,
            "parts": [], "assign": {}, "areas": {}, "files": {},
            "export": {"max_tris": 0, "auto_fit": true, "smooth_angle": 40, "apply_modifiers": true},

@@ -300,7 +300,7 @@ mod tests {
         let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap();
         let files: Map2<String, PathBuf> = Map2::new();
         let parts = p["parts"].as_array().unwrap().iter().map(|x| crate::check::PartInfo { name: x["name"].as_str().unwrap().into(), parent: x["parent"].as_str().map(String::from) }).collect();
-        let ctx = crate::check::Ctx { schema: &schema, parts, areas: None, mod_dir: None, files: &files };
+        let ctx = crate::check::Ctx { schema: &schema, parts, areas: None, mod_dir: None, files: &files, branch: "staging2" };
         crate::check::check(&p["item"], &p["mod"], p["itemId"].as_str().unwrap(), &ctx).iter().filter(|f| f["level"] == "error").map(|f| f["msg"].as_str().unwrap().to_string()).collect()
     }
 

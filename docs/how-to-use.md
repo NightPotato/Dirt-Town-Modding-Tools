@@ -54,6 +54,13 @@ The start screen is the project library: **New vehicle** (from a Blender file), 
 
 ## 3. Open your Blender file
 
+**New vehicle** (start screen, or File → New vehicle from .blend…) first asks which **game build** the vehicle is for, then which Blender file:
+
+* **staging2**: the newest build. Everything the developers' latest README describes.
+* **stable**: the public build. It lacks what only the newer README added (the road drive, passenger seats, the winch, the deck, tow rings, the seat's chase-camera keys, the tyres' friction keys, the driver's steering-wheel hands and shift lever, more than one cab hanging), so the editor does not offer those and the Checks list refuses them.
+
+You can change your mind any time under **Mod Info → Game build**; every item of the mod follows. The choice is saved with the project, and shows beside the name at the top ("Flatbed truck · stable"). What stable lacks was worked out by comparing the developers' two READMEs and the two builds' own text (`scripts/branch_profile.js`); a thing the build's text proves is staging2-only is certain, the rest rests on the README alone. `dt-studio check <mod> --branch stable` checks a finished mod the same way.
+
 Choose **New vehicle from a Blender file**, pick your `.blend`, and wait. Blender reads every mesh object and material in the background; a big file takes a minute. When it finishes the machine appears in the viewport with boxes, joints and points drawn over it.
 
 ![A .blend just opened](images/02-opened.png)

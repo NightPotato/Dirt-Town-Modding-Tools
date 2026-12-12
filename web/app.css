@@ -348,3 +348,4 @@ canvas.wave{background:#101116;border-radius:4px;width:160px;height:26px}
 .note.warn{border-color:#8a4b2b;background:#2a1b14}
 .faildlg .failhead{margin:10px 0;padding:9px 12px;border:1px solid #6b2b2b;background:#2a1717;border-radius:6px;color:#ffb4b4;font-weight:600;user-select:text;white-space:pre-wrap}
 .faildlg .failpre{max-height:260px;overflow:auto;user-select:text;white-space:pre-wrap}
+.nvb{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;margin:8px 0;border:1px solid var(--line2);border-radius:8px;cursor:pointer}.nvb:hover{border-color:var(--acc)}.nvb input{margin-top:3px}

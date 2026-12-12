@@ -881,6 +881,13 @@ function signalList() {
   }
   return sigs;
 }
+// ---- the game build a vehicle is for: "staging2" (the newest: everything) or "stable" (without what the newer README added; see schema.json "branches")
+const branchOf = () => (S.project && S.project.branch === "stable" ? "stable" : "staging2");
+const branchProfile = () => (S.schema && S.schema.branches && S.schema.branches[branchOf()]) || {};
+const tableLacks = (t) => (branchProfile().missingTables || []).includes(t);
+const keyLacks = (path, key) => { const m = (branchProfile().missingKeys || {})[path]; return !!m && (m.includes(key) || m.includes("*")); };
+const maxRowsOf = (t, spec) => (branchProfile().maxRows || {})[t] ?? spec.max;
+const STABLE_NOTE = "Not in the stable build: only staging2 reads it. Set the game build under Mod Info to use it.";
 function defaults(spec) {
   const o = {};
   for (const f of spec.fields) {
@@ -1024,7 +1031,7 @@ function formFor(spec, obj, onChange, ctx = {}) {
   const fields = spec.fields;
   const shown = fields.filter((f) => f.req || obj[f.key] !== undefined);
   for (const f of shown) box.append(fieldRow(f, obj, onChange, ctx), f.help && f.req ? el("div", { class: "help" }, f.help) : null);
-  const rest = fields.filter((f) => !shown.includes(f));
+  const rest = fields.filter((f) => !shown.includes(f) && !(ctx.table && keyLacks(ctx.table, f.key)));
   if (rest.length) {
     const sel = el("select", {}, el("option", { value: "" }, "+ add key…"), ...rest.map((f) => el("option", { value: f.key }, f.key + (f.help ? ` — ${f.help}` : ""))));
     sel.addEventListener("change", () => {
@@ -1047,7 +1054,8 @@ function arraySection(table, { child, parentObj, parentIndex, titleOf, extra, on
   const spec = specOf(table, child);
   const arr = child ? parentObj[child] || [] : item()[table] || []; // not stored until a row is added: an empty list is not a valid value
   const root = el("div");
-  const head = el("h3", {}, spec.title, el("span", { class: "sp" }), el("button", { class: "small", onclick: () => {
+  const lacks = !child && tableLacks(table), cap = child ? spec.max : maxRowsOf(table, spec), full = cap != null && arr.length >= cap;
+  const head = el("h3", {}, spec.title, el("span", { class: "sp" }), el("button", { class: "small", disabled: lacks || full, title: lacks ? STABLE_NOTE : full ? `At most ${cap}${!child && maxRowsOf(table, spec) !== spec.max ? " on the stable build" : ""}` : "Add one", onclick: () => {
     const o = defaults(spec);
     const bn = bodies();
     const uname = (base) => uniqueId(base, takenNames());
@@ -1084,19 +1092,21 @@ function arraySection(table, { child, parentObj, parentIndex, titleOf, extra, on
     arr.push(o); changed(); renderPanel(true);
   } }, "+ Add"));
   if (only == null) root.append(head);
+  if (lacks && only == null) root.append(el("div", { class: "note warn" }, STABLE_NOTE));
   if (extra) root.append(extra);
   arr.forEach((e, i) => {
     if (only != null && i !== only) return;
     const sub = child ? { sub: child, si: i } : {};
     const selected = S.selOverlay && S.selOverlay.table === table && S.selOverlay.index === (child ? parentIndex : i) && (child ? S.selOverlay.sub === child && S.selOverlay.si === i : true);
     const body = el("div");
-    body.append(formFor(spec, e, () => changed(), { label: `${table} ${i + 1}`, table }));
+    body.append(formFor(spec, e, () => changed(), { label: `${table} ${i + 1}`, table: child ? `${table}.${child}` : table }));
     for (const ck of Object.keys(spec.children || {})) {
       if (spec.children[ck].array) body.append(arraySection(table, { child: ck, parentObj: e, parentIndex: i }));
       else {
         const cs = spec.children[ck];
-        if (e[ck]) body.append(el("h3", {}, cs.title, el("span", { class: "sp" }), el("button", { class: "small danger", onclick: () => { delete e[ck]; changed(); renderPanel(true); } }, "remove")), formFor(cs, e[ck], () => changed()));
-        else body.append(el("div", { class: "row" }, el("button", { class: "small", onclick: () => { e[ck] = defaults(cs); changed(); renderPanel(true); } }, "+ " + cs.title)));
+        const ckLacks = keyLacks(`${table}.${ck}`, "*");
+        if (e[ck]) body.append(el("h3", {}, cs.title, el("span", { class: "sp" }), el("button", { class: "small danger", onclick: () => { delete e[ck]; changed(); renderPanel(true); } }, "remove")), ckLacks ? el("div", { class: "note warn" }, STABLE_NOTE) : null, formFor(cs, e[ck], () => changed(), { table: `${table}.${ck}` }));
+        else body.append(el("div", { class: "row" }, el("button", { class: "small", disabled: ckLacks, title: ckLacks ? STABLE_NOTE : "", onclick: () => { e[ck] = defaults(cs); changed(); renderPanel(true); } }, "+ " + cs.title)));
       }
     }
     const title = (titleOf ? titleOf(e, i) : e.name || e.id || `${spec.title} ${i + 1}`);
@@ -1118,7 +1128,7 @@ function singleSection(table, label) {
   const spec = specOf(table), root = el("div");
   const o = item()[table];
   root.append(el("h3", {}, label || spec.title, el("span", { class: "sp" }),
-    o ? el("button", { class: "small danger", onclick: () => { delete item()[table]; changed(); renderPanel(true); } }, "remove") : el("button", { class: "small", onclick: () => {
+    o ? el("button", { class: "small danger", onclick: () => { delete item()[table]; changed(); renderPanel(true); } }, "remove") : el("button", { class: "small", disabled: tableLacks(table), title: tableLacks(table) ? STABLE_NOTE : "", onclick: () => {
       const d = defaults(spec);
       if (table === "model") d.file = (S.project.itemId || "vehicle") + ".mesh";
       if (table === "wipers") Object.assign(d, { sweep_deg: 60, period_s: 1.3 });
@@ -1129,6 +1139,7 @@ function singleSection(table, label) {
       changed(); renderPanel(true);
     } }, "+ Add")));
   if (table === "winch" && o) root.append(el("div", { class: "row" }, el("button", { class: "small", title: "Select the winch in the viewport", onclick: () => { selectItem("winch", 0); } }, "Show in the viewport"), el("span", { class: "dim" }, "orange: fairlead and hook · blue: remote")));
+  if (tableLacks(table)) root.append(el("div", { class: "note warn" }, STABLE_NOTE));
   if (!o) { root.append(el("div", { class: "help" }, spec.help || "not used")); return root; }
   if (spec.free) {
     root.append(el("div", { class: "row" }, el("span", { class: "jsum" }, jsonSummary(o)), el("button", { class: "small", title: "Edit in the script editor", onclick: () => openDataField(item(), table) }, "Edit…")), el("div", { class: "help" }, spec.help || ""));
@@ -1415,7 +1426,7 @@ function graphAddMenu(clientX, clientY) {
   if (!S.project || S.project.source.kind === "none") return;
   const w = gworld({ clientX, clientY }), items = [];
   for (const [head, tables] of GRAPH_ADD) {
-    const ok = tables.filter((t) => S.schema.tables[t] && GRAPH_COL[t] !== undefined);
+    const ok = tables.filter((t) => S.schema.tables[t] && GRAPH_COL[t] !== undefined && !tableLacks(t));
     if (!ok.length) continue;
     items.push({ head }); for (const t of ok) { const ti = S.schema.tables[t].title || t.replace(/_/g, " "); items.push({ label: /s$/.test(ti) && !/ss$/.test(ti) ? ti.slice(0, -1) : ti, run: () => addGraphNode(t, w.x, w.y) }); }
   }
@@ -1942,7 +1953,7 @@ function renderTabs() {
   for (const [id, label] of RIGHT_TABS) rt.append(el("button", { class: "dt" + (S.rtab === id ? " on" : ""), onclick: () => goTab(id) }, label, id === "check" ? (nErr ? el("span", { class: "badge" }, nErr) : null) : id === "props" ? null : badge(id)));
   const dt = $("#dtabs"); dt.textContent = "";
   for (const [id, label] of DOCK_TABS) dt.append(el("button", { class: "dt" + (S.dock === id ? " on" : ""), onclick: () => goTab(id) }, label, badge(id)));
-  $("#vt-name").textContent = S.project?.item?.name || "Untitled";
+  $("#vt-name").textContent = (S.project?.item?.name || "Untitled") + (branchOf() === "stable" ? "  · stable" : "");
   renderOutliner(); renderChecks();
 }
 function renderDock(keepScroll) {
@@ -2048,12 +2059,31 @@ function sourceSection(p) {
     p.append(el("div", { class: "help" }, "Shift moves the model so the origin sits on the ground at its centre, the frame working mods use."));
   } else p.append(el("div", { class: "help" }, "The mesh is kept as it is; edit the item's numbers, colours, boxes and points. Mesh sizes are on the Stats tab."));
 }
+function stableLacksText() {
+  const pr = S.schema.branches.stable, names = (pr.missingTables || []).map((t) => S.schema.tables[t]?.title || t);
+  const keys = Object.entries(pr.missingKeys || {}).map(([p, k]) => k[0] === "*" ? p.replace(".", " ") : p + " " + k.join("/"));
+  return [...names.map((n) => n.toLowerCase()), ...keys].join(", ");
+}
+async function chooseBranch(b) {
+  if (b === branchOf()) return;
+  try {
+    await pushProjectNow(); applyState(await api("branch", { branch: b })); await pushProjectNow();
+    const n = S.findings.filter((f) => /is not in the stable build|at most 1/.test(f.msg) && f.level === "error").length;
+    renderTabs(); renderPanel(true); renderOutliner(); renderChecks(); refreshFloats();
+    toast(b === "stable" ? (n ? `Built for stable: ${n} thing${n > 1 ? "s" : ""} in this vehicle only staging2 reads (see Checks).` : "Built for stable: nothing here needs staging2.") : "Built for staging2.", b === "stable" && n > 0);
+  } catch (e) { toast(e.message, true); }
+}
 function panelMod(p) {
   const it = item(), m = S.project.mod;
   p.append(el("h3", {}, "Mod"));
   p.append(row("mod id", idInput(m.id, (v) => { m.id = v; changed(false); }), "a-z 0-9 _, no _2 tail"), row("mod name", textInput(m.name, (v) => { m.name = v; changed(false); })), row("author", textInput(m.author, (v) => { m.author = v; changed(false); })),
     row("version", (() => { const i = el("input", { type: "number", step: 1, value: m.version }); i.addEventListener("change", () => { m.version = Math.max(0, Math.round(Number(i.value) || 1)); changed(false); }); return i; })()));
   p.append(el("div", { class: "help" }, "These belong to the whole mod, shared by all its items. Ids are 1 to 32 of a-z 0-9 _, starting with a letter. Digits are fine anywhere (mod2, a1_b); only a tail of _ and digits such as _2 is refused, because the game names a second machine that way."));
+  p.append(el("h3", {}, "Game build"));
+  const bsel = el("select", {}, ...["staging2", "stable"].map((b) => el("option", { value: b, selected: b === branchOf() }, `${b}  (build ${S.schema.branches[b].build})${b === "staging2" ? "  · newest, everything" : "  · the public build"}`)));
+  bsel.addEventListener("change", () => chooseBranch(bsel.value));
+  p.append(el("div", { class: "row" }, el("label", {}, "built for"), el("div", { class: "f" }, bsel)),
+    el("div", { class: "help" }, branchOf() === "stable" ? "Stable is the public build. It lacks " + stableLacksText() + ". The Checks list refuses them, and the editor does not offer them." : "Staging2 is the newest build and reads everything this editor knows. Choose stable to make a vehicle the public build can load: the editor then refuses what only staging2 reads."));
   p.append(el("h3", {}, `Items (${S.items.length})`, el("span", { class: "sp" }), el("button", { class: "small", onclick: (e) => addItemMenu(e.currentTarget) }, "+ Add item")));
   const list = el("div", { class: "itemlist" });
   S.items.forEach((x, i) => list.append(el("div", { class: "itm" + (i === S.activeItem ? " on" : ""), onclick: () => switchItem(i) },
@@ -2928,10 +2958,10 @@ function openDialog() {
 }
 function pickFolder(start, cb) { browse({ title: "Choose a folder", start, accept: [], folderMode: true, onPick: cb }); }
 function pickFile(title, exts, cb) { browse({ title, start: S.settings.lastDir || "", accept: exts, onPick: cb }); }
-async function openPath(path, item) {
+async function openPath(path, item, opts) {
   await busy("Opening… (a .blend is read by Blender, large files take a while)", async () => {
     try {
-      const st = await api("open", { path, item });
+      const st = await api("open", { path, item, branch: opts && opts.branch });
       applyState(st); S.notes = st.notes || []; S.sel.clear(); S.selOverlay = null; S.lastLog = "";
       await loadScene(); frameAll();
       S.osel = null; renderTabs(); renderPanel(); buildOverlays();
@@ -2969,6 +2999,13 @@ function menu(anchor, items) {
   { const b = pop.getBoundingClientRect(); if (b.right > innerWidth - 6) pop.style.left = Math.max(6, innerWidth - b.width - 6) + "px"; if (b.bottom > innerHeight - 6) pop.style.top = Math.max(6, innerHeight - b.height - 6) + "px"; }
   addEventListener("mousedown", away, true); addEventListener("keydown", esc, true);
 }
+// New vehicle: which game build it is for, then the Blender file
+function newVehicleDialog() {
+  let b = localStorage.getItem("dt-new-branch") === "stable" ? "stable" : "staging2";
+  const radios = ["staging2", "stable"].map((v) => { const r = el("input", { type: "radio", name: "nvb", value: v }); r.checked = v === b; r.onchange = () => { b = v; localStorage.setItem("dt-new-branch", v); }; return el("label", { class: "nvb" }, r, el("span", {}, el("b", {}, v), `  (build ${S.schema.branches[v].build})`, el("div", { class: "help" }, v === "staging2" ? "The newest build. Every row and key the developers' latest README describes: road drive, passenger seats, winch, deck, tow rings, the driver's steering hands ..." : "The public build. The editor refuses what only staging2 reads: " + stableLacksText() + "."))); });
+  modal("New vehicle", el("div", {}, el("div", { class: "help" }, "Which game build is this vehicle for? You can change it later under Mod Info."), ...radios),
+    [{ label: "Cancel" }, { label: "Choose the Blender file…", primary: true, run: (close) => { close(); browse({ title: "Open a Blender file", start: S.settings.lastDir || "", accept: [".blend"], hint: "Pick a .blend to turn into a Dirt Town vehicle.", onPick: (p) => openPath(p, undefined, { branch: b }) }); } }]);
+}
 function openKind(kind) {
   const spec = {
     blend: { title: "Open a Blender file", accept: [".blend"], hint: "Pick a .blend to turn into a Dirt Town vehicle." },
@@ -3001,7 +3038,7 @@ function libraryView(onDone) {
   const wrap = el("div", { class: "lib" });
   const go = (f) => () => { onDone && onDone(); f(); };
   wrap.append(el("div", { class: "starts" },
-    el("button", { class: "start", onclick: go(() => openKind("blend")) }, el("b", {}, "New vehicle"), el("span", {}, "from a Blender file")),
+    el("button", { class: "start", onclick: go(() => newVehicleDialog()) }, el("b", {}, "New vehicle"), el("span", {}, "from a Blender file")),
     el("button", { class: "start", onclick: go(() => openKind("mod")) }, el("b", {}, "Open a built mod"), el("span", {}, ".zip or mod folder")),
     el("button", { class: "start", onclick: go(() => openKind("project")) }, el("b", {}, "Open a project"), el("span", {}, "a saved .dtproj"))));
   const rec = [...(S.settings.recent || [])].sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || b.when - a.when);
@@ -3023,7 +3060,7 @@ function fileMenu(anchor) {
   menu(anchor, [
     { label: "Project library…", run: libraryDialog },
     "-",
-    { label: "New vehicle from .blend…", run: () => openKind("blend") },
+    { label: "New vehicle from .blend…", run: () => newVehicleDialog() },
     { label: "Open a built mod (.zip / folder)…", run: () => openKind("mod") },
     { label: "Open a project…", run: () => openKind("project") },
     ...(rec.length ? ["-", { head: "Recent" }, ...rec.map((r) => ({ label: r.name || r.path.split(/[\\/]/).pop(), hint: KIND_LABEL[r.kind] || "", title: r.path, run: () => openPath(r.path) }))] : []),
@@ -4199,3 +4236,38 @@ if (new URLSearchParams(location.search).has("failtest")) setTimeout(async () =>
   } catch (e) { errs.push(e.stack || String(e)); }
   const pre = document.createElement("pre"); pre.id = "failtest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
 }, 1500);
+// test hook: ?branchtest switches the truck between game builds and checks what is offered, refused and kept
+if (new URLSearchParams(location.search).has("branchtest")) {
+  const t = setInterval(() => {
+    if (!S.scene || !S.project) return; clearInterval(t);
+    setTimeout(async () => {
+      const out = [], errs = [], wait = (ms = 200) => new Promise((r) => setTimeout(r, ms));
+      const errCount = () => S.findings.filter((f) => f.level === "error").length;
+      const addBtn = (title) => { const h = [...document.querySelectorAll("h3")].find((x) => x.firstChild?.textContent === title); return h?.querySelector("button"); };
+      try {
+        out.push(`start: built for ${branchOf()}, ${errCount()} errors`);
+        goTab("mod"); await wait(); const sel = [...document.querySelectorAll("#panel select")].find((x) => [...x.options].some((o) => o.value === "stable"));
+        out.push(`Mod Info has the Game build choice: ${!!sel}, options ${sel ? [...sel.options].map((o) => o.value).join("/") : ""}`);
+        await chooseBranch("stable"); await wait(400);
+        out.push(`stable: ${errCount()} errors, e.g. "${S.findings.find((f) => /not in the stable/.test(f.msg))?.msg.slice(0, 70)}"; project.branch ${S.project.branch}; all items follow: ${S.items.length}`);
+        out.push(`tab label: "${$("#vt-name").textContent}"`);
+        goTab("drive"); await wait(); out.push(`Road drive "+ Add" disabled: ${addBtn("Road drive")?.disabled}; Passenger seat: ${addBtn("Passenger seat")?.disabled}; Winch: ${addBtn("Winch")?.disabled}`);
+        out.push(`key_fob at its stable limit: ${(() => { goTab("extras"); return ""; })()}`); await wait();
+        const fob = addBtn("Hanging in the cab"); out.push(`  fob "+ Add" disabled with ${item().key_fob.length} rows (stable allows 1): ${fob?.disabled}`);
+        const menuItems = (() => { graphAddMenu(300, 300); const l = [...document.querySelectorAll(".menu-pop .mi")].map((b) => b.textContent.trim()); document.body.click(); return l; })();
+        out.push(`graph add menu offers road drive: ${menuItems.some((x) => /road drive/i.test(x))}, wheel drive: ${menuItems.some((x) => /wheel drive/i.test(x))}`);
+        const seatRest = (() => { const s2 = JSON.parse(JSON.stringify(item().seat[0])); return s2; })(); delete item().seat[0].chase_set; renderPanel(true); await wait();
+        goTab("drive"); await wait(); const offers = [...document.querySelectorAll("select option")].map((o) => o.value); out.push(`seat "+ add key" offers chase_set on stable: ${offers.includes("chase_set")}, chase_focus: ${offers.includes("chase_focus")}`);
+        item().seat[0].chase_set = seatRest.chase_set; changed(false);
+        // saved and reopened
+        const f = "/tmp/dt-branch-test.dtproj"; await pushProjectNow(); await api("save", { path: f }); await openPath(f); await wait(400);
+        out.push(`saved and reopened: built for ${branchOf()}`);
+        await chooseBranch("staging2"); await wait(400);
+        out.push(`back to staging2: ${errCount()} errors; Road drive "+ Add" disabled: ${(goTab("drive"), await wait(), addBtn("Road drive")?.disabled)}`);
+      } catch (e) { errs.push(e.stack || String(e)); }
+      const pre = document.createElement("pre"); pre.id = "branchtest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
+    }, 800);
+  }, 200);
+}
+// test hook: ?nvtest opens the New vehicle dialog
+if (new URLSearchParams(location.search).has("nvtest")) setTimeout(() => newVehicleDialog(), 900);

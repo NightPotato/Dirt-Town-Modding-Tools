@@ -56,7 +56,8 @@ pub fn findings_of(p: &Value, mesh_info: &Value) -> Vec<Value> {
         Some("blend") => { let mut v: Vec<String> = vec![]; for a in p["areas"].as_object().map(|m| m.values().filter_map(|x| x.as_str()).collect::<Vec<_>>()).unwrap_or_default() { if !a.is_empty() && !v.iter().any(|x| x == a) { v.push(a.to_string()); } } Some(v) }
         _ => None,
     };
-    let ctx = check::Ctx { schema: &schema, parts, areas, mod_dir: mod_dir.as_deref(), files: &files };
+    let branch = p["branch"].as_str().filter(|b| ["stable", "staging2"].contains(b)).unwrap_or("staging2");
+    let ctx = check::Ctx { schema: &schema, parts, areas, mod_dir: mod_dir.as_deref(), files: &files, branch };
     let mut f = check::check(&p["item"], &p["mod"], p["itemId"].as_str().unwrap_or(""), &ctx);
     // the part layout (blend source): what the exporter will refuse
     if p["source"]["kind"] == "blend" {
@@ -215,8 +216,10 @@ fn open_path(st: &mut State, path: &str, item: Option<&str>) -> Result<Value, St
     Ok(json!({"notes": notes}))
 }
 /// Add item(s) to the mod: those of `path` (a .blend, a mod folder/zip, a .dtproj), or one blank item. The first one added becomes active.
+fn set_branch(st: &mut State, br: &str) { st.project["branch"] = json!(br); for sl in st.slots.iter_mut() { sl.project["branch"] = json!(br); } }
 fn add_items(st: &mut State, path: Option<&str>) -> Result<Vec<String>, String> {
     let m = st.project["mod"].clone();
+    let br = st.project["branch"].clone(); // an item added to a mod is for the same game build
     park(st);
     let res = match path.filter(|p| !p.is_empty()) {
         Some(p) => slots_from_path(st, p, None).map(|(s, _, n, _)| (s, n)),
@@ -227,7 +230,7 @@ fn add_items(st: &mut State, path: Option<&str>) -> Result<Vec<String>, String> 
             let first = st.slots.len();
             for mut s in new {
                 let ids: Vec<String> = st.slots.iter().map(|x| id_of(&x.project)).collect();
-                uniquify(&ids, &mut s.project); s.project["mod"] = m.clone();
+                uniquify(&ids, &mut s.project); s.project["mod"] = m.clone(); if !br.is_null() { s.project["branch"] = br.clone(); }
                 st.slots.push(s);
             }
             unpark(st, first); Ok(notes)
@@ -320,9 +323,18 @@ pub fn handle(st: &Mutex<State>, method: &Method, url: &str, body: &[u8]) -> Rep
         (Method::Post, "/api/item/remove") => { remove_item(&mut s, b["index"].as_u64().unwrap_or(u64::MAX) as usize)?; json_reply(state_json(&s)) }
         (Method::Post, "/api/open") => {
             let n = open_path(&mut s, b["path"].as_str().unwrap_or(""), b["item"].as_str())?;
+            // a new vehicle can be started for either game build; a saved project keeps the one it has
+            if let Some(br) = b["branch"].as_str().filter(|x| ["stable", "staging2"].contains(x)) { set_branch(&mut s, br); }
             let mut v = state_json(&s);
             v["notes"] = n["notes"].clone();
             json_reply(v)
+        }
+        // the game build this mod is for: every item of the mod follows it
+        (Method::Post, "/api/branch") => {
+            let br = b["branch"].as_str().unwrap_or("");
+            if !["stable", "staging2"].contains(&br) { return Err("the game build is stable or staging2".into()); }
+            set_branch(&mut s, br);
+            json_reply(state_json(&s))
         }
         (Method::Post, "/api/rescan") => {
             if s.project["source"]["kind"] != "blend" { return Err("this project has no .blend to rescan".into()); }
