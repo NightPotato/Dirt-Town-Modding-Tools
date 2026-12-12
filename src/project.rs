@@ -109,17 +109,21 @@ pub fn new_from_blend(path: &Path, name_hint: &str) -> Value {
 pub fn import_mod(dir: &Path, want_item: Option<&str>) -> Result<(Value, Vec<u8>, Value), String> {
     let mt: toml::Value = std::fs::read_to_string(dir.join("mod.toml")).map_err(|e| format!("mod.toml: {}", e))?.parse().map_err(|e| format!("mod.toml: {}", e))?;
     let mt = serde_json::to_value(&mt).map_err(|e| e.to_string())?;
-    match mt["format"].as_i64() {
-        Some(2) => {}
-        Some(n) => return Err(format!("mod.toml: written for mod format {}, this game reads 2. Format 1 is not supported: the item must be written again in format 2 (open its .blend and export)", n)),
-        None => return Err("mod.toml: format is missing: this game reads format 2".into()),
-    }
+    // a format 1 mod is converted as it is read (see convert.rs); the report of what was and was not converted travels with the project
+    let format = match mt["format"].as_i64() {
+        Some(2) => 2,
+        Some(1) => 1,
+        Some(n) => return Err(format!("mod.toml: written for mod format {}, this editor reads 1 (and converts it) and 2", n)),
+        None => return Err("mod.toml: format is missing: it is 1 or 2".into()),
+    };
     let items = mt["item"].as_array().cloned().unwrap_or_default();
     let it = items.iter().find(|i| Some(i["id"].as_str().unwrap_or("")) == want_item).or(items.first()).ok_or("mod.toml lists no [[item]]")?.clone();
     let file = it["file"].as_str().ok_or("item has no file")?;
     let t: toml::Value = std::fs::read_to_string(dir.join(file)).map_err(|e| format!("{}: {}", file, e))?.parse().map_err(|e| format!("{}: {}", file, e))?;
     let item = serde_json::to_value(&t).map_err(|e| e.to_string())?;
+    let (item, conversion) = if format == 1 { let (i2, rep) = crate::convert::convert_item(&item, "staging2"); (i2, Some(rep.to_json())) } else { (item, None) };
     let mut p = blank(item["name"].as_str().unwrap_or("Imported"));
+    if let Some(c) = conversion { p["conversion"] = c; }
     p["mod"] = json!({"id": mt["id"], "name": mt["name"], "author": mt["author"], "version": mt["version"].as_i64().unwrap_or(1)});
     p["itemId"] = it["id"].clone();
     let ids: Vec<Value> = items.iter().map(|i| i["id"].clone()).collect();
@@ -248,7 +252,7 @@ pub fn export(p: &Value, schema: &Value, blender_bin: Option<&Path>, outdir: &Pa
                 }
             }
         }
-    } else if kind == "mesh" {
+    } else if kind == "mesh" && p["source"]["mesh"].as_str().map(|s| !s.is_empty()).unwrap_or(false) { // an item with no model (drawn as its boxes) has no mesh to copy
         let src = Path::new(p["source"]["path"].as_str().unwrap_or("")).join(p["source"]["mesh"].as_str().unwrap_or(""));
         let dst = outdir.join(format!("{}.mesh", mesh_name));
         match p["colors"].as_object().filter(|c| !c.is_empty()) {

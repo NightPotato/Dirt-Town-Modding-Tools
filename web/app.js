@@ -2027,7 +2027,7 @@ async function switchItem(i) {
   await busy("Switching item…", async () => { try { await pushProjectNow(); await afterItemChange(await api("item/switch", { index: i })); } catch (e) { toast(e.message, true); } });
 }
 async function addItem(path) {
-  await busy(path ? "Adding the item… (a .blend is read by Blender)" : "Adding an item…", async () => { try { await pushProjectNow(); await afterItemChange(await api("item/add", path ? { path } : {})); S.rtab = "mod"; renderTabs(); renderPanel(); } catch (e) { failDialog("Could not add the item", path ? `${String(path).split(/[\\/]/).pop()} could not be added to this mod.` : "A new item could not be added.", e); } });
+  await busy(path ? "Adding the item… (a .blend is read by Blender)" : "Adding an item…", async () => { try { await pushProjectNow(); await afterItemChange(await api("item/add", path ? { path } : {})); S.rtab = "mod"; renderTabs(); renderPanel(); if (S.project.conversion) conversionDialog(S.project.conversion); } catch (e) { failDialog("Could not add the item", path ? `${String(path).split(/[\\/]/).pop()} could not be added to this mod.` : "A new item could not be added.", e); } });
 }
 function removeItem(i) {
   const it = S.items[i]; if (!it) return;
@@ -2079,6 +2079,7 @@ function panelMod(p) {
   p.append(row("mod id", idInput(m.id, (v) => { m.id = v; changed(false); }), "a-z 0-9 _, no _2 tail"), row("mod name", textInput(m.name, (v) => { m.name = v; changed(false); })), row("author", textInput(m.author, (v) => { m.author = v; changed(false); })),
     row("version", (() => { const i = el("input", { type: "number", step: 1, value: m.version }); i.addEventListener("change", () => { m.version = Math.max(0, Math.round(Number(i.value) || 1)); changed(false); }); return i; })()));
   p.append(el("div", { class: "help" }, "These belong to the whole mod, shared by all its items. Ids are 1 to 32 of a-z 0-9 _, starting with a letter. Digits are fine anywhere (mod2, a1_b); only a tail of _ and digits such as _2 is refused, because the game names a second machine that way."));
+  if (S.project.conversion) p.append(el("div", { class: "note" }, "This item was converted from mod format 1. ", el("button", { class: "small", onclick: () => conversionDialog(S.project.conversion) }, "Conversion report…")));
   p.append(el("h3", {}, "Game build"));
   const bsel = el("select", {}, ...["staging2", "stable"].map((b) => el("option", { value: b, selected: b === branchOf() }, `${b}  (build ${S.schema.branches[b].build})${b === "staging2" ? "  · newest, everything" : "  · the public build"}`)));
   bsel.addEventListener("change", () => chooseBranch(bsel.value));
@@ -2927,6 +2928,37 @@ function failDialog(title, what, err) {
     el("div", { class: "help" }, "This stays open until you close it.")),
     [{ label: "Copy the details", run: () => { (navigator.clipboard ? navigator.clipboard.writeText(full) : Promise.reject()).then(() => toast("Copied."), () => toast("Select the text and copy it by hand.", true)); } }, { label: "Close", primary: true }]);
 }
+// ---- a format 1 mod, converted as it was opened: what was and was not converted
+const CONV_SECTIONS = [
+  ["dropped", "Could not be converted", "Format 2 cannot say these. They are left out; the note says why and what to do instead."],
+  ["changed", "Converted, but read the note", "Translated, but format 2 means something a little different, or needs your attention."],
+  ["added", "Added so the machine still works", "Format 1 had no table for these; format 2 insists on them."],
+  ["converted", "Converted", "Translated one to one."],
+];
+function conversionText(cv) {
+  const out = [`Converted from mod format 1 to format 2: ${Object.entries(cv.counts || {}).map(([k, v]) => v + " " + k).join(", ")}`, ""];
+  for (const [st, title] of CONV_SECTIONS) { const es = (cv.entries || []).filter((e) => e.status === st); if (!es.length) continue; out.push(title.toUpperCase() + " (" + es.reduce((a, e) => a + e.count, 0) + ")"); for (const e of es) out.push(`  ${e.from}${e.to ? "  ->  " + e.to : ""}${e.count > 1 ? "  x" + e.count : ""}${e.note ? "\n      " + e.note : ""}`); out.push(""); }
+  return out.join("\n");
+}
+function conversionDialog(cv) {
+  if (!cv || !cv.entries) return;
+  const errs = (S.findings || []).filter((f) => f.level === "error");
+  const chip = (st, n) => el("span", { class: "cchip " + st }, `${n} ${st === "dropped" ? "not converted" : st}`);
+  const body = el("div", { class: "convdlg" },
+    el("div", { class: "help" }, "This mod was written for mod format 1. It was converted to format 2 as it was opened. Nothing is saved yet: look through this, then use Checks and File → Save project."),
+    el("div", { class: "cchips" }, ...CONV_SECTIONS.map(([st]) => (cv.counts || {})[st] ? chip(st, cv.counts[st]) : null)),
+    errs.length ? el("div", { class: "note warn" }, el("b", {}, `After conversion the checker still finds ${errs.length} problem${errs.length > 1 ? "s" : ""}:`), ...errs.slice(0, 8).map((f) => el("div", { class: "cerr" }, f.where + ": " + f.msg)), errs.length > 8 ? el("div", { class: "dim" }, `… and ${errs.length - 8} more (Checks tab)`) : null)
+         : el("div", { class: "note ok" }, "After conversion the checker finds no problems. That is not the same as the machine behaving as it did: check the notes below."));
+  for (const [st, title, sub] of CONV_SECTIONS) {
+    const es = cv.entries.filter((e) => e.status === st); if (!es.length) continue;
+    const n = es.reduce((a, e) => a + e.count, 0);
+    const d = el("details", { class: "csec " + st, open: st !== "converted" }, el("summary", {}, el("b", {}, title), el("span", { class: "dim" }, `  ${n}`), el("span", { class: "dim csub" }, "  · " + sub)));
+    for (const e of es) d.append(el("div", { class: "crow2" }, el("div", { class: "cfrom" }, e.from || "—", e.count > 1 ? el("span", { class: "dim" }, "  ×" + e.count) : null), el("div", { class: "cto" }, e.to ? "→ " + e.to : ""), e.note ? el("div", { class: "cnote" }, e.note) : null));
+    body.append(d);
+  }
+  modal("Converted from format 1", body, [{ label: "Copy the report", run: () => { (navigator.clipboard ? navigator.clipboard.writeText(conversionText(cv)) : Promise.reject()).then(() => toast("Copied."), () => toast("Could not copy.", true)); } }, { label: "Close", primary: true }]);
+  $("#modal .box")?.classList.add("wide");
+}
 function browse({ title, start, accept, folderMode, onPick, hint }) {
   let cur = start || "", chosen = null;
   const path = el("input", { type: "text", style: "width:100%" }), list = el("div", { class: "fl" });
@@ -2966,6 +2998,7 @@ async function openPath(path, item, opts) {
       await loadScene(); frameAll();
       S.osel = null; renderTabs(); renderPanel(); buildOverlays();
       document.title = `${S.project.item.name} — Dirt Town Mod Suite`;
+      if (S.project.conversion) conversionDialog(S.project.conversion);
     } catch (e) { failDialog("Could not open it", `${String(path).split(/[\\/]/).pop() || path} could not be opened.`, e); }
   });
 }
@@ -4271,3 +4304,22 @@ if (new URLSearchParams(location.search).has("branchtest")) {
 }
 // test hook: ?nvtest opens the New vehicle dialog
 if (new URLSearchParams(location.search).has("nvtest")) setTimeout(() => newVehicleDialog(), 900);
+// test hook: ?convtest opens the conversion report of the mod this server was started with
+if (new URLSearchParams(location.search).has("convtest")) {
+  const t = setInterval(() => {
+    if (!S.scene || !S.project) return; clearInterval(t);
+    setTimeout(async () => {
+      const out = [], errs = [];
+      try {
+        const cv = S.project.conversion; out.push(`conversion in the project: ${!!cv}; counts ${JSON.stringify(cv?.counts)}`);
+        conversionDialog(cv); await new Promise((r) => setTimeout(r, 300));
+        const box = document.querySelector("#modal:not([hidden]) .box");
+        out.push(`dialog "${box?.querySelector("h2")?.textContent}"; sections: ${[...box.querySelectorAll(".csec")].map((d) => d.className.replace("csec ", "") + (d.open ? "(open)" : "(closed)") + ":" + d.querySelectorAll(".crow2").length).join(" ")}`);
+        out.push(`chips: ${[...box.querySelectorAll(".cchip")].map((x) => x.textContent).join(" | ")}`);
+        out.push(`checker verdict shown: ${box.querySelector(".note")?.textContent.slice(0, 80)}`);
+        out.push(`copy text starts: ${conversionText(cv).split("\n").slice(0, 3).join(" ⏎ ").slice(0, 160)}`);
+      } catch (e) { errs.push(e.stack || String(e)); }
+      const pre = document.createElement("pre"); pre.id = "convtest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
+    }, 800);
+  }, 200);
+}

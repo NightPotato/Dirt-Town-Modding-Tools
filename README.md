@@ -10,6 +10,7 @@ Turn a Blender model into a **Dirt Town** machine mod, and edit it visually: bod
 
 - **Opens a `.blend`** (Blender reads it for you in the background), draws it in a 3D viewport, and builds a starter machine from it: parts, bodies, a hull box, a seat, an engine, tracks or wheels, controls and a drive, paint areas and material slots.
 - **Two game builds**: choose **staging2** (newest) or **stable** (the public build) per vehicle; for stable the editor refuses what only staging2 reads.
+- **Converts format 1 mods**: the old tables become format 2 rows where there is a translation, with a full report of what was and was not converted.
 - **Opens a finished mod** (a folder or a `.zip` with a `mod.toml`) so you can see and change everything in it. One mod can hold **several items**.
 - **Edit in the viewport**: select parts and put them on a body, fit collision boxes to them, place joints by clicking the model, swing the joints to try them, drag points and boxes.
 - **Edit the machine as a graph**: every unit (controls, mixes, rams, pump, engine, drive ...) is a node you can move, add, and link by dragging; every unit also lists what it reads and what reads it.
@@ -57,7 +58,7 @@ dt-studio blender               show which Blender will be used
 
 **Not checked:** nothing has been run in Dirt Town itself (the game cannot be started from the development machine), and the Windows build has been cross-compiled but not run on Windows. Treat the first export of any machine as a first draft.
 
-Mod **format 2** only. The game refuses format 1, so format 1 mods are not opened: re-export such a mod from its `.blend`.
+The game reads mod **format 2**. A **format 1** mod can be opened too: it is converted to format 2 as it is read, and a report lists what was converted, what was added so the machine still works, what changed meaning, and what cannot be converted (mounts, buckets, intakes, a script's sounds ...). See the guide, section 3.
 
 ## Updates
 
