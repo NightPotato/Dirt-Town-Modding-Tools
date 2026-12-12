@@ -644,6 +644,7 @@ function buildOverlays() {
   // wheels: a mirrored pair on each axle, standing on the body the axle is fixed to
   { const wh = it.wheels || {}; (it.axle || []).forEach((a, ai) => { const tr = (a.track ?? 2) / 2, sel = isSel("axle", ai); for (const sx of [1, -1]) G(a.body).add(mkCyl([sx * tr, a.y ?? 0.5, a.z ?? 0], wh.radius ?? 0.5, wh.width ?? 0.3, 0x4fb89a, { table: "axle", index: ai, field: null, label: `axle ${a.name} on ${a.body}` }, sel)); }); }
   drawSuspension(it, G);
+  drawDriverMarks();
   (it.seat || []).forEach((st, i) => { if (st.eye) G(st.body).add(mkSphere(st.eye, 0xffe066, 0.16, { table: "seat", index: i, field: "eye", label: "driver's eye" }, isSel("seat", i))); });
   (it.hitch || []).forEach((h, i) => { if (h.at) G(h.body).add(mkSphere(h.at, 0x66e0a3, 0.13, { table: "hitch", index: i, field: "at", label: `hitch pin ${h.name || ""}` }, isSel("hitch", i))); });
   if (it.winch && typeof it.winch === "object") {
@@ -1706,7 +1707,7 @@ function splitter(id, key, axis, min, max, dir) {
 }
 function initLayout() {
   splitter("#sp-l", "lw", "x", 180, 520, 1); splitter("#sp-r", "rw", "x", 300, 760, -1); splitter("#sp-b", "bh", "y", 120, 720, -1); splitter("#sp-left", "lh", "y", 90, 520, -1);
-  $("#m-tools").onclick = (e) => menu(e.currentTarget, [{ label: "Controls…", hint: "bindings", run: () => openControls() }, { label: "Scripts…", hint: "step, cab, render", run: () => openScripts() }]);
+  $("#m-tools").onclick = (e) => menu(e.currentTarget, [{ label: "Controls…", hint: "bindings", run: () => openControls() }, { label: "Scripts…", hint: "step, cab, render", run: () => openScripts() }, { label: "Driver rigging…", hint: "hands, feet, wheel", run: () => openDriver() }]);
   $("#m-view").onclick = (e) => {
     const t = (k, label) => ({ label: (L[k] ? "✓  " : "      ") + label, run: () => { L[k] = !L[k]; applyLayout(); } });
     menu(e.currentTarget, [t("left", "Outliner and checks"), t("right", "Properties"), t("bottom", "Bottom panel"), "-",
@@ -4422,3 +4423,176 @@ if (new URLSearchParams(location.search).has("susptest")) {
     }, 800);
   }, 200);
 }
+
+// ---------------------------------------------------------------- driver rigging: the figure in the seat, its hands and feet on the model's marks
+// A hand or foot goes to a mark: an empty node of the model named <part>_<mark> (cab_wheel_grip_l). This window sets the [[driver]] row, checks every
+// mark against the model, shows where each one is in the viewport, and can find the usual ones by their names.
+const DRIVER_CLIPS = ["Drive_Dozer", "Drive_Hauler", "Drive_Truck"];
+const DRIVER_BONES = ["LeftArm", "LeftForeArm", "LeftHand", "LeftHandThumb1", "LeftHandThumb2", "LeftHandThumb3", "RightArm", "RightForeArm", "RightHand", "RightHandThumb1", "RightHandThumb2", "RightHandThumb3"];
+const DRIVER_COLORS = { lh: 0x4da3ff, rh: 0x4dffe0, lf: 0x7be06f, rf: 0xd8e65a, cross: 0xff9a3c, shift: 0xc678dd };
+S.showDriverMarks = true;
+const marksOfPart = (p) => partNames().filter((n) => n.startsWith(p + "_") && n.length > p.length + 1).map((n) => n.slice(p.length + 1));
+const driverRow = () => (item().driver || [])[0];
+const partOrigin = (name) => (S.project.parts || []).find((x) => x.name === name)?.origin;
+// every place the figure is sent, with whether the model has it
+function driverTargets(d) {
+  const out = [], add = (who, color, part, mark) => { if (!part) return; const name = mark ? `${part}_${mark}` : part; out.push({ who, color, part, mark, name, ok: !partNames().length || partNames().includes(name), partOk: !partNames().length || partNames().includes(part) }); };
+  (d.hands || []).forEach((h, i) => { add(i ? "right hand" : "left hand", i ? "rh" : "lh", h.part, h.mark); if (h.shift) add("shift lever", "shift", h.shift.part, "grip"); });
+  (d.feet || []).forEach((f, i) => { add(i ? "right foot" : "left foot", i ? "rf" : "lf", f.part, f.mark); if (f.cross) add((i ? "right" : "left") + " foot, crossing to", "cross", f.cross.part, f.cross.mark); });
+  return out;
+}
+function drawDriverMarks() {
+  if (!S.showDriverMarks || !S.floats || !S.floats.driver || !S.floats.driver.el.isConnected) return;
+  const d = driverRow(); if (!d) return;
+  for (const t of driverTargets(d)) {
+    const o = partOrigin(t.name); if (!o) continue;
+    const m = new THREE.Mesh(new THREE.SphereGeometry(0.035, 12, 10), new THREE.MeshBasicMaterial({ color: DRIVER_COLORS[t.color], depthTest: false })); m.position.set(...o); m.renderOrder = 9; overlayGroup.add(m);
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.05, 0.062, 24), new THREE.MeshBasicMaterial({ color: DRIVER_COLORS[t.color], depthTest: false, side: THREE.DoubleSide, transparent: true, opacity: 0.8 })); ring.position.set(...o); ring.renderOrder = 9; overlayGroup.add(ring);
+  }
+}
+// the usual marks, found by name: the wheel's grip_l / grip_r (or its knob), levers and sticks with a grip or knob, pedals with a pad, a shifter
+function detectDriver() {
+  const it = item(), parts = partNames(), notes = [], mk = marksOfPart;
+  const seat = (it.seat || [])[0], row = { seat: seat ? seat.name : "", clip: "", on: (seat && seat.part) || parts.find((p) => /^cab_seat/.test(p) && !mk(p).length) || "", hands: [{}, {}], feet: [{}, {}] };
+  row.clip = (it.road_drive || []).length ? "Drive_Truck" : (it.track_pair || []).length ? "Drive_Dozer" : (it.wheel_drive || []).length ? "Drive_Hauler" : "Drive_Truck";
+  notes.push(`Clip ${row.clip}, from the drive this machine has.`);
+  const wheel = parts.find((p) => /^cab_.*wheel$|^cab_steer/.test(p) && mk(p).length);
+  const levers = parts.filter((p) => /^cab_.*(lever|stick|tiller)/.test(p) && !/_(axis|axis2|knob|grip)/.test(p) && mk(p).some((m) => /^(grip|knob)/.test(m)));
+  const gripOf = (p) => mk(p).find((m) => m === "grip") || mk(p).find((m) => m === "knob") || mk(p).find((m) => /^grip/.test(m));
+  const rim = wheel && mk(wheel).includes("grip_l") && mk(wheel).includes("grip_r");
+  if (rim) { row.hands = [{ part: wheel, mark: "grip_l" }, { part: wheel, mark: "grip_r" }]; notes.push(`Both hands on ${wheel}'s rim (marks grip_l, grip_r).`);
+    const shifter = parts.find((p) => /shifter/.test(p) && mk(p).includes("grip") && !/_(axis|axis2)/.test(p));
+    if (shifter) { row.hands[1].shift = { part: shifter, reach_s: 0.25, throw_s: 0.3, sweep_deg: 16, pull_deg: 6, lift: 0.04 }; notes.push(`Right hand throws ${shifter}.`); }
+    if ((it.road_drive || []).length) { row.rim = { wheel_ratio: 15 }; notes.push("Rim on: the wheel turns with the road drive's steer."); } else notes.push("A rim needs a road drive: none here, so the hands just hold the marks.");
+  } else {
+    const h = [];
+    if (wheel && gripOf(wheel)) { const m = gripOf(wheel); h.push({ part: wheel, mark: m, ...(m === "knob" ? { spinner: true, ball: true } : {}) }); }
+    levers.sort((a, b) => (/tiller|steer/.test(b) ? 1 : 0) - (/tiller|steer/.test(a) ? 1 : 0)); // the steering control takes the left hand
+    for (const l of levers) { if (h.length >= 2) break; const m = gripOf(l); h.push({ part: l, mark: m, ...(m === "knob" ? { ball: true } : {}) }); }
+    row.hands = [h[0] || {}, h[1] || {}]; notes.push(h.length ? `Hands: ${h.map((x) => x.part + "/" + x.mark).join(", ")}.` : "No hand marks found: add empty nodes named <part>_grip or <part>_knob to the model.");
+  }
+  const pedals = parts.filter((p) => /pedal/.test(p) && mk(p).includes("pad")), pick = (re) => pedals.find((p) => re.test(p) && !/_(axis|pad)/.test(p));
+  const accel = pick(/accel|throttle/), brake = pick(/brake/), decel = pick(/decel/);
+  const pad = (p, extra) => ({ part: p, mark: "pad", ...(extra || {}) });
+  row.feet = [decel ? pad(decel) : {}, accel ? pad(accel, brake ? { cross: { part: brake, mark: "pad", lift: 0.05 } } : {}) : brake ? pad(brake) : {}];
+  notes.push(pedals.length ? `Feet: ${[decel && "left on " + decel, accel && "right on " + accel, brake && (accel ? "crossing to " : "right on ") + brake].filter(Boolean).join(", ")}.` : "No pedal pads found: add empty nodes named <pedal>_pad.");
+  return { row, notes };
+}
+function openDriver() { return openFloat("driver", "Driver rigging", { w: 760, h: 640 }, renderDriver, (body, w) => { if (w.sig !== JSON.stringify(driverRow() || null)) w.render(); }); }
+function renderDriver(body, w) {
+  body.textContent = ""; w.sig = JSON.stringify(driverRow() || null);
+  if (!S.project || S.project.source.kind === "none") { body.append(el("div", { class: "empty" }, "Open a model first.")); return; }
+  const it = item(), parts = partNames();
+  if (!it.model) { body.append(el("div", { class: "spad" }, el("div", { class: "help" }, "A driver is drawn from the model: this item has no [model], so there is nothing to rig. Open a model first."))); return; }
+  if (!(it.seat || []).length) { body.append(el("div", { class: "spad" }, el("div", { class: "help" }, "The driver sits in the seat: add a [[seat]] first (Drive tab)."))); return; }
+  const d = driverRow();
+  if (!d) {
+    body.append(el("div", { class: "spad" }, el("div", { class: "help" }, "This item has no driver yet. Create one from the marks the model has, then fix what the report says."),
+      el("div", { class: "row" }, el("button", { class: "primary", onclick: () => { const r = detectDriver(); (item().driver ||= []).push(r.row); changed(); w.notes = r.notes; w.render(); renderPanel(true); } }, "Create the driver from the model"),
+        el("button", { onclick: () => { (item().driver ||= []).push({ seat: it.seat[0].name, clip: "Drive_Truck", on: it.seat[0].part || "", hands: [{}, {}], feet: [{}, {}] }); changed(); w.render(); renderPanel(true); } }, "Start empty"))));
+    return;
+  }
+  d.hands = [d.hands?.[0] || {}, d.hands?.[1] || {}]; d.feet = [d.feet?.[0] || {}, d.feet?.[1] || {}];
+  const upd = () => { changed(); status(); };
+  const opt = (names, cur, blank) => [blank ? el("option", { value: "" }, blank) : null, ...(cur && !names.includes(cur) ? [cur] : []).concat(names).map((n) => el("option", { value: n, selected: n === cur }, n))];
+  const select = (names, cur, onch, blank) => { const s = el("select", {}, ...opt(names, cur, blank)); s.addEventListener("change", () => onch(s.value)); return s; };
+  const num = (v, step, onch, ph) => { const i = el("input", { type: "number", step, value: v ?? "", placeholder: ph || "", style: "width:80px" }); i.addEventListener("input", () => onch(i.value === "" ? undefined : Number(i.value))); return i; };
+  const chk = (label, v, onch, tip) => { const c = el("input", { type: "checkbox" }); c.checked = !!v; c.onchange = () => onch(c.checked); return el("label", { class: "lg", title: tip || "", style: "width:auto;display:inline-flex;gap:4px;align-items:center" }, c, label); };
+  const withMarks = parts.filter((p) => marksOfPart(p).length), plain = parts.filter((p) => !marksOfPart(p).length);
+  const partPick = (cur, onch, blank) => { const s = el("select", {}, blank ? el("option", { value: "" }, blank) : null, el("optgroup", { label: "parts with marks" }, ...opt(withMarks, cur)), el("optgroup", { label: "other parts" }, ...opt(plain, cur))); s.addEventListener("change", () => onch(s.value)); return s; };
+  const markPick = (part, cur, onch) => select(marksOfPart(part), cur, onch, part ? "(mark)" : "(pick a part)");
+  const sec = (t, ...c) => el("div", { class: "dsec" }, el("h3", {}, t), ...c);
+  // ---- the figure
+  const clip = el("input", { type: "text", value: d.clip || "", list: "drvclips", style: "width:200px" }); clip.addEventListener("input", () => { d.clip = clip.value; upd(); });
+  const fig = sec("The figure", el("div", { class: "row" }, el("label", {}, "seat"), select((it.seat || []).map((s) => s.name), d.seat, (v) => { d.seat = v; upd(); })),
+    el("div", { class: "row" }, el("label", {}, "clip"), clip, el("datalist", { id: "drvclips" }, ...DRIVER_CLIPS.map((c) => el("option", { value: c })))),
+    el("div", { class: "row" }, el("label", {}, "sits on"), partPick(d.on, (v) => { d.on = v; upd(); }), el("span", { class: "dim" }, "the seat's part: it needs the seat's spring (travel 0 on a bench)")));
+  // ---- hands
+  const handRow = (i) => {
+    const h = d.hands[i], name = i ? "Right hand" : "Left hand", marks = h.part ? marksOfPart(h.part) : [];
+    const r = el("div", { class: "drow" }, el("b", {}, name), partPick(h.part, (v) => { h.part = v || undefined; const m = marksOfPart(v); if (!m.includes(h.mark)) h.mark = m.find((x) => /^(grip|knob)/.test(x)) || m[0]; changed(); w.render(); }, "(part)"), markPick(h.part, h.mark, (v) => { h.mark = v || undefined; upd(); }),
+      chk("spinner", h.spinner, (v) => { v ? (h.spinner = true) : delete h.spinner; upd(); }, "rides a steering wheel's spinner knob without turning with it"), chk("ball", h.ball, (v) => { v ? (h.ball = true) : delete h.ball; upd(); }, "laid over a ball rather than closed round a bar"));
+    void marks; return r;
+  };
+  const rimOn = !!d.rim, shiftOn = !!d.hands[1].shift;
+  const sh = d.hands[1].shift || {};
+  const shiftBox = el("div", { class: "drow" }, el("b", {}, "Shift lever"), chk("the right hand throws a lever", shiftOn, (v) => { if (v) d.hands[1].shift = { part: "", reach_s: 0.25, throw_s: 0.3, sweep_deg: 16, pull_deg: 6, lift: 0.04 }; else delete d.hands[1].shift; changed(); w.render(); }, "needs a rim"));
+  if (shiftOn) shiftBox.append(partPick(sh.part, (v) => { sh.part = v; upd(); }, "(lever part)"), ...[["reach_s", "reach s", 0.05], ["throw_s", "throw s", 0.05], ["sweep_deg", "sweep °", 1], ["pull_deg", "pull °", 1], ["lift", "lift m", 0.01]].map(([k, l, st]) => el("label", { class: "dim", style: "display:inline-flex;gap:3px;align-items:center" }, l, num(sh[k], st, (v) => { sh[k] = v; upd(); }))));
+  const hands = sec("Hands", handRow(0), handRow(1), shiftBox, el("div", { class: "help" }, "A hand goes to the mark <part>_<mark> of the model. A mark named grip is held round its handle. A shift lever needs the rim, and its part a mark named grip."));
+  // ---- feet
+  const footRow = (i) => {
+    const f = d.feet[i], rest = !f.part;
+    const r = el("div", { class: "drow" }, el("b", {}, i ? "Right foot" : "Left foot"), chk("rests on the floor", rest, (v) => { if (v) d.feet[i] = {}; else d.feet[i] = { part: withMarks.find((p) => marksOfPart(p).includes("pad")) || "", mark: "pad" }; changed(); w.render(); }, "the clip's own place"));
+    if (!rest) {
+      r.append(partPick(f.part, (v) => { f.part = v || undefined; const m = marksOfPart(v); if (!m.includes(f.mark)) f.mark = m.includes("pad") ? "pad" : m[0]; changed(); w.render(); }, "(part)"), markPick(f.part, f.mark, (v) => { f.mark = v || undefined; upd(); }),
+        chk("crosses to a second pedal", !!f.cross, (v) => { if (v) f.cross = { part: "", mark: "pad", lift: 0.05 }; else delete f.cross; changed(); w.render(); }, "steps across while the brake is asked more than the throttle"));
+      if (f.cross) r.append(partPick(f.cross.part, (v) => { f.cross.part = v; const m = marksOfPart(v); if (!m.includes(f.cross.mark)) f.cross.mark = m.includes("pad") ? "pad" : m[0]; changed(); w.render(); }, "(part)"), markPick(f.cross.part, f.cross.mark, (v) => { f.cross.mark = v; upd(); }), el("label", { class: "dim", style: "display:inline-flex;gap:3px;align-items:center" }, "lift m", num(f.cross.lift, 0.01, (v) => { f.cross.lift = v; upd(); })));
+    }
+    return r;
+  };
+  const feet = sec("Feet", footRow(0), footRow(1));
+  // ---- the rim
+  const rim = d.rim || {}, roadOk = (it.road_drive || []).length > 0;
+  const rimBox = sec("Steering wheel rim", el("div", { class: "drow" }, chk("both hands on the wheel's rim, hand over hand", rimOn, (v) => { if (v) d.rim = { wheel_ratio: 15 }; else delete d.rim; changed(); w.render(); renderPanel(true); }, "the wheel turns with the road drive's steer"),
+      rimOn ? el("button", { class: "small", onclick: () => openDataField(d, "rim") }, "All the rim's figures…") : null),
+    !roadOk && rimOn ? el("div", { class: "note warn" }, "A rim needs a [[road_drive]]: the wheel turns with its steer.") : null,
+    rimOn ? el("div", { class: "drow" }, ...[["wheel_ratio", "wheel ratio", 0.1], ["wheel_rate_deg", "rate °/s", 5], ["hand_over_deg", "hand over °", 1], ["hand_down_deg", "hand down °", 1]].map(([k, l, st]) => el("label", { class: "dim", style: "display:inline-flex;gap:3px;align-items:center" }, l, num(rim[k], st, (v) => { v === undefined ? delete d.rim[k] : (d.rim[k] = v); upd(); })))) : null);
+  // ---- the figure's own joints
+  const turns = (d.turns ||= {}); if (!Object.keys(turns).length) delete d.turns;
+  const tbox = el("div", {}), drawTurns = () => {
+    tbox.textContent = ""; const t = d.turns || {};
+    for (const bone of Object.keys(t)) { const row = el("div", { class: "drow" }, el("b", { style: "width:150px" }, bone), ...[0, 1, 2].map((k) => el("label", { class: "dim", style: "display:inline-flex;gap:3px;align-items:center" }, "xyz"[k], num(t[bone][k], 1, (v) => { t[bone][k] = v ?? 0; upd(); }))), el("button", { class: "small danger", onclick: () => { delete d.turns[bone]; if (!Object.keys(d.turns).length) delete d.turns; changed(); drawTurns(); status(); } }, "✕")); tbox.append(row); }
+    const add = el("input", { type: "text", list: "drvbones", placeholder: "joint name", style: "width:170px" });
+    tbox.append(el("div", { class: "drow" }, add, el("datalist", { id: "drvbones" }, ...DRIVER_BONES.map((b) => el("option", { value: b }))), el("button", { class: "small", onclick: () => { const n = add.value.trim(); if (!n) return; if (Object.keys(d.turns || {}).length >= 32) { toast("At most 32 joints.", true); return; } (d.turns ||= {})[n] ||= [0, 0, 0]; changed(); drawTurns(); } }, "+ turn a joint")));
+  };
+  drawTurns();
+  const turnsSec = sec("Joint turns of the figure", el("div", { class: "help" }, "Turns laid on the clip's joints (an arm's before its hand is carried to its hold, a finger's after the hand has closed), degrees about each joint's own x, y, z. At most 32."), tbox);
+  // ---- what the model has
+  const statusBox = el("div", { class: "dstatus" });
+  function status() {
+    const ts = driverTargets(d), bad = ts.filter((t) => !t.ok);
+    statusBox.textContent = ""; statusBox.append(el("div", { class: bad.length ? "dbad" : "dok" }, bad.length ? `${bad.length} of ${ts.length} marks are missing from the model` : `all ${ts.length} marks are in the model`));
+    for (const t of ts) statusBox.append(el("div", { class: "dtarget" + (t.ok ? "" : " bad") }, el("span", { class: "dsw", style: `background:#${DRIVER_COLORS[t.color].toString(16).padStart(6, "0")}` }), el("span", {}, t.who), el("code", {}, t.name), el("span", { class: "dim" }, t.ok ? (partOrigin(t.name) ? "found" : "found (no position known)") : t.partOk ? "no such mark: add an empty node of that name under the part" : "no such part")));
+    if (!ts.length) statusBox.append(el("div", { class: "help" }, "No hand or foot goes to a mark yet."));
+  }
+  status();
+  const tools = el("div", { class: "row stool" }, el("button", { title: "Fill the figure from the marks the model has, by their names", onclick: () => { const r = detectDriver(); const keep = d.turns; Object.keys(d).forEach((k) => delete d[k]); Object.assign(d, r.row); if (keep) d.turns = keep; w.notes = r.notes; changed(); w.render(); renderPanel(true); } }, "Detect from the model"),
+    chk("show the marks in the viewport", S.showDriverMarks, (v) => { S.showDriverMarks = v; buildOverlays(); }), el("span", { class: "sp" }), el("button", { class: "small danger", onclick: () => { item().driver = item().driver.slice(1); if (!item().driver.length) delete item().driver; changed(); w.render(); renderPanel(true); } }, "Remove the driver"));
+  body.append(tools, el("div", { class: "spad drv" }, w.notes && w.notes.length ? el("div", { class: "note ok" }, el("b", {}, "Detected: "), w.notes.join(" ")) : null, fig, hands, feet, rimBox, turnsSec, sec("What the model has", statusBox)));
+}
+// test hook: ?drivertest drives the rigging window and compares detection with the developers' own rig
+if (new URLSearchParams(location.search).has("drivertest")) {
+  const t = setInterval(() => {
+    if (!S.scene || !S.project) return; clearInterval(t);
+    setTimeout(async () => {
+      const out = [], errs = [], wait = (ms = 150) => new Promise((r) => setTimeout(r, ms));
+      const strip = (d) => { const c = JSON.parse(JSON.stringify(d)); delete c.turns; if (c.rim) c.rim = {}; return c; }; // the rim's figures are tuned by hand: only that there is one is compared
+      try {
+        const orig = JSON.parse(JSON.stringify(driverRow())); const w = openDriver(); await wait(300);
+        out.push(`window rows: ${w.el.querySelectorAll(".drow").length}; marks status: "${w.el.querySelector(".dstatus .dok, .dstatus .dbad")?.textContent}"; target rows ${w.el.querySelectorAll(".dtarget").length}`);
+        const marks = () => { let k = 0; overlayGroup.traverse((o) => { if (o.renderOrder === 9 && o.geometry?.type === "SphereGeometry") k++; }); return k; };
+        buildOverlays(); out.push(`markers in the viewport: ${marks()} (of ${driverTargets(orig).length} targets)`);
+        // a wrong mark is reported, and the checker says so too
+        const d = driverRow(); const was = d.hands[0].mark; d.hands[0].mark = "nope"; changed(); await wait(200); w.render(); await wait(200);
+        out.push(`broken mark: "${w.el.querySelector(".dstatus .dbad")?.textContent}"; row marked bad: ${w.el.querySelectorAll(".dtarget.bad").length}`);
+        await pushProjectNow(); out.push(`checker: ${S.findings.filter((f) => f.where === "driver").map((f) => f.msg.slice(0, 90)).join(" | ") || "nothing"}`);
+        d.hands[0].mark = was; changed(false);
+        // detect, and compare with what the developers wrote
+        item().driver = [JSON.parse(JSON.stringify(orig))]; const r = detectDriver();
+        const same = JSON.stringify(strip(r.row)) === JSON.stringify(strip(orig));
+        out.push(`detected equals the developers' driver: ${same}`);
+        if (!same) { out.push(`  developers: ${JSON.stringify(strip(orig))}`); out.push(`  detected:   ${JSON.stringify(r.row)}`); }
+        out.push(`notes: ${r.notes.join(" ")}`);
+        // create from nothing through the window
+        delete item().driver; changed(); w.render(); await wait(200);
+        [...w.el.querySelectorAll("button")].find((b) => /Create the driver/.test(b.textContent)).click(); await wait(300);
+        out.push(`created through the button: ${!!driverRow()}; clip ${driverRow()?.clip}; hands ${driverRow()?.hands.map((h) => h.part + "/" + h.mark).join(", ")}`);
+        await pushProjectNow(); out.push(`checker on the created driver: ${S.findings.filter((f) => f.where.startsWith("driver")).length} findings`);
+        item().driver = [orig]; changed(false); w.close(); buildOverlays(); out.push(`window closed: markers ${marks()}`);
+      } catch (e) { errs.push(e.stack || String(e)); }
+      const pre = document.createElement("pre"); pre.id = "drivertest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
+    }, 900);
+  }, 200);
+}
+// test hook: ?driverwin opens the Driver rigging window (for a screenshot)
+if (new URLSearchParams(location.search).has("driverwin")) { const t = setInterval(() => { if (!S.scene || !S.project) return; clearInterval(t); setTimeout(() => openDriver(), 700); }, 200); }

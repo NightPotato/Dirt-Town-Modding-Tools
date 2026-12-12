@@ -194,6 +194,16 @@ Other rows the truck uses, all under **Drive** and **Extras**: **Passenger seats
 
 With **keep prompting for the next input** on, it moves on to the next empty binding by itself; **Esc** or **Cancel** stops. Press a button on a gamepad once so the browser notices it. Rows can be reordered (the order is the control channel order, 32 at most), renamed and given new ends. Binding texts follow the game's README, and a text the game cannot read leaves that device unbound.
 
+### Rigging the driver
+
+**Tools → Driver rigging…** sets up the figure the game draws in the seat. It needs a model and a seat. A hand or foot is sent to a **mark**: an empty node of the model named `<part>_<mark>` (the steering wheel's `cab_wheel_grip_l`, a pedal's `cab_pedal_brake_pad`). The window has:
+
+* **Detect from the model** (or *Create the driver from the model* when there is none): finds the usual marks by their names, the wheel's `grip_l` / `grip_r` (or its `knob`), levers and sticks with a `grip` or `knob`, pedals with a `pad`, a shifter, and picks the clip from the drive the machine has. Run on the developers' three examples (dozer, hauler, truck) it rebuilds their hand-written drivers exactly, apart from the rim's figures, which are tuned by hand.
+* **The figure**: seat, clip, and the part it sits on. **Hands**: a part and a mark each, *spinner* and *ball*, and the right hand's **shift lever**. **Feet**: resting on the floor, or a pedal and a mark, with an optional crossing to a second pedal. **Steering wheel rim**: both hands on the rim, with the main figures (**All the rim's figures…** opens the rest). **Joint turns**: the figure's own joints (an arm, a thumb), degrees about x, y, z.
+* **What the model has**: every target with a tick or the reason it fails (no such part, or no such mark and the node to add), and each one drawn as a coloured dot in the viewport while the window is open (left hand blue, right hand cyan, feet green and yellow, a crossing orange, the shift lever purple; switch it off in the window).
+
+The checker makes the same test: a hand or foot whose part or mark the model lacks is an error naming the node to add.
+
 ## 10. Paint areas and colours
 
 The game has no textures. Every material is in a **slot** (paint, trim, rubber, steel ...), and a **paint area** is a colour the player can repaint. Materials in the same area change together.

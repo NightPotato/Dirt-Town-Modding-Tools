@@ -876,6 +876,23 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
         if let (Some(st), Some(on)) = (seats.first(), d["on"].as_str()) {
             if st["part"].as_str() != Some(on) || st.get("spring").is_none() { o.err("driver", "the driver's on is the seat's part, which needs the seat's spring (of travel = 0 on a bench that has none)".into()); }
         }
+        // every hand and foot goes to a mark of the model: a part named <part>_<mark>
+        let mark_problem = |what: &str, part: &str, mark: &str| -> Option<String> {
+            if ctx.parts.is_empty() { return None; }
+            if !part_known(part) { return Some(format!("{}: part '{}' names no part of the model", what, part)); }
+            if !mark.is_empty() && !part_known(&format!("{}_{}", part, mark)) { return Some(format!("{}: the model has no mark '{}_{}' (the point it goes to): add an empty node of that name under the part", what, part, mark)); }
+            None
+        };
+        for (side, h) in arr(d, "hands").iter().enumerate() {
+            let w = if side == 0 { "the left hand" } else { "the right hand" };
+            if let Some(p) = h["part"].as_str() { if let Some(m) = mark_problem(w, p, h["mark"].as_str().unwrap_or("")) { o.err("driver", m); } }
+            if let Some(sp) = h["shift"]["part"].as_str() { if let Some(m) = mark_problem("the shift lever", sp, "grip") { o.err("driver", m); } }
+        }
+        for (side, f) in arr(d, "feet").iter().enumerate() {
+            let w = if side == 0 { "the left foot" } else { "the right foot" };
+            if let Some(p) = f["part"].as_str() { if let Some(m) = mark_problem(w, p, f["mark"].as_str().unwrap_or("")) { o.err("driver", m); } }
+            if let Some(p) = f["cross"]["part"].as_str() { if let Some(m) = mark_problem(&format!("{}'s cross step", w), p, f["cross"]["mark"].as_str().unwrap_or("")) { o.err("driver", m); } }
+        }
         let rim = d.get("rim").is_some();
         if rim && roads.is_empty() { o.err("driver", "the driver's rim needs a [[road_drive]]: the wheel turns with its steer".into()); }
         if rim {
@@ -1288,4 +1305,27 @@ mod branch_tests {
         assert!(!errs_on("articulated_hauler", "staging2", two).iter().any(|x| x.contains("at most 1")));
     }
     #[test] fn an_unknown_branch_is_the_newest() { let e = errs_on("flatbed_truck", "nonsense", |_| {}); assert!(e == ["SKIP"] || e.is_empty(), "{:?}", e); }
+}
+
+#[cfg(test)]
+mod driver_mark_tests {
+    use super::*;
+    use serde_json::json;
+    fn errs(parts: &[&str], hands: Value) -> Vec<String> {
+        let dir = Path::new("../../Ref/official/examples_f2/flatbed_truck"); if !dir.is_dir() { return vec!["SKIP".into()]; }
+        let mt: toml::Value = std::fs::read_to_string(dir.join("mod.toml")).unwrap().parse().unwrap(); let mt = serde_json::to_value(&mt).unwrap();
+        let id = mt["item"][0]["id"].as_str().unwrap().to_string();
+        let it: toml::Value = std::fs::read_to_string(dir.join(mt["item"][0]["file"].as_str().unwrap())).unwrap().parse().unwrap();
+        let mut item = serde_json::to_value(&it).unwrap(); item["driver"][0]["hands"] = hands;
+        let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap(); let files = HashMap::new();
+        let ps = parts.iter().map(|n| PartInfo { name: n.to_string(), parent: None }).collect();
+        let ctx = Ctx { schema: &schema, parts: ps, areas: None, mod_dir: Some(dir), files: &files, branch: "staging2" };
+        check(&item, &mt, &id, &ctx).iter().filter(|x| x["level"] == "error" && x["where"] == "driver").map(|x| x["msg"].as_str().unwrap().to_string()).collect()
+    }
+    fn has(e: &[String], n: &str) -> bool { e == ["SKIP"] || e.iter().any(|x| x.contains(n)) }
+    const HANDS: fn() -> Value = || json!([{"part": "cab_wheel", "mark": "grip_l"}, {"part": "cab_wheel", "mark": "grip_r"}]);
+    #[test] fn marks_that_exist_pass() { let e = errs(&["cab_wheel", "cab_wheel_grip_l", "cab_wheel_grip_r", "cab_shifter", "cab_shifter_grip", "cab_pedal_throttle", "cab_pedal_throttle_pad", "cab_pedal_brake", "cab_pedal_brake_pad", "cab_seat"], HANDS()); assert!(e == ["SKIP"] || e.iter().all(|x| !x.contains("mark")), "{:?}", e); }
+    #[test] fn a_missing_mark_is_named() { assert!(has(&errs(&["cab_wheel", "cab_wheel_grip_l"], HANDS()), "no mark 'cab_wheel_grip_r'")); }
+    #[test] fn a_missing_part_is_named() { assert!(has(&errs(&["cab_seat"], HANDS()), "names no part of the model")); }
+    #[test] fn no_model_parts_known_means_no_check() { let e = errs(&[], HANDS()); assert!(e == ["SKIP"] || e.iter().all(|x| !x.contains("mark")), "{:?}", e); }
 }
