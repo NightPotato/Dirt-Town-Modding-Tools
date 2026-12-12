@@ -541,6 +541,58 @@ function ramTable() {
   return wrap;
 }
 
+// ---- suspension: where a strut is fixed and how far its wheel travels, a tyre's give, a bogie's pivot and the swing of its beams
+// Reading of the README: an axle's y is where a strut is fixed to the body, and the wheel hangs below it by between suspension_min and suspension_max
+// (the game puts it somewhere in that range by the spring); a tyre-mounted wheel's hub is fixed at y and the tyre's own give is its spring.
+S.showSuspension = localStorage.getItem("dt-show-susp") === "1";
+function suspensionFacts() {
+  const it = item(), wh = it.wheels || {}, f = { smin: wh.suspension_min ?? 0.05, smax: wh.suspension_max ?? 0.35, R: wh.radius ?? 0.5, rim: wh.rim_radius ?? 0.3, lines: [] };
+  const struts = (it.axle || []).filter((a) => (a.mount || "strut") === "strut").length, tyres = (it.axle || []).length - struts;
+  if (struts) f.lines.push(`strut axles ${struts}: the wheel hangs ${f.smin}–${f.smax} m below the strut's top`);
+  if (tyres) f.lines.push(`tyre-mounted axles ${tyres}: the tyre gives between rim ${f.rim} m and radius ${f.R} m`);
+  for (const b of it.bogie || []) { const A = (n) => (it.axle || []).find((a) => a.name === n); const [a1, a2] = (b.axles || []).map(A); if (a1 && a2) { const L = Math.hypot((a1.z ?? 0) - (a2.z ?? 0), (a1.y ?? 0) - (a2.y ?? 0)); f.lines.push(`bogie ${b.name}: beams turn ±${b.pitch_max_deg}°, each hub rises or falls up to ${(L / 2 * Math.sin((b.pitch_max_deg || 0) * Math.PI / 180)).toFixed(2)} m`); } }
+  return f;
+}
+function drawSuspension(it, G) {
+  const sel = S.selOverlay, anySel = !!sel && ["axle", "wheels", "bogie"].includes(sel.table);
+  if (!S.showSuspension && !anySel) { const l = $("#suspleg"); if (l) l.hidden = true; return; }
+  const f = suspensionFacts(), Rg = f.R;
+  const ring = (g, x, y, z, r, color, op) => { // a wheel seen from the side: a circle in the y-z plane
+    const pts = []; for (let i = 0; i <= 40; i++) { const a = (i / 40) * Math.PI * 2; pts.push(new THREE.Vector3(x, y + Math.sin(a) * r, z + Math.cos(a) * r)); }
+    const ln = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true, opacity: op })); ln.renderOrder = 7; g.add(ln);
+  };
+  const seg = (g, a, b, color, op = 0.95) => { const ln = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...a), new THREE.Vector3(...b)]), new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true, opacity: op })); ln.renderOrder = 7; g.add(ln); };
+  const dot = (g, p, color, r) => { const m = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 10), new THREE.MeshBasicMaterial({ color, depthTest: false })); m.position.set(...p); m.renderOrder = 8; g.add(m); };
+  (it.axle || []).forEach((a, ai) => {
+    if (!S.showSuspension && !(sel && sel.table === "axle" && sel.index === ai) && !(sel && sel.table === "wheels")) return;
+    const g = G(a.body), tr = (a.track ?? 2) / 2, y = a.y ?? 0.5, z = a.z ?? 0, strut = (a.mount || "strut") === "strut";
+    for (const sx of [1, -1]) {
+      const x = sx * tr;
+      if (strut) {
+        seg(g, [x, y, z], [x, y - f.smax, z], 0x56d4dd);                                   // the strut, from where it is fixed to its longest
+        seg(g, [x - 0.08, y - f.smin, z], [x + 0.08, y - f.smin, z], 0x56d4dd);          // its shortest (the wheel is closest to the body)
+        seg(g, [x - 0.08, y - f.smax, z], [x + 0.08, y - f.smax, z], 0x56d4dd);          // its longest
+        dot(g, [x, y, z], 0x56d4dd, 0.06);                                                // where it is fixed
+        ring(g, x, y - f.smin, z, Rg, 0x56d4dd, 0.45); ring(g, x, y - f.smax, z, Rg, 0x56d4dd, 0.45); // the wheel at both ends of its travel
+      } else {
+        ring(g, x, y, z, Rg, 0xffa94d, 0.9); ring(g, x, y, z, f.rim, 0xffa94d, 0.55);  // the tyre, and the rim where its give stops
+        dot(g, [x, y, z], 0xffa94d, 0.05);
+      }
+    }
+  });
+  (it.bogie || []).forEach((b) => {
+    const A = (n) => (it.axle || []).find((x) => x.name === n), [a1, a2] = (b.axles || []).map(A); if (!a1 || !a2) return;
+    const on = S.showSuspension || (sel && sel.table === "axle" && [a1, a2].some((x) => x === (it.axle || [])[sel.index])); if (!on) return;
+    const g = G(a1.body), th = ((b.pitch_max_deg || 0) * Math.PI) / 180, tr = (a1.track ?? 2) / 2;
+    for (const sx of [1, -1]) {
+      const x = sx * tr, p1 = [x, a1.y ?? 0, a1.z ?? 0], p2 = [x, a2.y ?? 0, a2.z ?? 0], pv = [x, (p1[1] + p2[1]) / 2, (p1[2] + p2[2]) / 2];
+      seg(g, p1, p2, 0xc678dd); dot(g, pv, 0xc678dd, 0.09);                                // the beam at rest, and its pivot
+      for (const sgn of [1, -1]) { const t = sgn * th, rot = (p) => { const dy = p[1] - pv[1], dz = p[2] - pv[2]; return [x, pv[1] + dy * Math.cos(t) - dz * Math.sin(t), pv[2] + dy * Math.sin(t) + dz * Math.cos(t)]; };
+        seg(g, rot(p1), rot(p2), 0xc678dd, 0.5); }                                        // the beam at either stop
+    }
+  });
+  const l = $("#suspleg"); if (l) { l.hidden = !f.lines.length; l.textContent = f.lines.join("\n"); }
+}
 function buildOverlays() {
   overlayGroup.clear(); olPick.length = 0;
   S.poseMats = S.project ? computePose() : new Map();
@@ -591,6 +643,7 @@ function buildOverlays() {
   });
   // wheels: a mirrored pair on each axle, standing on the body the axle is fixed to
   { const wh = it.wheels || {}; (it.axle || []).forEach((a, ai) => { const tr = (a.track ?? 2) / 2, sel = isSel("axle", ai); for (const sx of [1, -1]) G(a.body).add(mkCyl([sx * tr, a.y ?? 0.5, a.z ?? 0], wh.radius ?? 0.5, wh.width ?? 0.3, 0x4fb89a, { table: "axle", index: ai, field: null, label: `axle ${a.name} on ${a.body}` }, sel)); }); }
+  drawSuspension(it, G);
   (it.seat || []).forEach((st, i) => { if (st.eye) G(st.body).add(mkSphere(st.eye, 0xffe066, 0.16, { table: "seat", index: i, field: "eye", label: "driver's eye" }, isSel("seat", i))); });
   (it.hitch || []).forEach((h, i) => { if (h.at) G(h.body).add(mkSphere(h.at, 0x66e0a3, 0.13, { table: "hitch", index: i, field: "at", label: `hitch pin ${h.name || ""}` }, isSel("hitch", i))); });
   if (it.winch && typeof it.winch === "object") {
@@ -3155,8 +3208,9 @@ addEventListener("beforeunload", (e) => { if (dirty) { e.preventDefault(); e.ret
   const ex = el("input", { type: "checkbox" }); ex.onchange = () => { S.showExcluded = ex.checked; applyObjectStyles(); };
   const ov = el("input", { type: "checkbox", checked: true }); ov.onchange = () => { S.showOverlays = ov.checked; buildOverlays(); };
   const sn = el("input", { type: "checkbox", checked: S.snapShapes }); sn.onchange = () => { S.snapShapes = sn.checked; localStorage.setItem("dt-snap-shapes", sn.checked ? "1" : "0"); toast(sn.checked ? "Dragging snaps to the other shapes' faces, edges and centres (Alt turns it off for one drag)." : "Snapping to shapes is off (Alt turns it on for one drag)."); };
+  const su = el("input", { type: "checkbox", checked: S.showSuspension }); su.onchange = () => { S.showSuspension = su.checked; localStorage.setItem("dt-show-susp", su.checked ? "1" : "0"); buildOverlays(); };
   const gr = el("input", { type: "checkbox", checked: true }); gr.onchange = () => { grid.visible = axes.visible = gr.checked; redraw(); };
-  vb.append(mode, el("label", {}, ex, "left-out"), el("label", {}, ov, "boxes"), el("label", { title: "Dragging a box or a point snaps to the faces, edges and centres of the other shapes. Alt flips it for one drag." }, sn, "snap"), el("label", {}, gr, "grid"),
+  vb.append(mode, el("label", {}, ex, "left-out"), el("label", {}, ov, "boxes"), el("label", { title: "Show each strut's travel, a tyre's give, and a bogie's pivot and swing" }, su, "suspension"), el("label", { title: "Dragging a box or a point snaps to the faces, edges and centres of the other shapes. Alt flips it for one drag." }, sn, "snap"), el("label", {}, gr, "grid"),
     el("button", { class: "small", title: "Put every joint back to 0", onclick: () => { S.pose = {}; buildOverlays(); renderChecks(); } }, "Rest pose"),
     el("button", { class: "small", onclick: () => { S.sel.size ? frameBox(selectionBox()) : frameAll(); } }, "Frame"), el("button", { class: "small", id: "vb-showall", hidden: true, onclick: showAll }, "Show all"));
   const views = { Back: [0, 0.15], Side: [Math.PI / 2, 0.1], Top: [0, 1.5], Front: [Math.PI, 0.15] };
@@ -3646,8 +3700,9 @@ if (new URLSearchParams(location.search).has("shapetest")) {
 // test hooks: ?select=table:index opens that row's properties; ?selpart=a,b selects parts
 {
   const q = new URLSearchParams(location.search);
-  if (q.has("select") || q.has("selpart")) { const t = setInterval(() => { if (!S.scene || !S.project) return; clearInterval(t); setTimeout(() => {
+  if (q.has("select") || q.has("selpart") || q.has("yaw") || q.has("susp")) { const t = setInterval(() => { if (!S.scene || !S.project) return; clearInterval(t); setTimeout(() => {
     if (q.get("select")) { const [tb, ix] = q.get("select").split(":"); selectItem(tb, Number(ix)); }
+    if (q.has("susp")) { S.showSuspension = true; buildOverlays(); }
     if (q.has("yaw")) { orbit.yaw = Number(q.get("yaw")); orbit.pitch = Number(q.get("pitch") || 0.15); if (q.has("dist")) orbit.dist = Number(q.get("dist")); redraw(); }
     if (q.get("selpart")) setSelection(q.get("selpart").split(","), false);
   }, 700); }, 200); }
@@ -4347,3 +4402,23 @@ if (new URLSearchParams(location.search).has("importtest")) setTimeout(async () 
   } catch (e) { errs.push(e.stack || String(e)); }
   const pre = document.createElement("pre"); pre.id = "importtest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
 }, 1200);
+// test hook: ?susptest counts what the suspension view draws, off and on
+if (new URLSearchParams(location.search).has("susptest")) {
+  const t = setInterval(() => {
+    if (!S.scene || !S.project) return; clearInterval(t);
+    setTimeout(async () => {
+      const out = [], errs = [];
+      try {
+        const n = () => { let k = 0; overlayGroup.traverse((o) => { if (o.renderOrder >= 7 && o.renderOrder <= 8) k++; }); return k; };
+        S.showSuspension = false; buildOverlays(); const off = n(); S.showSuspension = true; buildOverlays(); const on = n();
+        const it = item(); out.push(`axles ${(it.axle || []).length} (${(it.axle || []).map((a) => a.mount || "strut").join(",")}), bogies ${(it.bogie || []).length}`);
+        out.push(`suspension objects drawn: off ${off}, on ${on}`);
+        out.push(`legend: ${$("#suspleg").textContent.replace(/\n/g, " | ")}`);
+        const f = suspensionFacts(); out.push(`facts: travel ${f.smin}..${f.smax}, R ${f.R}, rim ${f.rim}`);
+        S.showSuspension = false; S.selOverlay = { table: "axle", index: 0, field: "z" }; buildOverlays(); out.push(`one axle selected, switch off: ${n()} objects`);
+        S.selOverlay = null; S.showSuspension = false; buildOverlays();
+      } catch (e) { errs.push(e.stack || String(e)); }
+      const pre = document.createElement("pre"); pre.id = "susptest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
+    }, 800);
+  }, 200);
+}

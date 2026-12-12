@@ -145,6 +145,7 @@ Select a joint in the Outliner (under its child body) or click its point in the 
 * **axis**: the X / Y / Z buttons set the direction the joint turns about (or slides along); *flip* turns it the other way.
 * **Try it** moves the joint in the viewport so you can see the arc. The **Pose** tab (bottom left) has a slider for every joint and a **Rest pose** button. Bodies, their parts, their boxes and tow points all swing.
 * Set `min_deg` / `max_deg` (a hinge's stops) in the form above. Zero is the pose your model is in.
+* **Suspension** (the switch in the viewport bar; it also shows for an axle you select): for each **strut** axle, where the strut is fixed (the axle's `y`), the strut down to its longest, and ghost wheels at both ends of its travel (`suspension_min` to `suspension_max`); for each **tyre-mounted** axle, the tyre and the rim circle inside it, which is how far the tyre can give; for each **bogie**, the pivot between its two axles, the beam at rest and at either stop (`pitch_max_deg`). A few lines at the top of the viewport say the figures. It is drawn from the README's rule that a strut axle's `y` is where the strut is fixed to the body and the wheel hangs below it; where in that range the wheel rests is the game's spring, so the view shows the range, not the rest height.
 * The **ram** that drives this joint is under it: its `rate_deg` is the joint's speed at a full lever, `relief` is the hydraulic pressure limit.
 
 The **Joints & rams** tab at the bottom lists every ram with the time it takes to travel its whole stroke.

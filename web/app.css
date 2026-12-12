@@ -357,3 +357,4 @@ canvas.wave{background:#101116;border-radius:4px;width:160px;height:26px}
 .csec.dropped>summary b{color:#ffb4b4}.csec.changed>summary b{color:#f0d98a}.csec.added>summary b{color:#9ccaf0}.csec.converted>summary b{color:#9be0b4}
 .crow2{display:grid;grid-template-columns:minmax(220px,1fr) minmax(200px,1fr);gap:2px 14px;padding:7px 12px;border-top:1px solid var(--line);font-size:12px}
 .crow2 .cfrom{font-family:ui-monospace,Consolas,monospace;color:var(--fg)}.crow2 .cto{font-family:ui-monospace,Consolas,monospace;color:var(--dim)}.crow2 .cnote{grid-column:1/-1;color:var(--dim);line-height:1.4}
+#suspleg{position:absolute;left:12px;top:50px;font-size:11px;line-height:1.5;white-space:pre;color:#bfe9ee;opacity:.9;pointer-events:none;text-shadow:0 1px 2px #000;z-index:3}
