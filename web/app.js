@@ -495,12 +495,12 @@ function rigPoseMats(base) {
   // a part stands at P (world) with its +z turned to look along dir
   // the turn that lays the part's +z along dir with the frame's up axis as its up (the item's up at rest): no twist about the line
   const basis = (z, hint) => { z = z.clone().normalize(); let x = new THREE.Vector3().crossVectors(hint, z); if (x.lengthSq() < 1e-8) x = new THREE.Vector3().crossVectors(new THREE.Vector3(1, 0, 0), z); x.normalize(); const y = new THREE.Vector3().crossVectors(z, x); return new THREE.Matrix4().makeBasis(x, y, z); };
-  const frameUp = (r) => { const b = item().model?.frames?.[r.frame]?.body; const ax = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }[r.up || "y"] || [0, 1, 0]; return new THREE.Vector3(...ax).transformDirection(b ? bodyMat(b) : new THREE.Matrix4()); };
-  let UP = new THREE.Vector3(0, 1, 0);
-  const look = (name, P, dir) => { const o = obj(name); if (!o?.origin || dir.lengthSq() < 1e-12) return; const a = aimOf(o), org0 = new THREE.Vector3(...o.origin);
-    const R = basis(dir, UP).multiply(basis(a, new THREE.Vector3(0, 1, 0)).invert());
+  const frameUp = (r, rest) => { const b = item().model?.frames?.[r.frame]?.body; const ax = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }[r.up || "y"] || [0, 1, 0]; return new THREE.Vector3(...ax).transformDirection(b && !rest ? bodyMat(b) : new THREE.Matrix4()); };
+  let UP = new THREE.Vector3(0, 1, 0), UP0 = new THREE.Vector3(0, 1, 0); // UP0: the same axis with the body at rest, which is how the part was modelled
+  const look = (name, P, dir, restDir) => { const o = obj(name); if (!o?.origin || dir.lengthSq() < 1e-12) return; const a = aimOf(o); if (restDir && a.dot(restDir) < 0) a.negate(); /* a part modelled with its +z away from the other pin is still laid along the line the way it stood at rest */ const org0 = new THREE.Vector3(...o.origin);
+    const R = basis(dir, UP).multiply(basis(a, UP0).invert());
     const M = new THREE.Matrix4().makeTranslation(P.x, P.y, P.z).multiply(R).multiply(new THREE.Matrix4().makeTranslation(-org0.x, -org0.y, -org0.z)); for (const n of underPart(name)) if (n === name) out.set(n, M); };
-  const pair = (A, B) => { const pa = pin(A), pb = pin(B); if (!pa || !pb) return; S.rigPins.set(A, pa); S.rigPins.set(B, pb); const d = pb.clone().sub(pa); look(A, pa, d); look(B, pb, d.clone().negate()); };
+  const pair = (A, B) => { const pa = pin(A), pb = pin(B); if (!pa || !pb) return; S.rigPins.set(A, pa); S.rigPins.set(B, pb); const d = pb.clone().sub(pa); const oa = org(A), ob = org(B), r0 = oa && ob ? ob.clone().sub(oa) : null; look(A, pa, d, r0); look(B, pb, d.clone().negate(), r0 && r0.clone().negate()); };
   for (const r of rig.tp_linkage || []) {
     const armBody = bindOf(r.arm).body; if (!armBody) continue;
     const MA = bodyMat(armBody), inv = MA.clone().invert(), lug = pin(r.lug), X = [1, 0, 0];
@@ -522,9 +522,9 @@ function rigPoseMats(base) {
     const w3 = (p) => new THREE.Vector3(0, p[0], p[1]).applyMatrix4(MA), Kn = rot2(K0, C, thc);
     look(r.link, w3(Kn), w3(Dn).sub(w3(Kn))); look(r.guide, w3(G), w3(place(F0, th)).sub(w3(G)));
   }
-  for (const r of rig.pinned_ram || []) { UP = frameUp(r); pair(r.barrel, r.rod); if (r.sleeve) { const pa = pin(r.barrel), pb = pin(r.rod); if (pa && pb) look(r.sleeve, pa.clone().add(pb).multiplyScalar(0.5), pb.clone().sub(pa)); } }
-  for (const r of rig.driveshaft || []) { UP = frameUp(r); pair(r.tube, r.slip); }
-  UP = new THREE.Vector3(0, 1, 0);
+  for (const r of rig.pinned_ram || []) { UP = frameUp(r); UP0 = frameUp(r, true); pair(r.barrel, r.rod); if (r.sleeve) { const pa = pin(r.barrel), pb = pin(r.rod); if (pa && pb) look(r.sleeve, pa.clone().add(pb).multiplyScalar(0.5), pb.clone().sub(pa)); } }
+  for (const r of rig.driveshaft || []) { UP = frameUp(r); UP0 = frameUp(r, true); pair(r.tube, r.slip); }
+  UP = new THREE.Vector3(0, 1, 0); UP0 = UP.clone();
   return out;
 }
 function poseModel() {
