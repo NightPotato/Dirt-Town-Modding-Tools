@@ -478,7 +478,7 @@ function rollAxle() {
 }
 function oscillating() { const it = item(), ax = (it.axle || []).find((a) => a.oscillate); return ax || null; }
 function rigPoseMats(base) {
-  const out = new Map(), rig = S.rig, it = item(); if (!rig || !S.scene || !isPosed()) return out;
+  const out = new Map(), rig = S.rig, it = item(); if (!rig || !S.scene) return out; // also at rest: the parts are modelled off to one side and are always laid between their pins
   const objs = S.scene.objects, obj = (n) => objs.find((o) => o.name === n);
   const org = (n) => (obj(n)?.origin ? new THREE.Vector3(...obj(n).origin) : null);
   const pin = (n) => { const o = org(n); return o ? o.clone().applyMatrix4(base(n)) : null; };
@@ -488,19 +488,25 @@ function rigPoseMats(base) {
     return c.length() > 1e-6 ? c.normalize() : new THREE.Vector3(0, 0, 1);
   };
   // a part stands at P (world) with its +z turned to look along dir
+  // the turn that lays the part's +z along dir with the frame's up axis as its up (the item's up at rest): no twist about the line
+  const basis = (z, hint) => { z = z.clone().normalize(); let x = new THREE.Vector3().crossVectors(hint, z); if (x.lengthSq() < 1e-8) x = new THREE.Vector3().crossVectors(new THREE.Vector3(1, 0, 0), z); x.normalize(); const y = new THREE.Vector3().crossVectors(z, x); return new THREE.Matrix4().makeBasis(x, y, z); };
+  const frameUp = (r) => { const b = item().model?.frames?.[r.frame]?.body; const ax = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }[r.up || "y"] || [0, 1, 0]; return new THREE.Vector3(...ax).transformDirection(b ? bodyMat(b) : new THREE.Matrix4()); };
+  let UP = new THREE.Vector3(0, 1, 0);
   const look = (name, P, dir) => { const o = obj(name); if (!o?.origin || dir.lengthSq() < 1e-12) return; const a = aimOf(o), org0 = new THREE.Vector3(...o.origin);
-    const R = new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion().setFromUnitVectors(a, dir.clone().normalize()));
+    const R = basis(dir, UP).multiply(basis(a, new THREE.Vector3(0, 1, 0)).invert());
     const M = new THREE.Matrix4().makeTranslation(P.x, P.y, P.z).multiply(R).multiply(new THREE.Matrix4().makeTranslation(-org0.x, -org0.y, -org0.z)); for (const n of underPart(name)) if (n === name) out.set(n, M); };
   const pair = (A, B) => { const pa = pin(A), pb = pin(B); if (!pa || !pb) return; const d = pb.clone().sub(pa); look(A, pa, d); look(B, pb, d.clone().negate()); };
-  for (const r of rig.pinned_ram || []) { pair(r.barrel, r.rod); if (r.sleeve) { const pa = pin(r.barrel), pb = pin(r.rod); if (pa && pb) look(r.sleeve, pa.clone().add(pb).multiplyScalar(0.5), pb.clone().sub(pa)); } }
-  for (const r of rig.driveshaft || []) pair(r.tube, r.slip);
+  for (const r of rig.pinned_ram || []) { UP = frameUp(r); pair(r.barrel, r.rod); if (r.sleeve) { const pa = pin(r.barrel), pb = pin(r.rod); if (pa && pb) look(r.sleeve, pa.clone().add(pb).multiplyScalar(0.5), pb.clone().sub(pa)); } }
+  for (const r of rig.driveshaft || []) { UP = frameUp(r); pair(r.tube, r.slip); }
+  UP = new THREE.Vector3(0, 1, 0);
   for (const r of rig.tp_linkage || []) {
     const armBody = bindOf(r.arm).body; if (!armBody) continue;
     const MA = bodyMat(armBody), inv = MA.clone().invert(), lug = pin(r.lug), X = [1, 0, 0];
     const need = [r.dogbone, r.dog_lug, r.dog_front, r.crank, r.link, r.guide].map(org); if (!lug || need.some((v) => !v)) continue;
     const planeAngle = (c, from, to) => { const f = from.clone().sub(c), t = to.clone().sub(c); return ((Math.atan2(t.z, t.y) - Math.atan2(f.z, f.y)) * 180) / Math.PI; };
     // the dog-bone turns on the arm about x until its lug pin is where the bucket's pin stands
-    const dDeg = planeAngle(org(r.dogbone), org(r.dog_lug), lug.clone().applyMatrix4(inv)), Mdog = MA.clone().multiply(rotAbout(X, dDeg, org(r.dogbone).toArray()));
+    // turned by how far the bucket's pin has moved from where the model stands it, so the model at rest is untouched
+    const dDeg = planeAngle(org(r.dogbone), org(r.dog_lug), lug.clone().applyMatrix4(inv)) - planeAngle(org(r.dogbone), org(r.dog_lug), org(r.lug)), Mdog = MA.clone().multiply(rotAbout(X, dDeg, org(r.dogbone).toArray()));
     for (const n of underPart(r.dogbone)) out.set(n, Mdog);
     const dogFrontA = org(r.dog_front).clone().applyMatrix4(rotAbout(X, dDeg, org(r.dogbone).toArray())), L0 = org(r.link).distanceTo(org(r.dog_front)), c2 = org(r.crank);
     // the crank turns until the long link, which keeps its length, reaches the dog-bone's pin
@@ -4980,6 +4986,8 @@ if (new URLSearchParams(location.search).has("newitemtest")) {
     }, 1200);
   }, 200);
 }
+// test hook: ?objtest=name prints a scene object's fields
+if (new URLSearchParams(location.search).has("objtest")) { const t = setInterval(() => { if (!S.scene) return; clearInterval(t); setTimeout(() => { const n = new URLSearchParams(location.search).get("objtest"); const o = S.scene.objects.find((x) => x.name === n); const pre = document.createElement("pre"); pre.id = "objtest"; pre.textContent = JSON.stringify(o, (k, v) => (Array.isArray(v) && v.length > 24 ? "[" + v.length + " items]" : v)); document.body.append(pre); }, 500); }, 200); }
 // test hook: ?rigtest reports what the rigging preview marks
 if (new URLSearchParams(location.search).has("rigtest")) {
   const t = setInterval(() => {
