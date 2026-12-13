@@ -706,7 +706,8 @@ function buildOverlays() {
     for (const sx of [1, -1]) G(bs[0]?.name).add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(sx * (t.x || 1), y - r, z0), new THREE.Vector3(sx * (t.x || 1), y - r, z1)]), matLine(0x56d4dd)));
   });
   // wheels: a mirrored pair on each axle, standing on the body the axle is fixed to
-  { const wh = it.wheels || {}; (boxes ? it.axle || [] : []).forEach((a, ai) => { const tr = (a.track ?? 2) / 2, sel = isSel("axle", ai); for (const sx of [1, -1]) G(a.body).add(mkCyl([sx * tr, a.y ?? 0.5, a.z ?? 0], wh.radius ?? 0.5, wh.width ?? 0.3, 0x4fb89a, { table: "axle", index: ai, field: null, label: `axle ${a.name} on ${a.body}` }, sel)); }); }
+  { const wh = it.wheels || {}; (boxes ? it.axle || [] : []).forEach((a, ai) => { const tr = (a.track ?? 2) / 2, sel = isSel("axle", ai); { const swing = a.oscillate ? S.pose["axle." + a.name] || 0 : 0, grp = new THREE.Group(); if (swing) { const pin = (S.rig?.beam || [])[0]?.at || [0, a.y ?? 0.5, a.z ?? 0]; grp.matrixAutoUpdate = false; grp.matrix.copy(rotAbout([0, 1, 0], swing, pin)); grp.matrixWorldNeedsUpdate = true; } G(a.body).add(grp);
+      for (const sx of [1, -1]) grp.add(mkCyl([sx * tr, a.y ?? 0.5, a.z ?? 0], wh.radius ?? 0.5, wh.width ?? 0.3, 0x4fb89a, { table: "axle", index: ai, field: null, label: `axle ${a.name} on ${a.body}` }, sel)); } }); }
   drawSuspension(it, G);
   drawDriverMarks();
   drawRigPreview(it, G);
@@ -4716,7 +4717,7 @@ if (new URLSearchParams(location.search).has("posetest")) {
         for (const r of S.rig?.pinned_ram || []) { const b = P(r.barrel), d = P(r.rod); out.push(`${r.barrel} -> ${r.rod}: pins ${b && d ? b.distanceTo(d).toFixed(3) : "?"} apart`); }
         out.push("tp: " + (S.rig?.tp_linkage || []).map((r) => `lug ${P(r.lug)?.toArray().map((x) => x.toFixed(2))} dog_lug ${P(r.dog_lug)?.toArray().map((x) => x.toFixed(2))}`).join(" | "));
         const pickRow = (r) => ({ barrel: P(r.barrel), rod: P(r.rod) });
-        void pickRow; out.push("rolled axle: " + (oscillating()?.name || "none")); for (const n of ["wheel_fr", "wheel_fl", "wheel_rr", "wheel_rl", "rear_axle"]) out.push(n + " at " + P(n)?.toArray().map((x) => x.toFixed(2)));
+        void pickRow; out.push("rolled axle: " + (oscillating()?.name || "none")); overlayGroup.updateMatrixWorld(true); for (const m of olPick.filter((x) => x.userData.table === "axle")) out.push("collider " + m.userData.label + " at " + m.getWorldPosition(new THREE.Vector3()).toArray().map((x) => x.toFixed(2))); for (const n of ["wheel_fr", "wheel_fl", "wheel_rr", "wheel_rl", "rear_axle"]) out.push(n + " at " + P(n)?.toArray().map((x) => x.toFixed(2)));
       } catch (e) { errs.push(String(e.stack || e)); }
       const pre = document.createElement("pre"); pre.id = "posetest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
     }, 800);
