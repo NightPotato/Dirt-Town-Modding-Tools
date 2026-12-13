@@ -313,7 +313,7 @@ function computePose() {
     let M = new THREE.Matrix4();
     if (j.kind === "hinge" && j.axis && j.at) M = rotAbout(j.axis, S.pose[j.name] || 0, j.at);
     else if (j.kind === "slider" && j.axis) { const a = new THREE.Vector3(...j.axis).normalize().multiplyScalar(S.pose[j.name] || 0); M = new THREE.Matrix4().makeTranslation(a.x, a.y, a.z); }
-    else if ((j.kind === "gimbal" || j.kind === "articulation") && j.at) for (const ax of j.axes || []) if (!ax.set) M = M.multiply(rotAbout(ax.axis, S.pose[`${j.name}.${ax.name}`] || 0, j.at));
+    else if ((j.kind === "gimbal" || j.kind === "articulation") && j.at) for (const ax of j.axes || []) { const ang = ax.set ? (ax.reads ? S.pose[ax.reads] || 0 : 0) : S.pose[`${j.name}.${ax.name}`] || 0; if (ang) M = M.multiply(rotAbout(ax.axis, ang, j.at)); }
     mats.set(j.child, pm.clone().multiply(M));
   }
   return mats;
@@ -331,7 +331,6 @@ function rigBindings() {
   };
   const set = (part, body) => { if (part && body) map.set(part, body); };
   for (const t of ["posed", "rigid_axle", "beam", "chain"]) for (const r of rig[t] || []) set(r.part, frameBody(r.frame));
-  for (const r of rig.pinned_ram || []) for (const k of ["barrel", "rod", "sleeve"]) set(r[k], frameBody(r.frame));
   const hubs = []; // wheel hubs in game order: track stations first, then axles body by body; within a pair the right wheel (-x) comes first
   for (const t of it.track_pair || []) for (let i = 0; i < 2 * (t.stations || 0); i++) hubs.push(null);
   for (const b of it.body || []) for (const a of (it.axle || []).filter((x) => x.body === b.name)) hubs.push(b.name, b.name);
@@ -448,10 +447,64 @@ function cylinderMats() {
   }
   return out;
 }
+// the parts hanging from a part (itself included), whichever body they ride
+function underPart(name) { const objs = S.scene?.objects || [], out = []; for (const o of objs) { for (let p = o.name, g = 0; p && g < 64; g++) { if (p === name) { out.push(o.name); break; } p = objs.find((x) => x.name === p)?.parent; } } return out; }
+// the hubs (in the game's order) that belong to each axle name, and the oscillating axle's roll
+// the oscillating axle's roll: its beam part and its wheels turn about the pin along the machine (a left wheel up is positive)
+function rollAxle() {
+  const ax = oscillating(), deg = ax ? S.pose["axle." + ax.name] || 0 : 0, rig = S.rig; if (!ax || !deg || !rig || !S.scene) return;
+  const it = item(), frames = it.model?.frames || [], R = (b) => (frames[b]?.body ? bodyMat(frames[b].body) : new THREE.Matrix4());
+  const hubs = []; for (const t of it.track_pair || []) for (let i = 0; i < 2 * (t.stations || 0); i++) hubs.push(null); for (const b of it.body || []) for (const a of (it.axle || []).filter((x) => x.body === b.name)) hubs.push(a.name, a.name);
+  const roll = (name, M) => { for (const n of underPart(name)) { const m = objMeshes.get(n); if (m) { m.matrix.premultiply(M); m.matrixWorldNeedsUpdate = true; } } };
+  for (const r of rig.beam || []) { if (r.angle === 0 || r.angle === (it.bogie || []).length * 2) { const b = frames[r.frame]?.body; if (!b) continue; roll(r.part, bodyMat(b).clone().multiply(rotAbout(r.axis, deg, r.at)).multiply(bodyMat(b).clone().invert())); } }
+  const beam = (rig.beam || [])[0], pinFrame = beam ? frames[beam.frame]?.body : null;
+  for (const r of rig.road_wheel || []) if (hubs[r.wheel] === ax.name && beam && pinFrame) roll(r.part, bodyMat(pinFrame).clone().multiply(rotAbout(beam.axis, deg, beam.at)).multiply(bodyMat(pinFrame).clone().invert()));
+}
+function oscillating() { const it = item(), ax = (it.axle || []).find((a) => a.oscillate); return ax || null; }
+function rigPoseMats(base) {
+  const out = new Map(), rig = S.rig, it = item(); if (!rig || !S.scene || !isPosed()) return out;
+  const objs = S.scene.objects, obj = (n) => objs.find((o) => o.name === n);
+  const org = (n) => (obj(n)?.origin ? new THREE.Vector3(...obj(n).origin) : null);
+  const pin = (n) => { const o = org(n); return o ? o.clone().applyMatrix4(base(n)) : null; };
+  const aimOf = (o) => {
+    if (o.rot && o.lbox) { const R = o.rot; return new THREE.Vector3(R[2], R[5], R[8]).normalize(); }
+    const lo = new THREE.Vector3(...o.bbox[0]), hi = new THREE.Vector3(...o.bbox[1]), c = lo.clone().add(hi).multiplyScalar(0.5).sub(new THREE.Vector3(...o.origin));
+    return c.length() > 1e-6 ? c.normalize() : new THREE.Vector3(0, 0, 1);
+  };
+  // a part stands at P (world) with its +z turned to look along dir
+  const look = (name, P, dir) => { const o = obj(name); if (!o?.origin || dir.lengthSq() < 1e-12) return; const a = aimOf(o), org0 = new THREE.Vector3(...o.origin);
+    const R = new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion().setFromUnitVectors(a, dir.clone().normalize()));
+    const M = new THREE.Matrix4().makeTranslation(P.x, P.y, P.z).multiply(R).multiply(new THREE.Matrix4().makeTranslation(-org0.x, -org0.y, -org0.z)); for (const n of underPart(name)) if (n === name) out.set(n, M); };
+  const pair = (A, B) => { const pa = pin(A), pb = pin(B); if (!pa || !pb) return; const d = pb.clone().sub(pa); look(A, pa, d); look(B, pb, d.clone().negate()); };
+  for (const r of rig.pinned_ram || []) { pair(r.barrel, r.rod); if (r.sleeve) { const pa = pin(r.barrel), pb = pin(r.rod); if (pa && pb) look(r.sleeve, pa.clone().add(pb).multiplyScalar(0.5), pb.clone().sub(pa)); } }
+  for (const r of rig.driveshaft || []) pair(r.tube, r.slip);
+  for (const r of rig.tp_linkage || []) {
+    const armBody = bindOf(r.arm).body; if (!armBody) continue;
+    const MA = bodyMat(armBody), inv = MA.clone().invert(), lug = pin(r.lug), X = [1, 0, 0];
+    const need = [r.dogbone, r.dog_lug, r.dog_front, r.crank, r.link, r.guide].map(org); if (!lug || need.some((v) => !v)) continue;
+    const planeAngle = (c, from, to) => { const f = from.clone().sub(c), t = to.clone().sub(c); return ((Math.atan2(t.z, t.y) - Math.atan2(f.z, f.y)) * 180) / Math.PI; };
+    // the dog-bone turns on the arm about x until its lug pin is where the bucket's pin stands
+    const dDeg = planeAngle(org(r.dogbone), org(r.dog_lug), lug.clone().applyMatrix4(inv)), Mdog = MA.clone().multiply(rotAbout(X, dDeg, org(r.dogbone).toArray()));
+    for (const n of underPart(r.dogbone)) out.set(n, Mdog);
+    const dogFrontA = org(r.dog_front).clone().applyMatrix4(rotAbout(X, dDeg, org(r.dogbone).toArray())), L0 = org(r.link).distanceTo(org(r.dog_front)), c2 = org(r.crank);
+    // the crank turns until the long link, which keeps its length, reaches the dog-bone's pin
+    const f = (deg) => org(r.link).clone().applyMatrix4(rotAbout(X, deg, c2.toArray())).distanceTo(dogFrontA) - L0;
+    let best = null, near = null;
+    for (let x = -120; x < 120; x += 0.25) { const a = f(x), b = f(x + 0.25); if (near === null || Math.abs(a) < near.v) near = { x, v: Math.abs(a) }; if (a === 0 || a * b < 0) { let lo = x, hi = x + 0.25; for (let k = 0; k < 40; k++) { const m = (lo + hi) / 2; if (f(lo) * f(m) <= 0) hi = m; else lo = m; } const v = (lo + hi) / 2; if (best === null || Math.abs(v) < Math.abs(best)) best = v; } }
+    if (best === null && near) best = near.x;
+    const Mcr = MA.clone().multiply(rotAbout(X, best || 0, c2.toArray()));
+    for (const n of underPart(r.crank)) out.set(n, Mcr);
+    const dogFrontW = dogFrontA.clone().applyMatrix4(MA), linkW = org(r.link).clone().applyMatrix4(Mcr), guideW = org(r.guide).clone().applyMatrix4(MA);
+    look(r.link, linkW, dogFrontW.clone().sub(linkW)); look(r.guide, guideW, dogFrontW.clone().sub(guideW));
+  }
+  return out;
+}
 function poseModel() {
   const I = new THREE.Matrix4();
   for (const [name, m] of objMeshes) { m.matrix.copy(objMat(name) || I); m.matrixWorldNeedsUpdate = true; }
   for (const [name, M] of cylinderMats()) { const m = objMeshes.get(name); if (m) { m.matrix.copy(M); m.matrixWorldNeedsUpdate = true; } }
+  for (const [name, M] of rigPoseMats((n) => objMat(n))) { const m = objMeshes.get(name); if (m) { m.matrix.copy(M); m.matrixWorldNeedsUpdate = true; } }
+  rollAxle();
 }
 // a tow eye as the game draws it: a ring the hook passes through (its axis is `through`, upright by default) on a shank that runs back into the machine
 function mkEye(at, side, through, drawn, ud, selected) {
@@ -525,14 +578,16 @@ function ramTable() {
       rows.push({ ji, j, a, r });
     }
   });
+  for (const ax of it.axle || []) if (ax.oscillate) rows.push({ ji: -1, j: { kind: "axle", name: ax.name }, a: { key: `axle.${ax.name}`, lo: -(ax.oscillate.roll_max_deg ?? 8), hi: ax.oscillate.roll_max_deg ?? 8, unit: "°" }, r: { name: "none: rolls on its pin by the ground", ask: undefined }, osc: true });
   if (!rows.length) return el("div", { class: "help" }, "No joints yet.");
   const t = el("table", {}, el("tr", {}, ...["axis", "range", "ram", "asked by", "rate", "full stroke", "relief"].map((h) => el("th", {}, h))));
   for (const { ji, j, a, r } of rows) {
     const rate = r?.rate_deg ?? r?.rate, span = a.hi != null && a.lo != null ? a.hi - a.lo : null;
     const relief = r ? (r.relief ?? (r.force && r.lever ? r.force * r.lever : null)) : null;
-    const rt = el("tr", { style: "cursor:pointer", onclick: () => { selectOverlay({ table: "joint", index: ji, field: "at", label: `${j.kind} ${j.name}` }); } },
+    const locked = a.lo === 0 && a.hi === 0 && j.kind === "articulation";
+    const rt = el("tr", { style: "cursor:pointer", onclick: () => { if (ji >= 0) selectOverlay({ table: "joint", index: ji, field: "at", label: `${j.kind} ${j.name}` }); } },
       el("td", {}, a.key), el("td", {}, span == null ? "—" : `${a.lo} … ${a.hi}${a.unit}`),
-      el("td", { class: a.set ? "dim" : !r ? "bad-t" : "" }, a.set ? `set by script (reads ${a.reads || "?"})` : r ? r.name : "none: free"),
+      el("td", { class: a.set || locked || r?.name?.startsWith("none: rolls") ? "dim" : !r ? "bad-t" : "" }, a.set ? `set by script (reads ${a.reads || "?"})` : locked ? "locked" : r ? r.name : "none: free"),
       el("td", { class: "dim" }, r?.ask === undefined ? "—" : String(r.ask)), el("td", {}, rate == null ? "—" : `${rate}${a.unit === "°" ? "°/s" : " m/s"}`),
       el("td", {}, rate && span ? `${(span / rate).toFixed(1)} s` : "—"), el("td", {}, r ? (relief ? `${relief >= 1e6 ? (relief / 1e6).toFixed(2) + " M" : Math.round(relief)}${a.unit === "°" ? " N m" : " N"}` : "hold") : "—"));
     t.append(rt);
@@ -2872,10 +2927,11 @@ function driveChain() {
 function poseControls() {
   const rows = [];
   for (const j of joints()) {
-    if (j.kind === "gimbal" || j.kind === "articulation") { for (const a of j.axes || []) if (!a.set && a.min_deg != null) rows.push([`${j.name}.${a.name}`, a.min_deg, a.max_deg, "°"]); }
+    if (j.kind === "gimbal" || j.kind === "articulation") { for (const a of j.axes || []) if (!a.set && a.min_deg != null && a.max_deg > a.min_deg) rows.push([`${j.name}.${a.name}`, a.min_deg, a.max_deg, "°"]); }
     else if (j.kind === "hinge") { if (j.min_deg != null) rows.push([j.name, j.min_deg, j.max_deg, "°"]); }
     else if (j.min != null) rows.push([j.name, j.min, j.max, " m"]);
   }
+  for (const ax of item().axle || []) if (ax.oscillate) rows.push([`axle.${ax.name}`, -(ax.oscillate.roll_max_deg ?? 8), ax.oscillate.roll_max_deg ?? 8, "°"]);
   const box = el("div");
   if (!rows.length) return el("div", { class: "help" }, "Add a joint to pose it.");
   for (const [key, lo, hi, unit] of rows) box.append(poseRow(key, lo, hi, unit));
@@ -4640,6 +4696,26 @@ if (new URLSearchParams(location.search).has("drivertest")) {
 }
 // test hook: ?driverwin opens the Driver rigging window (for a screenshot)
 if (new URLSearchParams(location.search).has("driverwin")) { const t = setInterval(() => { if (!S.scene || !S.project) return; clearInterval(t); setTimeout(() => openDriver(), 700); }, 200); }
+// test hook: ?posetest=lift,steer poses the machine and reports where the rig's rams and linkage end up
+if (new URLSearchParams(location.search).has("posetest")) {
+  const t = setInterval(() => {
+    if (!S.scene || !S.project) return; clearInterval(t);
+    setTimeout(() => {
+      const out = [], errs = [], q = new URLSearchParams(location.search).get("posetest").split(",").map(Number);
+      try {
+        const rest = {}, P = (n) => { const o = S.scene.objects.find((x) => x.name === n); const m = objMeshes.get(n); return o?.origin && m ? new THREE.Vector3(...o.origin).applyMatrix4(m.matrix) : null; };
+        const names = (S.rig?.pinned_ram || []).flatMap((r) => [r.barrel, r.rod]);
+        for (const n of names) rest[n] = P(n);
+        S.pose = { lift: q[0] || 0, "hitch.steer": q[1] || 0, "axle.rear": q[2] || 0 }; const ax = oscillating(); if (ax) S.pose["axle." + ax.name] = q[2] || 0; buildOverlays();
+        for (const r of S.rig?.pinned_ram || []) { const b = P(r.barrel), d = P(r.rod); out.push(`${r.barrel} -> ${r.rod}: pins ${b && d ? b.distanceTo(d).toFixed(3) : "?"} apart`); }
+        out.push("tp: " + (S.rig?.tp_linkage || []).map((r) => `lug ${P(r.lug)?.toArray().map((x) => x.toFixed(2))} dog_lug ${P(r.dog_lug)?.toArray().map((x) => x.toFixed(2))}`).join(" | "));
+        const pickRow = (r) => ({ barrel: P(r.barrel), rod: P(r.rod) });
+        void pickRow; out.push("rolled axle: " + (oscillating()?.name || "none"));
+      } catch (e) { errs.push(String(e.stack || e)); }
+      const pre = document.createElement("pre"); pre.id = "posetest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
+    }, 800);
+  }, 200);
+}
 // test hook: ?rigtest reports what the rigging preview marks
 if (new URLSearchParams(location.search).has("rigtest")) {
   const t = setInterval(() => {
