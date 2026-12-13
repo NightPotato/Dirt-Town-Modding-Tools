@@ -501,25 +501,22 @@ function rigPoseMats(base) {
     const armBody = bindOf(r.arm).body; if (!armBody) continue;
     const MA = bodyMat(armBody), inv = MA.clone().invert(), lug = pin(r.lug), X = [1, 0, 0];
     const need = [r.dogbone, r.dog_lug, r.dog_front, r.crank, r.link, r.guide].map(org); if (!lug || need.some((v) => !v)) continue;
-    const planeAngle = (c, from, to) => { const f = from.clone().sub(c), t = to.clone().sub(c); return ((Math.atan2(t.z, t.y) - Math.atan2(f.z, f.y)) * 180) / Math.PI; };
-    // the dog-bone turns on the arm about x, pivoting at its own pin, so that its lug pin stays the rest distance from the bucket's lug as the bucket tilts
-    const Dp = org(r.dogbone), P0 = org(r.dog_lug), lugA = lug.clone().applyMatrix4(inv), Llug = P0.distanceTo(org(r.lug));
-    const g = (deg) => P0.clone().applyMatrix4(rotAbout(X, deg, Dp.toArray())).distanceTo(lugA) - Llug;
-    let dDeg = null, nearG = null;
-    for (let x = -180; x < 180; x += 0.25) { const u = g(x), w = g(x + 0.25); if (nearG === null || Math.abs(u) < nearG.v) nearG = { x, v: Math.abs(u) }; if (u === 0 || u * w < 0) { let lo = x, hi = x + 0.25; for (let k = 0; k < 40; k++) { const m = (lo + hi) / 2; if (g(lo) * g(m) <= 0) hi = m; else lo = m; } const v = (lo + hi) / 2; if (dDeg === null || Math.abs(v) < Math.abs(dDeg)) dDeg = v; } }
-    if (dDeg === null) dDeg = nearG ? nearG.x : 0; // out of reach: the closest angle
-    const Mdog = MA.clone().multiply(rotAbout(X, dDeg, Dp.toArray()));
+    // The dog-bone floats: three pins, D (the long link's), F = dog_front (the guide link's) and L = dog_lug (the bucket's). The bucket's lug holds L, the guide link
+    // (arm pin G to F) keeps its length and so turns the bone about L; then the crank turns until the long link (crank pin to D) keeps its length. The lengths are read
+    // off the rest model (the links' meshes are as long as those pin distances). All in the arm's plane (y, z).
+    const yz = (n) => { const o = org(n); return [o.y, o.z]; }, rot2 = (p, c, deg) => { const t = (deg * Math.PI) / 180, dy = p[0] - c[0], dz = p[1] - c[1]; return [c[0] + dy * Math.cos(t) - dz * Math.sin(t), c[1] + dy * Math.sin(t) + dz * Math.cos(t)]; };
+    const dist2 = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+    const root = (fn, lo, hi, step) => { let best = null, near = null; for (let x = lo; x < hi; x += step) { const u = fn(x), w = fn(x + step); if (near === null || Math.abs(u) < near.v) near = { x, v: Math.abs(u) }; if (u === 0 || u * w < 0) { let l = x, h = x + step; for (let k = 0; k < 40; k++) { const m = (l + h) / 2; if (fn(l) * fn(m) <= 0) h = m; else l = m; } const v = (l + h) / 2; if (best === null || Math.abs(v) < Math.abs(best)) best = v; } } return best !== null ? best : near ? near.x : 0; };
+    const Lq = [lug.clone().applyMatrix4(inv).y, lug.clone().applyMatrix4(inv).z], D0 = yz(r.dogbone), F0 = yz(r.dog_front), L0p = yz(r.dog_lug), G = yz(r.guide), K0 = yz(r.link), C = yz(r.crank);
+    const place = (p, th) => { const q = rot2(p, L0p, th); return [q[0] + Lq[0] - L0p[0], q[1] + Lq[1] - L0p[1]]; }; // where a dog-bone point goes when the bone turns th about L and L stands at the lug
+    const th = root((t) => dist2(place(F0, t), G) - dist2(F0, G), -180, 180, 0.25);
+    const Dn = place(D0, th), thc = root((t) => dist2(rot2(K0, C, t), Dn) - dist2(K0, D0), -180, 180, 0.25);
+    const Mdog = MA.clone().multiply(new THREE.Matrix4().makeTranslation(0, Lq[0] - L0p[0], Lq[1] - L0p[1])).multiply(rotAbout(X, th, [0, L0p[0], L0p[1]]));
     for (const n of underPart(r.dogbone)) out.set(n, Mdog);
-    const dogFrontA = org(r.dog_front).clone().applyMatrix4(rotAbout(X, dDeg, org(r.dogbone).toArray())), L0 = org(r.link).distanceTo(org(r.dog_front)), c2 = org(r.crank);
-    // the crank turns until the long link, which keeps its length, reaches the dog-bone's pin
-    const f = (deg) => org(r.link).clone().applyMatrix4(rotAbout(X, deg, c2.toArray())).distanceTo(dogFrontA) - L0;
-    let best = null, near = null;
-    for (let x = -120; x < 120; x += 0.25) { const a = f(x), b = f(x + 0.25); if (near === null || Math.abs(a) < near.v) near = { x, v: Math.abs(a) }; if (a === 0 || a * b < 0) { let lo = x, hi = x + 0.25; for (let k = 0; k < 40; k++) { const m = (lo + hi) / 2; if (f(lo) * f(m) <= 0) hi = m; else lo = m; } const v = (lo + hi) / 2; if (best === null || Math.abs(v) < Math.abs(best)) best = v; } }
-    if (best === null && near) best = near.x;
-    const Mcr = MA.clone().multiply(rotAbout(X, best || 0, c2.toArray()));
+    const Mcr = MA.clone().multiply(rotAbout(X, thc, [0, C[0], C[1]]));
     for (const n of underPart(r.crank)) out.set(n, Mcr);
-    const dogFrontW = dogFrontA.clone().applyMatrix4(MA), linkW = org(r.link).clone().applyMatrix4(Mcr), guideW = org(r.guide).clone().applyMatrix4(MA);
-    look(r.link, linkW, dogFrontW.clone().sub(linkW)); look(r.guide, guideW, dogFrontW.clone().sub(guideW));
+    const w3 = (p) => new THREE.Vector3(0, p[0], p[1]).applyMatrix4(MA), Kn = rot2(K0, C, thc);
+    look(r.link, w3(Kn), w3(Dn).sub(w3(Kn))); look(r.guide, w3(G), w3(place(F0, th)).sub(w3(G)));
   }
   for (const r of rig.pinned_ram || []) { UP = frameUp(r); pair(r.barrel, r.rod); if (r.sleeve) { const pa = pin(r.barrel), pb = pin(r.rod); if (pa && pb) look(r.sleeve, pa.clone().add(pb).multiplyScalar(0.5), pb.clone().sub(pa)); } }
   for (const r of rig.driveshaft || []) { UP = frameUp(r); pair(r.tube, r.slip); }
@@ -4886,7 +4883,7 @@ if (new URLSearchParams(location.search).has("posetest")) {
         S.pose = { lift: q[0] || 0, "hitch.steer": q[1] || 0, "axle.rear": q[2] || 0, "bracket_mount.curl": q[4] || 0 }; const ax = oscillating(); if (ax) S.pose["axle." + ax.name] = q[2] || 0; for (const a of strutAxles()) if (q[3]) S.pose["susp." + a.name] = q[3]; out.push("travel " + strutAxles().map((a) => a.name + " " + JSON.stringify(axleTravel(a))).join("; ")); buildOverlays();
         for (const r of S.rig?.pinned_ram || []) { const b = P(r.barrel), d = P(r.rod); out.push(`${r.barrel} -> ${r.rod}: pins ${b && d ? b.distanceTo(d).toFixed(3) : "?"} apart`); }
         out.push("tp: " + (S.rig?.tp_linkage || []).map((r) => `lug ${P(r.lug)?.toArray().map((x) => x.toFixed(2))} dog_lug ${P(r.dog_lug)?.toArray().map((x) => x.toFixed(2))}`).join(" | "));
-        for (const r of S.rig?.tp_linkage || []) { const d = (x, y) => P(x).distanceTo(P(y)).toFixed(3); out.push(`tp closure: lug-dog_lug ${d(r.lug, r.dog_lug)}, link pin-dog_front ${d(r.link, r.dog_front)}, guide pin-dog_front ${d(r.guide, r.dog_front)}`); }
+        for (const r of S.rig?.tp_linkage || []) { const d = (x, y) => P(x).distanceTo(P(y)).toFixed(3); out.push(`tp closure: dog_lug to lug ${d(r.dog_lug, r.lug)} (0 = joined), long link ${d(r.link, r.dogbone)} (1.292 at rest), guide ${d(r.guide, r.dog_front)} (0.581 at rest)`); }
         const pickRow = (r) => ({ barrel: P(r.barrel), rod: P(r.rod) });
         void pickRow; out.push("rolled axle: " + (oscillating()?.name || "none")); overlayGroup.updateMatrixWorld(true); for (const m of olPick.filter((x) => x.userData.table === "axle")) out.push("collider " + m.userData.label + " at " + m.getWorldPosition(new THREE.Vector3()).toArray().map((x) => x.toFixed(2))); for (const n of ["wheel_fr", "wheel_fl", "wheel_rr", "wheel_rl", "rear_axle"]) out.push(n + " at " + P(n)?.toArray().map((x) => x.toFixed(2)));
       } catch (e) { errs.push(String(e.stack || e)); }
