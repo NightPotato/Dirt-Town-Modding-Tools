@@ -362,3 +362,22 @@ canvas.wave{background:#101116;border-radius:4px;width:160px;height:26px}
 .drv select,.drv input[type=text]{max-width:230px}.dstatus .dok{color:#9be0b4;margin-bottom:6px}.dstatus .dbad{color:#ffb4b4;margin-bottom:6px}
 .dtarget{display:flex;gap:8px;align-items:center;padding:3px 0;font-size:12px}.dtarget code{color:var(--fg)}.dtarget.bad code{color:#ff7b72}.dtarget.bad{color:#ffb4b4}.dsw{width:10px;height:10px;border-radius:50%;flex:none}
 .crow.focus{background:#1d3a35;outline:1px solid var(--acc);outline-offset:-1px;border-radius:6px}
+
+/* ---- the viewport's controls: the camera and View menu at the top right, the handles palette at the left */
+#viewbar{position:absolute;top:10px;right:12px;left:auto;bottom:auto;transform:none;display:flex;flex-wrap:nowrap;gap:6px;align-items:center;background:none;border:0;box-shadow:none;padding:0;max-width:none;z-index:4}
+#viewbar button.small{background:#1d1e24ee;border:1px solid var(--line2);backdrop-filter:blur(8px)}
+#viewbar .vcam{display:flex;background:#1d1e24ee;border:1px solid var(--line2);border-radius:8px;overflow:hidden;backdrop-filter:blur(8px)}
+#viewbar .vcam button.small{border:0;border-radius:0;background:none}#viewbar .vcam button.small+button.small{border-left:1px solid var(--line)}
+#viewbar .vcam button.small:hover,#viewbar button.small:hover{background:var(--bg4)}
+#viewbar .vbtn.on{background:var(--acc-d);color:#fff}
+#viewpanel{position:absolute;top:44px;right:12px;width:236px;z-index:5;background:#1d1e24f5;backdrop-filter:blur(10px);border:1px solid var(--line2);border-radius:10px;box-shadow:0 12px 32px #000a;padding:6px 10px 8px}
+#viewpanel[hidden],#vtools[hidden]{display:none}
+#viewpanel .vsec{margin:8px 0 2px;font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+#viewpanel .vrow{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:3px 0;font-size:12px;color:var(--fg);cursor:default}
+#viewpanel .vrow span{flex:1}#viewpanel .vrow select{width:130px;height:22px;font-size:11.5px}
+#vtools{position:absolute;left:12px;bottom:14px;display:flex;flex-direction:column;gap:2px;z-index:4;background:#1d1e24ee;border:1px solid var(--line2);border-radius:10px;padding:3px;backdrop-filter:blur(8px)}
+#vtools .vt{width:32px;height:32px;display:flex;align-items:center;justify-content:center;border:0;border-radius:7px;background:none;color:var(--dim);cursor:pointer;padding:0}
+#vtools .vt:hover:not(:disabled){background:var(--bg4);color:var(--fg)}
+#vtools .vt.on{background:var(--acc-d);color:#fff}
+#vtools .vt:disabled{opacity:.3;cursor:default}
+#hud{max-width:calc(100% - 470px);overflow:hidden;text-overflow:ellipsis}

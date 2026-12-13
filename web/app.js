@@ -786,7 +786,11 @@ function targetOf(sel) {
   if (!sel) return null;
   const it = item(); let obj;
   if (sel.adapter) { const a = adapterOf(sel.adapter); if (!a) return null; const o = { v: a.get() }; return { obj: o, field: "v", sync: () => { a.put(o.v); o.v[0] = 0; } }; }
-  if (sel.sub === "cutface") { obj = it.body?.[sel.index]?.cut?.face; }
+  if (sel.sub === "cutface") {
+    const f = it.body?.[sel.index]?.cut?.face; if (!f || !Array.isArray(f.at)) return null;
+    const o = { box: [(f.width || 1) / 2, (f.height || 1) / 2, (f.thickness || 0.1) / 2], at: [...f.at] }, cl = (x, lo, hi) => Math.min(hi, Math.max(lo, r3(x)));
+    return { obj: o, field: "at", caps: ["move", "size"], sync: () => { f.width = cl(o.box[0] * 2, 0.02, 40); f.height = cl(o.box[1] * 2, 0.02, 20); f.thickness = cl(o.box[2] * 2, 0.01, 2); f.at = o.at.map(r3); } };
+  }
   else if (sel.sub === "shape") obj = it.body?.[sel.index]?.shape?.[sel.si];
   else obj = rowAt(sel.table, sel.index);
   if (!obj || typeof obj !== "object" || !sel.field || !Array.isArray(obj[sel.field])) return null;
@@ -795,14 +799,17 @@ function targetOf(sel) {
 // gizmo for the selected overlay: arrows to move a point; on a box shape also handles to size it (a cube on each face) and rotate it (a ring per axis)
 S.gizmoMode = "move";
 const boxRot = (sh) => new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(...(Array.isArray(sh.rot_deg) ? sh.rot_deg : [0, 0, 0]).map((d) => (d * Math.PI) / 180)));
+// what the handles can do to the selected point: move always; size a box shape or the cut face; turn a box shape or a joint's axis
+const capsOf = (t) => (!t ? [] : t.caps ? t.caps : shapeIsBox(t) ? ["move", "size", "rot"] : S.selOverlay?.table === "joint" && Array.isArray(t.obj.axis) ? ["move", "rot"] : ["move"]);
 function shapeIsBox(t) { return t && Array.isArray(t.obj.box) && t.field === "at"; }
 function buildGizmo() {
   gizmo.clear();
-  if (isPosed()) { $("#hud").textContent = "posed: reset the pose to move points with the arrows"; return; }
+  if (isPosed()) { paintTools(null); $("#hud").textContent = "posed: reset the pose to move points with the arrows"; return; }
   const t = targetOf(S.selOverlay);
-  if (!t) return;
+  if (!t) { paintTools(null); return; }
   gizmo.position.set(...t.obj[t.field]);
-  const mode = shapeIsBox(t) ? S.gizmoMode : "move";
+  const mode = capsOf(t).includes(S.gizmoMode) ? S.gizmoMode : "move";
+  paintTools(t);
   const COL = AXIS_COLORS, AX = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
   if (mode === "move") {
     AX.forEach((d, i) => {
@@ -883,7 +890,7 @@ cv.addEventListener("pointerup", (ev) => {
 cv.addEventListener("wheel", (ev) => { ev.preventDefault(); orbit.dist = Math.max(0.5, Math.min(400, orbit.dist * Math.exp(ev.deltaY * 0.0012))); redraw(); }, { passive: false });
 addEventListener("keydown", (ev) => {
   if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || "")) return;
-  if (!ev.ctrlKey && !ev.metaKey && !ev.altKey) { const m = { w: "move", e: "size", r: "rot" }[ev.key.toLowerCase()]; if (m && shapeIsBox(targetOf(S.selOverlay))) { setGizmoMode(m); return; } }
+  if (!ev.ctrlKey && !ev.metaKey && !ev.altKey) { const m = { w: "move", e: "size", r: "rot" }[ev.key.toLowerCase()]; if (m && capsOf(targetOf(S.selOverlay)).includes(m)) { setGizmoMode(m); return; } }
   if (!ev.ctrlKey && !ev.metaKey && ev.key.toLowerCase() === "h") { if (ev.altKey) showAll(); else if (ev.shiftKey) isolateSelected(); else if (S.sel.size) hideSelected(); return; }
   if (ev.key === "Delete" && removeSelShape()) { ev.preventDefault(); return; }
   if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "d" && duplicateSelShape()) { ev.preventDefault(); return; }
@@ -934,7 +941,7 @@ function startGizmoDrag(ud) {
   } else {
     const c = new THREE.Vector3(...t.obj.at), n = new THREE.Vector3(...AX[axis]);
     const a = new THREE.Vector3(...AX[(axis + 1) % 3]), b = new THREE.Vector3(...AX[(axis + 2) % 3]);
-    gdrag = { kind, axis, c, n, a, b, rot0: [...(t.obj.rot_deg || [0, 0, 0])], ang0: null, t };
+    gdrag = { kind, axis, c, n, a, b, rot0: [...(t.obj.rot_deg || [0, 0, 0])], ang0: null, t, axis0: S.selOverlay?.table === "joint" && Array.isArray(t.obj.axis) ? [...t.obj.axis] : null };
     gdrag.ang0 = ringAngle(gdrag, ray);
   }
 }
@@ -1007,8 +1014,15 @@ function moveGizmoDrag(ev) {
     const snapped = !!S.snapGuide, half = Math.min(20, Math.max(0.01, snapped ? r3(g.half0 + delta / 2) : r3(Math.round((g.half0 + delta / 2) / snap) * snap)));
     const shift = (half - g.half0);
     const at = g.at0.clone().addScaledVector(g.dir, shift);
-    obj.box[g.axis] = r3(half); obj.at = [r3(at.x), r3(at.y), r3(at.z)];
+    obj.box[g.axis] = r3(half); obj.at = [r3(at.x), r3(at.y), r3(at.z)]; if (g.t.sync) g.t.sync();
     lbl.textContent = `box ${obj.box.join(" × ")} at ${obj.at.join(", ")}${note}`;
+  } else if (g.axis0) {
+    // a joint's axis turned about the ring's world axis; Shift snaps to 15 degrees
+    const snap = ev.shiftKey ? 15 : 1;
+    let d = ((ringAngle(g, ray) - g.ang0) * 180) / Math.PI; d = Math.round(d / snap) * snap;
+    const v = new THREE.Vector3(...g.axis0).applyAxisAngle(g.n, (d * Math.PI) / 180).normalize();
+    obj.axis = [r3(v.x), r3(v.y), r3(v.z)].map((x) => (Math.abs(x) < 1e-6 ? 0 : x));
+    lbl.textContent = `axis ${obj.axis.join(", ")}`;
   } else {
     const snap = ev.shiftKey ? 15 : 1;
     let d = ((ringAngle(g, ray) - g.ang0) * 180) / Math.PI;
@@ -2846,10 +2860,20 @@ function panelDrive(p) {
   p.append(singleSection("winch"), singleSection("bracket"));
 }
 // ---- handle mode and fitting boxes to a part
+// the palette at the viewport's left: Move, Scale and Rotate for whatever is selected (a button is dimmed when the selection cannot do it)
+function paintTools(t) {
+  const box = $("#vtools"); if (!box) return;
+  const caps = capsOf(t);
+  box.replaceChildren(...[["move", "Move", "W", "M12 2v20M2 12h20M12 2l-3 3M12 2l3 3M12 22l-3-3M12 22l3-3M2 12l3-3M2 12l3 3M22 12l-3-3M22 12l-3 3"], ["size", "Scale", "E", "M4 20L20 4M14 4h6v6M10 20H4v-6"], ["rot", "Rotate", "R", "M20 12a8 8 0 1 1-3-6.2M20 3v5h-5"]].map(([m, label, key, d]) => {
+    const on = caps.includes(m), b = el("button", { class: "vt" + (on && (capsOf(t).includes(S.gizmoMode) ? S.gizmoMode : "move") === m ? " on" : ""), disabled: !on, title: `${label} (${key})${on ? "" : ": select a box shape (Scale, Rotate), the cut face (Scale) or a joint (Rotate)"}`, onclick: () => setGizmoMode(m) });
+    b.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`; return b;
+  }));
+  box.hidden = !S.project;
+}
 function setGizmoMode(m) { S.gizmoMode = m; buildGizmo(); renderPanel(true); redraw(); }
 function modeButtons() {
-  const t = targetOf(S.selOverlay), ok = shapeIsBox(t);
-  const b = (m, label, key) => el("button", { class: "small" + (S.gizmoMode === m ? " primary" : ""), disabled: !ok && m !== "move", title: `${label} (${key})`, onclick: () => setGizmoMode(m) }, label);
+  const t = targetOf(S.selOverlay), caps = capsOf(t), ok = shapeIsBox(t);
+  const b = (m, label, key) => el("button", { class: "small" + (S.gizmoMode === m ? " primary" : ""), disabled: !caps.includes(m), title: `${label} (${key})`, onclick: () => setGizmoMode(m) }, label);
   return el("div", { class: "row" }, el("label", {}, "handles"), b("move", "Move", "W"), b("size", "Size", "E"), b("rot", "Rotate", "R"),
     el("span", { class: "dim" }, ok ? "Shift snaps coarser" : "select a box shape to size or turn it"));
 }
@@ -3370,26 +3394,37 @@ function setupShell() {
 setupShell();
 addEventListener("beforeunload", (e) => { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
 (function viewbar() {
-  const vb = $("#viewbar");
+  // top right: the View menu and the camera; the switches live in the View menu, grouped, not in a bar
+  const vb = $("#viewbar"), panel = $("#viewpanel");
+  const tog = (key, ls, label, title, after) => { const c = el("input", { type: "checkbox", checked: !!S[key] }); c.onchange = () => { S[key] = c.checked; if (ls) localStorage.setItem(ls, c.checked ? "1" : "0"); (after || buildOverlays)(); }; return el("label", { class: "vrow", title }, el("span", {}, label), c); };
   const mode = el("select", {}, ...[["colours", "Colours (as exported)"], ["original", "Blender colours"], ["part", "By part"]].map(([v, l]) => el("option", { value: v }, l)));
   mode.onchange = () => { S.colorMode = mode.value; applyObjectStyles(); };
-  const ex = el("input", { type: "checkbox" }); ex.onchange = () => { S.showExcluded = ex.checked; applyObjectStyles(); };
-  const ov = el("input", { type: "checkbox", checked: true }); ov.onchange = () => { S.showOverlays = ov.checked; buildOverlays(); };
-  const sn = el("input", { type: "checkbox", checked: S.snapShapes }); sn.onchange = () => { S.snapShapes = sn.checked; localStorage.setItem("dt-snap-shapes", sn.checked ? "1" : "0"); toast(sn.checked ? "Dragging snaps to the other shapes' faces, edges and centres (Alt turns it off for one drag)." : "Snapping to shapes is off (Alt turns it on for one drag)."); };
-  const su = el("input", { type: "checkbox", checked: S.showSuspension }); su.onchange = () => { S.showSuspension = su.checked; localStorage.setItem("dt-show-susp", su.checked ? "1" : "0"); buildOverlays(); };
-  const rg = el("input", { type: "checkbox", checked: S.showRig }); rg.onchange = () => { S.showRig = rg.checked; localStorage.setItem("dt-show-rig", rg.checked ? "1" : "0"); buildOverlays(); };
-  const sw = (key, ls, title, label) => { const c = el("input", { type: "checkbox", checked: S[key] }); c.onchange = () => { S[key] = c.checked; localStorage.setItem(ls, c.checked ? "1" : "0"); buildOverlays(); }; return el("label", { title }, c, label); };
-  const jr = sw("showJoints", "dt-show-joints", "Joints (pivot, axis and stops) and the rams' pins: select one and move it with the arrows", "joints & rams");
-  const cu = sw("showCut", "dt-show-cut", "The cutting edge: a cutting body's edge line and its cut face (the plate the cut is booked on); a bucket's lip. Select the face's centre and move it with the arrows", "cutting edge");
-  const fi = sw("showFill", "dt-show-fill", "What the machine carries: a container's room, heap height and load point, and a bucket's load box, lip and spill-guard points. Select a point and move it with the arrows", "fill");
-  const tw = el("input", { type: "checkbox", checked: S.showTow }); tw.onchange = () => { S.showTow = tw.checked; localStorage.setItem("dt-show-tow", tw.checked ? "1" : "0"); buildOverlays(); };
-  const hi = el("input", { type: "checkbox", checked: S.showHitch }); hi.onchange = () => { S.showHitch = hi.checked; localStorage.setItem("dt-show-hitch", hi.checked ? "1" : "0"); buildOverlays(); };
+  S.showOverlays = true; S.showExcluded = false;
   const gr = el("input", { type: "checkbox", checked: true }); gr.onchange = () => { grid.visible = axes.visible = gr.checked; redraw(); };
-  vb.append(mode, el("label", {}, ex, "left-out"), el("label", {}, ov, "boxes"), el("label", { title: "Show each strut's travel, a tyre's give, and a bogie's pivot and swing (works with the boxes switched off)" }, su, "suspension"), jr, cu, fi, el("label", { title: "Show the recovery (tow) points" }, tw, "tow points"), el("label", { title: "Rigging preview: label where the lamps (and the way they shine), exhaust, wipers, seat eyes, key fob, a bracket's shaft, an attachment's ears and the rig's cylinder pins stand" }, rg, "rigging"), el("label", { title: "Show the hitch pin" }, hi, "hitch"), el("label", { title: "Dragging a box or a point snaps to the faces, edges and centres of the other shapes. Alt flips it for one drag." }, sn, "snap"), el("label", {}, gr, "grid"),
-    el("button", { class: "small", title: "Put every joint back to 0", onclick: () => { S.pose = {}; buildOverlays(); renderChecks(); } }, "Rest pose"),
-    el("button", { class: "small", onclick: () => { S.sel.size ? frameBox(selectionBox()) : frameAll(); } }, "Frame"), el("button", { class: "small", id: "vb-showall", hidden: true, onclick: showAll }, "Show all"));
-  const views = { Back: [0, 0.15], Side: [Math.PI / 2, 0.1], Top: [0, 1.5], Front: [Math.PI, 0.15] };
-  for (const [n, [y, pch]] of Object.entries(views)) vb.append(el("button", { class: "small", onclick: () => { orbit.yaw = y; orbit.pitch = pch; redraw(); } }, n));
+  const sn = el("input", { type: "checkbox", checked: S.snapShapes }); sn.onchange = () => { S.snapShapes = sn.checked; localStorage.setItem("dt-snap-shapes", sn.checked ? "1" : "0"); toast(sn.checked ? "Dragging snaps to the other shapes' faces, edges and centres (Alt turns it off for one drag)." : "Snapping to shapes is off (Alt turns it on for one drag)."); };
+  const sec = (t) => el("div", { class: "vsec" }, t);
+  panel.append(
+    sec("Model"), el("div", { class: "vrow" }, el("span", {}, "colours"), mode),
+    tog("showExcluded", null, "left-out parts", "Show the objects the model leaves out", applyObjectStyles),
+    sec("Machine"),
+    tog("showOverlays", null, "boxes", "Collision shapes, wheels, tracks, the seat's eye and the winch"),
+    tog("showJoints", "dt-show-joints", "joints & rams", "Joints (pivot, axis and stops) and the rams' pins: select one and move it with the arrows"),
+    tog("showCut", "dt-show-cut", "cutting edge", "A cutting body's edge line and cut face, a bucket's lip"),
+    tog("showFill", "dt-show-fill", "fill", "What the machine carries: a container's room and load point, a bucket's load box and its lip and guard points"),
+    tog("showTow", "dt-show-tow", "tow points", "The recovery points"), tog("showHitch", "dt-show-hitch", "hitch", "The hitch pin"),
+    sec("Analysis"),
+    tog("showSuspension", "dt-show-susp", "suspension", "Each strut's travel, a tyre's give, a bogie's pivot and swing"),
+    tog("showRig", "dt-show-rig", "rigging", "Label where the lamps, exhaust, wipers, seat eyes, key fob, a bracket's shaft, an attachment's ears and the rig's cylinder pins stand"),
+    sec("Helpers"), el("label", { class: "vrow", title: "Dragging snaps to the other shapes' faces, edges and centres" }, el("span", {}, "snap to shapes"), sn), el("label", { class: "vrow" }, el("span", {}, "grid and axes"), gr));
+  const open = () => { panel.hidden = !panel.hidden; btn.classList.toggle("on", !panel.hidden); };
+  const btn = el("button", { class: "small vbtn", title: "What the viewport shows", onclick: (e) => { e.stopPropagation(); open(); } }, "View ▾");
+  addEventListener("pointerdown", (e) => { if (!panel.hidden && !panel.contains(e.target) && !btn.contains(e.target)) { panel.hidden = true; btn.classList.remove("on"); } });
+  addEventListener("keydown", (e) => { if (e.key === "Escape" && !panel.hidden) { panel.hidden = true; btn.classList.remove("on"); } });
+  const views = { Front: [Math.PI, 0.15], Back: [0, 0.15], Side: [Math.PI / 2, 0.1], Top: [0, 1.5] };
+  const cam = el("div", { class: "vcam" }, ...Object.entries(views).map(([n, [y, pch]]) => el("button", { class: "small", title: n + " view", onclick: () => { orbit.yaw = y; orbit.pitch = pch; redraw(); } }, n)),
+    el("button", { class: "small", title: "Frame the selection (F)", onclick: () => { S.sel.size ? frameBox(selectionBox()) : frameAll(); } }, "Frame"));
+  if (new URLSearchParams(location.search).has("viewpanel")) open();
+  vb.append(el("button", { class: "small", id: "vb-showall", hidden: true, onclick: showAll }, "Show all"), el("button", { class: "small", title: "Put every joint back to 0", onclick: () => { S.pose = {}; buildOverlays(); renderChecks(); } }, "Rest pose"), cam, btn);
 })();
 function welcome() {
   const w = $("#welcome"); w.textContent = "";
@@ -4900,6 +4935,18 @@ if (new URLSearchParams(location.search).has("modetest")) {
         (it.body || []).forEach((b, i) => { if (b.cut?.face) spec.push({ table: "body", index: i, sub: "cutface", field: "at" }); });
         (it.container || []).forEach((c, i) => spec.push({ table: "container", index: i, adapter: "load:" + i, field: "v" }));
         if (it.bucket) for (const k of ["strike_lip", "guard_back", "guard_front"]) if (it.bucket[k]) spec.push({ table: "bucket", index: 0, adapter: "bucket:" + k, field: "v" });
+        // the handles: Scale on the cut face (six cubes), Rotate on a joint (three rings)
+        const face = spec.find((x) => x.sub === "cutface"), jt = (it.joint || []).findIndex((j) => Array.isArray(j.axis));
+        if (face) { S.selOverlay = face; S.gizmoMode = "size"; buildGizmo(); out.push("cut face, Scale: " + gizmo.children.length + " handles, caps " + JSON.stringify(capsOf(targetOf(face)))); const tg = targetOf(face); tg.obj.box[0] += 0.5; tg.sync(); out.push("face width after +0.5 half: " + it.body[face.index].cut.face.width); }
+        if (jt >= 0) { S.selOverlay = { table: "joint", index: jt, field: "at" }; S.gizmoMode = "rot"; buildGizmo(); out.push("joint, Rotate: " + gizmo.children.length + " rings, caps " + JSON.stringify(capsOf(targetOf(S.selOverlay)))); }
+        if (jt >= 0) { // drag the z ring by 30 degrees with real ray maths
+          camera.updateMatrixWorld(); const j = it.joint[jt], r = cv.getBoundingClientRect(), c = new THREE.Vector3(...j.at), axis0 = [...j.axis];
+          const scr = (v) => { const p = v.clone().project(camera); return { clientX: r.left + (p.x + 1) / 2 * r.width, clientY: r.top + (1 - p.y) / 2 * r.height }; };
+          const ang = (deg) => c.clone().add(new THREE.Vector3(Math.cos(deg * Math.PI / 180), Math.sin(deg * Math.PI / 180), 0).multiplyScalar(1.2));
+          setRay(scr(ang(0))); startGizmoDrag({ kind: "rot", axis: 2 }); moveGizmoDrag(scr(ang(30))); gdrag = null;
+          out.push("joint axis " + JSON.stringify(axis0) + " -> " + JSON.stringify(j.axis) + " after a 30 degree drag about z");
+        }
+        S.gizmoMode = "move";
         for (const sel of spec) {
           S.selOverlay = sel; const tg = targetOf(sel); if (!tg) { errs.push("no target for " + JSON.stringify(sel)); continue; }
           const before = JSON.stringify(tg.obj[tg.field]); tg.obj[tg.field][1] += 0.1; tg.sync && tg.sync(); const after = JSON.stringify(targetOf(sel).obj[targetOf(sel).field]);
