@@ -23,8 +23,8 @@
       };
       # CLI/browser-mode binaries (no window): static Linux and a Windows .exe
       packages.${system} = let
-        mk = p: p.rustPlatform.buildRustPackage { pname = "dt-studio"; version = "0.1.0"; src = ./.; cargoLock.lockFile = ./Cargo.lock; doCheck = false; buildNoDefaultFeatures = true; };
+        mk = p: p.rustPlatform.buildRustPackage { pname = "dt-studio"; version = "0.2.0"; src = ./.; cargoLock.lockFile = ./Cargo.lock; doCheck = false; buildNoDefaultFeatures = true; };
       in { windows-cli = mk pkgs.pkgsCross.mingwW64; linux-static-cli = mk pkgs.pkgsStatic;
-        windows-gui = (pkgs.pkgsCross.mingwW64.rustPlatform.buildRustPackage { pname = "dt-studio-gui"; version = "0.1.0"; src = ./.; cargoLock.lockFile = ./Cargo.lock; doCheck = false; }); };
+        windows-gui = (pkgs.pkgsCross.mingwW64.rustPlatform.buildRustPackage { pname = "dt-studio-gui"; version = "0.2.0"; src = ./.; cargoLock.lockFile = ./Cargo.lock; doCheck = false; }); };
     };
 }
