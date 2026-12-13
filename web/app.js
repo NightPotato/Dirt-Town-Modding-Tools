@@ -1946,12 +1946,13 @@ function outlinerMenu(ev, ctx) {
     items.push({ head: names.length > 1 ? `${names.length} parts` : ctx.part });
     for (const b of bs) items.push({ label: "Move to " + b.name, run: () => dropParts(names, b.name) });
     items.push("-", { label: `Select all “${nameToken(ctx.part)}…” (${similarTo(ctx.part).length})`, run: () => setSelection(similarTo(ctx.part), false) }, { label: "Hide", run: () => { S.sel = new Set(names); hideSelected(); } },
-      { label: "New body from these parts…", run: () => { S.sel = new Set(names); renderPanel(true); newBodyDialog(); } });
+      { label: "New body from these parts…", run: () => { S.sel = new Set(names); renderPanel(true); newBodyDialog(); } },
+      { label: "New item from these parts…", run: () => { S.sel = new Set(names); renderPanel(true); newItemDialog(); } });
   } else if (ctx?.body != null) {
     const b = bs[ctx.body];
     items.push({ head: b.name }, { label: "New child body…", run: () => newBodyDialog(b.name) });
     if (S.sel.size) items.push({ label: `Move ${S.sel.size} selected part${S.sel.size > 1 ? "s" : ""} here`, run: () => dropParts([...S.sel], b.name) });
-    items.push("-", { label: "Delete body", run: () => deleteBody(ctx.body) });
+    items.push({ label: "New item from this body's parts…", run: () => { S.osel = { table: "body", index: ctx.body }; newItemDialog(); } }, "-", { label: "Delete body", run: () => deleteBody(ctx.body) });
   } else {
     if (S.sel.size) { items.push({ head: `${S.sel.size} selected` }); for (const b of bs) items.push({ label: "Assign to " + b.name, run: () => dropParts([...S.sel], b.name) }); items.push("-"); }
     items.push({ label: "New body…", run: () => newBodyDialog() });
@@ -2192,6 +2193,42 @@ async function afterItemChange(st) {
   await loadScene(); frameAll(); renderTabs(); renderPanel(); buildOverlays();
   document.title = `${S.project.item.name} — Dirt Town Mod Suite`;
 }
+// a new mod item made from the parts you have selected (or from the selected body's parts): it starts from the same model with just those parts, as one body
+function selectionForItem() {
+  if (S.sel.size) return [...S.sel];
+  if (S.osel?.table === "body") { const b = bodies()[S.osel.index]; if (b) return (S.scene?.objects || []).map((o) => o.name).filter((n) => bindOf(n).body === b.name && (S.project.source.kind !== "blend" || !assignOf(n).exclude)); }
+  return [];
+}
+function newItemDialog() {
+  if (!S.project || S.project.source.kind === "none") { toast("Open a model first.", true); return; }
+  const names = selectionForItem(); if (!names.length) { toast("Select some parts (or a body) first.", true); return; }
+  const blend = S.project.source.kind === "blend";
+  const nm = el("input", { type: "text", value: nameToken(names[0]).replace(/_$/, "") || "new item", style: "width:100%" });
+  const mv = el("input", { type: "checkbox", checked: blend, disabled: !blend });
+  modal("New item from the selection", el("div", {},
+    el("div", { class: "help" }, `A new item of this mod, made from the same model with only the ${names.length} selected part${names.length > 1 ? "s" : ""} as one body (boxes fitted to them). Add its seat, engine and the rest from there.`),
+    el("div", { class: "row" }, el("label", {}, "name"), el("div", { class: "f" }, nm)),
+    blend ? el("label", { class: "row", style: "gap:8px" }, mv, "leave these parts out of the current item") : el("div", { class: "help" }, "This item's model is a packed mesh, so the parts stay in it; the new item draws the selected ones.")),
+    [{ label: "Cancel" }, { label: "Make the item", primary: true, run: async (close) => { close(); await makeItemFromSelection(names, nm.value.trim() || "New item", mv.checked); } }]);
+}
+async function makeItemFromSelection(names, name, leaveOut) {
+  const from = S.activeItem;
+  await busy("Making the item…", async () => {
+    try {
+      await pushProjectNow();
+      await afterItemChange(await api("item/add", { fromActive: name })); S.rtab = "mod";
+      const keep = new Set(names), blend = S.project.source.kind === "blend";
+      if (blend) for (const o of S.scene?.objects || []) if (!keep.has(o.name)) (S.project.assign ||= {})[o.name] = { exclude: true };
+      S.sel = keep; changed(false); addRootBody(); S.sel = new Set();
+      if (leaveOut && blend) {
+        const to = S.activeItem; await pushProjectNow(); await afterItemChange(await api("item/switch", { index: from }));
+        for (const n of names) (S.project.assign ||= {})[n] = { exclude: true };
+        changed(false); await pushProjectNow(); await afterItemChange(await api("item/switch", { index: to }));
+      }
+      renderTabs(); renderPanel(true); renderOutliner(); toast(`New item “${name}”: one body from ${names.length} part${names.length > 1 ? "s" : ""}.`);
+    } catch (e) { toast(e.message, true); }
+  });
+}
 async function switchItem(i) {
   if (i === S.activeItem) return;
   await busy("Switching item…", async () => { try { await pushProjectNow(); await afterItemChange(await api("item/switch", { index: i })); } catch (e) { toast(e.message, true); } });
@@ -2205,7 +2242,7 @@ function removeItem(i) {
     [{ label: "Cancel" }, { label: "Remove", primary: true, run: async (close) => { close(); await busy("Removing…", async () => { try { await pushProjectNow(); await afterItemChange(await api("item/remove", { index: i })); } catch (e) { toast(e.message, true); } }); } }]);
 }
 function addItemMenu(anchor) {
-  menu(anchor, [{ label: "Blank item", run: () => addItem(null) }, { label: "From a Blender file…", run: () => browse({ title: "Add an item from a Blender file", start: S.settings.lastDir || "", accept: [".blend"], hint: "The model is read by Blender and set up like a new vehicle.", onPick: addItem }) },
+  menu(anchor, [{ label: "From the selected parts…", run: () => newItemDialog() }, { label: "Blank item", run: () => addItem(null) }, { label: "From a Blender file…", run: () => browse({ title: "Add an item from a Blender file", start: S.settings.lastDir || "", accept: [".blend"], hint: "The model is read by Blender and set up like a new vehicle.", onPick: addItem }) },
     { label: "From a built mod (.zip or folder)…", run: () => browse({ title: "Add the items of a built mod", start: S.settings.lastDir || "", accept: "open-mod", hint: "Every item of that mod is added to this one.", onPick: addItem }) }]);
 }
 function sourceSection(p) {
@@ -2653,6 +2690,7 @@ function renderSelBar() {
   bar.append(el("span", { class: "cnt" }, `${n} selected`),
     el("button", { class: "small", title: "Make the selected parts ride a body", onclick: (e) => menu(e.currentTarget, [...bodies().map((b) => ({ label: b.name, run: () => bindToBody(new Set(S.sel), b.name) })), ...(bodies().length ? ["-"] : []), { label: "New body…", run: () => newBodyDialog() }]) }, "Assign to body ▾"),
     el("button", { class: "small", onclick: () => newBodyDialog() }, "New body"),
+    el("button", { class: "small", title: "Make a new mod item from these parts", onclick: () => newItemDialog() }, "New item"),
     blend ? el("button", { class: "small", title: "Make the paint-slot materials these parts use part of a paint area", onclick: (e) => paintAreaMenu(e.currentTarget) }, "Paint area ▾") : null,
     el("button", { class: "small", title: "Hide them in the viewport (H); Alt+H shows everything, Shift+H isolates", onclick: hideSelected }, "Hide"),
     blend ? el("button", { class: "small", title: "Leave these objects out of the exported model", onclick: leaveOutSelected }, "Leave out") : null,
@@ -4870,6 +4908,30 @@ if (new URLSearchParams(location.search).has("modetest")) {
       } catch (e) { errs.push(String(e.stack || e)); }
       const pre = document.createElement("pre"); pre.id = "modetest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
     }, 800);
+  }, 200);
+}
+// test hook: ?newitemtest=part,part,... makes a new item from those parts and reports what came out
+if (new URLSearchParams(location.search).has("newitemtest")) {
+  const t = setInterval(() => {
+    if (!S.scene || !S.project) return; clearInterval(t);
+    setTimeout(async () => {
+      const out = [], errs = [];
+      try {
+        let names = new URLSearchParams(location.search).get("newitemtest").split(",").filter(Boolean); if (names[0] === "auto") names = (S.scene.objects || []).slice(0, 3).map((o) => o.name);
+        out.push("before: items " + S.items.length + ", active " + S.activeItem);
+        await makeItemFromSelection(names, "Test piece", true);
+        await new Promise((r) => setTimeout(r, 600));
+        const it = item();
+        out.push("after: items " + S.items.map((x) => x.id).join(",") + ", active " + S.activeItem + " (" + S.project.itemId + ")");
+        out.push("new item bodies: " + JSON.stringify((it.body || []).map((b) => ({ name: b.name, part: b.part, shapes: (b.shape || []).length }))));
+        const own = (S.scene.objects || []).filter((o) => bindOf(o.name).body === (it.body || [])[0]?.name).map((o) => o.name);
+        out.push("parts on its body: " + own.length + " e.g. " + own.slice(0, 4).join(","));
+        out.push("findings: " + S.findings.length + " " + S.findings.slice(0, 3).map((f) => f.msg).join(" | "));
+        await switchItem(0); await new Promise((r) => setTimeout(r, 600));
+        out.push("first item still has " + (item().body || []).length + " body(ies), id " + S.project.itemId);
+      } catch (e) { errs.push(String(e.stack || e)); }
+      const pre = document.createElement("pre"); pre.id = "newitemtest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
+    }, 1200);
   }, 200);
 }
 // test hook: ?rigtest reports what the rigging preview marks

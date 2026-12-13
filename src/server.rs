@@ -219,10 +219,31 @@ fn open_path(st: &mut State, path: &str, item: Option<&str>, branch: &str) -> Re
 }
 /// Add item(s) to the mod: those of `path` (a .blend, a mod folder/zip, a .dtproj), or one blank item. The first one added becomes active.
 fn set_branch(st: &mut State, br: &str) { st.project["branch"] = json!(br); for sl in st.slots.iter_mut() { sl.project["branch"] = json!(br); } }
-fn add_items(st: &mut State, path: Option<&str>) -> Result<Vec<String>, String> {
+/// A new item that starts from the active item's model (its source, scene and geometry) and nothing else of it: "new item from the selection".
+fn clone_slot(st: &State, name: &str) -> Slot {
+    let a = st.active.min(st.slots.len().saturating_sub(1));
+    let mut s = st.slots[a].clone();
+    let mut model = s.project["item"]["model"].clone();
+    let id = project::id_from(name);
+    // a model made from a .blend is written as <id>.mesh, so the new item names its own; the rig, walk and far-copy files were made for the whole model
+    if s.project["source"]["kind"] == "blend" { if let Some(m) = model.as_object_mut() { m.insert("file".into(), json!(format!("{}.mesh", id))); for k in ["rig", "walk", "coarse", "frames", "inside", "lit", "leave_out", "walk_bodies"] { m.remove(k); } } }
+    s.project["item"] = json!({"name": name});
+    if !model.is_null() { s.project["item"]["model"] = model; }
+    s.project["itemId"] = json!(id);
+    if let Some(o) = s.project.as_object_mut() { o.remove("conversion"); }
+    s
+}
+fn add_items(st: &mut State, path: Option<&str>, from_active: Option<&str>) -> Result<Vec<String>, String> {
     let m = st.project["mod"].clone();
     let br = st.project["branch"].clone(); // an item added to a mod is for the same game build
     park(st);
+    if let Some(name) = from_active {
+        let mut s = clone_slot(st, name);
+        let ids: Vec<String> = st.slots.iter().map(|x| id_of(&x.project)).collect();
+        uniquify(&ids, &mut s.project); s.project["mod"] = m; if !br.is_null() { s.project["branch"] = br; }
+        let first = st.slots.len(); st.slots.push(s); unpark(st, first);
+        return Ok(vec![format!("Added “{}” from the current model.", name)]);
+    }
     let res = match path.filter(|p| !p.is_empty()) {
         Some(p) => slots_from_path(st, p, None, br.as_str().unwrap_or("staging2")).map(|(s, _, n, _)| (s, n)),
         None => Ok((vec![Slot { project: project::blank("New item"), scene: empty_scene(), geom: vec![], mesh_info: Value::Null, rig: Value::Null }], vec!["Added a blank item: open a model into it with File → New vehicle, or build it in the other tabs.".to_string()])),
@@ -321,7 +342,7 @@ pub fn handle(st: &Mutex<State>, method: &Method, url: &str, body: &[u8]) -> Rep
         (Method::Get, "/api/fs") => json_reply(list_dir(q.get("path").map(|x| x.as_str()).unwrap_or(""), &s)),
         (Method::Post, "/api/project") => { s.project = b; sync_mod(&mut s); json_reply(json!({"findings": findings(&s)})) }
         (Method::Post, "/api/item/switch") => { switch_item(&mut s, b["index"].as_u64().unwrap_or(u64::MAX) as usize)?; json_reply(state_json(&s)) }
-        (Method::Post, "/api/item/add") => { let n = add_items(&mut s, b["path"].as_str())?; let mut v = state_json(&s); v["notes"] = json!(n); json_reply(v) }
+        (Method::Post, "/api/item/add") => { let n = add_items(&mut s, b["path"].as_str(), b["fromActive"].as_str())?; let mut v = state_json(&s); v["notes"] = json!(n); json_reply(v) }
         (Method::Post, "/api/item/remove") => { remove_item(&mut s, b["index"].as_u64().unwrap_or(u64::MAX) as usize)?; json_reply(state_json(&s)) }
         (Method::Post, "/api/open") => {
             // a vehicle can be started or imported for either game build (a format 1 conversion drops what stable lacks); a saved project keeps its own
