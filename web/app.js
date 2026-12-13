@@ -619,6 +619,7 @@ function ramTable() {
 // Reading of the README: an axle's y is where a strut is fixed to the body, and the wheel hangs below it by between suspension_min and suspension_max
 // (the game puts it somewhere in that range by the spring); a tyre-mounted wheel's hub is fixed at y and the tyre's own give is its spring.
 S.showSuspension = localStorage.getItem("dt-show-susp") === "1";
+S.showJoints = localStorage.getItem("dt-show-joints") !== "0"; S.showCut = localStorage.getItem("dt-show-cut") !== "0"; S.showFill = localStorage.getItem("dt-show-fill") !== "0"; // joints & rams, the cutting edge and what a machine carries: each its own view and edit mode
 S.showRig = localStorage.getItem("dt-show-rig") === "1"; // rigging preview: a labelled mark where each positioned thing stands
 S.showTow = localStorage.getItem("dt-show-tow") !== "0"; S.showHitch = localStorage.getItem("dt-show-hitch") !== "0"; // tow points and the hitch pin: on unless switched off
 function suspensionFacts() {
@@ -696,7 +697,7 @@ function buildOverlays() {
     return groups.get(key);
   };
   // rig cylinders: the pins the game aims each one between (green = base, red = end) and the line joining them, in the pose shown
-  for (const r of boxes ? S.rig?.cylinder || [] : []) {
+  for (const r of S.showJoints ? S.rig?.cylinder || [] : []) {
     const pin = (n) => { const o = S.scene?.objects.find((x) => x.name === n); return o?.origin ? new THREE.Vector3(...o.origin).applyMatrix4(objMat(n)) : null; };
     const B = pin(r.base), E = pin(r.end); if (!B || !E) continue;
     const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([B, E]), new THREE.LineBasicMaterial({ color: 0xffe14d, depthTest: false, transparent: true, opacity: 0.9 })); line.renderOrder = 9;
@@ -717,8 +718,6 @@ function buildOverlays() {
       G(b.name).add(mkBox(at, half, col, { table: "body", index: bi, sub: "shape", si: xi, field: "at", label: `${b.name} shape ${xi + 1}` }, isSel("body", bi, "shape", xi), sh.rot_deg));
     });
     if (b.center_of_mass) G(b.name).add(mkSphere(b.center_of_mass, 0xff4fa0, 0.12, { table: "body", index: bi, field: "center_of_mass", label: `${b.name} centre of mass` }, isSel("body", bi) && S.selOverlay.field === "center_of_mass"));
-    const f = b.cut?.face;
-    if (f?.at) G(b.name).add(mkSphere(f.at, 0xffd34d, 0.09, { table: "body", index: -1, field: null, label: `${b.name} cut face` }, false));
   });
   // the track pair stands under the root: a row of stations each side, about z = 0
   (boxes ? it.track_pair || [] : []).forEach((t, ti) => {
@@ -734,6 +733,7 @@ function buildOverlays() {
   drawSuspension(it, G);
   drawDriverMarks();
   drawRigPreview(it, G);
+  drawCutFill(it, G);
   (boxes ? it.seat || [] : []).forEach((st, i) => { if (st.eye) G(st.body).add(mkSphere(st.eye, 0xffe066, 0.16, { table: "seat", index: i, field: "eye", label: "driver's eye" }, isSel("seat", i))); });
   (S.showHitch ? it.hitch || [] : []).forEach((h, i) => { if (h.at) G(h.body).add(mkSphere(h.at, 0x66e0a3, 0.13, { table: "hitch", index: i, field: "at", label: `hitch pin ${h.name || ""}` }, isSel("hitch", i))); });
   if (boxes && it.winch && typeof it.winch === "object") {
@@ -747,7 +747,13 @@ function buildOverlays() {
     if (w.lever) { /* the lever is a control: nothing to draw */ }
   }
   (S.showTow ? it.recovery || [] : []).forEach((r, i) => { if (r.at) G(r.body).add(mkEye(r.at, r.side, r.through, r.drawn, { table: "recovery", index: i, field: "at", label: `tow point ${i + 1} (${r.side}) on ${r.body}` }, isSel("recovery", i))); });
-  (boxes ? it.joint || [] : []).forEach((j, i) => {
+  if (S.showJoints) for (const r of S.rig?.pinned_ram || []) {
+    const pin = (n) => { const o = S.scene?.objects.find((x) => x.name === n); return o?.origin ? new THREE.Vector3(...o.origin).applyMatrix4(objMat(n)) : null; };
+    const B = pin(r.barrel), E = pin(r.rod); if (!B || !E) continue;
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([B, E]), new THREE.LineBasicMaterial({ color: 0xffe14d, depthTest: false, transparent: true, opacity: 0.9 })); line.renderOrder = 9; overlayGroup.add(line);
+    for (const [P, c] of [[B, 0x4dff88], [E, 0xff4d4d]]) { const sp = new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 8), new THREE.MeshBasicMaterial({ color: c, depthTest: false })); sp.position.copy(P); sp.renderOrder = 10; overlayGroup.add(sp); }
+  }
+  (S.showJoints ? it.joint || [] : []).forEach((j, i) => {
     if (!j.at) return;
     if (j.axis) G(j.parent).add(new THREE.ArrowHelper(new THREE.Vector3(...j.axis).normalize(), new THREE.Vector3(...j.at), 0.8, 0xc678dd, 0.2, 0.12));
     addJointMotion(j, G(j.parent));
@@ -765,10 +771,23 @@ function buildOverlays() {
 
 // translate gizmo for the selected overlay's point
 const rowAt = (table, index) => { const v = item()[table]; return Array.isArray(v) ? v[index] : index === 0 ? v : undefined; };
+// points that are not a plain [x, y, z] of the file are moved through an adapter: a bucket's [z, y] points, and a container's load point (a height over its rails)
+function adapterOf(key) {
+  const it = item(), [kind, name] = key.split(":");
+  if (kind === "bucket") { const b = it.bucket; if (!b) return null; return { get: () => { const v = b[name]; return Array.isArray(v) ? [0, v[1], v[0]] : [0, 0, 0]; }, put: (v) => { b[name] = [r3(v[2]), r3(v[1])]; } }; }
+  if (kind === "load") { const c = (it.container || [])[Number(name)]; const h = c && hopperOf(c); if (!h) return null; return { get: () => [h.x, h.rail_y + (c.load_rise ?? 0), (h.front_z + h.lip_z) / 2], put: (v) => { c.load_rise = Math.min(5, Math.max(0, r3(v[1] - h.rail_y))); } }; }
+  return null;
+}
+function hopperOf(c) {
+  const b = (item().body || []).find((x) => x.name === c.body), sh = (b?.shape || []).find((x) => x.hopper); if (!sh) return null;
+  return { ...sh.hopper, x: (b.origin || [0, 0, 0])[0] };
+}
 function targetOf(sel) {
   if (!sel) return null;
   const it = item(); let obj;
-  if (sel.sub === "shape") obj = it.body?.[sel.index]?.shape?.[sel.si];
+  if (sel.adapter) { const a = adapterOf(sel.adapter); if (!a) return null; const o = { v: a.get() }; return { obj: o, field: "v", sync: () => { a.put(o.v); o.v[0] = 0; } }; }
+  if (sel.sub === "cutface") { obj = it.body?.[sel.index]?.cut?.face; }
+  else if (sel.sub === "shape") obj = it.body?.[sel.index]?.shape?.[sel.si];
   else obj = rowAt(sel.table, sel.index);
   if (!obj || typeof obj !== "object" || !sel.field || !Array.isArray(obj[sel.field])) return null;
   return { obj, field: sel.field };
@@ -881,7 +900,7 @@ function clickAt(additive) {
     const pk = S.pick; cancelPick(); pk.cb(p, hit.object.userData.name, nrm); return;
   }
   // a point (tow eye, hitch, seat eye, joint pivot ...) wins over the collision boxes around it: a box or wheel volume is always nearer the camera than a point inside it
-  const hits = ray.intersectObjects(olPick, false), o = hits.find((h) => { const u = h.object.userData; return u.sub !== "shape" && u.table !== "axle" && u.table !== "track_pair"; }) || hits[0];
+  const hits = ray.intersectObjects(olPick, false), o = hits.find((h) => { const u = h.object.userData; return u.sub !== "shape" && !u.vol && u.table !== "axle" && u.table !== "track_pair"; }) || hits[0];
   if (o) { selectOverlay(o.object.userData); return; }
   const m = ray.intersectObjects([...objMeshes.values()].filter((x) => x.visible), false)[0];
   if (m) {
@@ -893,7 +912,7 @@ function clickAt(additive) {
   applyObjectStyles(); buildOverlays(); renderPanel(true);
 }
 function selectOverlay(ud) {
-  S.selOverlay = { table: ud.table, index: ud.index, sub: ud.sub, si: ud.si, field: ud.field };
+  S.selOverlay = { table: ud.table, index: ud.index, sub: ud.sub, si: ud.si, field: ud.field, adapter: ud.adapter };
   S.osel = { table: ud.table, index: ud.index }; S.rtab = "props";
   S.sel.clear(); applyObjectStyles();
   buildOverlays(); renderTabs(); renderPanel();
@@ -974,6 +993,7 @@ function moveGizmoDrag(ev) {
       const hit = nearestSnap(mine, snapCandidates(a, isBox ? obj : null), snapThreshold());
       if (hit) { arr[a] = r3(arr[a] + hit.d); S.snapGuide = { axis: a, v: hit.c.v }; note = `  · snapped to ${hit.c.label}`; }
     }
+    if (g.t.sync) g.t.sync();
     gizmo.position.set(arr[0], arr[1], arr[2]);
     lbl.textContent = `${arr.join(", ")}${note}`;
   } else if (g.kind === "size") {
@@ -3320,10 +3340,14 @@ addEventListener("beforeunload", (e) => { if (dirty) { e.preventDefault(); e.ret
   const sn = el("input", { type: "checkbox", checked: S.snapShapes }); sn.onchange = () => { S.snapShapes = sn.checked; localStorage.setItem("dt-snap-shapes", sn.checked ? "1" : "0"); toast(sn.checked ? "Dragging snaps to the other shapes' faces, edges and centres (Alt turns it off for one drag)." : "Snapping to shapes is off (Alt turns it on for one drag)."); };
   const su = el("input", { type: "checkbox", checked: S.showSuspension }); su.onchange = () => { S.showSuspension = su.checked; localStorage.setItem("dt-show-susp", su.checked ? "1" : "0"); buildOverlays(); };
   const rg = el("input", { type: "checkbox", checked: S.showRig }); rg.onchange = () => { S.showRig = rg.checked; localStorage.setItem("dt-show-rig", rg.checked ? "1" : "0"); buildOverlays(); };
+  const sw = (key, ls, title, label) => { const c = el("input", { type: "checkbox", checked: S[key] }); c.onchange = () => { S[key] = c.checked; localStorage.setItem(ls, c.checked ? "1" : "0"); buildOverlays(); }; return el("label", { title }, c, label); };
+  const jr = sw("showJoints", "dt-show-joints", "Joints (pivot, axis and stops) and the rams' pins: select one and move it with the arrows", "joints & rams");
+  const cu = sw("showCut", "dt-show-cut", "The cutting edge: a cutting body's edge line and its cut face (the plate the cut is booked on); a bucket's lip. Select the face's centre and move it with the arrows", "cutting edge");
+  const fi = sw("showFill", "dt-show-fill", "What the machine carries: a container's room, heap height and load point, and a bucket's load box, lip and spill-guard points. Select a point and move it with the arrows", "fill");
   const tw = el("input", { type: "checkbox", checked: S.showTow }); tw.onchange = () => { S.showTow = tw.checked; localStorage.setItem("dt-show-tow", tw.checked ? "1" : "0"); buildOverlays(); };
   const hi = el("input", { type: "checkbox", checked: S.showHitch }); hi.onchange = () => { S.showHitch = hi.checked; localStorage.setItem("dt-show-hitch", hi.checked ? "1" : "0"); buildOverlays(); };
   const gr = el("input", { type: "checkbox", checked: true }); gr.onchange = () => { grid.visible = axes.visible = gr.checked; redraw(); };
-  vb.append(mode, el("label", {}, ex, "left-out"), el("label", {}, ov, "boxes"), el("label", { title: "Show each strut's travel, a tyre's give, and a bogie's pivot and swing (works with the boxes switched off)" }, su, "suspension"), el("label", { title: "Show the recovery (tow) points" }, tw, "tow points"), el("label", { title: "Rigging preview: label where the lamps (and the way they shine), exhaust, wipers, seat eyes, key fob, a bracket's shaft, an attachment's ears and the rig's cylinder pins stand" }, rg, "rigging"), el("label", { title: "Show the hitch pin" }, hi, "hitch"), el("label", { title: "Dragging a box or a point snaps to the faces, edges and centres of the other shapes. Alt flips it for one drag." }, sn, "snap"), el("label", {}, gr, "grid"),
+  vb.append(mode, el("label", {}, ex, "left-out"), el("label", {}, ov, "boxes"), el("label", { title: "Show each strut's travel, a tyre's give, and a bogie's pivot and swing (works with the boxes switched off)" }, su, "suspension"), jr, cu, fi, el("label", { title: "Show the recovery (tow) points" }, tw, "tow points"), el("label", { title: "Rigging preview: label where the lamps (and the way they shine), exhaust, wipers, seat eyes, key fob, a bracket's shaft, an attachment's ears and the rig's cylinder pins stand" }, rg, "rigging"), el("label", { title: "Show the hitch pin" }, hi, "hitch"), el("label", { title: "Dragging a box or a point snaps to the faces, edges and centres of the other shapes. Alt flips it for one drag." }, sn, "snap"), el("label", {}, gr, "grid"),
     el("button", { class: "small", title: "Put every joint back to 0", onclick: () => { S.pose = {}; buildOverlays(); renderChecks(); } }, "Rest pose"),
     el("button", { class: "small", onclick: () => { S.sel.size ? frameBox(selectionBox()) : frameAll(); } }, "Frame"), el("button", { class: "small", id: "vb-showall", hidden: true, onclick: showAll }, "Show all"));
   const views = { Back: [0, 0.15], Side: [Math.PI / 2, 0.1], Top: [0, 1.5], Front: [Math.PI, 0.15] };
@@ -4582,6 +4606,35 @@ function drawRigPreview(it, G) {
   const hk = it.hooks; if (hk && Array.isArray(hk.bar)) { const b0 = (it.body || [])[0]?.name; for (const sx of [1, -1]) { const v = new THREE.Vector3(hk.bar[0] + sx * (hk.ear_x || 0), hk.bar[1], hk.bar[2]).applyMatrix4(G(b0).matrix); put(v, 0x4dd6c8, sx > 0 ? "hook ear R" : "hook ear L", 0.05); } }
   for (const r of S.rig?.cylinder || []) { const pin = (n) => { const o = S.scene?.objects.find((x) => x.name === n); return o?.origin ? new THREE.Vector3(...o.origin).applyMatrix4(objMat(n)) : null; }; const B = pin(r.base), E = pin(r.end); if (B && E) { put(B, 0x4dff88, `${r.name || "cylinder"} base`, 0.03); put(E, 0xff4d4d, `${r.name || "cylinder"} end`, 0.03); } }
 }
+// ---- the cutting edge and what a machine carries (a container's heap and load point, a bucket's load box and its lip and guard points)
+function drawCutFill(it, G) {
+  const bs = it.body || [], line = (g, pts, color, op = 0.95) => { const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts.map((p) => new THREE.Vector3(...p))), new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true, opacity: op })); l.renderOrder = 6; g.add(l); };
+  const wire = (g, lo, hi, color, op) => { const [x0, y0, z0] = lo, [x1, y1, z1] = hi, c = [[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]]; for (const [a, b] of [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]]) line(g, [c[a], c[b]], color, op); };
+  if (S.showCut) bs.forEach((b, bi) => {
+    if (!b.cut) return; const g = G(b.name), f = b.cut.face;
+    // the cutting edge: the lowest line across the front of the body's shapes (read from their bounds; a profile counts as the box that holds it)
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, z1 = -Infinity;
+    for (const sh of b.shape || []) { let h = sh.box; if (!h && Array.isArray(sh.profile) && sh.profile.length) { const hs = sh.profile.map((p) => p[0]), ds = sh.profile.map((p) => p[1]); h = [(sh.width || 1) / 2, (Math.max(...hs) - Math.min(...hs)) / 2, (Math.max(...ds) - Math.min(...ds)) / 2]; } if (!h || !sh.at) continue; x0 = Math.min(x0, sh.at[0] - h[0]); x1 = Math.max(x1, sh.at[0] + h[0]); y0 = Math.min(y0, sh.at[1] - h[1]); z1 = Math.max(z1, sh.at[2] + h[2]); }
+    if (Number.isFinite(x0)) line(g, [[x0, y0, z1], [x1, y0, z1]], 0xffd34d);
+    if (f?.at) {
+      g.add(mkBox(f.at, [(f.width || 1) / 2, (f.height || 1) / 2, (f.thickness || 0.1) / 2], 0xffd34d, { table: "body", index: bi, sub: "cutface", field: "at", vol: true, label: `${b.name} cut face (what the cut is booked on)` }, isSel("body", bi, "cutface")));
+      g.add(mkSphere(f.at, 0xffd34d, 0.1, { table: "body", index: bi, sub: "cutface", field: "at", label: `${b.name} cut face centre` }, isSel("body", bi, "cutface")));
+    }
+  });
+  if (S.showCut && it.bucket && it.hooks) { const b = it.bucket, g = G(bs[0]?.name), hw = b.half_width ?? 1, sl = Array.isArray(b.strike_lip) ? b.strike_lip : null;
+    if (sl) line(g, [[-hw, sl[1], sl[0]], [hw, sl[1], sl[0]]], 0xffd34d); }
+  if (S.showFill) {
+    (it.container || []).forEach((c, ci) => {
+      const h = hopperOf(c); if (!h) return; const g = G(c.body), hw = h.rail_half_width;
+      wire(g, [h.x - hw, h.floor_y, h.lip_z], [h.x + hw, h.rail_y + (c.crown ?? 0), h.front_z], 0x7ad76a, 0.75);        // the load's room, up to the crown it may heap to
+      wire(g, [h.x - hw, h.rail_y, h.lip_z], [h.x + hw, h.rail_y, h.front_z], 0x7ad76a, 0.35);                         // the rails
+      g.add(mkSphere([h.x, h.rail_y + (c.load_rise ?? 0), (h.front_z + h.lip_z) / 2], 0x7ad76a, 0.12, { table: "container", index: ci, adapter: `load:${ci}`, field: "v", label: `${c.name} load point (where the load's weight and knocks act)` }, !!S.selOverlay && S.selOverlay.adapter === `load:${ci}`));
+    });
+    if (it.bucket && it.hooks) { const b = it.bucket, g = G(bs[0]?.name), hw = b.half_width ?? 1, fy = b.floor_y ?? 0, bz = b.back_z ?? 0, lz = b.lip_z ?? bz + (b.depth ?? 1);
+      wire(g, [-hw, fy, bz], [hw, fy + (b.wall_height ?? 0.5) + (b.heap ?? 0), lz], 0x7ad76a, 0.75);                  // the load's box: the cut's width, the floor to the walls plus the heap
+      for (const k of ["guard_back", "guard_front", "strike_lip"]) if (Array.isArray(b[k])) g.add(mkSphere([0, b[k][1], b[k][0]], k === "strike_lip" ? 0xffd34d : 0x7ad76a, 0.07, { table: "bucket", index: 0, adapter: `bucket:${k}`, field: "v", label: `bucket ${k.replace("_", " ")}` }, !!S.selOverlay && S.selOverlay.adapter === `bucket:${k}`)); }
+  }
+}
 function drawDriverMarks() {
   if (!S.showDriverMarks || !S.floats || !S.floats.driver || !S.floats.driver.el.isConnected) return;
   const d = driverRow(); if (!d) return;
@@ -4789,6 +4842,33 @@ if (new URLSearchParams(location.search).has("gizmotest")) {
         }
       } catch (e) { errs.push(String(e.stack || e)); }
       const pre = document.createElement("pre"); pre.id = "gizmotest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
+    }, 800);
+  }, 200);
+}
+// test hook: ?modetest checks the cutting-edge and fill modes draw and that their points move through the adapters
+if (new URLSearchParams(location.search).has("modetest")) {
+  const t = setInterval(() => {
+    if (!S.scene || !S.project) return; clearInterval(t);
+    setTimeout(async () => {
+      const out = [], errs = [];
+      { const w = new URLSearchParams(location.search).get("modetest"); if (w) { await switchItem(Number(w)); await new Promise((r) => setTimeout(r, 900)); } }
+      const it = item();
+      try {
+        const n = () => { let k = 0; overlayGroup.traverse((o) => { if (o.renderOrder === 6) k++; }); return k; };
+        S.showCut = true; S.showFill = true; S.showJoints = true; buildOverlays(); out.push("both on: " + n() + " lines, pickable " + olPick.length);
+        S.showCut = false; buildOverlays(); out.push("cut off: " + n() + " lines");
+        S.showFill = false; buildOverlays(); out.push("fill off: " + n() + " lines"); S.showCut = true; S.showFill = true; buildOverlays();
+        const spec = [];
+        (it.body || []).forEach((b, i) => { if (b.cut?.face) spec.push({ table: "body", index: i, sub: "cutface", field: "at" }); });
+        (it.container || []).forEach((c, i) => spec.push({ table: "container", index: i, adapter: "load:" + i, field: "v" }));
+        if (it.bucket) for (const k of ["strike_lip", "guard_back", "guard_front"]) if (it.bucket[k]) spec.push({ table: "bucket", index: 0, adapter: "bucket:" + k, field: "v" });
+        for (const sel of spec) {
+          S.selOverlay = sel; const tg = targetOf(sel); if (!tg) { errs.push("no target for " + JSON.stringify(sel)); continue; }
+          const before = JSON.stringify(tg.obj[tg.field]); tg.obj[tg.field][1] += 0.1; tg.sync && tg.sync(); const after = JSON.stringify(targetOf(sel).obj[targetOf(sel).field]);
+          out.push((sel.adapter || sel.sub) + ": " + before + " -> " + after); buildOverlays(); out.push("   gizmo parts " + gizmo.children.length);
+        }
+      } catch (e) { errs.push(String(e.stack || e)); }
+      const pre = document.createElement("pre"); pre.id = "modetest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
     }, 800);
   }, 200);
 }

@@ -148,6 +148,7 @@ Select a joint in the Outliner (under its child body) or click its point in the 
 * **Try it** moves the joint in the viewport so you can see the arc. The **Pose** tab (bottom left) has a slider for every joint and a **Rest pose** button. Bodies, their parts, their boxes and tow points all swing.
 ![The wheel loader posed: the front half steered 30 degrees and the arm raised, with its colliders, rams and linkage following](images/12-pose.png)
 
+* **Viewport modes** (the viewport bar): **boxes** (shapes, wheels, tracks, the seat eye), **joints & rams** (pivots, axes, stops and the rig cylinders' pins), **cutting edge** (a cutting body's edge line and its cut face, a bucket's lip), **fill** (a container's room, heap and load point; a bucket's load box, lip and spill-guard points), **tow points**, **hitch**, **suspension** and **rigging** each switch on and off by themselves. Every point they draw can be clicked and moved with the arrows; points win the click over the boxes around them.
 * **Rigging** (viewport bar) is a preview of where everything is rigged: a labelled mark for each lamp (with an arrow for the way it shines), the exhaust mouth, wipers, seat eyes, key fobs, a bracket's shaft, an attachment's hook ears and the rig's cylinder pins, carried with the pose. Switch the boxes off to see only these.
 ![The rigging preview on the wheel loader: labelled marks for lamps, exhaust, wipers, seat and the rig's pins](images/13-rigging.png)
 
