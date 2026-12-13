@@ -21,7 +21,7 @@ fn open_browser(url: &str) {
 pub fn new_state() -> server::State {
     let work = std::env::temp_dir().join(format!("dt-studio-{}", std::process::id()));
     server::State { slots: vec![server::Slot::default()], active: 0, project: project::blank("New vehicle"), path: None, scene: serde_json::json!({"frame": "game", "objects": [], "materials": [], "empties": []}),
-        geom: vec![], mesh_info: Value::Null, rig: Value::Null, settings: settings::Settings::load(), work }
+        geom: vec![], mesh_info: Value::Null, rig: Value::Null, settings: settings::Settings::load(), work, docs: vec![None], doc: 0 }
 }
 
 fn print_findings(f: &[Value]) -> bool {

@@ -395,3 +395,10 @@ canvas.wave{background:#101116;border-radius:4px;width:160px;height:26px}
 .card .row>label,.sec .row>label{width:84px}
 .row .f input[type=number]{padding:3px 4px}
 .row .f .idwrap input{width:100%;flex:none}
+/* project tabs (several projects open at once) */
+.ptab{display:flex;align-items:center;gap:6px;padding:0 6px 0 12px;height:26px;background:#1b1c22;border:1px solid var(--line);border-bottom:0;border-radius:6px 6px 0 0;color:var(--dim);font-size:12px;cursor:pointer;position:relative;top:1px;max-width:200px}
+.ptab>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ptab.on{background:var(--acc);color:#04201c;border-color:var(--acc);font-weight:600}
+.ptab .pdot{width:6px;height:6px;border-radius:50%;background:var(--warn);flex:none}
+.ptab .px{background:transparent;border:0;color:inherit;opacity:.6;padding:0 3px;cursor:pointer}.ptab .px:hover{opacity:1}
+.psep{width:1px;height:16px;background:var(--line2);margin:0 8px 5px;align-self:flex-end}

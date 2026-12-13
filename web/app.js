@@ -109,6 +109,7 @@ function editMenu(anchor) {
   ]);
 }
 function applyState(st) {
+  S.docs = st.docs || []; S.doc = st.doc || 0;
   S.items = st.items || []; S.activeItem = st.activeItem || 0; S.rig = st.rig || null; S.project = st.project; S.path = st.path; S.findings = st.findings; S.mesh = st.mesh; S.blender = st.blender; S.official = st.official || {}; S.settings = st.settings;
   $("#status").textContent = S.path ? S.path.split(/[\\/]/).pop() : "not saved";
   if (!S.undo.cur || JSON.stringify(S.project) !== S.undo.cur) undoReset(); // a project that came from the server starts a fresh history (a settings reply with the same project keeps it)
@@ -3315,7 +3316,10 @@ function pickFile(title, exts, cb) { browse({ title, start: S.settings.lastDir |
 async function openPath(path, item, opts) {
   await busy("Opening… (a .blend is read by Blender, large files take a while)", async () => {
     try {
-      const st = await api("open", { path, item, branch: opts && opts.branch });
+      const newDoc = !!S.project && (S.project.source.kind !== "none" || !!S.path), prevDoc = S.doc, prevDirty = dirty;
+      if (newDoc) await pushProjectNow();
+      const st = await api("open", { path, item, branch: opts && opts.branch, newDoc });
+      if (newDoc) { S.docDirty[prevDoc] = prevDirty; dirty = false; $("#vt-dirty").hidden = true; }
       applyState(st); S.notes = st.notes || []; S.sel.clear(); S.selOverlay = null; S.lastLog = "";
       await loadScene(); frameAll();
       S.osel = null; renderTabs(); renderPanel(); buildOverlays();
@@ -3430,6 +3434,7 @@ function fileMenu(anchor) {
     { label: "Open a project…", run: () => openKind("project") },
     ...(rec.length ? ["-", { head: "Recent" }, ...rec.map((r) => ({ label: r.name || r.path.split(/[\\/]/).pop(), hint: KIND_LABEL[r.kind] || "", title: r.path, run: () => openPath(r.path) }))] : []),
     "-",
+    ...((S.docs || []).length > 1 ? [{ label: "Close this project", run: () => closeDoc(S.doc) }] : []),
     { label: "Save project", hint: "Ctrl+S", disabled: !have, run: saveProject },
     { label: "Save project as…", hint: "Ctrl+Shift+S", disabled: !have, run: saveAsDialog },
     { label: "Export mod…", disabled: !have, run: () => goTab("check") },

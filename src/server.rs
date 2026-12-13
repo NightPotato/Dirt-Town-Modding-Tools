@@ -24,7 +24,14 @@ pub struct State {
     pub rig: Value,
     pub settings: settings::Settings,
     pub work: PathBuf,
+    /// Every open project (a whole mod with its items). The open one lives in the fields above and its entry here is `None`.
+    pub docs: Vec<Option<Doc>>,
+    pub doc: usize,
 }
+
+/// A project that is open but not the one on screen.
+#[derive(Default)]
+pub struct Doc { pub slots: Vec<Slot>, pub active: usize, pub path: Option<PathBuf> }
 
 pub type Reply = (u16, &'static str, Vec<u8>);
 
@@ -103,6 +110,32 @@ fn park(st: &mut State) {
     if st.slots.is_empty() { st.slots.push(Slot::default()); }
     let a = st.active.min(st.slots.len() - 1);
     st.slots[a] = Slot { project: std::mem::take(&mut st.project), scene: std::mem::take(&mut st.scene), geom: std::mem::take(&mut st.geom), mesh_info: std::mem::take(&mut st.mesh_info), rig: std::mem::take(&mut st.rig) };
+}
+fn doc_stash(st: &mut State) -> Doc { park(st); let slots = std::mem::take(&mut st.slots); Doc { slots, active: st.active, path: st.path.take() } }
+fn doc_restore(st: &mut State, d: Doc) { st.slots = d.slots; unpark(st, d.active); st.path = d.path; }
+fn reset_blank(st: &mut State) {
+    st.slots = vec![Slot::default()]; st.active = 0; st.project = project::blank("New vehicle"); st.path = None; st.scene = empty_scene(); st.geom = vec![]; st.mesh_info = Value::Null; st.rig = Value::Null;
+}
+fn ensure_docs(st: &mut State) { if st.docs.is_empty() { st.docs.push(None); st.doc = 0; } st.doc = st.doc.min(st.docs.len() - 1); }
+/// Put the open project aside and start a blank one next to it; returns what to undo it with.
+fn doc_begin(st: &mut State) { ensure_docs(st); let d = doc_stash(st); let i = st.doc; st.docs[i] = Some(d); st.docs.push(None); st.doc = st.docs.len() - 1; reset_blank(st); }
+/// Undo `doc_begin` (the open went wrong): drop the blank project and bring the other back.
+fn doc_abort(st: &mut State) { let last = st.docs.len() - 1; st.docs.pop(); st.doc = last.saturating_sub(1); let d = st.docs[st.doc].take().unwrap_or_default(); doc_restore(st, d); }
+fn doc_switch(st: &mut State, i: usize) -> Result<(), String> {
+    ensure_docs(st); if i >= st.docs.len() { return Err(format!("no project {}", i)); } if i == st.doc { return Ok(()); }
+    let d = doc_stash(st); let cur = st.doc; st.docs[cur] = Some(d);
+    let t = st.docs[i].take().unwrap_or_default(); st.doc = i; doc_restore(st, t); Ok(())
+}
+fn doc_close(st: &mut State, i: usize) -> Result<(), String> {
+    ensure_docs(st); if i >= st.docs.len() { return Err(format!("no project {}", i)); }
+    if st.docs.len() == 1 { reset_blank(st); return Ok(()); }
+    if i == st.doc { let t = if i > 0 { i - 1 } else { 1 }; doc_switch(st, t)?; }
+    st.docs.remove(i); if st.doc > i { st.doc -= 1; } Ok(())
+}
+fn docs_json(st: &State) -> Value {
+    let name = |p: &Value, path: &Option<PathBuf>| -> Value { let n = p["mod"]["name"].as_str().filter(|x| !x.is_empty()).or(p["item"]["name"].as_str()).unwrap_or("Untitled").to_string(); json!({"name": n, "path": path.as_ref().map(|x| x.to_string_lossy().to_string())}) };
+    let n = st.docs.len().max(1);
+    json!((0..n).map(|i| if i == st.doc || st.docs.is_empty() { name(&st.project, &st.path) } else { match &st.docs[i] { Some(d) => name(&d.slots[d.active.min(d.slots.len().saturating_sub(1))].project, &d.path), None => json!({"name": "Untitled"}) } }).collect::<Vec<_>>())
 }
 /// Make slot `i` the active item: its data moves into `State`'s fields.
 fn unpark(st: &mut State, i: usize) {
@@ -302,7 +335,7 @@ fn audio_path(st: &State, b: &Value) -> Result<PathBuf, String> {
 }
 
 fn state_json(st: &State) -> Value {
-    json!({"project": st.project, "items": items_json(st), "activeItem": st.active, "path": st.path.as_ref().map(|p| p.to_string_lossy().to_string()), "findings": findings(st),
+    json!({"project": st.project, "docs": docs_json(st), "doc": st.doc, "items": items_json(st), "activeItem": st.active, "path": st.path.as_ref().map(|p| p.to_string_lossy().to_string()), "findings": findings(st),
            "mesh": st.mesh_info, "rig": st.rig, "hasScene": st.scene["objects"].as_array().map(|a| !a.is_empty()).unwrap_or(false),
            "blender": blender::find(st.settings.blender.as_deref()).map(|p| p.to_string_lossy().to_string()),
            "official": {"tools": official::find_tools(st.settings.official_tools.as_deref()).map(|p| p.to_string_lossy().to_string()), "uv": official::find_uv().map(|p| p.to_string_lossy().to_string())},
@@ -344,10 +377,14 @@ pub fn handle(st: &Mutex<State>, method: &Method, url: &str, body: &[u8]) -> Rep
         (Method::Post, "/api/item/switch") => { switch_item(&mut s, b["index"].as_u64().unwrap_or(u64::MAX) as usize)?; json_reply(state_json(&s)) }
         (Method::Post, "/api/item/add") => { let n = add_items(&mut s, b["path"].as_str(), b["fromActive"].as_str())?; let mut v = state_json(&s); v["notes"] = json!(n); json_reply(v) }
         (Method::Post, "/api/item/remove") => { remove_item(&mut s, b["index"].as_u64().unwrap_or(u64::MAX) as usize)?; json_reply(state_json(&s)) }
+        (Method::Post, "/api/doc/switch") => { doc_switch(&mut s, b["index"].as_u64().unwrap_or(u64::MAX) as usize)?; json_reply(state_json(&s)) }
+        (Method::Post, "/api/doc/close") => { doc_close(&mut s, b["index"].as_u64().unwrap_or(u64::MAX) as usize)?; json_reply(state_json(&s)) }
+        (Method::Post, "/api/doc/new") => { doc_begin(&mut s); json_reply(state_json(&s)) }
         (Method::Post, "/api/open") => {
+            let new_doc = b["newDoc"].as_bool().unwrap_or(false); if new_doc { doc_begin(&mut s); }
             // a vehicle can be started or imported for either game build (a format 1 conversion drops what stable lacks); a saved project keeps its own
             let br = b["branch"].as_str().filter(|x| ["stable", "staging2"].contains(x));
-            let n = open_path(&mut s, b["path"].as_str().unwrap_or(""), b["item"].as_str(), br.unwrap_or("staging2"))?;
+            let n = match open_path(&mut s, b["path"].as_str().unwrap_or(""), b["item"].as_str(), br.unwrap_or("staging2")) { Ok(n) => n, Err(e) => { if new_doc { doc_abort(&mut s); } return Err(e); } };
             if let Some(br) = br { set_branch(&mut s, br); }
             let mut v = state_json(&s);
             v["notes"] = n["notes"].clone();
