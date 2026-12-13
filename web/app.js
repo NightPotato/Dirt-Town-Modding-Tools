@@ -2265,14 +2265,26 @@ async function afterItemChange(st) {
   document.title = `${S.project.item.name} — Dirt Town Mod Suite`;
 }
 // a new mod item made from the parts you have selected (or from the selected body's parts): it starts from the same model with just those parts, as one body
+// a body with the bodies that hang from it (through joints), those joints and their rams, and the parts bound to any of them
+function bodyBundle(index) {
+  const it = item(), root = (it.body || [])[index]; if (!root) return null;
+  const names = new Set([root.name]); let grew = true;
+  while (grew) { grew = false; for (const j of it.joint || []) if (names.has(j.parent) && !names.has(j.child)) { names.add(j.child); grew = true; } }
+  const joints = (it.joint || []).filter((j) => names.has(j.child) && names.has(j.parent));
+  const jn = new Set(joints.map((j) => j.name));
+  const bind = {}; for (const [p, b] of Object.entries(S.project.bind || {})) if (names.has(b)) bind[p] = b;
+  const bodies = [root, ...(it.body || []).filter((b) => b !== root && names.has(b.name))].map(clone);
+  return { bodies, joints: joints.map(clone), rams: (it.ram || []).filter((r) => jn.has(r.joint)).map(clone), bind };
+}
 function selectionForItem() {
   if (S.sel.size) return [...S.sel];
-  if (S.osel?.table === "body") { const b = bodies()[S.osel.index]; if (b) return (S.scene?.objects || []).map((o) => o.name).filter((n) => bindOf(n).body === b.name && (S.project.source.kind !== "blend" || !assignOf(n).exclude)); }
+  if (S.osel?.table === "body") { const b = bodies()[S.osel.index], sub = new Set((bodyBundle(S.osel.index)?.bodies || []).map((x) => x.name)); if (b) return (S.scene?.objects || []).map((o) => o.name).filter((n) => sub.has(bindOf(n).body) && (S.project.source.kind !== "blend" || !assignOf(n).exclude)); }
   return [];
 }
-function newItemDialog() {
+function newItemDialog(opts = {}) {
   if (!S.project || S.project.source.kind === "none") { toast("Open a model first.", true); return; }
   const names = selectionForItem(); if (!names.length) { toast("Select some parts (or a body) first.", true); return; }
+  const srcBody = !S.sel.size && S.osel?.table === "body" ? bodyBundle(S.osel.index) : null; // moving a whole body: its own shapes go with it
   const blend = S.project.source.kind === "blend";
   const nm = el("input", { type: "text", value: nameToken(names[0]).replace(/_$/, "") || "new item", style: "width:100%" });
   const mv = el("input", { type: "checkbox", checked: blend, disabled: !blend });
@@ -2280,9 +2292,9 @@ function newItemDialog() {
     el("div", { class: "help" }, `A new item of this mod, made from the same model with only the ${names.length} selected part${names.length > 1 ? "s" : ""} as one body (boxes fitted to them). Add its seat, engine and the rest from there.`),
     el("div", { class: "row" }, el("label", {}, "name"), el("div", { class: "f" }, nm)),
     blend ? el("label", { class: "row", style: "gap:8px" }, mv, "leave these parts out of the current item") : el("div", { class: "help" }, "This item's model is a packed mesh, so the parts stay in it; the new item draws the selected ones.")),
-    [{ label: "Cancel" }, { label: "Make the item", primary: true, run: async (close) => { close(); await makeItemFromSelection(names, nm.value.trim() || "New item", mv.checked); } }]);
+    [{ label: "Cancel" }, { label: "Make the item", primary: true, run: async (close) => { close(); await makeItemFromSelection(names, nm.value.trim() || "New item", mv.checked, srcBody, opts.attachment); } }]);
 }
-async function makeItemFromSelection(names, name, leaveOut) {
+async function makeItemFromSelection(names, name, leaveOut, srcBody, attachment) {
   const from = S.activeItem;
   await busy("Making the item…", async () => {
     try {
@@ -2291,6 +2303,20 @@ async function makeItemFromSelection(names, name, leaveOut) {
       const keep = new Set(names), blend = S.project.source.kind === "blend";
       if (blend) for (const o of S.scene?.objects || []) if (!keep.has(o.name)) (S.project.assign ||= {})[o.name] = { exclude: true };
       S.sel = keep; changed(false); addRootBody(); S.sel = new Set();
+      if (srcBody) { // the body as it is: its own settings, the bodies that hang from it with their joints and rams, and which model parts ride them
+        const nb = item().body[item().body.length - 1], root = srcBody.bodies[0], keepName = nb.name;
+        Object.assign(nb, clone(root), { name: keepName }); delete nb.origin;
+        const rename = (n) => (n === root.name ? keepName : n);
+        for (const b of srcBody.bodies.slice(1)) item().body.push(clone(b));
+        if (srcBody.joints.length) item().joint = srcBody.joints.map((j) => ({ ...clone(j), parent: rename(j.parent) }));
+        if (srcBody.rams.length) item().ram = clone(srcBody.rams);
+        for (const [part, bn] of Object.entries(srcBody.bind)) (S.project.bind ||= {})[part] = rename(bn);
+        changed(false);
+      }
+      if (attachment) { // an attachment is one body, hooks (the shaft it hangs on) and nothing a machine would have
+        const pts = selectedPoints(3000, new Set(names)), top = pts.length ? Math.max(...pts.map((p) => p.y)) : 1, cx = pts.length ? pts.reduce((a, p) => a + p.x, 0) / pts.length : 0, cz = pts.length ? pts.reduce((a, p) => a + p.z, 0) / pts.length : 0;
+        item().hooks = { bar: [r3(cx), r3(top), r3(cz)], ear_x: 0.5, seat_radius: 0.05 }; changed(false);
+      }
       if (leaveOut && blend) {
         const to = S.activeItem; await pushProjectNow(); await afterItemChange(await api("item/switch", { index: from }));
         for (const n of names) (S.project.assign ||= {})[n] = { exclude: true };
