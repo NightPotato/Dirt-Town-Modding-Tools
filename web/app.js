@@ -820,12 +820,27 @@ const boxRot = (sh) => new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler
 // what the handles can do to the selected point: move always; size a box shape or the cut face; turn a box shape or a joint's axis
 const capsOf = (t) => (!t ? [] : t.caps ? t.caps : shapeIsBox(t) ? ["move", "size", "rot"] : S.selOverlay?.table === "joint" && Array.isArray(t.obj.axis) ? ["move", "rot"] : ["move"]);
 function shapeIsBox(t) { return t && Array.isArray(t.obj.box) && t.field === "at"; }
+// While a pose is shown the selected point rides the body that carries it (a joint's pivot rides its parent), so the handles are drawn and dragged in that body's frame: the stored numbers stay the rest-pose ones.
+let gframe = new THREE.Matrix4();
+function gizmoOwner(sel) {
+  if (!sel) return null;
+  if (sel.table === "joint") return joints()[sel.index]?.parent || null;
+  if (sel.table === "body") return bodies()[sel.index]?.name || null;
+  const r = rowAt(sel.table, sel.index); return r?.body || r?.edge?.body || null;
+}
+function placeGizmo(p) {
+  const o = isPosed() ? gizmoOwner(S.selOverlay) : null;
+  gframe = o ? bodyMat(o).clone() : new THREE.Matrix4();
+  gizmo.matrixAutoUpdate = false;
+  gizmo.matrix.copy(gframe).multiply(new THREE.Matrix4().makeTranslation(p[0], p[1], p[2])); gizmo.matrixWorldNeedsUpdate = true;
+}
+// the pointer ray in that frame, for the drag maths
+const lrr = () => ({ ray: ray.ray.clone().applyMatrix4(gframe.clone().invert()) });
 function buildGizmo() {
   gizmo.clear();
-  if (isPosed()) { paintTools(null); $("#hud").textContent = "posed: reset the pose to move points with the arrows"; return; }
   const t = targetOf(S.selOverlay);
   if (!t) { paintTools(null); return; }
-  gizmo.position.set(...t.obj[t.field]);
+  placeGizmo(t.obj[t.field]);
   const mode = capsOf(t).includes(S.gizmoMode) ? S.gizmoMode : "move";
   paintTools(t);
   const COL = AXIS_COLORS, AX = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
@@ -950,17 +965,17 @@ function startGizmoDrag(ud) {
   const kind = ud.kind || "move", axis = ud.axis, AX = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
   if (kind === "move") {
     gdrag = { kind, axis, dir: new THREE.Vector3(...AX[axis]), start: new THREE.Vector3(...t.obj[t.field]), t0: null, t };
-    gdrag.t0 = axisParam(gdrag, ray);
+    gdrag.t0 = axisParam(gdrag, lrr());
   } else if (kind === "size") {
     const R = boxRot(t.obj), dir = new THREE.Vector3(...AX[axis]).applyMatrix4(R).multiplyScalar(ud.sign);
     const at0 = new THREE.Vector3(...t.obj.at), half0 = t.obj.box[axis];
     gdrag = { kind, axis, sign: ud.sign, dir, start: at0.clone().addScaledVector(dir, half0), at0, half0, t0: null, t };
-    gdrag.t0 = axisParam(gdrag, ray);
+    gdrag.t0 = axisParam(gdrag, lrr());
   } else {
     const c = new THREE.Vector3(...t.obj.at), n = new THREE.Vector3(...AX[axis]);
     const a = new THREE.Vector3(...AX[(axis + 1) % 3]), b = new THREE.Vector3(...AX[(axis + 2) % 3]);
     gdrag = { kind, axis, c, n, a, b, rot0: [...(t.obj.rot_deg || [0, 0, 0])], ang0: null, t, axis0: S.selOverlay?.table === "joint" && Array.isArray(t.obj.axis) ? [...t.obj.axis] : null };
-    gdrag.ang0 = ringAngle(gdrag, ray);
+    gdrag.ang0 = ringAngle(gdrag, lrr());
   }
 }
 function ringAngle(g, rr) {
@@ -1005,7 +1020,7 @@ function moveGizmoDrag(ev) {
   setRay(ev);
   const g = gdrag, obj = g.t.obj, lbl = $("#hud");
   if (g.kind === "move") {
-    const delta = axisParam(g, ray) - g.t0;
+    const delta = axisParam(g, lrr()) - g.t0;
     const v = g.start.clone().addScaledVector(g.dir, delta);
     const snap = ev.shiftKey ? 0.1 : 0.005, q = (x) => r3(Math.round(x / snap) * snap);
     const arr = obj[g.t.field];
@@ -1019,10 +1034,10 @@ function moveGizmoDrag(ev) {
       if (hit) { arr[a] = r3(arr[a] + hit.d); S.snapGuide = { axis: a, v: hit.c.v }; note = `  · snapped to ${hit.c.label}`; }
     }
     if (g.t.sync) g.t.sync();
-    gizmo.position.set(arr[0], arr[1], arr[2]);
+    placeGizmo(arr);
     lbl.textContent = `${arr.join(", ")}${note}`;
   } else if (g.kind === "size") {
-    const snap = ev.shiftKey ? 0.1 : 0.005; let delta = axisParam(g, ray) - g.t0, note = ""; S.snapGuide = null;
+    const snap = ev.shiftKey ? 0.1 : 0.005; let delta = axisParam(g, lrr()) - g.t0, note = ""; S.snapGuide = null;
     if (snapActive(ev) && !obj.rot_deg) {
       // the dragged face against the other shapes' faces, edges and centres
       const a = g.axis, face = g.start.getComponent(a) + delta * g.dir.getComponent(a), hit = nearestSnap([face], snapCandidates(a, obj), snapThreshold());
@@ -1037,13 +1052,13 @@ function moveGizmoDrag(ev) {
   } else if (g.axis0) {
     // a joint's axis turned about the ring's world axis; Shift snaps to 15 degrees
     const snap = ev.shiftKey ? 15 : 1;
-    let d = ((ringAngle(g, ray) - g.ang0) * 180) / Math.PI; d = Math.round(d / snap) * snap;
+    let d = ((ringAngle(g, lrr()) - g.ang0) * 180) / Math.PI; d = Math.round(d / snap) * snap;
     const v = new THREE.Vector3(...g.axis0).applyAxisAngle(g.n, (d * Math.PI) / 180).normalize();
     obj.axis = [r3(v.x), r3(v.y), r3(v.z)].map((x) => (Math.abs(x) < 1e-6 ? 0 : x));
     lbl.textContent = `axis ${obj.axis.join(", ")}`;
   } else {
     const snap = ev.shiftKey ? 15 : 1;
-    let d = ((ringAngle(g, ray) - g.ang0) * 180) / Math.PI;
+    let d = ((ringAngle(g, lrr()) - g.ang0) * 180) / Math.PI;
     const rot = [...g.rot0]; rot[g.axis] = Math.round(((g.rot0[g.axis] || 0) + d) / snap) * snap;
     rot[g.axis] = ((((rot[g.axis] + 360) % 720) + 720) % 720) - 360; // keep within -360..360
     obj.rot_deg = rot.map((x) => r3(x));
@@ -1878,6 +1893,8 @@ S.osel = null; // { table, index }: a row of the item (a body, a joint, a unit) 
 function selectItem(table, index) {
   const field = { body: "center_of_mass", seat: "eye", winch: "mount" }[table] || "at";
   S.osel = { table, index }; S.sel = new Set(); S.selOverlay = { table, index, field }; S.rtab = "props";
+  // a ram has no point of its own: it turns its joint, so the joint's pivot and axis handles are the ram's
+  if (table === "ram") { const ji = joints().findIndex((j) => j.name === (item().ram || [])[index]?.joint); if (ji >= 0) S.selOverlay = { table: "joint", index: ji, field: "at" }; }
   applyObjectStyles(); buildOverlays(); renderPanel(); renderOutliner();
 }
 function selectUnit(table, name) { const i = (item()[table] || []).findIndex((r) => r.name === name); if (i >= 0) selectItem(table, i); else goTab("extras"); }
