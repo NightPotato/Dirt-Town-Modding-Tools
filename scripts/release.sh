@@ -26,7 +26,13 @@ cp "$W/bin/dt-studio.exe" "$OUT/dt-studio-windows-x86_64.exe"
 cp "$C/bin/dt-studio.exe" "$OUT/dt-studio-cli-windows-x86_64.exe"
 cp "$L/bin/dt-studio" "$OUT/dt-studio-cli-linux-x86_64"
 chmod 755 "$OUT/dt-studio-cli-linux-x86_64"
-( cd "$OUT" && sha256sum dt-studio-windows-x86_64.exe dt-studio-cli-windows-x86_64.exe dt-studio-cli-linux-x86_64 > SHA256SUMS )
+# the Windows desktop program is linked to WebView2Loader.dll and will not start without it beside the .exe: ship the DLL (the one the webview2-com-sys crate carries) and a zip with both
+DLL=$(find /nix/store -maxdepth 3 -path '*webview2-com-sys-*/x64/WebView2Loader.dll' 2>/dev/null | head -1)
+[ -n "$DLL" ] || { echo "WebView2Loader.dll not found in the nix store: the Windows desktop program cannot start without it"; exit 1; }
+cp "$DLL" "$OUT/WebView2Loader.dll"; chmod 644 "$OUT/WebView2Loader.dll"
+rm -f "$OUT/dt-studio-windows-x86_64.zip"
+( cd "$OUT" && nix shell nixpkgs#zip -c zip -q dt-studio-windows-x86_64.zip dt-studio-windows-x86_64.exe WebView2Loader.dll )
+( cd "$OUT" && sha256sum dt-studio-windows-x86_64.exe dt-studio-cli-windows-x86_64.exe dt-studio-cli-linux-x86_64 WebView2Loader.dll dt-studio-windows-x86_64.zip > SHA256SUMS )
 cat > "$OUT/RELEASE_NOTES.md" <<NOTES
 ## Dirt Town Mod Suite $VER${RC:+ (release candidate $RC)}
 ${RC:+
@@ -38,7 +44,8 @@ Turn a Blender model into a Dirt Town machine mod (mod format 2) and edit it vis
 
 | File | For |
 |---|---|
-| \`dt-studio-windows-x86_64.exe\` | **Windows**: the desktop program (needs the WebView2 runtime, included in Windows 10 and 11). |
+| \`dt-studio-windows-x86_64.zip\` | **Windows, the one to download**: the desktop program and \`WebView2Loader.dll\`. Unzip both into one folder and run the .exe. Needs the WebView2 runtime, included in Windows 10 and 11. |
+| \`dt-studio-windows-x86_64.exe\`, \`WebView2Loader.dll\` | The same two files separately. The .exe does not start without the DLL beside it ("WebView2Loader.dll was not found"). |
 | \`dt-studio-cli-windows-x86_64.exe\` | Windows without a window: \`check\`, \`export\`, or \`--serve\` to use the editor in your browser. |
 | \`dt-studio-cli-linux-x86_64\` | **Linux** (any x86-64, nothing to install): opens the editor in your browser. \`chmod +x\` it and run it. |
 | \`SHA256SUMS\` | Checksums. The program checks an update against these before installing it. |
