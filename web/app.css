@@ -170,7 +170,7 @@ canvas.wave{background:#101116;border-radius:4px;width:160px;height:26px}
 #sp-l{grid-column:2}#centercol{grid-column:3}#sp-r{grid-column:4}#side{grid-column:5}
 #centercol{display:grid;grid-template-rows:30px minmax(0,1fr) 5px 270px;min-width:0;min-height:0;background:var(--bg0)}
 #vtabs{grid-row:1;display:flex;align-items:flex-end;background:#15161b;border-bottom:1px solid var(--line);padding:0 6px;gap:2px}
-.vtab{display:flex;align-items:center;gap:8px;padding:0 14px;height:26px;background:#22232b;border:1px solid var(--line);border-bottom:0;border-radius:6px 6px 0 0;color:var(--fg);font-size:12px;position:relative;top:1px}
+.vtab{cursor:pointer;opacity:.6;display:flex;align-items:center;gap:8px;padding:0 14px;height:26px;background:#22232b;border:1px solid var(--line);border-bottom:0;border-radius:6px 6px 0 0;color:var(--fg);font-size:12px;position:relative;top:1px}
 .vtab::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--acc)}
 #vt-dirty{width:6px;height:6px;border-radius:50%;background:var(--warn);display:inline-block}#vt-dirty[hidden]{display:none}
 #view{grid-row:2;position:relative;min-width:0;min-height:0;background:var(--bg0);overflow:hidden}
@@ -385,3 +385,4 @@ canvas.wave{background:#101116;border-radius:4px;width:160px;height:26px}
 #vtools{bottom:auto;top:50%;transform:translateY(-50%)}
 #hud{max-width:calc(100% - 520px)}
 #selbar{top:48px;z-index:3}
+.vtab.on{opacity:1}

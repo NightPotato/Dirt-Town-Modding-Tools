@@ -2134,8 +2134,29 @@ function renderTabs() {
   for (const [id, label] of RIGHT_TABS) rt.append(el("button", { class: "dt" + (S.rtab === id ? " on" : ""), onclick: () => goTab(id) }, label, id === "check" ? (nErr ? el("span", { class: "badge" }, nErr) : null) : id === "props" ? null : badge(id)));
   const dt = $("#dtabs"); dt.textContent = "";
   for (const [id, label] of DOCK_TABS) dt.append(el("button", { class: "dt" + (S.dock === id ? " on" : ""), onclick: () => goTab(id) }, label, badge(id)));
-  $("#vt-name").textContent = (S.project?.item?.name || "Untitled") + (branchOf() === "stable" ? "  · stable" : "");
+  renderViewTabs();
   renderOutliner(); renderChecks();
+}
+// one tab per item of the mod along the top of the viewport; the active one carries the unsaved dot
+function renderViewTabs() {
+  const box = $("#vtabs"), dot = $("#vt-dirty"); if (!box) return;
+  const items = S.items?.length ? S.items : [{}];
+  box.textContent = "";
+  if ((S.docs || []).length > 1) {
+    S.docs.forEach((d, i) => {
+      const on = i === S.doc, un = on ? dirty : !!S.docDirty?.[i];
+      box.append(el("span", { class: "ptab" + (on ? " on" : ""), title: d.path || "not saved", onclick: () => switchDoc(i) }, el("span", {}, d.name || "Untitled"), un ? el("i", { class: "pdot" }) : null,
+        el("button", { class: "px", title: "Close this project", onclick: (e) => { e.stopPropagation(); closeDoc(i); } }, "✕")));
+    });
+    box.append(el("span", { class: "psep" }));
+  }
+  items.forEach((x, i) => {
+    const on = i === (S.activeItem || 0);
+    const name = on ? (S.project?.item?.name || x.name || "Untitled") + (branchOf() === "stable" ? "  · stable" : "") : (x.name || x.id || "Item");
+    const tab = el("span", { class: "vtab" + (on ? " on" : ""), title: x.id || "", onclick: () => switchItem(i) }, el("span", on ? { id: "vt-name" } : {}, name));
+    if (on) tab.append(dot);
+    box.append(tab);
+  });
 }
 function renderDock(keepScroll) {
   const p = $("#dockbody"); if (!p || !S.project || !L.bottom || L.bc) return;
@@ -2251,8 +2272,30 @@ function removeItem(i) {
   modal("Remove item", el("div", {}, `Remove “${it.name || it.id}” from this mod? Its model and settings are dropped from the project (the files on disk are not touched).`),
     [{ label: "Cancel" }, { label: "Remove", primary: true, run: async (close) => { close(); await busy("Removing…", async () => { try { await pushProjectNow(); await afterItemChange(await api("item/remove", { index: i })); } catch (e) { toast(e.message, true); } }); } }]);
 }
+// several projects open at once: each keeps its own mod, items, path and unsaved changes on the server; the tabs along the top switch between them
+S.docDirty = {};
+async function switchDoc(i) {
+  if (i === S.doc) return;
+  await busy("Switching project…", async () => { try {
+    await pushProjectNow(); S.docDirty[S.doc] = dirty;
+    const st = await api("doc/switch", { index: i });
+    await afterItemChange(st); dirty = !!S.docDirty[i]; $("#vt-dirty").hidden = !dirty; renderViewTabs();
+  } catch (e) { toast(e.message, true); } });
+}
+function closeDoc(i) {
+  const un = i === S.doc ? dirty : !!S.docDirty[i], nm = S.docs[i]?.name || "this project";
+  const go = async () => { await busy("Closing…", async () => { try {
+    await pushProjectNow(); S.docDirty[S.doc] = dirty;
+    const st = await api("doc/close", { index: i });
+    // the unsaved marks follow their projects to their new positions
+    const m = {}; Object.keys(S.docDirty).forEach((k) => { const n = Number(k); if (n === i) return; m[n > i ? n - 1 : n] = S.docDirty[k]; }); S.docDirty = m;
+    await afterItemChange(st); dirty = !!S.docDirty[st.doc]; $("#vt-dirty").hidden = !dirty; renderViewTabs();
+  } catch (e) { toast(e.message, true); } }); };
+  if (!un) { go(); return; }
+  modal("Close project", el("div", {}, `“${nm}” has changes that are not saved. Close it and lose them?`), [{ label: "Cancel" }, { label: "Close without saving", primary: true, run: (close) => { close(); go(); } }]);
+}
 function addItemMenu(anchor) {
-  menu(anchor, [{ label: "From the selected parts…", run: () => newItemDialog() }, { label: "Blank item", run: () => addItem(null) }, { label: "From a Blender file…", run: () => browse({ title: "Add an item from a Blender file", start: S.settings.lastDir || "", accept: [".blend"], hint: "The model is read by Blender and set up like a new vehicle.", onPick: addItem }) },
+  menu(anchor, [{ label: "From the selected parts…", run: () => newItemDialog() }, { label: "Attachment from the selected parts…", run: () => newItemDialog({ attachment: true }) }, { label: "Blank item", run: () => addItem(null) }, { label: "From a Blender file…", run: () => browse({ title: "Add an item from a Blender file", start: S.settings.lastDir || "", accept: [".blend"], hint: "The model is read by Blender and set up like a new vehicle.", onPick: addItem }) },
     { label: "From a built mod (.zip or folder)…", run: () => browse({ title: "Add the items of a built mod", start: S.settings.lastDir || "", accept: "open-mod", hint: "Every item of that mod is added to this one.", onPick: addItem }) }]);
 }
 function sourceSection(p) {
