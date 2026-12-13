@@ -525,7 +525,9 @@ function mkEye(at, side, through, drawn, ud, selected) {
   shank.position.copy(out).multiplyScalar(-0.22);
   const tip = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.1, 10), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8, depthTest: false })); // the way the hook passes through
   tip.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), n); tip.position.copy(n).multiplyScalar(0.16);
-  for (const m of [ring, shank, tip]) { m.userData = ud; m.renderOrder = 5; olPick.push(m); g.add(m); }
+  // an unseen ball round the eye, so the ring's hole and its thin parts are easy to click
+  const grab = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), new THREE.MeshBasicMaterial({ visible: false }));
+  for (const m of [ring, shank, tip, grab]) { m.userData = ud; m.renderOrder = 5; olPick.push(m); g.add(m); }
   return g;
 }
 // ---- joint motion drawn in the viewport: a hinge's arc between its stops, a slider's travel line, each gimbal axis's arc; the pose marker shows where it stands
@@ -857,7 +859,8 @@ function clickAt(additive) {
     const nrm = hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : null;
     const pk = S.pick; cancelPick(); pk.cb(p, hit.object.userData.name, nrm); return;
   }
-  const o = ray.intersectObjects(olPick, false)[0];
+  // a point (tow eye, hitch, seat eye, joint pivot ...) wins over the collision boxes around it: a box or wheel volume is always nearer the camera than a point inside it
+  const hits = ray.intersectObjects(olPick, false), o = hits.find((h) => { const u = h.object.userData; return u.sub !== "shape" && u.table !== "axle" && u.table !== "track_pair"; }) || hits[0];
   if (o) { selectOverlay(o.object.userData); return; }
   const m = ray.intersectObjects([...objMeshes.values()].filter((x) => x.visible), false)[0];
   if (m) {
@@ -4721,6 +4724,41 @@ if (new URLSearchParams(location.search).has("posetest")) {
         void pickRow; out.push("rolled axle: " + (oscillating()?.name || "none")); overlayGroup.updateMatrixWorld(true); for (const m of olPick.filter((x) => x.userData.table === "axle")) out.push("collider " + m.userData.label + " at " + m.getWorldPosition(new THREE.Vector3()).toArray().map((x) => x.toFixed(2))); for (const n of ["wheel_fr", "wheel_fl", "wheel_rr", "wheel_rl", "rear_axle"]) out.push(n + " at " + P(n)?.toArray().map((x) => x.toFixed(2)));
       } catch (e) { errs.push(String(e.stack || e)); }
       const pre = document.createElement("pre"); pre.id = "posetest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
+    }, 800);
+  }, 200);
+}
+// test hook: ?gizmotest=table:index checks a selected point gets its move arrows and that dragging one moves it
+if (new URLSearchParams(location.search).has("gizmotest")) {
+  const t = setInterval(() => {
+    if (!S.scene || !S.project) return; clearInterval(t);
+    setTimeout(() => {
+      const out = [], errs = [];
+      try {
+        for (const spec of new URLSearchParams(location.search).get("gizmotest").split(",")) {
+          const [tb, ix] = spec.split(":"); selectItem(tb, Number(ix));
+          const tg = targetOf(S.selOverlay), n = gizmo.children.length;
+          out.push(`${spec}: selection ${JSON.stringify(S.selOverlay)}, target ${tg ? tg.field : "none"}, gizmo parts ${n}, posed ${isPosed()}`);
+          if (!n) errs.push(spec + ": no gizmo");
+        }
+        // real pointer input: click the first tow point's eye, then drag its +x arrow
+        S.selOverlay = null; buildOverlays(); camera.updateMatrixWorld(); overlayGroup.updateMatrixWorld(true); const r = cv.getBoundingClientRect();
+        const scr = (v) => { const p = v.clone().project(camera); return { x: r.left + (p.x + 1) / 2 * r.width, y: r.top + (1 - p.y) / 2 * r.height }; };
+        const ev = (t, p) => cv.dispatchEvent(new PointerEvent(t, { clientX: p.x, clientY: p.y, button: 0, buttons: 1, pointerId: 1, bubbles: true }));
+        const eye = olPick.find((m) => m.userData.table === "recovery");
+        if (!eye) errs.push("no tow point mesh to click"); else {
+          const wp = eye.getWorldPosition(new THREE.Vector3()); let p = scr(wp);
+          ev("pointerdown", p); ev("pointerup", p);
+          out.push("after click: " + JSON.stringify(S.selOverlay) + ", gizmo parts " + gizmo.children.length);
+          if (S.selOverlay && gizmo.children.length) {
+            const before = [...S.project.items ? [] : [], ...rowAt("recovery", S.selOverlay.index).at];
+            const arrow = gizmo.children[0].children[0].getWorldPosition(new THREE.Vector3()); const q = scr(arrow);
+            ev("pointerdown", q); out.push("drag started: " + !!gdrag);
+            const q2 = { x: q.x + 40, y: q.y }; ev("pointermove", q2); ev("pointerup", q2);
+            out.push("at " + JSON.stringify(before) + " -> " + JSON.stringify(rowAt("recovery", S.selOverlay.index).at));
+          } else errs.push("click did not select the tow point");
+        }
+      } catch (e) { errs.push(String(e.stack || e)); }
+      const pre = document.createElement("pre"); pre.id = "gizmotest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
     }, 800);
   }, 200);
 }
