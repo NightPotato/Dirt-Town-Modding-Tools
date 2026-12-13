@@ -692,8 +692,11 @@ function buildOverlays() {
     if (!groups.has(key)) { const g = new THREE.Group(); g.matrixAutoUpdate = false; g.matrix.copy(bodyMat(key)); g.matrixWorldNeedsUpdate = true; overlayGroup.add(g); groups.set(key, g); }
     return groups.get(key);
   };
+  // a mod that holds several items shares one model and rig: an item whose parts were picked out of it shows only the rig rows riding those parts
+  const rigMine = (...names) => { const b = S.project?.bind, kind = S.project?.source?.kind; return !(S.items?.length > 1 && kind !== "blend" && b && Object.keys(b).length) || names.every((n) => !n || n in b); };
   // rig cylinders: the pins the game aims each one between (green = base, red = end) and the line joining them, in the pose shown
   for (const r of S.showJoints ? S.rig?.cylinder || [] : []) {
+    if (!rigMine(r.base, r.end)) continue;
     const pin = (n) => { const o = S.scene?.objects.find((x) => x.name === n); return o?.origin ? new THREE.Vector3(...o.origin).applyMatrix4(objMat(n)) : null; };
     const B = pin(r.base), E = pin(r.end); if (!B || !E) continue;
     const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([B, E]), new THREE.LineBasicMaterial({ color: 0xffe14d, depthTest: false, transparent: true, opacity: 0.9 })); line.renderOrder = 9;
@@ -742,8 +745,14 @@ function buildOverlays() {
     g.add(mkBox(re, [0.045, 0.08, 0.025], 0x38d6e8, { table: "winch", index: 0, field: "remote_mount", label: "winch remote (hangs here when nobody holds it)" }, selR));
     if (w.lever) { /* the lever is a control: nothing to draw */ }
   }
+  if (S.showHitch && it.hooks && Array.isArray(it.hooks.bar)) { // an attachment: the coupler's shaft the hooks were built for, and an ear each side
+    const g = G(bs[0]?.name), hk = it.hooks, sel = isSel("hooks", 0);
+    g.add(mkSphere(hk.bar, 0x4dd6c8, 0.1, { table: "hooks", index: 0, field: "bar", label: "hook shaft (where the loader's coupler shaft sits when this hangs)" }, sel));
+    for (const sx of [1, -1]) g.add(mkSphere([hk.bar[0] + sx * (hk.ear_x || 0), hk.bar[1], hk.bar[2]], 0x4dd6c8, Math.max(0.03, hk.seat_radius || 0.05), { table: "hooks", index: 0, field: "bar", label: "hook seat" }, false));
+  }
   (S.showTow ? it.recovery || [] : []).forEach((r, i) => { if (r.at) G(r.body).add(mkEye(r.at, r.side, r.through, r.drawn, { table: "recovery", index: i, field: "at", label: `tow point ${i + 1} (${r.side}) on ${r.body}` }, isSel("recovery", i))); });
   if (S.showJoints) for (const r of S.rig?.pinned_ram || []) {
+    if (!rigMine(r.barrel, r.rod)) continue;
     const pin = (n) => { if (S.rigPins?.has(n)) return S.rigPins.get(n).clone(); const o = S.scene?.objects.find((x) => x.name === n); return o?.origin ? new THREE.Vector3(...o.origin).applyMatrix4(objMat(n)) : null; };
     const B = pin(r.barrel), E = pin(r.rod); if (!B || !E) continue;
     const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([B, E]), new THREE.LineBasicMaterial({ color: 0xffe14d, depthTest: false, transparent: true, opacity: 0.9 })); line.renderOrder = 9; overlayGroup.add(line);
