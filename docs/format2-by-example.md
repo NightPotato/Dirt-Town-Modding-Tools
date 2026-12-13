@@ -73,7 +73,7 @@ Every machine you can sit in has a **seat**, an **engine** and (with rams) a **p
 * **Road drive** (the truck): the first axle steers, the rest are driven, gears picked from the speed.
 * **Wheel drive** (hauler, loader): an engine through gears it picks itself, with a `[[steer]]` on an articulation and a `[[roll_spring]]`.
 * **Bogies** (hauler): two axles on a walking beam.
-* **Oscillating axle** (loader): `oscillate` on a tyre-mounted axle gives it a pin; its Pose slider swings it.
+* **Oscillating axle** (loader): `oscillate` on a tyre-mounted axle gives it a pin along the machine. It is not posed in the Studio: the axle stays a fixed pair of wheels.
 
 ## 8. Grade hold
 
