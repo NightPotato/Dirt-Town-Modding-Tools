@@ -456,15 +456,15 @@ function hubList() {
   return out;
 }
 // the oscillating axle's roll
-// the oscillating axle's roll: its beam part and its wheels turn about the pin along the machine (a left wheel up is positive)
+// the oscillating axle's slider swings its beam part and its wheels left and right about the vertical through the pin (the user's choice for the preview; the game rolls this axle about the machine's length)
 function rollAxle() {
   const ax = oscillating(), deg = ax ? S.pose["axle." + ax.name] || 0 : 0, rig = S.rig; if (!ax || !deg || !rig || !S.scene) return;
   const it = item(), frames = it.model?.frames || [], R = (b) => (frames[b]?.body ? bodyMat(frames[b].body) : new THREE.Matrix4());
   const hubs = hubList().map((h) => h.axle);
   const roll = (name, M) => { for (const n of underPart(name)) { const m = objMeshes.get(n); if (m) { m.matrix.premultiply(M); m.matrixWorldNeedsUpdate = true; } } };
-  for (const r of rig.beam || []) { if (r.angle === 0 || r.angle === (it.bogie || []).length * 2) { const b = frames[r.frame]?.body; if (!b) continue; roll(r.part, bodyMat(b).clone().multiply(rotAbout(r.axis, deg, r.at)).multiply(bodyMat(b).clone().invert())); } }
+  for (const r of rig.beam || []) { if (r.angle === 0 || r.angle === (it.bogie || []).length * 2) { const b = frames[r.frame]?.body; if (!b) continue; roll(r.part, bodyMat(b).clone().multiply(rotAbout([0, 1, 0], deg, r.at)).multiply(bodyMat(b).clone().invert())); } }
   const beam = (rig.beam || [])[0], pinFrame = beam ? frames[beam.frame]?.body : null;
-  for (const r of rig.road_wheel || []) if (hubs[r.wheel] === ax.name && beam && pinFrame) roll(r.part, bodyMat(pinFrame).clone().multiply(rotAbout(beam.axis, deg, beam.at)).multiply(bodyMat(pinFrame).clone().invert()));
+  for (const r of rig.road_wheel || []) if (hubs[r.wheel] === ax.name && beam && pinFrame) roll(r.part, bodyMat(pinFrame).clone().multiply(rotAbout([0, 1, 0], deg, beam.at)).multiply(bodyMat(pinFrame).clone().invert()));
 }
 function oscillating() { const it = item(), ax = (it.axle || []).find((a) => a.oscillate); return ax || null; }
 function rigPoseMats(base) {
