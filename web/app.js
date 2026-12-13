@@ -447,7 +447,7 @@ function cylinderMats() {
 }
 // the parts hanging from a part (itself included), whichever body they ride
 function underPart(name) { const objs = S.scene?.objects || [], out = []; for (const o of objs) { for (let p = o.name, g = 0; p && g < 64; g++) { if (p === name) { out.push(o.name); break; } p = objs.find((x) => x.name === p)?.parent; } } return out; }
-// wheel hubs in the game's order: a track pair's stations first, then each body's axles, the bodies in the order of their first axle row (not the body list's), and in each pair the right wheel (-x) first
+// wheel hubs as the game numbers them: the track stations come first, then the axles grouped by body, bodies ordered by where their first axle row appears in the file (not by the body list); inside a pair the right wheel (-x) is first
 function hubList() {
   const it = item(), out = [], order = [];
   for (const t of it.track_pair || []) for (let i = 0; i < 2 * (t.stations || 0); i++) out.push({ body: null, axle: null });

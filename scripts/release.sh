@@ -8,14 +8,16 @@
 #   RELEASE_NOTES.md                   what the release page says
 # The names are the ones src/update.rs looks for. This script builds and checks; it does not publish. Publish with, for example:
 #   gh release create vX.Y.Z dist/release/vX.Y.Z/dt-studio-* dist/release/vX.Y.Z/SHA256SUMS --title "Dirt Town Mod Suite X.Y.Z" --notes-file dist/release/vX.Y.Z/RELEASE_NOTES.md
-# SKIP_TESTS=1 skips the test run.
+# SKIP_TESTS=1 skips the test run. RC=1 makes a release candidate: the folder and tag are vX.Y.Z-rc1, and the notes say so (publish it with gh's --prerelease).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 VER=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-OUT="dist/release/v$VER"
+TAG="v$VER${RC:+-rc$RC}"
+OUT="dist/release/$TAG"
+NODE="node"; command -v node >/dev/null 2>&1 || NODE="nix shell nixpkgs#nodejs -c node"
 if [ -z "${SKIP_TESTS:-}" ]; then echo "== tests"; nix develop --command cargo test --release 2>&1 | grep -E "test result|FAILED|panicked" ; fi
 git add -N . >/dev/null 2>&1 || true   # nix builds only from files git knows; this marks new ones without staging them
-echo "== building v$VER"
+echo "== building $TAG"
 W=$(nix build .#windows-gui --no-link --print-out-paths | tail -1)
 C=$(nix build .#windows-cli --no-link --print-out-paths | tail -1)
 L=$(nix build .#linux-static-cli --no-link --print-out-paths | tail -1)
@@ -26,8 +28,10 @@ cp "$L/bin/dt-studio" "$OUT/dt-studio-cli-linux-x86_64"
 chmod 755 "$OUT/dt-studio-cli-linux-x86_64"
 ( cd "$OUT" && sha256sum dt-studio-windows-x86_64.exe dt-studio-cli-windows-x86_64.exe dt-studio-cli-linux-x86_64 > SHA256SUMS )
 cat > "$OUT/RELEASE_NOTES.md" <<NOTES
-## Dirt Town Mod Suite $VER
-
+## Dirt Town Mod Suite $VER${RC:+ (release candidate $RC)}
+${RC:+
+**This is a release candidate**: please try it and report what breaks before the full $VER release.
+}
 Turn a Blender model into a Dirt Town machine mod (mod format 2) and edit it visually. Step-by-step guide: [docs/how-to-use.md](https://github.com/NightPotato/Dirt-Town-Modding-Tools/blob/main/docs/how-to-use.md).
 
 ### Downloads
@@ -46,7 +50,7 @@ You need **Blender 3.6 or newer** to open a \`.blend\` (set its path under Setti
 Nothing here has been run in Dirt Town itself, and the Windows program has been cross-built but not run on a Windows machine. Treat the first export of any machine as a first draft.
 NOTES
 # optional: DT_AUDIT_REF=<a reference document> checks the programs and the sources for copied text and for paths from this machine
-if [ -n "${DT_AUDIT_REF:-}" ]; then echo "== audit"; node scripts/audit_clean.js "$DT_AUDIT_REF" "$OUT"/dt-studio-* README.md docs src web schema.json blender scripts || { echo "audit found something: fix it before publishing"; exit 1; }; fi
+if [ -n "${DT_AUDIT_REF:-}" ]; then echo "== audit"; $NODE scripts/audit_clean.js "$DT_AUDIT_REF" "$OUT"/dt-studio-* README.md docs src web schema.json blender scripts || { echo "audit found something: fix it before publishing"; exit 1; }; fi
 echo "== checks"
 ( cd "$OUT" && sha256sum -c SHA256SUMS )
 echo "== $OUT"; ls -la "$OUT"

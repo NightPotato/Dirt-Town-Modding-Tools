@@ -794,7 +794,7 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
         if pinned && item.get("bracket").is_none() { o.err("grade_hold", "edge = \"pinned\" holds the edge of what a [bracket] carries: this item has no bracket".into()); }
         if let Some(sv) = h.get("servo") {
             if !pinned { o.err("grade_hold", "a servo needs edge = \"pinned\"".into()); }
-            if h["tilt_lock"] == true { o.err("grade_hold", "tilt_lock is refused with a servo, which levels no cross grade".into()); }
+            if h["tilt_lock"] == true { o.err("grade_hold", "tilt_lock cannot be used with a servo: a servo does not level across the slope".into()); }
             for k in ["drives", "slows"] { if !rams.iter().any(|r| s(r, "name") == s(sv, k)) { o.err("grade_hold", format!("servo {} '{}' names no [[ram]]", k, s(sv, k))); } }
             if s(sv, "drives") == s(sv, "slows") { o.err("grade_hold", "a servo drives one ram and slows another".into()); }
         }

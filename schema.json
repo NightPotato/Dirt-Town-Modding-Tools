@@ -196,7 +196,7 @@
           "max": 100000,
           "step": 10,
           "unit": "kg",
-          "help": "only on a body with an axle: the mass its wheels' rolling resistance is worked from"
+          "help": "for a body with wheels: the weight the rolling drag of its tyres is figured on"
         },
         {
           "key": "part",
@@ -341,7 +341,7 @@
             {
               "key": "mouth",
               "type": "bool",
-              "help": "a bucket's floor or lip plate, on a cutting body: marks where the mouth is buried in a bank"
+              "help": "marks a bucket's floor or lip plate (cutting bodies only): a bank standing in it holds the bucket"
             },
             {
               "key": "profile",
@@ -550,12 +550,12 @@
                 "measured",
                 "set"
               ],
-              "help": "on a set axis: whether the gimbal's rams read their rods against the measured hinge angle or this axis's own setting (default measured)"
+              "help": "for a set axis: judge the gimbal's rod strokes by the hinge's measured angle (measured, the default) or by this axis's own value (set)"
             },
             {
               "key": "hard_stops",
               "type": "bool",
-              "help": "on a ram axis: the joint itself stops the turn at the combined limits, like a hinge"
+              "help": "for a ram axis: let the joint itself hold the turn at the combined stops, as a hinge does"
             },
             {
               "key": "part",
@@ -683,13 +683,13 @@
           "key": "face_between",
           "type": "ref",
           "ref": "body",
-          "help": "the seat faces halfway between its own body's heading and this body's (an articulated loader's cab and bucket)"
+          "help": "the seat turns to the heading half way between its own body's and this body's, so an articulated loader's driver watches the bucket through a turn"
         },
         {
           "key": "tool_forward",
           "type": "ref",
           "ref": "body",
-          "help": "the body whose forward is the machine's tool heading for the chase camera (a loader's front half)"
+          "help": "the body that gives the chase camera its working direction (a loader's front half)"
         },
         {
           "key": "cab_follow",
@@ -698,7 +698,7 @@
           "max": 20,
           "step": 0.05,
           "unit": "m",
-          "help": "point the cab view turns toward when the player has Cab follows the bucket on: in the frame of what the bracket pins"
+          "help": "where the cab view rests when the player's follow-the-bucket option is on, in the frame of the attachment the bracket pins"
         }
       ]
     },
@@ -933,12 +933,12 @@
           "max": 10,
           "step": 0.05,
           "default": 1,
-          "help": "damping of the ram's give over critical on its inertia: 1 is critical; more steadies a light tool"
+          "help": "how strongly the ram's give is damped, as a multiple of critical for its inertia (1 is critical); raise it to steady a light tool"
         },
         {
           "key": "yields",
           "type": "bool",
-          "help": "gives way to a load past its relief while asked nothing, and stays where pushed (a wheel loader's lift)"
+          "help": "the ram yields to an overload while nothing is asked of it and stays where it was pushed, like a wheel loader's lift"
         },
         {
           "key": "force",
@@ -1367,7 +1367,7 @@
               "max": 1,
               "step": 0.05,
               "default": 0,
-              "help": "how much of the machine's own rise at the edge the hold cancels"
+              "help": "the part of the machine's own lift at the edge that the hold removes"
             },
             {
               "key": "tip_deg",
@@ -1602,7 +1602,7 @@
           "key": "leave_out",
           "type": "strlist",
           "items": 64,
-          "help": "parts never drawn, with what hangs from them (what the model carries for another machine to draw)"
+          "help": "parts that are never drawn, together with everything hanging from them: pieces the model holds for another machine to draw"
         },
         {
           "key": "part_color",
@@ -2805,7 +2805,7 @@
           "max": 20,
           "step": 0.05,
           "default": 0.4,
-          "help": "speed coming down from which the bucket slams"
+          "help": "the downward speed above which the bucket plays a slam"
         },
         {
           "key": "hit_hard",
@@ -3238,7 +3238,7 @@
         "oscillate": {
           "title": "Oscillating pin",
           "array": false,
-          "help": "the axle turns on a pin along the machine (tyre-mounted, no bogie, one axle a machine)",
+          "help": "gives the axle a pivot pin running front to back; only a tyre-mounted axle that belongs to no bogie, and only one per machine",
           "fields": [
             {
               "key": "pivot_y",
@@ -3277,7 +3277,7 @@
               "max": 1,
               "step": 0.01,
               "default": 0.03,
-              "help": "share of the pair's load the tyres' imbalance must pass before the pin turns"
+              "help": "how lopsided the tyres' load must get, as a fraction of the pair's load, before the pin moves"
             },
             {
               "key": "roll_spring",
@@ -3286,7 +3286,7 @@
               "max": 1000,
               "step": 1,
               "default": 0,
-              "help": "spring share of the pair's standing load at half track per radian; 0 is a free pin"
+              "help": "stiffness as a fraction of the pair's resting load, measured half a track out per radian; 0 leaves the pin free"
             },
             {
               "key": "roll_spring_from_deg",
@@ -4704,13 +4704,13 @@
           "type": "ref",
           "ref": "ram",
           "req": true,
-          "help": "the ram that turns the bracket, on the joint whose child is the bracket body"
+          "help": "the ram that curls the bracket; it works the joint that has the bracket body as its child"
         },
         {
           "key": "release",
           "type": "any",
           "req": true,
-          "help": "{ joint, min_deg, float_min_deg }: the hinge that lowers the arm and its stops with nothing pinned and with a plow pinned"
+          "help": "the arm-lowering hinge with its lower stops: { joint, min_deg, float_min_deg } (the second for nothing pinned, the third for a pinned plow)"
         },
         {
           "key": "lock",
@@ -4735,7 +4735,7 @@
           "step": 0.01,
           "default": 0.3,
           "unit": "m",
-          "help": "how near the shaft a hook seat may hang for the switch to draw it home"
+          "help": "the farthest a hook seat may be from the shaft for the lock switch to pull it in"
         },
         {
           "key": "assist_s",
@@ -4803,7 +4803,7 @@
     "hooks": {
       "title": "Attachment hooks",
       "array": false,
-      "help": "makes this item an attachment: it hangs on a carrier's bracket (only name, one body, model, bucket and recovery points go beside it)",
+      "help": "turns this item into an attachment that hangs on a loader's bracket; beside it the item may only have a name, one body, a model, a bucket and recovery points",
       "fields": [
         {
           "key": "offset",
@@ -4817,7 +4817,7 @@
             0
           ],
           "unit": "m",
-          "help": "where the body's origin stands in the coupler's frame as it hangs"
+          "help": "the body's origin, measured in the coupler's frame, when the attachment hangs"
         },
         {
           "key": "bar",
@@ -4843,7 +4843,7 @@
           "req": true,
           "default": 0.5,
           "unit": "m",
-          "help": "how far either side of the middle each ear stands"
+          "help": "the distance from the centre line to each ear, left and right"
         },
         {
           "key": "seat_radius",
@@ -4872,7 +4872,7 @@
           "req": true,
           "default": 1,
           "unit": "m",
-          "help": "half the width the cut is read across"
+          "help": "half of the width that the cut is measured over"
         },
         {
           "key": "depth",
@@ -4913,7 +4913,7 @@
           "max": 10,
           "step": 0.01,
           "unit": "m",
-          "help": "half the clear width between the side plates"
+          "help": "half of the free width between the two side plates"
         },
         {
           "key": "floor_y",
@@ -4945,7 +4945,7 @@
         {
           "key": "guard_back",
           "type": "any",
-          "help": "[z, y] of the spill guard's underside where it leaves the back"
+          "help": "[z, y] of the underside of the spill guard at the point it leaves the back plate"
         },
         {
           "key": "guard_front",
