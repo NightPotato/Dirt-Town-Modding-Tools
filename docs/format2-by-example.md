@@ -1,0 +1,139 @@
+# Format 2 by example
+
+Every part of a format 2 mod, which of the developers' released examples shows it, and where to set it up in the Mod Suite. Open an example with **File → Open a built mod** (the examples ship with the developers' mod README, in its `examples` folder) and keep it beside your own machine: select the same unit in both and compare the forms.
+
+| Example | What it is | Use it to learn |
+|---|---|---|
+| **flatbed_truck** | a road truck: a pickup with a flatbed | wheels on struts, the road drive, a seat and a passenger seat, a winch, a deck, tow rings, lamps, gauges, a driver on a steering wheel |
+| **crawler_dozer** | a tracked machine | tracks and a hydrostatic drive, a blade that cuts, a lift and tilt, a grade hold, rig cylinders and hoses, lamp bars and a screen, track and pump voices |
+| **articulated_hauler** | an articulated truck with a tipping bed | an articulation, bogies and rigid axles, a tailgate on chains, a container, steering and roll springs, the bed's voices |
+| **wheel_loader** | a wheel loader and its bucket (two items) | a bracket and an attachment that hangs on it, an oscillating axle, the TP linkage and pinned rams, a servo grade hold, ram voices |
+
+Whatever the example, a mod is the same four things: a `mod.toml` that lists its items, one `.toml` per item, the model (`.mesh`, with its rig, walk and far-copy files) and the sounds and scripts it names. Where this guide says "the **Drive** tab", it means the tab along the bottom of the Studio; "Properties" is the panel on the right that edits whatever you have selected. Every field is checked as you type; the **Checks** list names the rule a row still breaks.
+
+The tables and keys are the developers' (their README is the reference for every range and default). This guide only says where to look and what to do.
+
+---
+
+## 1. The mod and its items
+
+*Example: any `mod.toml`; `wheel_loader` for two items.*
+
+A mod has an id, a name, a version and a list of items; each item is a machine with its own file. **Mod Info → Mod** holds the id, name, author and version (raise the version to update a Workshop upload). **Items → + Add item** adds a machine; the wheel loader's second item, `wheel_loader_bucket`, is an attachment that hangs on the first. If one item needs another mod, the mod lists it under `requires`.
+
+Each item has an id (1 to 32 of `a-z 0-9 _`, starting with a letter, not ending in a digit) and a picture, `<item id>.jpg`, shown on the station's card.
+
+## 2. Bodies, shapes and the hull
+
+*Examples: all four. The truck has one body; the dozer three; the hauler three; the loader four.*
+
+A **body** is one rigid piece. **Select a body in the Outliner** and use Properties: its `mass`, its `center_of_mass`, its collision **shapes** (boxes, or a profile for a curved face, up to 64 a body) and the model **part** that draws it. Only a body marked `hull` bears on the ground as a solid. A body's `drawn` can be `"joint"` so its model part is drawn where its joint stands it (the loader's arm and bracket).
+
+* **Fit boxes to its parts** builds the shapes from the model.
+* A body that **cuts** (the dozer's blade, the loader's bucket) has a `cut` with a `sharpness` and a `face`; a bucket's floor plate is a shape with `mouth`.
+
+## 3. Joints and rams
+
+*Examples: dozer (hinge, gimbal), hauler (articulation, bogie), loader (hinge, gimbal, articulation).*
+
+A **joint** lets a body move against its parent: a **hinge** (turns), a **slider** (slides), a **gimbal** (up to four axes at one point) or an **articulation** (the hauler's and loader's hitch). A joint axis is moved by a **ram**, by a **steer** (articulation), or **set** by the script. A set axis can `read` another joint, as the loader's bracket does to stay level as the lift rises.
+
+Where: **Joints & rams** tab: the table lists every axis and what moves it; select a joint to edit it. The **Pose** tab (bottom left) swings every joint with a slider so you can see the arc, with bodies, colliders and rig parts following.
+
+* A ram needs a **pump** (the engine's hydraulics) and an `ask` signal from a control.
+* `rate_deg` is the speed at a full lever; `relief` (or `force` × `lever`) the pressure limit; `float_relief` and `float_carry` the float positions; `yields` lets a load push the ram back.
+* The loader's **bracket** curl ram carries what is pinned (`hung_reach`).
+
+## 4. Signals, controls and the graph
+
+*Examples: all four; open the signal graph.*
+
+Units talk through signals named `unit.output`. A **control** (the player's lever, pedal, toggle, hold or press) is the usual source: the dozer has 11, the loader 12. **Signals** tab: the graph; drag from a dot onto another node to link. **Controls** tab and **Tools → Controls…**: names, kinds and the keyboard / gamepad / joystick bindings (click a binding and press the key).
+
+A **filter** smooths or shapes a signal (the dozer's). Every required input that is empty is flagged.
+
+## 5. Engine, pump and seat
+
+*Examples: all four.*
+
+Every machine you can sit in has a **seat**, an **engine** and (with rams) a **pump**. **Drive** tab: the seat (`eye`, which body, the chase-camera keys, and `face_between` / `tool_forward` / `cab_follow` for the loader's articulated cab) and the engine. The truck also has a **passenger seat**. An engine in a road-drive machine has no `power` and no governor (the road drive's `engine_torque` does that); in the others it has both.
+
+## 6. Driving: tracks
+
+*Example: crawler_dozer.*
+
+**Drive → Tracks**: a `track_pair` (stations, spacing, radius, width) and a `hydrostatic_drive` reading a travel mix of the two sticks. The model's belts are drawn from the **rig file** (`[path]`, one `[[track]]` per shoe, `[[wheel]]` per track wheel, `[[cylinder]]` and `[[hose]]` for the hydraulics).
+
+## 7. Driving: wheels
+
+*Examples: truck (struts, road drive), hauler and loader (tyre mount, wheel drive, steer).*
+
+**Drive → Wheels**: one `[wheels]` table (the shared tyre size, `keyed` grip) and an `[[axle]]` row for each axle: `body`, `z`, `track`, `mount` (`strut` or `tyre`), suspension and friction figures. Check the **suspension** switch in the viewport bar to see each strut's travel and each tyre's give.
+
+* **Road drive** (the truck): the first axle steers, the rest are driven, gears picked from the speed.
+* **Wheel drive** (hauler, loader): an engine through gears it picks itself, with a `[[steer]]` on an articulation and a `[[roll_spring]]`.
+* **Bogies** (hauler): two axles on a walking beam.
+* **Oscillating axle** (loader): `oscillate` on a tyre-mounted axle gives it a pin; its Pose slider swings it.
+
+## 8. Grade hold
+
+*Examples: dozer (edge on the blade), loader (a servo on the pinned edge).*
+
+A **grade hold** keeps a cutting edge on a surface. On the dozer a script moves the rams; on the loader the game's `servo` does (`edge = "pinned"`, with `drives` and `slows`).
+
+## 9. Hitch, recovery points, rings, winch, deck
+
+*Examples: all four (hitch, recovery); the truck (rings, winch, deck).*
+
+**Drive → Hitch** and **Extras → Recovery points**: a hitch is a coupling point with a press control; a recovery point is a tow eye (`side`, `at`, `through`, `name`), and with **rings** it names a ring part the model draws. The truck's **winch** (a drum on its body, worked by a control's value) and **deck** (carries a loose dirt bike) are single tables. The viewport shows tow points and the hitch each with its own switch.
+
+## 10. Containers and tailgates
+
+*Example: articulated_hauler.*
+
+The hauler's tipping bed is a `container` on a joint with a hopper shape; its `tailgate` has its own part, chains drawn from the rig file (`[[chain]]`) and voices from `bed_voice`.
+
+## 11. The model and its rig
+
+*Examples: all four. **Mod Info → This item → Model**.*
+
+`[model]` names the packed `.mesh`, the axes it was built in, and the files that go with it. The Studio's exporter writes the `.mesh` for you from a Blender file; a built mod keeps its own.
+
+* **Rig file rows** draw what moves off the bodies: `[[road_wheel]]` (a wheel at its hub), `[[rigid_axle]]`, `[[beam]]` (a walking beam or the oscillating axle), `[[pinned_ram]]` (a ram between two pins, no stretch), `[[cylinder]]` and `[[hose]]` (stretched), `[[posed]]`, `[[chain]]`, `[[driveshaft]]` and `[[tp_linkage]]`. Wheels are numbered by the order of the axle rows (the loader's front axle is wheel 0 even though it is on the second body).
+* `frames` lists the bodies the rig rows refer to by number; `inside` parts are drawn only in the cab; `lit` parts glow; `leave_out` parts are never drawn (what a bracket's attachment draws for itself); `part_color` paints one part its own colour; `walk_bodies` re-maps a walk surface made for another machine.
+* **Paint** tab: the paint areas the player can colour.
+* Switch on **rigging** in the viewport bar to see the marks.
+
+## 12. Lamps, gauges and the driver
+
+*Examples: all (lamps, wipers, exhaust); the truck and hauler (warning light, tell-tales); the dozer (light bars, a screen).*
+
+**Extras**: `[[lamp]]` (headlight, tail, marker, backup; the part, the point and its aim), `[wipers]`, `[exhaust]`, a `[warning_light]`, `[[tell_tale]]` lights, `[[key_fob]]` hanging objects, a `[[screen]]` and `[[light_bar]]` needles. The **Tools → Driver rigging…** window sets up the seated figure: hands and feet on named marks (`<part>_<mark>` in the model), a steering wheel rim, a shift lever, the figure's joint turns.
+
+## 13. Sounds
+
+*Examples: all four.*
+
+**Audio** tab. Every machine has an `engine_voice`; the rest depend on the machine: `pump_voice`, `track_voice` and `klonk` (dozer), `horn`, `bed_voice` and `jolt_voice` (hauler), `drive_voice` (all), and the loader's `ram_voice` (a loop while a ram moves, by its speed) and a `klonk` with `pinned = true` for the bucket's wiggles and slams. The game takes mono 16-bit WAV, 8 to 96 kHz, up to 30 s and 4 MB a file.
+
+## 14. Scripts and tuning
+
+*Examples: every one has a `[tune]` and a script or two.*
+
+**Tools → Scripts…**: **step** runs on the game that simulates the machine, **render** on every game that shows it, **cab** where the eye is in the cab. A script reads `tune.<name>` figures declared in `[tune]` (value, min, max); the Tune tab lists them and flags any a script reads but does not declare. Fields that hold JSON open in the Data tab.
+
+## 15. An attachment and a bracket
+
+*Example: wheel_loader and wheel_loader_bucket.*
+
+A loader's **bracket** (`[bracket]`, **Drive** tab) names the bracket body, the curl ram, the lock switch signal, the hinge that lowers the arm and the shaft position; `takes` lists what the station may put on it. An **attachment** is its own item with `[hooks]` (where its ears hang) and, for a bucket, `[bucket]` (the load it carries); beside those it has only a name, one body, a model and recovery points. A loader's second item or a station may start with one pinned (`attachment`).
+
+## 16. Check, export and share
+
+*Any example.*
+
+**Export** tab: the checker's findings, the folder, the mesh packer (the Studio's own writer, or the developers' `mod_build.py`), and the walk surface and far copy (they need the developers' tools). The checker gives the same refusal reasons as the game. `dt-studio check <mod folder>` does the same from the command line. For the Steam Workshop, the developers' README (Sharing a mod) says what the upload folder holds and that raising `version` updates the item.
+
+## Which game build
+
+New projects ask which game build they are for. **stable** is the public build: it lacks the road drive, passenger seats, the winch, the deck, tow rings, the loader's bracket, hooks, buckets, ram voices and the newest keys; **staging2** has everything. Mod Info → Game build changes the choice at any time.

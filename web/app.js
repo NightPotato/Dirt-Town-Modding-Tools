@@ -3307,7 +3307,7 @@ function welcome() {
     welcome();
     if (!S.settings.blender && !S.blender) toast("Blender was not found. Set its path under Settings to read .blend files.", true);
     await loadScene(); frameAll();
-    { const q = new URLSearchParams(location.search).get("tab"); if (q === "bodies") S.pendingSel = ["body", 0]; else if (q && isDockTab(q)) S.dock = q; else if (q === "mod" || q === "check") S.rtab = q; }
+    { const q = new URLSearchParams(location.search).get("tab"); if (q === "bodies") S.pendingSel = ["body", 0]; else if (q && isDockTab(q)) S.dock = q; else if (q === "mod" || q === "check" || q === "export") S.rtab = q; }
     { const q = new URLSearchParams(location.search).get("pose"); if (q) { S.pose = Object.fromEntries(q.split(",").map((kv) => { const [k, v] = kv.split(":"); return [k, Number(v)]; })); } }
     { const g = new URLSearchParams(location.search).get("pan"); if (g) { const [x, y] = g.split(",").map(Number); S.graphPan = { x, y }; } }
     { const g = new URLSearchParams(location.search).get("yaw"); if (g) { orbit.yaw = Number(g); orbit.pitch = 0.15; setTimeout(() => { frameAll(); orbit.yaw = Number(g); redraw(); }, 50); } }
@@ -3780,8 +3780,9 @@ if (new URLSearchParams(location.search).has("shapetest")) {
 // test hooks: ?select=table:index opens that row's properties; ?selpart=a,b selects parts
 {
   const q = new URLSearchParams(location.search);
-  if (q.has("select") || q.has("selpart") || q.has("yaw") || q.has("susp")) { const t = setInterval(() => { if (!S.scene || !S.project) return; clearInterval(t); setTimeout(() => {
+  if (q.has("select") || q.has("selpart") || q.has("yaw") || q.has("susp") || q.has("rigging")) { const t = setInterval(() => { if (!S.scene || !S.project) return; clearInterval(t); setTimeout(() => {
     if (q.get("select")) { const [tb, ix] = q.get("select").split(":"); selectItem(tb, Number(ix)); }
+    if (q.has("rigging")) { S.showRig = true; buildOverlays(); }
     if (q.has("susp")) { S.showSuspension = true; buildOverlays(); }
     if (q.has("yaw")) { orbit.yaw = Number(q.get("yaw")); orbit.pitch = Number(q.get("pitch") || 0.15); if (q.has("dist")) orbit.dist = Number(q.get("dist")); redraw(); }
     if (q.get("selpart")) setSelection(q.get("selpart").split(","), false);
@@ -4524,7 +4525,7 @@ function driverTargets(d) {
 function labelSprite(text, pos, color) {
   const c = document.createElement("canvas"), x = c.getContext("2d"); x.font = "bold 26px sans-serif"; c.width = Math.ceil(x.measureText(text).width) + 16; c.height = 40;
   x.font = "bold 26px sans-serif"; x.fillStyle = "rgba(20,22,28,.78)"; x.fillRect(0, 0, c.width, c.height); x.fillStyle = "#" + color.toString(16).padStart(6, "0"); x.fillText(text, 8, 29);
-  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false, transparent: true })); sp.scale.set(c.width / c.height * 0.12, 0.12, 1);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false, transparent: true })); sp.scale.set(c.width / c.height * 0.2, 0.2, 1);
   sp.position.copy(pos).add(new THREE.Vector3(0, 0.12, 0)); sp.renderOrder = 11; return sp;
 }
 function drawRigPreview(it, G) {

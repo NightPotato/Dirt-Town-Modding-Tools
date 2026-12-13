@@ -1,6 +1,6 @@
 # Dirt Town Mod Suite: from a Blender file to a finished mod
 
-This guide walks one machine from a `.blend` you already have to a mod folder Dirt Town can load. The screenshots are a tracked loader (`963_build.blend`) taken as it goes through each step.
+This guide walks one machine from a `.blend` you already have to a mod folder Dirt Town can load. The screenshots are the developers' own released examples (the flatbed truck, crawler dozer, articulated hauler and wheel loader), so you can open the same machines and compare. For what each part of a format 2 mod does, and which example shows it, see **[Format 2 by example](format2-by-example.md)**.
 
 > **What this tool checks, and what it cannot.** It applies the rules in the developers' mod README (mod format 2) and gives you the same refusal reasons before the game does. It cannot run the game, so how a machine *behaves* (its drive, hydraulics, sounds) is only known once you load it. Expect to go round the "export, load, adjust" loop a few times.
 
@@ -48,7 +48,7 @@ The first time, open **Settings** (the gear at the top right) and check:
 * **Blender**: left empty it is found on its own; if the program says it cannot find Blender, enter the path to the `blender` program.
 * **Developers' tools** (optional): the folder that holds `mod_build.py`. The Export tab tells you what it found.
 
-![The start screen](images/01-start.png)
+![The start screen: new vehicle, open a built mod, open a project, recent list](images/01-start.png)
 
 The start screen is the project library: **New vehicle** (from a Blender file), **Open a built mod** (a `.zip` or a mod folder), **Open a project** (a `.dtproj` you saved), and a **Recent** list you can pin.
 
@@ -70,13 +70,15 @@ A mod written for format 1 is opened like that too. The program **converts it to
 * **Converted, but read the note**: for example format 1 bodies bore on the ground as solids, and in format 2 only a body marked `hull` does.
 * **Could not be converted**: mounts, buckets, intakes and outlets, cylinders, links and rockers (format 2 draws them from a rig file with a different layout), the sounds a script played, borrowed key bindings (`like`), wheel steering, and a ram worked by another machine's lever. Each says why and what to do.
 
-The dialog also says whether the checker finds problems with the result. Of the developers' seven format 1 examples and four of this project's own mods, **nine convert into mods the format 2 checker accepts and that export**: the developers' skid pallet, skid steer, tip and flat trailers, backhoe and snow blower, and this project's 785 haul truck, 963 tracked loader and 1071 boom. Passing the checker is not the same as keeping what the machine was: the trailers' and the boom's *mounts* cannot be converted (format 2 has none), so what is left is a machine that no longer attaches to anything, and the report says so. Two do not pass at all and need rebuilding by hand: the helicopter (a seat with no tracks or wheels is not a format 2 machine) and the 1070 (four axles that cannot be paired into two like bogies). A conversion is a starting point: whether the machine *behaves* as it did is only known in the game.
+The dialog also says whether the checker finds problems with the result. Of the developers' seven format 1 examples, the skid pallet, skid steer, tip and flat trailers, backhoe and snow blower convert into mods the format 2 checker accepts and that export. Passing the checker is not the same as keeping what the machine was: a trailer's *mounts* cannot be converted (format 2 has none), so what is left is a machine that no longer attaches to anything, and the report says so. The helicopter does not pass and needs rebuilding by hand (a seat with no tracks or wheels is not a format 2 machine). A conversion is a starting point: whether the machine *behaves* as it did is only known in the game.
 
 You can change your mind about the game build any time under **Mod Info → Game build**; every item of the mod follows. The choice is saved with the project, and shows beside the name at the top ("Flatbed truck · stable"). What stable lacks was worked out by comparing the developers' two READMEs and the two builds' own text (`scripts/branch_profile.js`); a thing the build's text proves is staging2-only is certain, the rest rests on the README alone. `dt-studio check <mod> --branch stable` checks a finished mod the same way.
 
+**To follow along without a Blender file**, use **Open a built mod** and pick one of the developers' examples (for example `examples/flatbed_truck`): its model, rig, scripts and sounds come with it, and every form in this guide is filled in.
+
 Choose **New vehicle from a Blender file**, pick your `.blend`, and wait. Blender reads every mesh object and material in the background; a big file takes a minute. When it finishes the machine appears in the viewport with boxes, joints and points drawn over it.
 
-![A .blend just opened](images/02-opened.png)
+![The flatbed truck opened: outliner, viewport, signal graph and properties](images/02-opened.png)
 
 Opening a `.blend` runs **auto-setup**. It looks at your parts' names and shapes and builds a starter machine: bodies, a hull box, a seat, an engine, tracks or axles, controls and a drive, and for a loader the arm and bucket with their joints and rams. What it did and what it guessed is listed under **Mod Info → Model source**. Read those notes: the figures (masses, power, pivots) are *starting guesses*.
 
@@ -144,7 +146,11 @@ Select a joint in the Outliner (under its child body) or click its point in the 
 * **Pick the pivot on the model** then click the model where the pin is; **Pivot ← selection** puts it in the middle of the selected parts. You can also drag the arrows.
 * **axis**: the X / Y / Z buttons set the direction the joint turns about (or slides along); *flip* turns it the other way.
 * **Try it** moves the joint in the viewport so you can see the arc. The **Pose** tab (bottom left) has a slider for every joint and a **Rest pose** button. Bodies, their parts, their boxes and tow points all swing.
+![The wheel loader posed: the front half steered 30 degrees and the arm raised, with its colliders, rams and linkage following](images/12-pose.png)
+
 * **Rigging** (viewport bar) is a preview of where everything is rigged: a labelled mark for each lamp (with an arrow for the way it shines), the exhaust mouth, wipers, seat eyes, key fobs, a bracket's shaft, an attachment's hook ears and the rig's cylinder pins, carried with the pose. Switch the boxes off to see only these.
+![The rigging preview on the wheel loader: labelled marks for lamps, exhaust, wipers, seat and the rig's pins](images/13-rigging.png)
+
 * Set `min_deg` / `max_deg` (a hinge's stops) in the form above. Zero is the pose your model is in.
 * **Suspension** (the switch in the viewport bar; it also shows for an axle you select): for each **strut** axle, where the strut is fixed (the axle's `y`), the strut down to its longest, and ghost wheels at both ends of its travel (`suspension_min` to `suspension_max`); for each **tyre-mounted** axle, the tyre and the rim circle inside it, which is how far the tyre can give; for each **bogie**, the pivot between its two axles, the beam at rest and at either stop (`pitch_max_deg`). A few lines at the top of the viewport say the figures. It is drawn from the README's rule that a strut axle's `y` is where the strut is fixed to the body and the wheel hangs below it; where in that range the wheel rests is the game's spring, so the view shows the range, not the rest height.
 * The **ram** that drives this joint is under it: its `rate_deg` is the joint's speed at a full lever, `relief` is the hydraulic pressure limit.
@@ -163,6 +169,9 @@ The **Drive** tab opens with *How the drive is wired*: the seat, engine, drive a
 
 **The signal graph** (bottom panel, **Signals**) draws all of it. It is an editor:
 
+![The articulated hauler's signal graph](images/14-signals.png)
+
+
 * drag a node to move it (it snaps to a grid; the **snap** switch turns that off; **Auto layout** forgets your arrangement);
 * **right-click the background, or press Space** over the graph, to add a unit (control, engine, ram, hitch ...);
 * **drag from the dot on one node's edge onto another node** to link them; a menu lists the inputs of the target that take it (for example `ask ← lift.value`);
@@ -176,6 +185,8 @@ A machine on wheels has two kinds of drive. The **wheel drive** is the loader's 
 * Its engine has **no `power` and no governor**: the push is the road drive's own `engine_torque` through the `gear_ratios`. Adding a road drive removes those two keys from the engine, and the check refuses them if you put them back.
 * Wire its inputs like any unit: `throttle` from the drive control, `brake`, `park` (the handbrake) and `steer`. It publishes `speed`, `load`, `brake` and `pedal`.
 * A driver on a steering wheel (**Extras → Driver → + Steering wheel rim**) needs a road drive: the wheel turns with its steer and the hands go over it. A shift lever can be given to the right hand.
+
+![The Extras tab of the wheel loader: its bracket, and the other single-table extras](images/16-extras.png)
 
 Other rows the truck uses, all under **Drive** and **Extras**: **Passenger seats** (up to 32, one by the window with `sill`), a **Winch** (a drum on the first body, worked by a control's value), a **Deck** that carries a loose dirt bike, **Tow rings** on recovery points that name a ring part, and up to eight things hanging in the cab (a key fob, shoulder belts). The seat also takes the chase-camera keys (`chase_set`, `chase_speed_full` ...). The ranges and rules are the developers'; every one is checked, so the **Checks** list tells you what a row still needs.
 
@@ -219,6 +230,8 @@ The game has no textures. Every material is in a **slot** (paint, trim, rubber, 
 
 The **Audio** tab is the one place for sound. Two columns:
 
+![The Audio tab on the crawler dozer: its voices and sound files](images/15-audio.png)
+
 * **Voices** (left): the engine's loops and start, the pump, tracks, klonks, horn, bed, jolt and drive voices. Add a row for each source and fill in its settings.
 * **Sound files** (right): every file the voices use, with its length, size and a waveform, a **play** button (the program plays it through your system's own audio player: `pw-play`, `paplay` or `aplay` on Linux, Windows' sound player, `afplay` on a Mac; a long or studio-quality file plays as its first 30 s in mono, which is all the game plays), **Replace…** / **Assign…** from disk, a drop-down of sounds already in the mod, and totals against the limits.
 
@@ -252,7 +265,7 @@ The **Mod Info** tab (right) has everything about the mod itself and about the s
 
 ## 14. Check and export
 
-Open the **Export** tab. The top shows the checker: **all checks pass**, or each problem with the place it is in; click one to jump to it. The same findings are always in the **Checks** panel at the bottom left. An error stops the export.
+Open the **Export** tab (right). The top shows the checker: **all checks pass**, or each problem with the place it is in; click one to jump to it. The same findings are always in the **Checks** panel at the bottom left. An error stops the export.
 
 ![The Export tab](images/11-export.png)
 

@@ -2,7 +2,7 @@
 
 Turn a Blender model into a **Dirt Town** machine mod, and edit it visually: bodies, collision boxes, joints and rams, drive and controls, paint, sounds and scripts. One desktop program for **Linux and Windows**. It reads and writes the game's **mod format 2**, checks your work against the game's rules before you ever start the game, and exports a mod folder the game can load.
 
-![The Mod Suite with a tracked loader open](docs/images/02-opened.png)
+![The Mod Suite with the developers' flatbed truck example open](docs/images/02-opened.png)
 
 > **Work in progress.** The rules the program checks come from the developers' mod README, but nothing here can run the game. A machine's *behaviour* (its drive, hydraulics, sounds) is only known once you load it, and the numbers auto-setup starts you with are guesses to tune. See [Status](#status).
 
@@ -24,7 +24,7 @@ Turn a Blender model into a **Dirt Town** machine mod, and edit it visually: bod
 
 ## Get started
 
-**New to it? Read the [step-by-step guide](docs/how-to-use.md)**: it takes one `.blend` all the way to an exported mod, with screenshots.
+**New to it? Read the [step-by-step guide](docs/how-to-use.md)**: it takes one `.blend` all the way to an exported mod, with screenshots. **[Format 2 by example](docs/format2-by-example.md)** says what each part of a mod does and which of the developers' released examples shows it.
 
 ### Run it
 
