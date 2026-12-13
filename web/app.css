@@ -361,3 +361,4 @@ canvas.wave{background:#101116;border-radius:4px;width:160px;height:26px}
 .drv .dsec{margin:0 0 14px}.drv .dsec h3{margin-top:0}.drv .drow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0}.drv .drow>b{width:92px;font-weight:600;font-size:12px}
 .drv select,.drv input[type=text]{max-width:230px}.dstatus .dok{color:#9be0b4;margin-bottom:6px}.dstatus .dbad{color:#ffb4b4;margin-bottom:6px}
 .dtarget{display:flex;gap:8px;align-items:center;padding:3px 0;font-size:12px}.dtarget code{color:var(--fg)}.dtarget.bad code{color:#ff7b72}.dtarget.bad{color:#ffb4b4}.dsw{width:10px;height:10px;border-radius:50%;flex:none}
+.crow.focus{background:#1d3a35;outline:1px solid var(--acc);outline-offset:-1px;border-radius:6px}

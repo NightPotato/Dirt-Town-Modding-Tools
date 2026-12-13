@@ -545,6 +545,7 @@ function ramTable() {
 // Reading of the README: an axle's y is where a strut is fixed to the body, and the wheel hangs below it by between suspension_min and suspension_max
 // (the game puts it somewhere in that range by the spring); a tyre-mounted wheel's hub is fixed at y and the tyre's own give is its spring.
 S.showSuspension = localStorage.getItem("dt-show-susp") === "1";
+S.showTow = localStorage.getItem("dt-show-tow") !== "0"; S.showHitch = localStorage.getItem("dt-show-hitch") !== "0"; // tow points and the hitch pin: on unless switched off
 function suspensionFacts() {
   const it = item(), wh = it.wheels || {}, f = { smin: wh.suspension_min ?? 0.05, smax: wh.suspension_max ?? 0.35, R: wh.radius ?? 0.5, rim: wh.rim_radius ?? 0.3, lines: [] };
   const struts = (it.axle || []).filter((a) => (a.mount || "strut") === "strut").length, tyres = (it.axle || []).length - struts;
@@ -599,7 +600,8 @@ function buildOverlays() {
   S.rigMap = S.project ? rigBindings() : new Map();
   S.rockerMats = S.project ? computeRockers() : new Map();
   if (S.scene) poseModel();
-  if (!S.project || !S.showOverlays) { buildGizmo(); redraw(); return; }
+  if (!S.project) { buildGizmo(); redraw(); return; }
+  const boxes = S.showOverlays; // the "boxes" switch: shapes, joints, tracks, wheels, the seat's eye and the winch. Tow points, the hitch, the suspension and the driver's marks have switches of their own
   { const it0 = item(); void it0; }
   const it = item(), bs = it.body || [];
   // overlays ride the body they belong to, so they swing with it
@@ -610,14 +612,14 @@ function buildOverlays() {
     return groups.get(key);
   };
   // rig cylinders: the pins the game aims each one between (green = base, red = end) and the line joining them, in the pose shown
-  for (const r of S.rig?.cylinder || []) {
+  for (const r of boxes ? S.rig?.cylinder || [] : []) {
     const pin = (n) => { const o = S.scene?.objects.find((x) => x.name === n); return o?.origin ? new THREE.Vector3(...o.origin).applyMatrix4(objMat(n)) : null; };
     const B = pin(r.base), E = pin(r.end); if (!B || !E) continue;
     const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([B, E]), new THREE.LineBasicMaterial({ color: 0xffe14d, depthTest: false, transparent: true, opacity: 0.9 })); line.renderOrder = 9;
     overlayGroup.add(line);
     for (const [P, c] of [[B, 0x4dff88], [E, 0xff4d4d]]) { const s = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), new THREE.MeshBasicMaterial({ color: c, depthTest: false })); s.position.copy(P); s.renderOrder = 10; overlayGroup.add(s); }
   }
-  bs.forEach((b, bi) => {
+  (boxes ? bs : []).forEach((b, bi) => {
     const col = BODY_COLORS[bi % BODY_COLORS.length];
     (b.shape || []).forEach((sh, xi) => {
       const at = sh.at || [0, 0, 0];
@@ -635,19 +637,19 @@ function buildOverlays() {
     if (f?.at) G(b.name).add(mkSphere(f.at, 0xffd34d, 0.09, { table: "body", index: -1, field: null, label: `${b.name} cut face` }, false));
   });
   // the track pair stands under the root: a row of stations each side, about z = 0
-  (it.track_pair || []).forEach((t, ti) => {
+  (boxes ? it.track_pair || [] : []).forEach((t, ti) => {
     const n = Math.max(2, Math.round(t.stations || 2)), sp = t.spacing || 0.5, sel = isSel("track_pair", ti), y = t.axle_y ?? 0.4, r = t.radius || 0.3;
     for (const sx of [1, -1]) for (let i = 0; i < n; i++) G(bs[0]?.name).add(mkCyl([sx * (t.x || 1), y, (i - (n - 1) / 2) * sp], r, t.width || 0.5, 0x56d4dd, { table: "track_pair", index: ti, field: null, label: `${t.name} (${n} stations a side)` }, sel));
     const z0 = -((n - 1) / 2) * sp - r, z1 = ((n - 1) / 2) * sp + r;
     for (const sx of [1, -1]) G(bs[0]?.name).add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(sx * (t.x || 1), y - r, z0), new THREE.Vector3(sx * (t.x || 1), y - r, z1)]), matLine(0x56d4dd)));
   });
   // wheels: a mirrored pair on each axle, standing on the body the axle is fixed to
-  { const wh = it.wheels || {}; (it.axle || []).forEach((a, ai) => { const tr = (a.track ?? 2) / 2, sel = isSel("axle", ai); for (const sx of [1, -1]) G(a.body).add(mkCyl([sx * tr, a.y ?? 0.5, a.z ?? 0], wh.radius ?? 0.5, wh.width ?? 0.3, 0x4fb89a, { table: "axle", index: ai, field: null, label: `axle ${a.name} on ${a.body}` }, sel)); }); }
+  { const wh = it.wheels || {}; (boxes ? it.axle || [] : []).forEach((a, ai) => { const tr = (a.track ?? 2) / 2, sel = isSel("axle", ai); for (const sx of [1, -1]) G(a.body).add(mkCyl([sx * tr, a.y ?? 0.5, a.z ?? 0], wh.radius ?? 0.5, wh.width ?? 0.3, 0x4fb89a, { table: "axle", index: ai, field: null, label: `axle ${a.name} on ${a.body}` }, sel)); }); }
   drawSuspension(it, G);
   drawDriverMarks();
-  (it.seat || []).forEach((st, i) => { if (st.eye) G(st.body).add(mkSphere(st.eye, 0xffe066, 0.16, { table: "seat", index: i, field: "eye", label: "driver's eye" }, isSel("seat", i))); });
-  (it.hitch || []).forEach((h, i) => { if (h.at) G(h.body).add(mkSphere(h.at, 0x66e0a3, 0.13, { table: "hitch", index: i, field: "at", label: `hitch pin ${h.name || ""}` }, isSel("hitch", i))); });
-  if (it.winch && typeof it.winch === "object") {
+  (boxes ? it.seat || [] : []).forEach((st, i) => { if (st.eye) G(st.body).add(mkSphere(st.eye, 0xffe066, 0.16, { table: "seat", index: i, field: "eye", label: "driver's eye" }, isSel("seat", i))); });
+  (S.showHitch ? it.hitch || [] : []).forEach((h, i) => { if (h.at) G(h.body).add(mkSphere(h.at, 0x66e0a3, 0.13, { table: "hitch", index: i, field: "at", label: `hitch pin ${h.name || ""}` }, isSel("hitch", i))); });
+  if (boxes && it.winch && typeof it.winch === "object") {
     const w = it.winch, g = G(bs[0]?.name), fl = w.mount || [0, 0, 0], re = w.remote_mount || [0, 0, 0], selF = isSel("winch", 0) && S.selOverlay.field !== "remote_mount", selR = isSel("winch", 0) && S.selOverlay.field === "remote_mount";
     const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.34, 20, 1, true), new THREE.MeshBasicMaterial({ color: 0xff9a3c, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthTest: false }));
     drum.rotation.z = Math.PI / 2; drum.position.set(fl[0], fl[1], fl[2] - 0.2); drum.renderOrder = 4; g.add(drum);
@@ -657,8 +659,8 @@ function buildOverlays() {
     g.add(mkBox(re, [0.045, 0.08, 0.025], 0x38d6e8, { table: "winch", index: 0, field: "remote_mount", label: "winch remote (hangs here when nobody holds it)" }, selR));
     if (w.lever) { /* the lever is a control: nothing to draw */ }
   }
-  (it.recovery || []).forEach((r, i) => { if (r.at) G(r.body).add(mkEye(r.at, r.side, r.through, r.drawn, { table: "recovery", index: i, field: "at", label: `tow point ${i + 1} (${r.side}) on ${r.body}` }, isSel("recovery", i))); });
-  (it.joint || []).forEach((j, i) => {
+  (S.showTow ? it.recovery || [] : []).forEach((r, i) => { if (r.at) G(r.body).add(mkEye(r.at, r.side, r.through, r.drawn, { table: "recovery", index: i, field: "at", label: `tow point ${i + 1} (${r.side}) on ${r.body}` }, isSel("recovery", i))); });
+  (boxes ? it.joint || [] : []).forEach((j, i) => {
     if (!j.at) return;
     if (j.axis) G(j.parent).add(new THREE.ArrowHelper(new THREE.Vector3(...j.axis).normalize(), new THREE.Vector3(...j.at), 0.8, 0xc678dd, 0.2, 0.12));
     addJointMotion(j, G(j.parent));
@@ -1063,6 +1065,10 @@ function fieldRow(f, obj, onChange, ctx = {}) {
     draw(); wrap.append(box, el("datalist", { id }, ...opts.map((o) => el("option", { value: o }))));
   } else if (f.type === "any") {
     // JSON is not shown in the form: a short summary, and the script editor opens on the data
+    if (ctx.table === "control" && ["key", "pad", "stick"].includes(f.key)) {
+      // bindings: shown as written, edited by pressing the keys in the Controls window
+      wrap.append(el("span", { class: "jsum", title: f.help || "" }, bindingText(cur)), el("button", { class: "small", title: "Set this binding by pressing the key, button or stick, in the Controls window", onclick: () => openControls(obj.name) }, "Edit…"));
+    } else
     wrap.append(el("span", { class: "jsum", title: f.help || "" }, jsonSummary(cur)), el("button", { class: "small", title: "Edit this in the script editor, with line numbers and colouring", onclick: () => { if (obj[f.key] === undefined) { obj[f.key] = /^\s*\[/.test(f.help || "") ? [] : {}; onChange(f.key); } openDataField(obj, f.key); } }, "Edit…"));
   } else if (f.type === "signal") {
     const id = "dl" + ++dlN;
@@ -2431,7 +2437,7 @@ function renderControls(body, w) {
     el("label", { class: "lg", title: "After one binding, ask for the next empty one" }, auto, "keep prompting for the next input"), el("span", { class: "sp" }),
     el("span", { class: "dim" }, "Click a binding to set it. Esc cancels a prompt.")));
   if (!list.length) { body.append(el("div", { class: "note", style: "margin:10px" }, "This item has no controls yet. Add one with “+ New control”, or build a starter set with auto-setup.")); body.append(w.banner); return; }
-  const tbl = el("div", { class: "ctable" });
+  const tbl = el("div", { class: "ctable" }); const focus = w.focus; w.focus = null;
   tbl.append(el("div", { class: "crow chead" }, ...["Control", "Kind", "Keyboard & mouse", "Gamepad", "Joystick & wheel", ""].map((h) => el("div", {}, h))));
   list.forEach((c, i) => {
     const isSel = c.kind === "select";
@@ -2453,6 +2459,7 @@ function renderControls(body, w) {
         el("button", { class: "small danger", title: "Remove this control", onclick: () => { list.splice(i, 1); if (!list.length) delete item().control; changed(); w.render(); renderPanel(true); } }, "✕"))));
   });
   body.append(tbl, w.banner);
+  if (focus) { const row = [...tbl.querySelectorAll(".crow")].find((r) => r.querySelector(".cid")?.textContent === focus + ".value"); if (row) { row.classList.add("focus"); setTimeout(() => { row.scrollIntoView({ block: "center" }); }, 30); } }
 }
 // prompt for one binding, then (if asked) walk on to the next empty one
 async function startBinding(w, index, dev, slot) {
@@ -2470,7 +2477,9 @@ function nextEmptyBinding(i, d) {
   for (let r = i; r < list.length; r++) for (let k = r === i ? devs.indexOf(d) + 1 : 0; k < devs.length; k++) if (list[r].kind !== "select" && !bindingList(list[r], devs[k]).length) return [r, devs[k]];
   return null;
 }
-function openControls() { return openFloat("controls", "Controls", { w: 880, h: 520 }, renderControls); }
+function openControls(focus) { const w = openFloat("controls", "Controls", { w: 880, h: 520 }, renderControls); if (focus) { w.focus = focus; w.render(); } return w; }
+// what a control's key, pad or stick says, for the form (the bindings themselves are edited in the Controls window)
+const bindingText = (v) => (v === undefined || v === null ? "not set" : Array.isArray(v) ? v.join("   ·   ") : String(v));
 // the part of a .blend project a body is drawn from (its name, parent, origin and detail)
 // ---- binding model parts to the bodies they ride, by hand
 // A blend project: the objects move into the body's part (a part is made for the body if it has none, hung where its joint hangs it).
@@ -3210,8 +3219,10 @@ addEventListener("beforeunload", (e) => { if (dirty) { e.preventDefault(); e.ret
   const ov = el("input", { type: "checkbox", checked: true }); ov.onchange = () => { S.showOverlays = ov.checked; buildOverlays(); };
   const sn = el("input", { type: "checkbox", checked: S.snapShapes }); sn.onchange = () => { S.snapShapes = sn.checked; localStorage.setItem("dt-snap-shapes", sn.checked ? "1" : "0"); toast(sn.checked ? "Dragging snaps to the other shapes' faces, edges and centres (Alt turns it off for one drag)." : "Snapping to shapes is off (Alt turns it on for one drag)."); };
   const su = el("input", { type: "checkbox", checked: S.showSuspension }); su.onchange = () => { S.showSuspension = su.checked; localStorage.setItem("dt-show-susp", su.checked ? "1" : "0"); buildOverlays(); };
+  const tw = el("input", { type: "checkbox", checked: S.showTow }); tw.onchange = () => { S.showTow = tw.checked; localStorage.setItem("dt-show-tow", tw.checked ? "1" : "0"); buildOverlays(); };
+  const hi = el("input", { type: "checkbox", checked: S.showHitch }); hi.onchange = () => { S.showHitch = hi.checked; localStorage.setItem("dt-show-hitch", hi.checked ? "1" : "0"); buildOverlays(); };
   const gr = el("input", { type: "checkbox", checked: true }); gr.onchange = () => { grid.visible = axes.visible = gr.checked; redraw(); };
-  vb.append(mode, el("label", {}, ex, "left-out"), el("label", {}, ov, "boxes"), el("label", { title: "Show each strut's travel, a tyre's give, and a bogie's pivot and swing" }, su, "suspension"), el("label", { title: "Dragging a box or a point snaps to the faces, edges and centres of the other shapes. Alt flips it for one drag." }, sn, "snap"), el("label", {}, gr, "grid"),
+  vb.append(mode, el("label", {}, ex, "left-out"), el("label", {}, ov, "boxes"), el("label", { title: "Show each strut's travel, a tyre's give, and a bogie's pivot and swing (works with the boxes switched off)" }, su, "suspension"), el("label", { title: "Show the recovery (tow) points" }, tw, "tow points"), el("label", { title: "Show the hitch pin" }, hi, "hitch"), el("label", { title: "Dragging a box or a point snaps to the faces, edges and centres of the other shapes. Alt flips it for one drag." }, sn, "snap"), el("label", {}, gr, "grid"),
     el("button", { class: "small", title: "Put every joint back to 0", onclick: () => { S.pose = {}; buildOverlays(); renderChecks(); } }, "Rest pose"),
     el("button", { class: "small", onclick: () => { S.sel.size ? frameBox(selectionBox()) : frameAll(); } }, "Frame"), el("button", { class: "small", id: "vb-showall", hidden: true, onclick: showAll }, "Show all"));
   const views = { Back: [0, 0.15], Side: [Math.PI / 2, 0.1], Top: [0, 1.5], Front: [Math.PI, 0.15] };
@@ -4596,3 +4607,32 @@ if (new URLSearchParams(location.search).has("drivertest")) {
 }
 // test hook: ?driverwin opens the Driver rigging window (for a screenshot)
 if (new URLSearchParams(location.search).has("driverwin")) { const t = setInterval(() => { if (!S.scene || !S.project) return; clearInterval(t); setTimeout(() => openDriver(), 700); }, 200); }
+// test hook: ?rendertest checks the drawing modes are independent, and the Edit button of a binding
+if (new URLSearchParams(location.search).has("rendertest")) {
+  const t = setInterval(() => {
+    if (!S.scene || !S.project) return; clearInterval(t);
+    setTimeout(async () => {
+      const out = [], errs = [], wait = (ms = 150) => new Promise((r) => setTimeout(r, ms));
+      const count = (tbl) => olPick.filter((m) => m.userData.table === tbl).length;
+      const susp = () => { let k = 0; overlayGroup.traverse((o) => { if (o.renderOrder >= 7 && o.renderOrder <= 8) k++; }); return k; };
+      const state = (label) => out.push(`${label}: body shapes ${count("body")}, joints ${count("joint")}, tow points ${count("recovery")}, hitch ${count("hitch")}, suspension objects ${susp()}`);
+      try {
+        S.showOverlays = true; S.showTow = true; S.showHitch = true; S.showSuspension = true; buildOverlays(); state("all on");
+        S.showOverlays = false; buildOverlays(); state("boxes off");
+        S.showTow = false; buildOverlays(); state("boxes off, tow points off");
+        S.showTow = true; S.showHitch = false; buildOverlays(); state("boxes off, hitch off");
+        S.showHitch = true; S.showSuspension = false; buildOverlays(); state("boxes off, suspension off");
+        S.showOverlays = true; S.showSuspension = false; buildOverlays();
+        // a binding's Edit… opens the Controls window on that control
+        goTab("controls"); await wait(300);
+        const card = [...document.querySelectorAll(".card")].find((c) => c.querySelector(".t")?.textContent.startsWith("throttle")); card.querySelector(".hd").click(); await wait(200);
+        const rowKey = [...card.querySelectorAll(".row")].find((r) => r.querySelector("label")?.textContent === "key"); const btn = rowKey?.querySelector("button");
+        out.push(`the key row shows "${rowKey?.querySelector(".jsum")?.textContent}" and a button "${btn?.textContent}"`);
+        btn.click(); await wait(500);
+        const w = S.floats.controls; out.push(`Controls window open: ${!!w && w.el.isConnected}, script editor window open: ${!!(S.floats.scripts && S.floats.scripts.el.isConnected)}; focused row: ${w?.el.querySelector(".crow.focus .cid")?.textContent}`);
+        w?.close();
+      } catch (e) { errs.push(e.stack || String(e)); }
+      const pre = document.createElement("pre"); pre.id = "rendertest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
+    }, 900);
+  }, 200);
+}
