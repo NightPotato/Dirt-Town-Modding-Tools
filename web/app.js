@@ -481,7 +481,8 @@ function rigPoseMats(base) {
   const out = new Map(), rig = S.rig, it = item(); if (!rig || !S.scene) return out; // also at rest: the parts are modelled off to one side and are always laid between their pins
   const objs = S.scene.objects, obj = (n) => objs.find((o) => o.name === n);
   const org = (n) => (obj(n)?.origin ? new THREE.Vector3(...obj(n).origin) : null);
-  const pin = (n) => { const o = org(n); return o ? o.clone().applyMatrix4(base(n)) : null; };
+  S.rigPins = new Map();
+  const pin = (n) => { const o = org(n); return o ? o.clone().applyMatrix4(out.get(n) || base(n)) : null; };
   const aimOf = (o) => {
     if (o.rot && o.lbox) { const R = o.rot; return new THREE.Vector3(R[2], R[5], R[8]).normalize(); }
     const lo = new THREE.Vector3(...o.bbox[0]), hi = new THREE.Vector3(...o.bbox[1]), c = lo.clone().add(hi).multiplyScalar(0.5).sub(new THREE.Vector3(...o.origin));
@@ -495,10 +496,7 @@ function rigPoseMats(base) {
   const look = (name, P, dir) => { const o = obj(name); if (!o?.origin || dir.lengthSq() < 1e-12) return; const a = aimOf(o), org0 = new THREE.Vector3(...o.origin);
     const R = basis(dir, UP).multiply(basis(a, new THREE.Vector3(0, 1, 0)).invert());
     const M = new THREE.Matrix4().makeTranslation(P.x, P.y, P.z).multiply(R).multiply(new THREE.Matrix4().makeTranslation(-org0.x, -org0.y, -org0.z)); for (const n of underPart(name)) if (n === name) out.set(n, M); };
-  const pair = (A, B) => { const pa = pin(A), pb = pin(B); if (!pa || !pb) return; const d = pb.clone().sub(pa); look(A, pa, d); look(B, pb, d.clone().negate()); };
-  for (const r of rig.pinned_ram || []) { UP = frameUp(r); pair(r.barrel, r.rod); if (r.sleeve) { const pa = pin(r.barrel), pb = pin(r.rod); if (pa && pb) look(r.sleeve, pa.clone().add(pb).multiplyScalar(0.5), pb.clone().sub(pa)); } }
-  for (const r of rig.driveshaft || []) { UP = frameUp(r); pair(r.tube, r.slip); }
-  UP = new THREE.Vector3(0, 1, 0);
+  const pair = (A, B) => { const pa = pin(A), pb = pin(B); if (!pa || !pb) return; S.rigPins.set(A, pa); S.rigPins.set(B, pb); const d = pb.clone().sub(pa); look(A, pa, d); look(B, pb, d.clone().negate()); };
   for (const r of rig.tp_linkage || []) {
     const armBody = bindOf(r.arm).body; if (!armBody) continue;
     const MA = bodyMat(armBody), inv = MA.clone().invert(), lug = pin(r.lug), X = [1, 0, 0];
@@ -519,6 +517,9 @@ function rigPoseMats(base) {
     const dogFrontW = dogFrontA.clone().applyMatrix4(MA), linkW = org(r.link).clone().applyMatrix4(Mcr), guideW = org(r.guide).clone().applyMatrix4(MA);
     look(r.link, linkW, dogFrontW.clone().sub(linkW)); look(r.guide, guideW, dogFrontW.clone().sub(guideW));
   }
+  for (const r of rig.pinned_ram || []) { UP = frameUp(r); pair(r.barrel, r.rod); if (r.sleeve) { const pa = pin(r.barrel), pb = pin(r.rod); if (pa && pb) look(r.sleeve, pa.clone().add(pb).multiplyScalar(0.5), pb.clone().sub(pa)); } }
+  for (const r of rig.driveshaft || []) { UP = frameUp(r); pair(r.tube, r.slip); }
+  UP = new THREE.Vector3(0, 1, 0);
   return out;
 }
 function poseModel() {
@@ -754,7 +755,7 @@ function buildOverlays() {
   }
   (S.showTow ? it.recovery || [] : []).forEach((r, i) => { if (r.at) G(r.body).add(mkEye(r.at, r.side, r.through, r.drawn, { table: "recovery", index: i, field: "at", label: `tow point ${i + 1} (${r.side}) on ${r.body}` }, isSel("recovery", i))); });
   if (S.showJoints) for (const r of S.rig?.pinned_ram || []) {
-    const pin = (n) => { const o = S.scene?.objects.find((x) => x.name === n); return o?.origin ? new THREE.Vector3(...o.origin).applyMatrix4(objMat(n)) : null; };
+    const pin = (n) => { if (S.rigPins?.has(n)) return S.rigPins.get(n).clone(); const o = S.scene?.objects.find((x) => x.name === n); return o?.origin ? new THREE.Vector3(...o.origin).applyMatrix4(objMat(n)) : null; };
     const B = pin(r.barrel), E = pin(r.rod); if (!B || !E) continue;
     const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([B, E]), new THREE.LineBasicMaterial({ color: 0xffe14d, depthTest: false, transparent: true, opacity: 0.9 })); line.renderOrder = 9; overlayGroup.add(line);
     for (const [P, c] of [[B, 0x4dff88], [E, 0xff4d4d]]) { const sp = new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 8), new THREE.MeshBasicMaterial({ color: c, depthTest: false })); sp.position.copy(P); sp.renderOrder = 10; overlayGroup.add(sp); }
