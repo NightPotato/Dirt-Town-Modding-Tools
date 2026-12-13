@@ -191,6 +191,19 @@ function modelXform() {
 async function loadScene() {
   const [sc, buf] = await Promise.all([api("scene"), api("geom", undefined, true)]);
   S.scene = sc;
+  // the vertices are drawn through [model] axes/offset below; the pins, bounding boxes and rotations the pose and rig code read must stand in that same item frame
+  { const T = modelXform();
+    if (T) {
+      const lin = (p) => [0, 1, 2].map((c) => p[0] * T.ax[0][c] + p[1] * T.ax[1][c] + p[2] * T.ax[2][c]), tp = (p) => lin(p).map((v, c) => v + T.off[c]);
+      for (const o of sc.objects) {
+        if (Array.isArray(o.origin)) o.origin = tp(o.origin);
+        if (Array.isArray(o.bbox) && o.bbox.flat().every((v) => Math.abs(v) < 1e8)) {
+          const cs = [0, 1, 2, 3, 4, 5, 6, 7].map((k) => tp([o.bbox[k & 1][0], o.bbox[(k >> 1) & 1][1], o.bbox[(k >> 2) & 1][2]]));
+          o.bbox = [[0, 1, 2].map((c) => Math.min(...cs.map((q) => q[c]))), [0, 1, 2].map((c) => Math.max(...cs.map((q) => q[c])))];
+        }
+        if (Array.isArray(o.rot) && o.rot.length === 9) { const R = o.rot, A = [0, 1, 2].map((r) => [0, 1, 2].map((c) => T.ax[c][r])); o.rot = [0, 1, 2].flatMap((r) => [0, 1, 2].map((c) => A[r][0] * R[c] + A[r][1] * R[3 + c] + A[r][2] * R[6 + c])); }
+      }
+    } }
   modelGroup.clear(); objMeshes.clear();
   S.modelSig = JSON.stringify([item().model?.axes, item().model?.offset]);
   const src = S.project.source;
