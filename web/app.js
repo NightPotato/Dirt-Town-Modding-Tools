@@ -971,6 +971,7 @@ function refOptions(kind) {
     case "seat": case "engine": case "pump": case "track_pair": case "grade_hold": case "screen": return names(kind);
     case "axle": case "container": return names(kind);
     case "joint": return (item().joint || []).map((j) => j.name);
+    case "ram": return names("ram");
     case "toggle": return names("control", (c) => c.kind === "toggle");
     case "hold": return names("control", (c) => c.kind === "hold");
     default: return [];
@@ -1046,14 +1047,14 @@ function fieldRow(f, obj, onChange, ctx = {}) {
     wrap.append(i0, i1);
   } else if (f.type === "strlist") {
     // a list of names: one box each, add / remove / reorder, with the model's parts (or the named kind of row) offered
-    const opts = f.ref ? refOptions(f.ref) : partNames(), id = "dl" + ++dlN, list = Array.isArray(cur) ? [...cur] : [], box = el("div", { class: "slist" });
+    const opts = f.options ? f.options : f.ref ? refOptions(f.ref) : partNames(), id = "dl" + ++dlN, list = Array.isArray(cur) ? [...cur] : [], box = el("div", { class: "slist" });
     const commit = () => { const v = list.filter((x) => x !== ""); set(v.length || f.req ? v : undefined); };
     const draw = () => {
       box.textContent = "";
       list.forEach((v, i) => {
         const inp = el("input", { type: "text", value: v, list: id, placeholder: f.ref ? f.ref + " name" : "part name or the start of one", spellcheck: false });
-        if (f.ref && v && !opts.includes(v)) inp.classList.add("bad");
-        inp.addEventListener("input", () => { list[i] = inp.value.trim(); if (f.ref) inp.classList.toggle("bad", !!list[i] && !opts.includes(list[i])); commit(); });
+        if ((f.ref || f.options) && v && !opts.includes(v)) inp.classList.add("bad");
+        inp.addEventListener("input", () => { list[i] = inp.value.trim(); if (f.ref || f.options) inp.classList.toggle("bad", !!list[i] && !opts.includes(list[i])); commit(); });
         const mv = (d) => () => { [list[i + d], list[i]] = [list[i], list[i + d]]; commit(); draw(); };
         box.append(el("div", { class: "srow" }, inp, el("button", { class: "small", title: "Move up", disabled: i === 0, onclick: mv(-1) }, "↑"), el("button", { class: "small", title: "Move down", disabled: i === list.length - 1, onclick: mv(1) }, "↓"),
           el("button", { class: "small danger", title: "Remove", onclick: () => { list.splice(i, 1); commit(); draw(); } }, "✕")));
@@ -1579,6 +1580,7 @@ function audioSlots() {
   for (const v of A(it.track_voice).filter(O)) { const g = grp(`Track voice “${v.name || ""}”`); lst(g, "hit", v, "hits", "+ hit take (soft to hard)"); A(v.beds).filter(O).forEach((b, j) => one(g, `bed ${j + 1}`, b, "file")); }
   for (const v of A(it.klonk).filter(O)) { const g = grp(`Klonk “${v.name}”`); lst(g, "take", v, "files", "+ take (soft to hard)"); }
   for (const v of A(it.horn).filter(O)) { const g = grp(`Horn “${v.name || ""}”`); one(g, "horn", v, "file"); }
+  for (const v of A(it.ram_voice).filter(O)) { const g = grp(`Ram voice “${v.ram || ""}”`); for (const k of ["hydraulic_raise", "hydraulic_lower"]) one(g, k.replace("_", " "), v, k, true); }
   for (const v of A(it.bed_voice).filter(O)) { const g = grp(`Bed voice “${v.name || v.container}”`); lst(g, "lands on frame", v, "bed_down", "+ landing take"); lst(g, "lands at top", v, "bed_up", "+ top take"); for (const k of ["hydraulic_raise", "hydraulic_lower"]) one(g, k.replace("_", " "), v, k, true); }
   for (const v of A(it.jolt_voice).filter(O)) { const g = grp(`Jolt voice “${v.name || ""}”`); lst(g, "jolt", v, "jolt_klonks", "+ jolt take"); }
   for (const v of A(it.drive_voice).filter(O)) { const g = grp(`Drive voice “${v.name || ""}”`); for (const k of ["brake_hiss", "park_brake", "ground_asphalt", "ground_dirt", "ground_grass", "ground_gravel", "ground_mud", "ground_snow"]) one(g, k.replace(/_/g, " "), v, k, true); }
@@ -1654,7 +1656,7 @@ function panelAudio(host) {
   const cols = el("div", { class: "audio-cols" }), left = el("div", { class: "acol" }), right = el("div", { class: "acol" });
   host.append(cols); cols.append(left, right);
   left.append(el("h3", {}, "Voices"), el("div", { class: "help" }, "How each sound source behaves: the engine's loops and start, the pump's relief valve, the tracks' hits and beds, the klonks, the horn, the bed, the chassis jolts and the driveline. Add a row for each, then assign its sound files on the right."));
-  for (const t of ["engine_voice","pump_voice","track_voice","klonk","horn","bed_voice","jolt_voice","drive_voice"]) left.append(arraySection(t));
+  for (const t of ["engine_voice","pump_voice","track_voice","klonk","horn","bed_voice","jolt_voice","drive_voice","ram_voice"]) left.append(arraySection(t));
   const p = right;
   if (S.modFilesFor !== S.project.source.path) { S.modFilesFor = S.project.source.path; loadModFiles().then(() => { if (S.dock === "audio") renderDock(); }); }
   p.append(el("div", { class: "help" }, "Every sound the machine's voices play. The game takes mono, 16-bit PCM WAV files of 0.05 to 30 s, up to 4 MB each, 64 files and 16 MB in all. A file that is not in that format gets a one-click converter; the converted copy is saved next to the original. The voices' own settings are on the left."));
@@ -2023,7 +2025,7 @@ function renderDock(keepScroll) {
   ({ signals: panelSignals, audio: panelAudio, paint: panelPaint, joints: panelJoints, drive: panelDrive, controls: panelControls, extras: panelExtras })[S.dock](p);
   if (keepScroll) p.scrollTop = top;
 }
-const WHERE_TAB = { sound: "audio", engine_voice: "audio", pump_voice: "audio", track_voice: "audio", klonk: "audio", horn: "audio", bed_voice: "audio", jolt_voice: "audio", drive_voice: "audio", body: "bodies", wheels: "drive", axle: "drive", bogie: "drive", wheel_drive: "drive", road_drive: "drive", passenger_seat: "drive", winch: "drive", deck: "extras", rings: "extras", steer: "joints", roll_spring: "joints", container: "extras", tailgate: "extras", parts: "props", joint: "joints", ram: "joints", pump: "joints", seat: "drive", engine: "drive", track_pair: "drive", hydrostatic_drive: "drive", hitch: "drive", grade_hold: "drive", control: "controls", filter: "controls", mod: "mod", item: "mod", model: "mod", recovery: "extras" };
+const WHERE_TAB = { bracket: "drive", hooks: "extras", bucket: "extras", ram_voice: "audio", sound: "audio", engine_voice: "audio", pump_voice: "audio", track_voice: "audio", klonk: "audio", horn: "audio", bed_voice: "audio", jolt_voice: "audio", drive_voice: "audio", body: "bodies", wheels: "drive", axle: "drive", bogie: "drive", wheel_drive: "drive", road_drive: "drive", passenger_seat: "drive", winch: "drive", deck: "extras", rings: "extras", steer: "joints", roll_spring: "joints", container: "extras", tailgate: "extras", parts: "props", joint: "joints", ram: "joints", pump: "joints", seat: "drive", engine: "drive", track_pair: "drive", hydrostatic_drive: "drive", hitch: "drive", grade_hold: "drive", control: "controls", filter: "controls", mod: "mod", item: "mod", model: "mod", recovery: "extras" };
 const tabOfWhere = (w) => WHERE_TAB[(w || "").split(/[\[. ]/)[0]] || "extras";
 let panelScroll = 0;
 // the right-hand tab strip follows S.rtab (a selection switches it back to Properties)
@@ -2695,7 +2697,7 @@ function panelDrive(p) {
   for (const t of ["seat", "passenger_seat", "engine", "track_pair", "hydrostatic_drive"]) p.append(arraySection(t));
   p.append(el("h3", {}, "Wheels"), el("div", { class: "help" }, "Wheels come in left-right pairs on axles; a machine uses tracks or axles, never both, and needs exactly two axle lines (a single axle or a bogie each make one). Wheels do not steer on their own: use an articulation with a steer row (Joints tab), or a road drive."), singleSection("wheels"), arraySection("axle", { titleOf: (a) => `${a.name || "axle"} on ${a.body || "?"}, z ${a.z ?? "?"}` }), arraySection("bogie"), arraySection("wheel_drive"), el("div", { class: "help" }, "A road drive is the game truck's: the first axle steers, the ones behind are driven through a box of gears chosen off the speed. It names the axles in the file's order and an engine with no power or governor. A machine has one drive."), arraySection("road_drive"));
   for (const t of ["hitch", "grade_hold"]) p.append(arraySection(t));
-  p.append(singleSection("winch"));
+  p.append(singleSection("winch"), singleSection("bracket"));
 }
 // ---- handle mode and fitting boxes to a part
 function setGizmoMode(m) { S.gizmoMode = m; buildGizmo(); renderPanel(true); redraw(); }
@@ -2896,7 +2898,7 @@ const panelControls = (p) => {
   p.append(arraySection("control", { titleOf: (c) => `${c.name || "control"} (${c.kind || "axis"})` }), arraySection("filter"));
 };
 function panelExtras(p) {
-  p.append(arraySection("recovery", { titleOf: (r, i) => `tow point ${i + 1} (${r.side})` }), singleSection("rings"), singleSection("deck"));
+  p.append(arraySection("recovery", { titleOf: (r, i) => `tow point ${i + 1} (${r.side})` }), singleSection("rings"), singleSection("deck"), singleSection("hooks"), singleSection("bucket"));
   p.append(singleSection("scripts"), el("div", { class: "row" }, el("button", { class: "small", onclick: () => openScripts() }, "Open the script editor…")), singleSection("tune"));
   p.append(el("div", { class: "row" }, el("button", { class: "small", onclick: () => pickFile("Pick a .luau, .wav, .toml (rig/walk) or .coarse file to include", [".luau", ".wav", ".toml", ".coarse", ".jpg"], async (path) => {
     const name = path.split(/[\\/]/).pop();

@@ -26,6 +26,9 @@
     "hitch",
     "winch",
     "deck",
+    "bracket",
+    "hooks",
+    "bucket",
     "container",
     "tailgate",
     "recovery",
@@ -47,7 +50,8 @@
     "horn",
     "bed_voice",
     "jolt_voice",
-    "drive_voice"
+    "drive_voice",
+    "ram_voice"
   ],
   "slots": [
     "paint",
@@ -186,10 +190,28 @@
           "unit": "kg"
         },
         {
+          "key": "roll_mass",
+          "type": "num",
+          "min": 5,
+          "max": 100000,
+          "step": 10,
+          "unit": "kg",
+          "help": "only on a body with an axle: the mass its wheels' rolling resistance is worked from"
+        },
+        {
           "key": "part",
           "type": "ref",
           "ref": "part",
           "help": "the model part that draws this body (1 to 64 bytes); needs [model]"
+        },
+        {
+          "key": "drawn",
+          "type": "enum",
+          "enum": [
+            "body",
+            "joint"
+          ],
+          "help": "where the model part is drawn: at the body, or where its joint stands it at the joint's angle (default body)"
         },
         {
           "key": "origin",
@@ -274,7 +296,7 @@
           "array": true,
           "inline": true,
           "min": 1,
-          "max": 32,
+          "max": 64,
           "fields": [
             {
               "key": "box",
@@ -315,6 +337,11 @@
               "key": "grains",
               "type": "bool",
               "help": "loose material lies on this box and is pushed by it"
+            },
+            {
+              "key": "mouth",
+              "type": "bool",
+              "help": "a bucket's floor or lip plate, on a cutting body: marks where the mouth is buried in a bank"
             },
             {
               "key": "profile",
@@ -427,6 +454,15 @@
           "help": "hinge: >= 0"
         },
         {
+          "key": "start_deg",
+          "type": "num",
+          "min": -175,
+          "max": 175,
+          "step": 1,
+          "unit": "°",
+          "help": "a hinge's rest angle: where a new or respawned machine starts it (within its stops)"
+        },
+        {
           "key": "min",
           "type": "num",
           "min": -20,
@@ -443,6 +479,15 @@
           "step": 0.05,
           "unit": "m",
           "help": "slider"
+        },
+        {
+          "key": "start",
+          "type": "num",
+          "min": -20,
+          "max": 20,
+          "step": 0.05,
+          "unit": "m",
+          "help": "a slider's rest position (within its stops)"
         }
       ],
       "children": {
@@ -497,6 +542,20 @@
               "key": "reads",
               "type": "str",
               "help": "name of the hinge this axis follows (needed on a set axis)"
+            },
+            {
+              "key": "rod",
+              "type": "enum",
+              "enum": [
+                "measured",
+                "set"
+              ],
+              "help": "on a set axis: whether the gimbal's rams read their rods against the measured hinge angle or this axis's own setting (default measured)"
+            },
+            {
+              "key": "hard_stops",
+              "type": "bool",
+              "help": "on a ram axis: the joint itself stops the turn at the combined limits, like a hinge"
             },
             {
               "key": "part",
@@ -619,6 +678,27 @@
           "type": "ref",
           "ref": "toggle",
           "help": "a toggle control's name"
+        },
+        {
+          "key": "face_between",
+          "type": "ref",
+          "ref": "body",
+          "help": "the seat faces halfway between its own body's heading and this body's (an articulated loader's cab and bucket)"
+        },
+        {
+          "key": "tool_forward",
+          "type": "ref",
+          "ref": "body",
+          "help": "the body whose forward is the machine's tool heading for the chase camera (a loader's front half)"
+        },
+        {
+          "key": "cab_follow",
+          "type": "vec3",
+          "min": -20,
+          "max": 20,
+          "step": 0.05,
+          "unit": "m",
+          "help": "point the cab view turns toward when the player has Cab follows the bucket on: in the frame of what the bracket pins"
         }
       ]
     },
@@ -847,6 +927,20 @@
           "help": "relief setting, N m on a hinge and N on a slider; left out, the ram just holds"
         },
         {
+          "key": "damping",
+          "type": "num",
+          "min": 0,
+          "max": 10,
+          "step": 0.05,
+          "default": 1,
+          "help": "damping of the ram's give over critical on its inertia: 1 is critical; more steadies a light tool"
+        },
+        {
+          "key": "yields",
+          "type": "bool",
+          "help": "gives way to a load past its relief while asked nothing, and stays where pushed (a wheel loader's lift)"
+        },
+        {
           "key": "force",
           "type": "num",
           "min": 1,
@@ -870,11 +964,38 @@
           "step": 100
         },
         {
+          "key": "hung_reach",
+          "type": "num",
+          "min": 0.01,
+          "max": 20,
+          "step": 0.05,
+          "unit": "m",
+          "help": "bracket curl ram: distance at which a pinned attachment's mass counts toward the ram's inertia"
+        },
+        {
           "key": "float_relief",
           "type": "num",
           "min": 1,
           "max": 10000000,
           "step": 1000
+        },
+        {
+          "key": "float_carry",
+          "type": "num",
+          "min": 1,
+          "max": 10000000,
+          "step": 1000,
+          "unit": "N m",
+          "help": "a hinge's second float position (wheel loader): the motor lets go and a constant couple carries the tool up"
+        },
+        {
+          "key": "float_damping",
+          "type": "num",
+          "min": 0,
+          "max": 10000000,
+          "step": 100,
+          "default": 0,
+          "help": "with float_carry: resistance to the child rising in float, per radian per second"
         },
         {
           "key": "revs",
@@ -1162,13 +1283,14 @@
           "key": "body",
           "type": "ref",
           "ref": "body",
-          "req": true
+          "req": false,
+          "help": "body whose pitch and roll the readout shows (optional with edge = \"pinned\")"
         },
         {
           "key": "edge",
           "type": "any",
           "req": true,
-          "help": "the cutting edge being held: body, sideways direction, width"
+          "help": "the held edge: { body, across, width }, or the word \"pinned\" for the edge of what a bracket carries"
         },
         {
           "key": "engine",
@@ -1199,7 +1321,67 @@
           "type": "ref",
           "ref": "toggle"
         }
-      ]
+      ],
+      "children": {
+        "servo": {
+          "title": "Servo",
+          "array": false,
+          "help": "the game's wheel-loader servo in place of a script, with edge = \"pinned\"",
+          "fields": [
+            {
+              "key": "drives",
+              "type": "ref",
+              "ref": "ram",
+              "req": true,
+              "help": "the pumped hinge ram the hold drives (the lift)"
+            },
+            {
+              "key": "slows",
+              "type": "ref",
+              "ref": "ram",
+              "req": true,
+              "help": "the other pumped ram the hold slows while the hand works it (the curl)"
+            },
+            {
+              "key": "gain",
+              "type": "num",
+              "min": 1,
+              "max": 40,
+              "step": 0.5,
+              "default": 10,
+              "help": "ram rate asked per metre the edge is off the held surface"
+            },
+            {
+              "key": "release",
+              "type": "num",
+              "min": 0,
+              "max": 0.3,
+              "step": 0.01,
+              "default": 0.1,
+              "help": "lever share past which the hold lets go"
+            },
+            {
+              "key": "ride",
+              "type": "num",
+              "min": 0,
+              "max": 1,
+              "step": 0.05,
+              "default": 0,
+              "help": "how much of the machine's own rise at the edge the hold cancels"
+            },
+            {
+              "key": "tip_deg",
+              "type": "num",
+              "min": 0,
+              "max": 30,
+              "step": 1,
+              "default": 0,
+              "unit": "°",
+              "help": "tip given to a rolled-back tool when taking; 0 for none"
+            }
+          ]
+        }
+      }
     },
     "hitch": {
       "title": "Pin hitch",
@@ -1313,6 +1495,12 @@
           "help": "which side the drawn tow eye faces"
         },
         {
+          "key": "name",
+          "type": "str",
+          "max": 32,
+          "help": "word used for this point in the chain's captions (for example hook); default its side's eye"
+        },
+        {
           "key": "at",
           "type": "vec3",
           "min": -20,
@@ -1409,6 +1597,23 @@
           "type": "strlist",
           "help": "parts drawn self-lit",
           "items": 64
+        },
+        {
+          "key": "leave_out",
+          "type": "strlist",
+          "items": 64,
+          "help": "parts never drawn, with what hangs from them (what the model carries for another machine to draw)"
+        },
+        {
+          "key": "part_color",
+          "type": "any",
+          "help": "colours for named parts: { part = [r, g, b] }"
+        },
+        {
+          "key": "walk_bodies",
+          "type": "strlist",
+          "ref": "body",
+          "help": "which body each walk-surface body number stands for, from 0"
         },
         {
           "key": "color",
@@ -2543,6 +2748,91 @@
           "unit": "s",
           "default": 0.12,
           "help": "delay of the rattle after a landing klonk; negative for none"
+        },
+        {
+          "key": "pinned",
+          "type": "bool",
+          "help": "this klonk belongs to the bucket pinned on a bracket (true only with a bracket); the keys below need it"
+        },
+        {
+          "key": "wiggles",
+          "type": "strlist",
+          "items": 16,
+          "help": "takes for the tilt's jerks"
+        },
+        {
+          "key": "wiggle_gain",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 0.35
+        },
+        {
+          "key": "wiggle_pitch",
+          "type": "num",
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "default": 0
+        },
+        {
+          "key": "slams",
+          "type": "strlist",
+          "items": 16,
+          "help": "takes for the bucket coming down on the ground, softest first"
+        },
+        {
+          "key": "slam_gain",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 1
+        },
+        {
+          "key": "slam_pitch",
+          "type": "num",
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "default": 0
+        },
+        {
+          "key": "hit_from",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 0.4,
+          "help": "speed coming down from which the bucket slams"
+        },
+        {
+          "key": "hit_hard",
+          "type": "num",
+          "min": 0.01,
+          "max": 50,
+          "step": 0.1,
+          "default": 1.2,
+          "unit": "m/s",
+          "help": "speed of the hardest slam"
+        },
+        {
+          "key": "bang_from",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 0.2
+        },
+        {
+          "key": "bang_hard",
+          "type": "num",
+          "min": 0.01,
+          "max": 50,
+          "step": 0.1,
+          "default": 1.5,
+          "unit": "m/s"
         }
       ]
     },
@@ -2798,6 +3088,15 @@
           "step": 0.1
         },
         {
+          "key": "keyed",
+          "type": "num",
+          "min": 0,
+          "max": 1,
+          "step": 0.05,
+          "default": 0,
+          "help": "how far the tread bites rather than slips: 0 plain tyre, 1 chained"
+        },
+        {
           "key": "longitudinal_friction",
           "type": "num",
           "min": 0.1,
@@ -2934,7 +3233,84 @@
           ],
           "help": "strut: the wheel hangs on a spring below the axle; tyre: the hub is fixed and the tyre gives"
         }
-      ]
+      ],
+      "children": {
+        "oscillate": {
+          "title": "Oscillating pin",
+          "array": false,
+          "help": "the axle turns on a pin along the machine (tyre-mounted, no bogie, one axle a machine)",
+          "fields": [
+            {
+              "key": "pivot_y",
+              "type": "num",
+              "min": -20,
+              "max": 20,
+              "step": 0.05,
+              "req": true,
+              "unit": "m",
+              "help": "height of the pin at rest"
+            },
+            {
+              "key": "roll_max_deg",
+              "type": "num",
+              "min": 0,
+              "max": 60,
+              "step": 1,
+              "default": 8,
+              "unit": "°",
+              "help": "how far the axle turns either way"
+            },
+            {
+              "key": "roll_rate",
+              "type": "num",
+              "min": 0.01,
+              "max": 10,
+              "step": 0.05,
+              "default": 1,
+              "unit": "rad/s",
+              "help": "turning speed with one tyre carrying the pair's load"
+            },
+            {
+              "key": "roll_friction",
+              "type": "num",
+              "min": 0,
+              "max": 1,
+              "step": 0.01,
+              "default": 0.03,
+              "help": "share of the pair's load the tyres' imbalance must pass before the pin turns"
+            },
+            {
+              "key": "roll_spring",
+              "type": "num",
+              "min": 0,
+              "max": 1000,
+              "step": 1,
+              "default": 0,
+              "help": "spring share of the pair's standing load at half track per radian; 0 is a free pin"
+            },
+            {
+              "key": "roll_spring_from_deg",
+              "type": "num",
+              "min": 0,
+              "max": 90,
+              "step": 1,
+              "default": 8,
+              "unit": "°",
+              "help": "lean where the spring starts"
+            },
+            {
+              "key": "roll_spring_to_deg",
+              "type": "num",
+              "min": 0,
+              "max": 90,
+              "step": 1,
+              "default": 15,
+              "unit": "°",
+              "help": "lean where the spring acts fully"
+            }
+          ]
+        }
+      }
     },
     "bogie": {
       "title": "Bogies (walking beams)",
@@ -4295,6 +4671,329 @@
           "help": "pull of a hooked chain on the ring's bow, in g"
         }
       ]
+    },
+    "bracket": {
+      "title": "Attachment bracket",
+      "array": false,
+      "help": "a wheel loader's bracket: what it pins hangs on its hooks (needs a seat)",
+      "fields": [
+        {
+          "key": "body",
+          "type": "ref",
+          "ref": "body",
+          "req": true,
+          "help": "the bracket body"
+        },
+        {
+          "key": "bar",
+          "type": "vec3",
+          "min": -20,
+          "max": 20,
+          "step": 0.01,
+          "req": true,
+          "default": [
+            0,
+            0,
+            0
+          ],
+          "unit": "m",
+          "help": "the hook shaft where attachments' hooks seat"
+        },
+        {
+          "key": "curl",
+          "type": "ref",
+          "ref": "ram",
+          "req": true,
+          "help": "the ram that turns the bracket, on the joint whose child is the bracket body"
+        },
+        {
+          "key": "release",
+          "type": "any",
+          "req": true,
+          "help": "{ joint, min_deg, float_min_deg }: the hinge that lowers the arm and its stops with nothing pinned and with a plow pinned"
+        },
+        {
+          "key": "lock",
+          "type": "signal",
+          "min": 0,
+          "max": 1,
+          "req": true,
+          "help": "lock switch: a rise past 0.5 is a press (works with the engine off)"
+        },
+        {
+          "key": "slew",
+          "type": "signal",
+          "min": -1,
+          "max": 1,
+          "help": "slew lever handed to what is pinned"
+        },
+        {
+          "key": "lock_reach",
+          "type": "num",
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "default": 0.3,
+          "unit": "m",
+          "help": "how near the shaft a hook seat may hang for the switch to draw it home"
+        },
+        {
+          "key": "assist_s",
+          "type": "num",
+          "min": 0.05,
+          "max": 5,
+          "step": 0.05,
+          "default": 0.5,
+          "unit": "s",
+          "help": "shortest time a draw home takes"
+        },
+        {
+          "key": "ask_reach",
+          "type": "num",
+          "min": 0.5,
+          "max": 50,
+          "step": 0.5,
+          "default": 4,
+          "unit": "m",
+          "help": "distance within which a guest asks the host for an attachment"
+        },
+        {
+          "key": "keep_reach",
+          "type": "num",
+          "min": 0.5,
+          "max": 100,
+          "step": 0.5,
+          "default": 8,
+          "unit": "m",
+          "help": "distance beyond which the host takes it back (at least ask_reach)"
+        },
+        {
+          "key": "takes",
+          "type": "strlist",
+          "options": [
+            "bucket",
+            "large_bucket",
+            "loader_planing_bucket",
+            "loader_rock_bucket",
+            "plow",
+            "flipper",
+            "forks",
+            "jib"
+          ],
+          "items": 8,
+          "help": "what the station puts on the bracket, each once"
+        },
+        {
+          "key": "start",
+          "type": "enum",
+          "enum": [
+            "bucket",
+            "large_bucket",
+            "loader_planing_bucket",
+            "loader_rock_bucket",
+            "plow",
+            "flipper",
+            "forks",
+            "jib"
+          ],
+          "help": "tool a new machine starts with (one of takes)"
+        }
+      ]
+    },
+    "hooks": {
+      "title": "Attachment hooks",
+      "array": false,
+      "help": "makes this item an attachment: it hangs on a carrier's bracket (only name, one body, model, bucket and recovery points go beside it)",
+      "fields": [
+        {
+          "key": "offset",
+          "type": "vec3",
+          "min": -20,
+          "max": 20,
+          "step": 0.001,
+          "default": [
+            0,
+            0,
+            0
+          ],
+          "unit": "m",
+          "help": "where the body's origin stands in the coupler's frame as it hangs"
+        },
+        {
+          "key": "bar",
+          "type": "vec3",
+          "min": -20,
+          "max": 20,
+          "step": 0.001,
+          "req": true,
+          "default": [
+            0,
+            0,
+            0
+          ],
+          "unit": "m",
+          "help": "the shaft position in the coupler's frame these hooks were built for"
+        },
+        {
+          "key": "ear_x",
+          "type": "num",
+          "min": 0.01,
+          "max": 5,
+          "step": 0.01,
+          "req": true,
+          "default": 0.5,
+          "unit": "m",
+          "help": "how far either side of the middle each ear stands"
+        },
+        {
+          "key": "seat_radius",
+          "type": "num",
+          "min": 0.005,
+          "max": 1,
+          "step": 0.005,
+          "req": true,
+          "default": 0.05,
+          "unit": "m",
+          "help": "radius of each hook seat"
+        }
+      ]
+    },
+    "bucket": {
+      "title": "Bucket",
+      "array": false,
+      "help": "makes a hooked attachment a bucket: its one body must cut; what it scoops is its load",
+      "fields": [
+        {
+          "key": "half_width",
+          "type": "num",
+          "min": 0.05,
+          "max": 10,
+          "step": 0.01,
+          "req": true,
+          "default": 1,
+          "unit": "m",
+          "help": "half the width the cut is read across"
+        },
+        {
+          "key": "depth",
+          "type": "num",
+          "min": 0.05,
+          "max": 10,
+          "step": 0.01,
+          "req": true,
+          "default": 1,
+          "unit": "m",
+          "help": "reach of the cutting edge forward"
+        },
+        {
+          "key": "wall_height",
+          "type": "num",
+          "min": 0.05,
+          "max": 10,
+          "step": 0.01,
+          "req": true,
+          "default": 0.5,
+          "unit": "m",
+          "help": "height of the side plates over the floor"
+        },
+        {
+          "key": "heap",
+          "type": "num",
+          "min": 0,
+          "max": 5,
+          "step": 0.01,
+          "default": 0,
+          "unit": "m",
+          "help": "how far the load may heap over the box"
+        },
+        {
+          "key": "load_half_width",
+          "type": "num",
+          "min": 0.05,
+          "max": 10,
+          "step": 0.01,
+          "unit": "m",
+          "help": "half the clear width between the side plates"
+        },
+        {
+          "key": "floor_y",
+          "type": "num",
+          "min": -20,
+          "max": 20,
+          "step": 0.01,
+          "unit": "m",
+          "help": "top of the floor plate"
+        },
+        {
+          "key": "back_z",
+          "type": "num",
+          "min": -20,
+          "max": 20,
+          "step": 0.01,
+          "unit": "m",
+          "help": "face of the back plate"
+        },
+        {
+          "key": "lip_z",
+          "type": "num",
+          "min": -20,
+          "max": 20,
+          "step": 0.01,
+          "unit": "m",
+          "help": "the lip, ahead of the back"
+        },
+        {
+          "key": "guard_back",
+          "type": "any",
+          "help": "[z, y] of the spill guard's underside where it leaves the back"
+        },
+        {
+          "key": "guard_front",
+          "type": "any",
+          "help": "[z, y] of the spill guard's front edge"
+        },
+        {
+          "key": "strike_lip",
+          "type": "any",
+          "help": "[z, y] of the cutting edge"
+        }
+      ]
+    },
+    "ram_voice": {
+      "title": "Ram voice",
+      "array": true,
+      "max": 1,
+      "open": true,
+      "fields": [
+        {
+          "key": "ram",
+          "type": "ref",
+          "ref": "ram",
+          "req": true,
+          "help": "the ram whose joint's speed it plays by"
+        },
+        {
+          "key": "hydraulic_raise",
+          "type": "str",
+          "max": 64,
+          "help": "WAV name: loop while the joint rises"
+        },
+        {
+          "key": "hydraulic_lower",
+          "type": "str",
+          "max": 64,
+          "help": "WAV name: loop while the joint comes down"
+        },
+        {
+          "key": "hydraulic_gain",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.01,
+          "default": 0.04,
+          "help": "level at a full lever's rate"
+        }
+      ]
     }
   },
   "branches": {
@@ -4314,22 +5013,73 @@
         "road_drive",
         "winch",
         "deck",
-        "rings"
+        "rings",
+        "bracket",
+        "hooks",
+        "bucket",
+        "ram_voice"
       ],
       "missingKeys": {
+        "body": [
+          "drawn",
+          "roll_mass"
+        ],
+        "body.shape": [
+          "mouth"
+        ],
+        "joint": [
+          "start_deg",
+          "start"
+        ],
+        "joint.axes": [
+          "rod",
+          "hard_stops"
+        ],
         "seat": [
           "chase_set",
           "chase_speed_full",
           "chase_distance_scale",
-          "chase_elevation_offset_deg"
+          "chase_elevation_offset_deg",
+          "face_between",
+          "tool_forward",
+          "cab_follow"
+        ],
+        "ram": [
+          "hung_reach",
+          "float_carry",
+          "float_damping",
+          "damping",
+          "yields"
         ],
         "wheels": [
+          "keyed",
           "longitudinal_friction",
           "lateral_friction",
           "slide_shear"
         ],
         "recovery": [
+          "name",
           "ring"
+        ],
+        "model": [
+          "leave_out",
+          "walk_bodies"
+        ],
+        "klonk": [
+          "pinned",
+          "wiggles",
+          "wiggle_gain",
+          "wiggle_pitch",
+          "slams",
+          "slam_gain",
+          "slam_pitch",
+          "hit_from",
+          "hit_hard",
+          "bang_from",
+          "bang_hard"
+        ],
+        "grade_hold.servo": [
+          "*"
         ],
         "driver.rim": [
           "*"
@@ -4347,14 +5097,43 @@
         "winch": "readme",
         "deck": "readme",
         "rings": "readme",
+        "bracket": "readme",
+        "hooks": "readme",
+        "bucket": "readme",
+        "ram_voice": "readme",
+        "body.drawn": "readme",
+        "body.roll_mass": "readme",
+        "body.shape.mouth": "readme",
+        "joint.start_deg": "readme",
+        "joint.start": "readme",
+        "joint.axes.rod": "readme",
+        "joint.axes.hard_stops": "readme",
         "seat.chase_set": "confirmed",
         "seat.chase_speed_full": "confirmed",
         "seat.chase_distance_scale": "confirmed",
         "seat.chase_elevation_offset_deg": "confirmed",
+        "seat.face_between": "readme",
+        "seat.tool_forward": "readme",
+        "seat.cab_follow": "readme",
+        "ram.hung_reach": "readme",
+        "ram.float_carry": "readme",
+        "ram.float_damping": "readme",
+        "ram.damping": "readme",
+        "ram.yields": "readme",
+        "wheels.keyed": "readme",
         "wheels.longitudinal_friction": "readme",
         "wheels.lateral_friction": "readme",
         "wheels.slide_shear": "readme",
+        "grade_hold.servo.drives": "readme",
+        "grade_hold.servo.slows": "readme",
+        "grade_hold.servo.gain": "readme",
+        "grade_hold.servo.release": "readme",
+        "grade_hold.servo.ride": "readme",
+        "grade_hold.servo.tip_deg": "readme",
+        "recovery.name": "readme",
         "recovery.ring": "readme",
+        "model.leave_out": "readme",
+        "model.walk_bodies": "readme",
         "driver.rim.wheel_ratio": "readme",
         "driver.rim.wheel_rate_deg": "readme",
         "driver.rim.wheel_accel_deg": "readme",
@@ -4376,6 +5155,17 @@
         "driver.rim.hand_lift_under": "readme",
         "driver.rim.hand_open": "readme",
         "driver.rim.hand_elbow": "readme",
+        "klonk.pinned": "readme",
+        "klonk.wiggles": "readme",
+        "klonk.wiggle_gain": "readme",
+        "klonk.wiggle_pitch": "readme",
+        "klonk.slams": "readme",
+        "klonk.slam_gain": "readme",
+        "klonk.slam_pitch": "readme",
+        "klonk.hit_from": "readme",
+        "klonk.hit_hard": "readme",
+        "klonk.bang_from": "readme",
+        "klonk.bang_hard": "readme",
         "driver.shift": "confirmed"
       }
     }

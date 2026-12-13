@@ -2,15 +2,15 @@
 // Re-runnable when a new README drop arrives:  node scripts/schema_from_readme.js <README.md> [table ...]   (default tables: the voice rows)
 // It only adds; it never changes a key that is already there. Keys it cannot read as a number, switch, WAV name or choice become free JSON fields.
 const fs = require("fs");
-const [readme, ...only] = process.argv.slice(2);
+const argv = process.argv.slice(2), DRY = argv.includes("--dry"), ALL = argv.includes("--all"), [readme, ...only] = argv.filter((a) => !a.startsWith("--"));
 if (!readme) { console.error("usage: node scripts/schema_from_readme.js <README.md> [table ...]"); process.exit(2); }
-const tables = only.length ? only : ["engine_voice", "pump_voice", "track_voice", "klonk", "horn", "bed_voice", "jolt_voice", "drive_voice"];
+const tables = ALL ? null : only.length ? only : ["engine_voice", "pump_voice", "track_voice", "klonk", "horn", "bed_voice", "jolt_voice", "drive_voice"];
 const md = fs.readFileSync(readme, "utf8").split("\n");
 const j = JSON.parse(fs.readFileSync("schema.json", "utf8"));
 const SURF = ["asphalt", "dirt", "grass", "gravel", "mud", "snow"];
 const clean = (t) => t.replace(/`/g, "").replace(/\s+/g, " ").trim();
 let added = 0;
-for (const t of tables) {
+for (const t of tables || Object.keys(j.tables)) {
   const spec = j.tables[t]; if (!spec) { console.log("no table", t); continue; }
   const have = new Set(spec.fields.map((f) => f.key));
   // the README section of this row kind
@@ -40,9 +40,10 @@ for (const t of tables) {
       } else { f.type = "any"; }
       // the README's sentences are not copied into the schema: descriptions are written by hand, in this project's own words
       if (!f.help) delete f.help;
-      spec.fields.push(f); have.add(key); added++;
+      spec.fields.push(f); have.add(key); added++; if (DRY) console.log("  +", t + "." + key, JSON.stringify({ type: f.type, min: f.min, max: f.max, default: f.default, unit: f.unit }));
     });
   }
 }
-fs.writeFileSync("schema.json", JSON.stringify(j, null, 2));
-console.log("added", added, "fields");
+const addedLog = []; 
+if (!DRY) fs.writeFileSync("schema.json", JSON.stringify(j, null, 2));
+console.log(DRY ? "would add" : "added", added, "fields");
