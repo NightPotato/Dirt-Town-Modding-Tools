@@ -331,9 +331,7 @@ function rigBindings() {
   };
   const set = (part, body) => { if (part && body) map.set(part, body); };
   for (const t of ["posed", "rigid_axle", "beam", "chain"]) for (const r of rig[t] || []) set(r.part, frameBody(r.frame));
-  const hubs = []; // wheel hubs in game order: track stations first, then axles body by body; within a pair the right wheel (-x) comes first
-  for (const t of it.track_pair || []) for (let i = 0; i < 2 * (t.stations || 0); i++) hubs.push(null);
-  for (const b of it.body || []) for (const a of (it.axle || []).filter((x) => x.body === b.name)) hubs.push(b.name, b.name);
+  const hubs = hubList().map((h) => h.body);
   for (const r of rig.road_wheel || []) set(r.part, hubs[r.wheel]);
   for (const r of rig.cylinder || []) { set(r.barrel, bindOf(r.base).body); set(r.shaft, bindOf(r.end).body); }
   return map;
@@ -449,12 +447,20 @@ function cylinderMats() {
 }
 // the parts hanging from a part (itself included), whichever body they ride
 function underPart(name) { const objs = S.scene?.objects || [], out = []; for (const o of objs) { for (let p = o.name, g = 0; p && g < 64; g++) { if (p === name) { out.push(o.name); break; } p = objs.find((x) => x.name === p)?.parent; } } return out; }
-// the hubs (in the game's order) that belong to each axle name, and the oscillating axle's roll
+// wheel hubs in the game's order: a track pair's stations first, then each body's axles, the bodies in the order of their first axle row (not the body list's), and in each pair the right wheel (-x) first
+function hubList() {
+  const it = item(), out = [], order = [];
+  for (const t of it.track_pair || []) for (let i = 0; i < 2 * (t.stations || 0); i++) out.push({ body: null, axle: null });
+  for (const a of it.axle || []) if (!order.includes(a.body)) order.push(a.body);
+  for (const b of order) for (const a of (it.axle || []).filter((x) => x.body === b)) out.push({ body: b, axle: a.name }, { body: b, axle: a.name });
+  return out;
+}
+// the oscillating axle's roll
 // the oscillating axle's roll: its beam part and its wheels turn about the pin along the machine (a left wheel up is positive)
 function rollAxle() {
   const ax = oscillating(), deg = ax ? S.pose["axle." + ax.name] || 0 : 0, rig = S.rig; if (!ax || !deg || !rig || !S.scene) return;
   const it = item(), frames = it.model?.frames || [], R = (b) => (frames[b]?.body ? bodyMat(frames[b].body) : new THREE.Matrix4());
-  const hubs = []; for (const t of it.track_pair || []) for (let i = 0; i < 2 * (t.stations || 0); i++) hubs.push(null); for (const b of it.body || []) for (const a of (it.axle || []).filter((x) => x.body === b.name)) hubs.push(a.name, a.name);
+  const hubs = hubList().map((h) => h.axle);
   const roll = (name, M) => { for (const n of underPart(name)) { const m = objMeshes.get(n); if (m) { m.matrix.premultiply(M); m.matrixWorldNeedsUpdate = true; } } };
   for (const r of rig.beam || []) { if (r.angle === 0 || r.angle === (it.bogie || []).length * 2) { const b = frames[r.frame]?.body; if (!b) continue; roll(r.part, bodyMat(b).clone().multiply(rotAbout(r.axis, deg, r.at)).multiply(bodyMat(b).clone().invert())); } }
   const beam = (rig.beam || [])[0], pinFrame = beam ? frames[beam.frame]?.body : null;
@@ -4710,7 +4716,7 @@ if (new URLSearchParams(location.search).has("posetest")) {
         for (const r of S.rig?.pinned_ram || []) { const b = P(r.barrel), d = P(r.rod); out.push(`${r.barrel} -> ${r.rod}: pins ${b && d ? b.distanceTo(d).toFixed(3) : "?"} apart`); }
         out.push("tp: " + (S.rig?.tp_linkage || []).map((r) => `lug ${P(r.lug)?.toArray().map((x) => x.toFixed(2))} dog_lug ${P(r.dog_lug)?.toArray().map((x) => x.toFixed(2))}`).join(" | "));
         const pickRow = (r) => ({ barrel: P(r.barrel), rod: P(r.rod) });
-        void pickRow; out.push("rolled axle: " + (oscillating()?.name || "none"));
+        void pickRow; out.push("rolled axle: " + (oscillating()?.name || "none")); for (const n of ["wheel_fr", "wheel_fl", "wheel_rr", "wheel_rl", "rear_axle"]) out.push(n + " at " + P(n)?.toArray().map((x) => x.toFixed(2)));
       } catch (e) { errs.push(String(e.stack || e)); }
       const pre = document.createElement("pre"); pre.id = "posetest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
     }, 800);
