@@ -394,3 +394,4 @@ canvas.wave{background:#101116;border-radius:4px;width:160px;height:26px}
 .row>label{width:96px}
 .card .row>label,.sec .row>label{width:84px}
 .row .f input[type=number]{padding:3px 4px}
+.row .f .idwrap input{width:100%;flex:none}
