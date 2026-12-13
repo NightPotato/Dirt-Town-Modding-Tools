@@ -24,6 +24,8 @@ Turn a Blender model into a **Dirt Town** machine mod, and edit it visually: bod
 
 ## Get started
 
+**AI coding agents** can use the checker and the schema through [`dt-studio mcp`](docs/agents-and-mcp.md).
+
 **New to it? Read the [step-by-step guide](docs/how-to-use.md)**: it takes one `.blend` all the way to an exported mod, with screenshots. **[Format 2 by example](docs/format2-by-example.md)** says what each part of a mod does and which of the developers' released examples shows it.
 
 ### Run it

@@ -1,14 +1,14 @@
 //! Dirt Town Mod Suite: turn a Blender model into a Dirt Town vehicle mod and edit it in a viewport.
 #[cfg(feature = "gui")]
 mod gui;
-mod update; mod audio;
+mod update; mod audio; mod mcp;
 mod convert; mod auto; mod blender; mod check; mod official; mod mesh; mod project; mod server; mod settings; mod tomlw;
 
 use serde_json::Value;
 use std::path::PathBuf;
 
 fn usage() {
-    println!("Dirt Town Mod Suite {}\n\nusage:\n  dt-studio [FILE]                               open the desktop editor (FILE: .blend, .dtproj or a mod folder)\n  dt-studio --serve [FILE] [--port N] [--no-browser]   same editor in your browser instead of a window\n  dt-studio check <mod folder>                   check an installed/exported mod against the game's rules\n  dt-studio export <project.dtproj> <out folder> write the mod folder without the editor\n  dt-studio blender                              show the Blender that will be used", env!("CARGO_PKG_VERSION"));
+    println!("Dirt Town Mod Suite {}\n\nusage:\n  dt-studio [FILE]                               open the desktop editor (FILE: .blend, .dtproj or a mod folder)\n  dt-studio --serve [FILE] [--port N] [--no-browser]   same editor in your browser instead of a window\n  dt-studio check <mod folder>                   check an installed/exported mod against the game's rules\n  dt-studio export <project.dtproj> <out folder> write the mod folder without the editor\n  dt-studio blender                              show the Blender that will be used\n  dt-studio mcp                                  serve the checker and schema to AI agents over MCP (stdio)", env!("CARGO_PKG_VERSION"));
 }
 
 fn open_browser(url: &str) {
@@ -66,21 +66,13 @@ fn main() {
             println!("{}", if bad { "FAILED" } else { "OK" });
             std::process::exit(bad as i32);
         }
+        Some("mcp") => { mcp::run(); return; }
         Some("export") => {
             let (Some(pf), Some(out)) = (args.get(1), args.get(2)) else { return usage() };
-            let st = new_state();
-            let doc: Value = match std::fs::read(pf).ok().and_then(|b| serde_json::from_slice(&b).ok()) { Some(v) => v, None => { eprintln!("cannot read {}", pf); std::process::exit(2) } };
-            let (projects, _) = project::split_doc(doc);
-            let bb = blender::find(st.settings.blender.as_deref());
-            let env = project::Env { tools: official::find_tools(st.settings.official_tools.as_deref()), uv: official::find_uv(), items: project::item_list(&projects) };
-            let mut ok = true;
-            for p in &projects {
-                match project::export(p, &server::schema(), bb.as_deref(), &PathBuf::from(out), &st.work, &env) {
-                    Ok(r) => { for l in &r.log { println!("{}", l); } ok &= r.ok; }
-                    Err(e) => { eprintln!("{}", e); std::process::exit(2) }
-                }
+            match cli_export(pf, out) {
+                Ok((ok, log)) => { for l in &log { println!("{}", l); } std::process::exit(if ok { 0 } else { 1 }) }
+                Err(e) => { eprintln!("{}", e); std::process::exit(2) }
             }
-            std::process::exit(if ok { 0 } else { 1 })
         }
         _ => {}
     }
@@ -119,6 +111,18 @@ fn main() {
         if browser { open_browser(&full); }
     });
     if let Err(e) = r { eprintln!("{}", e); std::process::exit(1); }
+}
+
+/// Write the mod folder for a saved project: (passed, the export log). Prints nothing (the MCP server shares it).
+pub fn cli_export(pf: &str, out: &str) -> Result<(bool, Vec<String>), String> {
+    let st = new_state();
+    let doc: Value = std::fs::read(pf).ok().and_then(|b| serde_json::from_slice(&b).ok()).ok_or_else(|| format!("cannot read {}", pf))?;
+    let (projects, _) = project::split_doc(doc);
+    let bb = blender::find(st.settings.blender.as_deref());
+    let env = project::Env { tools: official::find_tools(st.settings.official_tools.as_deref()), uv: official::find_uv(), items: project::item_list(&projects) };
+    let (mut ok, mut log) = (true, vec![]);
+    for p in &projects { let r = project::export(p, &server::schema(), bb.as_deref(), &PathBuf::from(out), &st.work, &env)?; log.extend(r.log.iter().cloned()); ok &= r.ok; }
+    Ok((ok, log))
 }
 
 fn server_open(st: &mut server::State, f: &str) -> Result<(), String> { server::open_initial(st, f) }
