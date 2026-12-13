@@ -545,6 +545,7 @@ function ramTable() {
 // Reading of the README: an axle's y is where a strut is fixed to the body, and the wheel hangs below it by between suspension_min and suspension_max
 // (the game puts it somewhere in that range by the spring); a tyre-mounted wheel's hub is fixed at y and the tyre's own give is its spring.
 S.showSuspension = localStorage.getItem("dt-show-susp") === "1";
+S.showRig = localStorage.getItem("dt-show-rig") === "1"; // rigging preview: a labelled mark where each positioned thing stands
 S.showTow = localStorage.getItem("dt-show-tow") !== "0"; S.showHitch = localStorage.getItem("dt-show-hitch") !== "0"; // tow points and the hitch pin: on unless switched off
 function suspensionFacts() {
   const it = item(), wh = it.wheels || {}, f = { smin: wh.suspension_min ?? 0.05, smax: wh.suspension_max ?? 0.35, R: wh.radius ?? 0.5, rim: wh.rim_radius ?? 0.3, lines: [] };
@@ -647,6 +648,7 @@ function buildOverlays() {
   { const wh = it.wheels || {}; (boxes ? it.axle || [] : []).forEach((a, ai) => { const tr = (a.track ?? 2) / 2, sel = isSel("axle", ai); for (const sx of [1, -1]) G(a.body).add(mkCyl([sx * tr, a.y ?? 0.5, a.z ?? 0], wh.radius ?? 0.5, wh.width ?? 0.3, 0x4fb89a, { table: "axle", index: ai, field: null, label: `axle ${a.name} on ${a.body}` }, sel)); }); }
   drawSuspension(it, G);
   drawDriverMarks();
+  drawRigPreview(it, G);
   (boxes ? it.seat || [] : []).forEach((st, i) => { if (st.eye) G(st.body).add(mkSphere(st.eye, 0xffe066, 0.16, { table: "seat", index: i, field: "eye", label: "driver's eye" }, isSel("seat", i))); });
   (S.showHitch ? it.hitch || [] : []).forEach((h, i) => { if (h.at) G(h.body).add(mkSphere(h.at, 0x66e0a3, 0.13, { table: "hitch", index: i, field: "at", label: `hitch pin ${h.name || ""}` }, isSel("hitch", i))); });
   if (boxes && it.winch && typeof it.winch === "object") {
@@ -3221,10 +3223,11 @@ addEventListener("beforeunload", (e) => { if (dirty) { e.preventDefault(); e.ret
   const ov = el("input", { type: "checkbox", checked: true }); ov.onchange = () => { S.showOverlays = ov.checked; buildOverlays(); };
   const sn = el("input", { type: "checkbox", checked: S.snapShapes }); sn.onchange = () => { S.snapShapes = sn.checked; localStorage.setItem("dt-snap-shapes", sn.checked ? "1" : "0"); toast(sn.checked ? "Dragging snaps to the other shapes' faces, edges and centres (Alt turns it off for one drag)." : "Snapping to shapes is off (Alt turns it on for one drag)."); };
   const su = el("input", { type: "checkbox", checked: S.showSuspension }); su.onchange = () => { S.showSuspension = su.checked; localStorage.setItem("dt-show-susp", su.checked ? "1" : "0"); buildOverlays(); };
+  const rg = el("input", { type: "checkbox", checked: S.showRig }); rg.onchange = () => { S.showRig = rg.checked; localStorage.setItem("dt-show-rig", rg.checked ? "1" : "0"); buildOverlays(); };
   const tw = el("input", { type: "checkbox", checked: S.showTow }); tw.onchange = () => { S.showTow = tw.checked; localStorage.setItem("dt-show-tow", tw.checked ? "1" : "0"); buildOverlays(); };
   const hi = el("input", { type: "checkbox", checked: S.showHitch }); hi.onchange = () => { S.showHitch = hi.checked; localStorage.setItem("dt-show-hitch", hi.checked ? "1" : "0"); buildOverlays(); };
   const gr = el("input", { type: "checkbox", checked: true }); gr.onchange = () => { grid.visible = axes.visible = gr.checked; redraw(); };
-  vb.append(mode, el("label", {}, ex, "left-out"), el("label", {}, ov, "boxes"), el("label", { title: "Show each strut's travel, a tyre's give, and a bogie's pivot and swing (works with the boxes switched off)" }, su, "suspension"), el("label", { title: "Show the recovery (tow) points" }, tw, "tow points"), el("label", { title: "Show the hitch pin" }, hi, "hitch"), el("label", { title: "Dragging a box or a point snaps to the faces, edges and centres of the other shapes. Alt flips it for one drag." }, sn, "snap"), el("label", {}, gr, "grid"),
+  vb.append(mode, el("label", {}, ex, "left-out"), el("label", {}, ov, "boxes"), el("label", { title: "Show each strut's travel, a tyre's give, and a bogie's pivot and swing (works with the boxes switched off)" }, su, "suspension"), el("label", { title: "Show the recovery (tow) points" }, tw, "tow points"), el("label", { title: "Rigging preview: label where the lamps (and the way they shine), exhaust, wipers, seat eyes, key fob, a bracket's shaft, an attachment's ears and the rig's cylinder pins stand" }, rg, "rigging"), el("label", { title: "Show the hitch pin" }, hi, "hitch"), el("label", { title: "Dragging a box or a point snaps to the faces, edges and centres of the other shapes. Alt flips it for one drag." }, sn, "snap"), el("label", {}, gr, "grid"),
     el("button", { class: "small", title: "Put every joint back to 0", onclick: () => { S.pose = {}; buildOverlays(); renderChecks(); } }, "Rest pose"),
     el("button", { class: "small", onclick: () => { S.sel.size ? frameBox(selectionBox()) : frameAll(); } }, "Frame"), el("button", { class: "small", id: "vb-showall", hidden: true, onclick: showAll }, "Show all"));
   const views = { Back: [0, 0.15], Side: [Math.PI / 2, 0.1], Top: [0, 1.5], Front: [Math.PI, 0.15] };
@@ -4454,6 +4457,34 @@ function driverTargets(d) {
   (d.feet || []).forEach((f, i) => { add(i ? "right foot" : "left foot", i ? "rf" : "lf", f.part, f.mark); if (f.cross) add((i ? "right" : "left") + " foot, crossing to", "cross", f.cross.part, f.cross.mark); });
   return out;
 }
+// ---- rigging preview: lamps (with the way they shine), exhaust mouths, wipers, the seat, the key fob, a bracket's shaft and an attachment's ears, each labelled where it stands
+function labelSprite(text, pos, color) {
+  const c = document.createElement("canvas"), x = c.getContext("2d"); x.font = "bold 26px sans-serif"; c.width = Math.ceil(x.measureText(text).width) + 16; c.height = 40;
+  x.font = "bold 26px sans-serif"; x.fillStyle = "rgba(20,22,28,.78)"; x.fillRect(0, 0, c.width, c.height); x.fillStyle = "#" + color.toString(16).padStart(6, "0"); x.fillText(text, 8, 29);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false, transparent: true })); sp.scale.set(c.width / c.height * 0.12, 0.12, 1);
+  sp.position.copy(pos).add(new THREE.Vector3(0, 0.12, 0)); sp.renderOrder = 11; return sp;
+}
+function drawRigPreview(it, G) {
+  S.rigMarks = [];
+  if (!S.showRig || !S.project) return;
+  const put = (pos, color, text, r = 0.045) => {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 10), new THREE.MeshBasicMaterial({ color, depthTest: false })); m.position.copy(pos); m.renderOrder = 10; overlayGroup.add(m);
+    overlayGroup.add(labelSprite(text, pos, color)); S.rigMarks.push(text); return pos;
+  };
+  const arrow = (from, dir, color, len = 0.4) => { const d = dir.clone().normalize(); const a = new THREE.ArrowHelper(d, from, len, color, 0.09, 0.05); a.renderOrder = 10; a.traverse((o) => { if (o.material) { o.material.depthTest = false; } }); overlayGroup.add(a); };
+  // a point in a model part's frame (the model's own axes): translated from the part's origin, carried with whatever moves the part
+  const onPart = (part, at) => { const o = partOrigin(part); if (!o) return null; return new THREE.Vector3(o[0] + (at?.[0] || 0), o[1] + (at?.[1] || 0), o[2] + (at?.[2] || 0)).applyMatrix4(objMat(part)); };
+  const dirOn = (part, d) => new THREE.Vector3(...d).transformDirection(objMat(part));
+  for (const l of it.lamp || []) { const p = onPart(l.part, l.at); if (!p) continue; const c = l.kind === "tail" ? 0xff5050 : l.kind === "marker" ? 0xffb347 : l.kind === "backup" ? 0xf2f2f2 : 0xfff3a0; put(p, c, `${l.kind || "headlight"} · ${l.part}`); if (Array.isArray(l.aim)) arrow(p, dirOn(l.part, l.aim), c); }
+  for (const e of [].concat(it.exhaust || [])) { const p = onPart(e.part, e.at); if (p) { put(p, 0xb0b8c4, `exhaust · ${e.part}`); arrow(p, new THREE.Vector3(0, 1, 0), 0xb0b8c4, 0.3); } }
+  for (const p of S.project.parts || []) if (/^wiper/.test(p.name) && !/_axis$/.test(p.name)) { const v = onPart(p.name, [0, 0, 0]); if (v) put(v, 0x7ad7f0, p.name); }
+  for (const f of [].concat(it.key_fob || [])) { const v = f.part ? onPart(f.part, [0, 0, 0]) : null; if (v) put(v, 0xd7a0ff, `key fob · ${f.part}`); }
+  for (const st of it.seat || []) if (st.eye) { const g = G(st.body), v = new THREE.Vector3(...st.eye).applyMatrix4(g.matrix); put(v, 0xffe066, `eye · ${st.name || "seat"}`, 0.06); }
+  for (const st of it.passenger_seat || []) if (st.eye) { const g = G(st.body), v = new THREE.Vector3(...st.eye).applyMatrix4(g.matrix); put(v, 0xffd0a0, `passenger eye · ${st.name || ""}`, 0.05); }
+  const br = it.bracket; if (br && Array.isArray(br.bar)) { const v = new THREE.Vector3(...br.bar).applyMatrix4(G(br.body).matrix); put(v, 0x4dd6c8, "bracket shaft", 0.06); }
+  const hk = it.hooks; if (hk && Array.isArray(hk.bar)) { const b0 = (it.body || [])[0]?.name; for (const sx of [1, -1]) { const v = new THREE.Vector3(hk.bar[0] + sx * (hk.ear_x || 0), hk.bar[1], hk.bar[2]).applyMatrix4(G(b0).matrix); put(v, 0x4dd6c8, sx > 0 ? "hook ear R" : "hook ear L", 0.05); } }
+  for (const r of S.rig?.cylinder || []) { const pin = (n) => { const o = S.scene?.objects.find((x) => x.name === n); return o?.origin ? new THREE.Vector3(...o.origin).applyMatrix4(objMat(n)) : null; }; const B = pin(r.base), E = pin(r.end); if (B && E) { put(B, 0x4dff88, `${r.name || "cylinder"} base`, 0.03); put(E, 0xff4d4d, `${r.name || "cylinder"} end`, 0.03); } }
+}
 function drawDriverMarks() {
   if (!S.showDriverMarks || !S.floats || !S.floats.driver || !S.floats.driver.el.isConnected) return;
   const d = driverRow(); if (!d) return;
@@ -4609,6 +4640,18 @@ if (new URLSearchParams(location.search).has("drivertest")) {
 }
 // test hook: ?driverwin opens the Driver rigging window (for a screenshot)
 if (new URLSearchParams(location.search).has("driverwin")) { const t = setInterval(() => { if (!S.scene || !S.project) return; clearInterval(t); setTimeout(() => openDriver(), 700); }, 200); }
+// test hook: ?rigtest reports what the rigging preview marks
+if (new URLSearchParams(location.search).has("rigtest")) {
+  const t = setInterval(() => {
+    if (!S.scene || !S.project) return; clearInterval(t);
+    setTimeout(() => {
+      const out = [], errs = [];
+      try { S.showRig = false; buildOverlays(); out.push(`off: ${S.rigMarks.length} marks`); S.showRig = true; buildOverlays(); out.push(`on: ${S.rigMarks.length} marks`); out.push(S.rigMarks.slice(0, 40).join("; ")); if (!S.rigMarks.length) errs.push("no marks drawn"); }
+      catch (e) { errs.push(String(e.stack || e)); }
+      const pre = document.createElement("pre"); pre.id = "rigtest"; pre.textContent = (errs.length ? "FAIL\n" + errs.join("\n") + "\n" : "") + out.join("\n"); document.body.append(pre);
+    }, 800);
+  }, 200);
+}
 // test hook: ?rendertest checks the drawing modes are independent, and the Edit button of a binding
 if (new URLSearchParams(location.search).has("rendertest")) {
   const t = setInterval(() => {
