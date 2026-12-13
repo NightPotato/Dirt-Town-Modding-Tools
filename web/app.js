@@ -5132,3 +5132,53 @@ if (new URLSearchParams(location.search).has("rendertest")) {
     }, 900);
   }, 200);
 }
+// test hook: ?doctest=<mod folder> opens that mod as a second project, switches back and forth, closes it, and prints what the tabs said
+if (new URLSearchParams(location.search).has("doctest")) setTimeout(async () => {
+  const out = [], wait = (ms = 400) => new Promise((r) => setTimeout(r, ms)), p = new URLSearchParams(location.search).get("doctest");
+  try {
+    out.push(`start: docs ${S.docs.map((d) => d.name)} active ${S.doc}`);
+    await openPath(p); await wait(); out.push(`opened second: docs ${S.docs.map((d) => d.name)} active ${S.doc}, item ${S.project.item.name}, tabs ${[...document.querySelectorAll(".ptab")].map((x) => x.textContent)}`);
+    await switchDoc(0); await wait(); out.push(`back to 0: active ${S.doc}, item ${S.project.item.name}, bodies ${bodies().length}`);
+    await switchDoc(1); await wait(); out.push(`to 1: item ${S.project.item.name}, bodies ${bodies().length}`);
+    closeDoc(1); await wait(800); out.push(`closed 1: docs ${S.docs.length}, active ${S.doc}, item ${S.project.item.name}`);
+    await openPath("/nonexistent/x.blend"); await wait(500); document.querySelectorAll(".modal button").forEach((b) => { if (/ok|close/i.test(b.textContent)) b.click(); }); out.push(`failed open leaves docs ${S.docs.length}, item ${S.project.item.name}`);
+  } catch (e) { out.push("FAIL " + (e.stack || e)); }
+  const pre = document.createElement("pre"); pre.id = "doctest"; pre.style.cssText = "position:fixed;z-index:99999;top:0;left:0;background:#000;color:#fff;font:14px monospace;padding:8px"; pre.textContent = out.join("\n"); document.body.append(pre);
+}, 2500);
+// test hook: ?posedrag=<joint index> poses the machine, drags that joint's pivot with the pointer and prints the stored change (it should follow the mouse in the posed view)
+if (new URLSearchParams(location.search).has("posedrag")) setTimeout(async () => {
+  const out = [], wait = (ms = 300) => new Promise((r) => setTimeout(r, ms)), ji = Number(new URLSearchParams(location.search).get("posedrag") || 0);
+  try {
+    const j = joints()[ji], par = j.parent; S.pose = { lift: 40 }; S.poseMats = computePose(); buildOverlays(); selectItem("joint", ji); await wait();
+    const before = [...j.at]; const M = bodyMat(par); out.push(`posed ${isPosed()}, joint ${j.name} on ${par}, gizmo parts ${gizmo.children.length}`);
+    const expectWorld = new THREE.Vector3(...j.at).applyMatrix4(M), gw = gizmo.getWorldPosition(new THREE.Vector3()); gizmo.updateMatrixWorld(true);
+    out.push(`gizmo at world ${gizmo.getWorldPosition(new THREE.Vector3()).toArray().map((v) => v.toFixed(3))} expected ${expectWorld.toArray().map((v) => v.toFixed(3))}`);
+    camera.updateMatrixWorld(); const r = cv.getBoundingClientRect(), scr = (v) => { const p = v.clone().project(camera); return { x: r.left + (p.x + 1) / 2 * r.width, y: r.top + (1 - p.y) / 2 * r.height }; };
+    const ev = (t, p) => cv.dispatchEvent(new PointerEvent(t, { clientX: p.x, clientY: p.y, button: 0, buttons: 1, pointerId: 1, bubbles: true }));
+    const tip = new THREE.Vector3(0, 0.6, 0).applyMatrix4(gizmo.matrixWorld), tip2 = new THREE.Vector3(0, 1.1, 0).applyMatrix4(gizmo.matrixWorld);
+    ev("pointerdown", scr(tip)); ev("pointermove", scr(tip2)); ev("pointerup", scr(tip2)); await wait();
+    out.push(`stored at ${before} -> ${j.at}; local +y expected ~0.5 along the local y axis: delta ${j.at.map((v, i) => (v - before[i]).toFixed(3))}`);
+  } catch (e) { out.push("FAIL " + (e.stack || e)); }
+  const pre = document.createElement("pre"); pre.style.cssText = "position:fixed;z-index:99999;top:0;left:0;background:#000;color:#fff;font:14px monospace;padding:8px"; pre.textContent = out.join("\n"); document.body.append(pre);
+}, 2500);
+// test hook: ?itemtest makes a new item from the second body (with what hangs from it), then an attachment from some parts, and prints what each holds
+if (new URLSearchParams(location.search).has("itemtest")) setTimeout(async () => {
+  const out = [], wait = (ms = 500) => new Promise((r) => setTimeout(r, ms)), sum = () => `bodies ${bodies().map((b) => b.name + "(" + (b.shape || []).length + ")")} joints ${joints().map((j) => j.parent + ">" + j.child)} rams ${(item().ram || []).length} bound ${Object.keys(S.project.bind || {}).length} hooks ${!!item().hooks}`;
+  try {
+    out.push("base: " + sum()); S.osel = { table: "body", index: 1 }; S.sel = new Set(); const names = selectionForItem(); out.push(`parts for arm subtree: ${names.length}`);
+    await makeItemFromSelection(names, "arm item", false, bodyBundle(1)); await wait(); out.push(`item ${S.activeItem} ${S.project.item.name}: ` + sum());
+    await switchItem(0); await wait(); S.sel = new Set(names.slice(0, 3)); await makeItemFromSelection([...S.sel], "att", false, null, true); await wait(); out.push(`item ${S.activeItem}: ` + sum() + ` bar ${JSON.stringify(item().hooks?.bar)} findings ${S.findings.filter((f) => f.level === "error").map((f) => f.msg).slice(0, 4).join(" | ")}`);
+  } catch (e) { out.push("FAIL " + (e.stack || e)); }
+  const pre = document.createElement("pre"); pre.style.cssText = "position:fixed;z-index:99999;top:0;left:0;background:#000;color:#fff;font:13px monospace;padding:8px;max-width:1400px;white-space:pre-wrap"; pre.textContent = out.join("\n"); document.body.append(pre);
+}, 2500);
+// test hook: ?uptest prints, for each pinned ram part, how far its matrix is from "stay as modelled" at rest (should be ~0) and with the pose of the query (?pose=...)
+if (new URLSearchParams(location.search).has("uptest")) setTimeout(() => {
+  const out = [], I = new THREE.Matrix4();
+  try {
+    for (const [tag, pose] of [["rest", {}], ["posed", { lift: 30, curl: -20 }]]) {
+      S.pose = pose; S.poseMats = computePose(); S.rockerMats = computeRockers(); const m = rigPoseMats((n) => objMat(n));
+      for (const r of S.rig?.pinned_ram || []) for (const n of [r.barrel, r.rod]) { const M = m.get(n); let d = 0; if (M) M.elements.forEach((v, i) => { d = Math.max(d, Math.abs(v - I.elements[i])); }); out.push(`${tag} ${n}: ${M ? "dev " + d.toFixed(3) : "no matrix"}`); }
+    }
+  } catch (e) { out.push("FAIL " + (e.stack || e)); }
+  const pre = document.createElement("pre"); pre.id = "uptest"; pre.textContent = out.join("\n"); document.body.append(pre);
+}, 2500);
