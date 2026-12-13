@@ -90,10 +90,12 @@ If the machine is the wrong kind (it built tracks for a wheeled truck), pick ano
 |---|---|
 | **Outliner** (left) | The bodies, with the joints, collision boxes and model parts that belong to each, then the machine's other units (controls, rams, engine ...). Click to select; right-click for actions; drag parts onto a body. The **Bodies** and **Units** headings fold away and unfold exactly as they were. |
 | **Checks / Pose / Stats** (bottom left) | The findings of the checker; one slider per joint; and one statistic per line against the game's limits (mesh size, parts, shapes, mass, sounds). |
-| **Viewport** (centre) | Orbit with the left mouse button, pan with the right (or Shift + left), zoom with the wheel. **F** frames the selection. The toolbar at the bottom of the viewport changes colours, shows boxes and the grid, and jumps to Back/Side/Top/Front. |
+| **Viewport** (centre) | Orbit with the left mouse button, pan with the right (or Shift + left), zoom with the wheel. **F** frames the selection. At the top right: the camera (**Front, Back, Side, Top, Frame**), **Rest pose**, and the **View ▾** menu, which holds every switch (colours, boxes, joints & rams, cutting edge, fill, tow points, hitch, suspension, rigging, snapping, grid). At the bottom left: the **Move / Scale / Rotate** palette for whatever is selected. |
 | **Bottom panel** | Tabs: **Signals** (the graph), **Audio**, **Paint**, **Joints & rams**, **Drive**, **Controls**, **Extras**. Collapse it with the arrow in its header. |
 | **Properties / Mod Info / Export** (right) | **Properties** edits whatever you selected. **Mod Info** holds the mod's details, its items and the model's source. **Export** is the checker and the exporter. |
 | **File / View / Tools** | File: library, open, save, export. View: hide any panel or reset the layout. Tools: the **Controls** window and the **Scripts** window. |
+
+![The View menu open over the crawler dozer, with the cut face selected and the Move, Scale and Rotate palette at the bottom left](images/17-view-menu.png)
 
 Drag the thin bars between panels to resize them; double-click a bar to reset it. The layout is remembered.
 
@@ -133,7 +135,7 @@ A body collides as a set of boxes, not as your mesh. Select a body in the Outlin
 ![A body's properties](images/04-body-properties.png)
 
 * **Fit boxes to its parts**: replaces the body's boxes with boxes fitted to the parts that ride it. Choose how many (an arm bent in the middle wants two or three) and which axis the arm bends about (x for a side view).
-* **Move / Size / Rotate** (or **W / E / R**) give you handles on the selected box: arrows to move it, a cube on each face to resize it (the opposite face stays put), a ring per axis to turn it.
+* **Move / Scale / Rotate** (the palette at the viewport's bottom left, or **W / E / R**) give you handles on the selected box: arrows to move it, a cube on each face to resize it (the opposite face stays put), a ring per axis to turn it. A tool is dimmed when the selection cannot do it: a joint can be moved and rotated (a ring turns its axis; Shift snaps to 15°), the cut face of a blade or bucket can be moved and scaled (its width, height and thickness), any other point can be moved.
 * Click a box in the viewport or in the Outliner's list under the body. **Ctrl+D** duplicates it and **Delete** removes it.
 * Overlapping boxes are allowed (up to 32 on a body) but they count twice towards the body's mass and centre of mass. Set `center_of_mass` and `inertia` yourself if that matters.
 
@@ -145,15 +147,15 @@ Select a joint in the Outliner (under its child body) or click its point in the 
 
 * **Pick the pivot on the model** then click the model where the pin is; **Pivot ← selection** puts it in the middle of the selected parts. You can also drag the arrows.
 * **axis**: the X / Y / Z buttons set the direction the joint turns about (or slides along); *flip* turns it the other way.
-* **Try it** moves the joint in the viewport so you can see the arc. The **Pose** tab (bottom left) has a slider for every joint and a **Rest pose** button. Bodies, their parts, their boxes and tow points all swing.
+* **Try it** moves the joint in the viewport so you can see the arc. The **Pose** tab (bottom left) has a slider for every joint, one for each oscillating axle, and a suspension slider for each strut axle (with **full bump**, **mid-travel** and **full droop** buttons) that moves the wheels and their colliders through the strut's travel; **Rest pose** puts everything back. Bodies, their parts, their boxes and tow points all swing.
 ![The wheel loader posed: the front half steered 30 degrees and the arm raised, with its colliders, rams and linkage following](images/12-pose.png)
 
-* **Viewport modes** (the viewport bar): **boxes** (shapes, wheels, tracks, the seat eye), **joints & rams** (pivots, axes, stops and the rig cylinders' pins), **cutting edge** (a cutting body's edge line and its cut face, a bucket's lip), **fill** (a container's room, heap and load point; a bucket's load box, lip and spill-guard points), **tow points**, **hitch**, **suspension** and **rigging** each switch on and off by themselves. Every point they draw can be clicked and moved with the arrows; points win the click over the boxes around them.
-* **Rigging** (viewport bar) is a preview of where everything is rigged: a labelled mark for each lamp (with an arrow for the way it shines), the exhaust mouth, wipers, seat eyes, key fobs, a bracket's shaft, an attachment's hook ears and the rig's cylinder pins, carried with the pose. Switch the boxes off to see only these.
+* **Viewport modes** (the **View ▾** menu at the top right): **boxes** (shapes, wheels, tracks, the seat eye), **joints & rams** (pivots, axes, stops and the rig cylinders' pins), **cutting edge** (a cutting body's edge line and its cut face, a bucket's lip), **fill** (a container's room, heap and load point; a bucket's load box, lip and spill-guard points), **tow points**, **hitch**, **suspension** and **rigging** each switch on and off by themselves. Every point they draw can be clicked and moved with the arrows; points win the click over the boxes around them.
+* **Rigging** (View menu) is a preview of where everything is rigged: a labelled mark for each lamp (with an arrow for the way it shines), the exhaust mouth, wipers, seat eyes, key fobs, a bracket's shaft, an attachment's hook ears and the rig's cylinder pins, carried with the pose. Switch the boxes off to see only these.
 ![The rigging preview on the wheel loader: labelled marks for lamps, exhaust, wipers, seat and the rig's pins](images/13-rigging.png)
 
 * Set `min_deg` / `max_deg` (a hinge's stops) in the form above. Zero is the pose your model is in.
-* **Suspension** (the switch in the viewport bar; it also shows for an axle you select): for each **strut** axle, where the strut is fixed (the axle's `y`), the strut down to its longest, and ghost wheels at both ends of its travel (`suspension_min` to `suspension_max`); for each **tyre-mounted** axle, the tyre and the rim circle inside it, which is how far the tyre can give; for each **bogie**, the pivot between its two axles, the beam at rest and at either stop (`pitch_max_deg`). A few lines at the top of the viewport say the figures. It is drawn from the README's rule that a strut axle's `y` is where the strut is fixed to the body and the wheel hangs below it; where in that range the wheel rests is the game's spring, so the view shows the range, not the rest height.
+* **Suspension** (the switch in the View menu; it also shows for an axle you select): for each **strut** axle, where the strut is fixed (the axle's `y`), the strut down to its longest, and ghost wheels at both ends of its travel (`suspension_min` to `suspension_max`); for each **tyre-mounted** axle, the tyre and the rim circle inside it, which is how far the tyre can give; for each **bogie**, the pivot between its two axles, the beam at rest and at either stop (`pitch_max_deg`). A few lines at the top of the viewport say the figures. It is drawn from the README's rule that a strut axle's `y` is where the strut is fixed to the body and the wheel hangs below it; where in that range the wheel rests is the game's spring, so the view shows the range, not the rest height.
 * The **ram** that drives this joint is under it: its `rate_deg` is the joint's speed at a full lever, `relief` is the hydraulic pressure limit.
 
 The **Joints & rams** tab at the bottom lists every ram with the time it takes to travel its whole stroke.
@@ -260,7 +262,7 @@ The **Mod Info** tab (right) has everything about the mod itself and about the s
 ![Mod Info](images/10-mod-info.png)
 
 * **Mod**: id, name, author, version. Shared by every item in the mod.
-* **Items**: one mod can hold several machines. **+ Add item** adds a blank item, a Blender file, or all the items of another built mod; click an item to edit it (its model is kept in memory so switching is instant); ✕ removes one. Every item needs its own id. Export writes all of them and one `mod.toml` that lists them.
+* **Items**: one mod can hold several machines. **+ Add item** adds a blank item, one made **from the selected parts** (the same model with just those parts as one body; also in the Outliner's right-click menu and the selection bar's **New item**), a Blender file, or all the items of another built mod; click an item to edit it (its model is kept in memory so switching is instant); ✕ removes one. Every item needs its own id. Export writes all of them and one `mod.toml` that lists them.
 * **This item**: its name (shown at the station), its id (the files are named after it), and its **Model** settings (the mesh file name, the paint colours, the rig, walk and far-copy files).
 * **Model source**: the front axis, scale, shift, *Re-read .blend* and *Auto-setup…* from section 5.
 
@@ -281,7 +283,7 @@ Pick the folder to write the mod into (it defaults to `<name>-DT` beside your `.
 
 Press **Export mod**. The log lists what was written: `mod.toml`, the item's `.toml`, the `.mesh`, any sounds, scripts and extra files. Check the log for warnings.
 
-You can also check a finished folder from the command line: `dt-studio check <mod folder>`.
+You can also check a finished folder from the command line: `dt-studio check <mod folder>`. An AI coding agent can do the same, and look up the schema, through `dt-studio mcp` (see [Using the Mod Suite from AI coding agents](agents-and-mcp.md)).
 
 ## 15. Try it in the game
 
@@ -300,7 +302,7 @@ Copy the exported folder into the game's mods folder and start the game. If the 
 | `Esc` | Clear the selection |
 | **Ctrl + drag** in the viewport | Box select (Shift adds) |
 | `H` / `Shift+H` / `Alt+H` | Hide the selection / isolate it / show everything |
-| `W` `E` `R` | Move, size, rotate handles on a selected box |
+| `W` `E` `R` | Move, scale, rotate handles on the selected box, cut face or joint |
 | `Delete` / `Ctrl+D` | Delete / duplicate the selected box |
 | `Ctrl+Z` / `Ctrl+Shift+Z` (or `Ctrl+Y`) | Undo / redo (Edit menu). Inside a text box they undo typing instead. |
 | `Space` over the graph | Add a unit where the mouse is |

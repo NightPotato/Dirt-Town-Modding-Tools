@@ -38,7 +38,7 @@ A **body** is one rigid piece. **Select a body in the Outliner** and use Propert
 
 A **joint** lets a body move against its parent: a **hinge** (turns), a **slider** (slides), a **gimbal** (up to four axes at one point) or an **articulation** (the hauler's and loader's hitch). A joint axis is moved by a **ram**, by a **steer** (articulation), or **set** by the script. A set axis can `read` another joint, as the loader's bracket does to stay level as the lift rises.
 
-Where: **Joints & rams** tab: the table lists every axis and what moves it; select a joint to edit it. The **Pose** tab (bottom left) swings every joint with a slider so you can see the arc, with bodies, colliders and rig parts following.
+Where: **Joints & rams** tab: the table lists every axis and what moves it; select a joint to edit it. The **Pose** tab (bottom left) swings every joint with a slider so you can see the arc, with bodies, colliders and rig parts following, and moves a strut axle's wheels through their suspension travel.
 
 * A ram needs a **pump** (the engine's hydraulics) and an `ask` signal from a control.
 * `rate_deg` is the speed at a full lever; `relief` (or `force` × `lever`) the pressure limit; `float_relief` and `float_carry` the float positions; `yields` lets a load push the ram back.
@@ -68,7 +68,7 @@ Every machine you can sit in has a **seat**, an **engine** and (with rams) a **p
 
 *Examples: truck (struts, road drive), hauler and loader (tyre mount, wheel drive, steer).*
 
-**Drive → Wheels**: one `[wheels]` table (the shared tyre size, `keyed` grip) and an `[[axle]]` row for each axle: `body`, `z`, `track`, `mount` (`strut` or `tyre`), suspension and friction figures. Check the **suspension** switch in the viewport bar to see each strut's travel and each tyre's give.
+**Drive → Wheels**: one `[wheels]` table (the shared tyre size, `keyed` grip) and an `[[axle]]` row for each axle: `body`, `z`, `track`, `mount` (`strut` or `tyre`), suspension and friction figures. Check the **suspension** switch in the View menu to see each strut's travel and each tyre's give.
 
 * **Road drive** (the truck): the first axle steers, the rest are driven, gears picked from the speed.
 * **Wheel drive** (hauler, loader): an engine through gears it picks itself, with a `[[steer]]` on an articulation and a `[[roll_spring]]`.
@@ -102,7 +102,7 @@ The hauler's tipping bed is a `container` on a joint with a hopper shape; its `t
 * **Rig file rows** draw what moves off the bodies: `[[road_wheel]]` (a wheel at its hub), `[[rigid_axle]]`, `[[beam]]` (a walking beam or the oscillating axle), `[[pinned_ram]]` (a ram between two pins, no stretch), `[[cylinder]]` and `[[hose]]` (stretched), `[[posed]]`, `[[chain]]`, `[[driveshaft]]` and `[[tp_linkage]]`. Wheels are numbered by the order of the axle rows (the loader's front axle is wheel 0 even though it is on the second body).
 * `frames` lists the bodies the rig rows refer to by number; `inside` parts are drawn only in the cab; `lit` parts glow; `leave_out` parts are never drawn (what a bracket's attachment draws for itself); `part_color` paints one part its own colour; `walk_bodies` re-maps a walk surface made for another machine.
 * **Paint** tab: the paint areas the player can colour.
-* Switch on **rigging** in the viewport bar to see the marks.
+* Switch on **rigging** in the View menu to see the marks.
 
 ## 12. Lamps, gauges and the driver
 
