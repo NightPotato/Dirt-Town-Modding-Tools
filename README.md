@@ -96,3 +96,7 @@ node scripts/audit_clean.js <reference.md> <paths>   # no copied sentences from 
 ```
 
 Layout: `src/` (the window, the API, the checker, the TOML writer, the `.mesh` reader, project logic, auto-setup), `blender/` (the scripts run inside headless Blender: scan, export, pack), `web/` (the interface, three.js), `schema.json` (every table, key and range of the format), `docs/` (the guide).
+
+## Licence
+
+All rights reserved. See [LICENSE](LICENSE). Third-party libraries keep their own licences, and Dirt Town and its developers' published material belong to their owners.

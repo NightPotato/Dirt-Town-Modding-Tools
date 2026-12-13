@@ -1,0 +1,19 @@
+Copyright (c) 2026 NightPotato. All rights reserved.
+
+This software, its source code, documentation, images and the programs built
+from them (together, "the Software") are proprietary. No licence or other right
+is granted to copy, modify, merge, publish, distribute, sublicense, sell,
+host, reverse engineer or make derivative works of the Software, or to use it
+for any purpose, except with the prior written permission of the copyright
+holder.
+
+The Software is provided "as is", without warranty of any kind, express or
+implied, including the warranties of merchantability, fitness for a particular
+purpose and non-infringement. In no event shall the copyright holder be liable
+for any claim, damages or other liability arising from the Software or its use.
+
+Third-party components are not covered by this notice. The libraries the
+Software is built with remain under their own licences (listed with their
+crates in Cargo.lock), and Dirt Town and the material its developers publish,
+including its mod README and examples, belong to their owners; nothing here
+licenses them.
