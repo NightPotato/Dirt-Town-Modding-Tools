@@ -2833,7 +2833,7 @@ function renameRefs(old, nw) {
   for (const t of ["body", "seat", "lamp", "key_fob", "exhaust"]) for (const e of (Array.isArray(it[t]) ? it[t] : it[t] ? [it[t]] : [])) if (e.part === old) e.part = nw;
   for (const j of it.joint || []) for (const a of j.axes || []) if (a.part === old) a.part = nw;
 }
-const row = (label, ctl, help) => el("div", { class: "row" }, el("label", {}, label), el("div", { class: "f" }, ctl), help ? el("span", { class: "dim", style: "font-size:11px" }, help) : null);
+const row = (label, ctl, help) => el("div", { class: "row" }, el("label", {}, label), el("div", { class: "f" }, ctl), help ? el("span", { class: "hint" }, help) : null);
 const textInput = (v, cb) => { const i = el("input", { type: "text", value: v ?? "" }); i.addEventListener("change", () => cb(i.value)); return i; };
 // an id field: lower-cases what is typed, and says at once what is wrong with it (digits are fine; only a tail like _2 is not)
 function idProblem(t) {
@@ -2936,7 +2936,7 @@ function modeButtons() {
   const t = targetOf(S.selOverlay), caps = capsOf(t), ok = shapeIsBox(t);
   const b = (m, label, key) => el("button", { class: "small" + (S.gizmoMode === m ? " primary" : ""), disabled: !caps.includes(m), title: `${label} (${key})`, onclick: () => setGizmoMode(m) }, label);
   return el("div", { class: "row" }, el("label", {}, "handles"), b("move", "Move", "W"), b("size", "Size", "E"), b("rot", "Rotate", "R"),
-    el("span", { class: "dim" }, ok ? "Shift snaps coarser" : "select a box shape to size or turn it"));
+    el("span", { class: "hint" }, ok ? "Shift snaps coarser" : "select a box shape to size or turn it"));
 }
 // the vertices of the selected model objects in the item's frame, at rest
 function selectedPoints(limit, names = S.sel) {
