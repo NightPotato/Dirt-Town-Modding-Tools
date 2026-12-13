@@ -502,9 +502,13 @@ function rigPoseMats(base) {
     const MA = bodyMat(armBody), inv = MA.clone().invert(), lug = pin(r.lug), X = [1, 0, 0];
     const need = [r.dogbone, r.dog_lug, r.dog_front, r.crank, r.link, r.guide].map(org); if (!lug || need.some((v) => !v)) continue;
     const planeAngle = (c, from, to) => { const f = from.clone().sub(c), t = to.clone().sub(c); return ((Math.atan2(t.z, t.y) - Math.atan2(f.z, f.y)) * 180) / Math.PI; };
-    // the dog-bone turns on the arm about x until its lug pin is where the bucket's pin stands
-    // turned by how far the bucket's pin has moved from where the model stands it, so the model at rest is untouched
-    const dDeg = planeAngle(org(r.dogbone), org(r.dog_lug), lug.clone().applyMatrix4(inv)) - planeAngle(org(r.dogbone), org(r.dog_lug), org(r.lug)), Mdog = MA.clone().multiply(rotAbout(X, dDeg, org(r.dogbone).toArray()));
+    // the dog-bone turns on the arm about x, pivoting at its own pin, so that its lug pin stays the rest distance from the bucket's lug as the bucket tilts
+    const Dp = org(r.dogbone), P0 = org(r.dog_lug), lugA = lug.clone().applyMatrix4(inv), Llug = P0.distanceTo(org(r.lug));
+    const g = (deg) => P0.clone().applyMatrix4(rotAbout(X, deg, Dp.toArray())).distanceTo(lugA) - Llug;
+    let dDeg = null, nearG = null;
+    for (let x = -180; x < 180; x += 0.25) { const u = g(x), w = g(x + 0.25); if (nearG === null || Math.abs(u) < nearG.v) nearG = { x, v: Math.abs(u) }; if (u === 0 || u * w < 0) { let lo = x, hi = x + 0.25; for (let k = 0; k < 40; k++) { const m = (lo + hi) / 2; if (g(lo) * g(m) <= 0) hi = m; else lo = m; } const v = (lo + hi) / 2; if (dDeg === null || Math.abs(v) < Math.abs(dDeg)) dDeg = v; } }
+    if (dDeg === null) dDeg = nearG ? nearG.x : 0; // out of reach: the closest angle
+    const Mdog = MA.clone().multiply(rotAbout(X, dDeg, Dp.toArray()));
     for (const n of underPart(r.dogbone)) out.set(n, Mdog);
     const dogFrontA = org(r.dog_front).clone().applyMatrix4(rotAbout(X, dDeg, org(r.dogbone).toArray())), L0 = org(r.link).distanceTo(org(r.dog_front)), c2 = org(r.crank);
     // the crank turns until the long link, which keeps its length, reaches the dog-bone's pin
@@ -4879,9 +4883,10 @@ if (new URLSearchParams(location.search).has("posetest")) {
         const rest = {}, P = (n) => { const o = S.scene.objects.find((x) => x.name === n); const m = objMeshes.get(n); return o?.origin && m ? new THREE.Vector3(...o.origin).applyMatrix4(m.matrix) : null; };
         const names = (S.rig?.pinned_ram || []).flatMap((r) => [r.barrel, r.rod]);
         for (const n of names) rest[n] = P(n);
-        S.pose = { lift: q[0] || 0, "hitch.steer": q[1] || 0, "axle.rear": q[2] || 0 }; const ax = oscillating(); if (ax) S.pose["axle." + ax.name] = q[2] || 0; for (const a of strutAxles()) if (q[3]) S.pose["susp." + a.name] = q[3]; out.push("travel " + strutAxles().map((a) => a.name + " " + JSON.stringify(axleTravel(a))).join("; ")); buildOverlays();
+        S.pose = { lift: q[0] || 0, "hitch.steer": q[1] || 0, "axle.rear": q[2] || 0, "bracket_mount.curl": q[4] || 0 }; const ax = oscillating(); if (ax) S.pose["axle." + ax.name] = q[2] || 0; for (const a of strutAxles()) if (q[3]) S.pose["susp." + a.name] = q[3]; out.push("travel " + strutAxles().map((a) => a.name + " " + JSON.stringify(axleTravel(a))).join("; ")); buildOverlays();
         for (const r of S.rig?.pinned_ram || []) { const b = P(r.barrel), d = P(r.rod); out.push(`${r.barrel} -> ${r.rod}: pins ${b && d ? b.distanceTo(d).toFixed(3) : "?"} apart`); }
         out.push("tp: " + (S.rig?.tp_linkage || []).map((r) => `lug ${P(r.lug)?.toArray().map((x) => x.toFixed(2))} dog_lug ${P(r.dog_lug)?.toArray().map((x) => x.toFixed(2))}`).join(" | "));
+        for (const r of S.rig?.tp_linkage || []) { const d = (x, y) => P(x).distanceTo(P(y)).toFixed(3); out.push(`tp closure: lug-dog_lug ${d(r.lug, r.dog_lug)}, link pin-dog_front ${d(r.link, r.dog_front)}, guide pin-dog_front ${d(r.guide, r.dog_front)}`); }
         const pickRow = (r) => ({ barrel: P(r.barrel), rod: P(r.rod) });
         void pickRow; out.push("rolled axle: " + (oscillating()?.name || "none")); overlayGroup.updateMatrixWorld(true); for (const m of olPick.filter((x) => x.userData.table === "axle")) out.push("collider " + m.userData.label + " at " + m.getWorldPosition(new THREE.Vector3()).toArray().map((x) => x.toFixed(2))); for (const n of ["wheel_fr", "wheel_fl", "wheel_rr", "wheel_rl", "rear_axle"]) out.push(n + " at " + P(n)?.toArray().map((x) => x.toFixed(2)));
       } catch (e) { errs.push(String(e.stack || e)); }
