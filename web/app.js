@@ -456,6 +456,16 @@ function hubList() {
   return out;
 }
 // the oscillating axle's roll
+function suspWheels() {
+  const rig = S.rig; if (!rig || !S.scene) return;
+  const hubs = hubList();
+  for (const r of rig.road_wheel || []) {
+    const h = hubs[r.wheel], a = h?.axle && (item().axle || []).find((x) => x.name === h.axle); if (!a || (a.mount || "strut") !== "strut") continue;
+    const off = suspOffset(a); if (!off) continue;
+    const B = bodyMat(h.body), M = B.clone().multiply(new THREE.Matrix4().makeTranslation(0, -off, 0)).multiply(B.clone().invert());
+    for (const n of underPart(r.part)) { const m = objMeshes.get(n); if (m) { m.matrix.premultiply(M); m.matrixWorldNeedsUpdate = true; } }
+  }
+}
 // the oscillating axle's slider swings its beam part and its wheels left and right about the vertical through the pin (the user's choice for the preview; the game rolls this axle about the machine's length)
 function rollAxle() {
   const ax = oscillating(), deg = ax ? S.pose["axle." + ax.name] || 0 : 0, rig = S.rig; if (!ax || !deg || !rig || !S.scene) return;
@@ -511,6 +521,7 @@ function poseModel() {
   for (const [name, M] of cylinderMats()) { const m = objMeshes.get(name); if (m) { m.matrix.copy(M); m.matrixWorldNeedsUpdate = true; } }
   for (const [name, M] of rigPoseMats((n) => objMat(n))) { const m = objMeshes.get(name); if (m) { m.matrix.copy(M); m.matrixWorldNeedsUpdate = true; } }
   rollAxle();
+  suspWheels();
 }
 // a tow eye as the game draws it: a ring the hook passes through (its axis is `through`, upright by default) on a shank that runs back into the machine
 function mkEye(at, side, through, drawn, ud, selected) {
@@ -618,6 +629,15 @@ function suspensionFacts() {
   for (const b of it.bogie || []) { const A = (n) => (it.axle || []).find((a) => a.name === n); const [a1, a2] = (b.axles || []).map(A); if (a1 && a2) { const L = Math.hypot((a1.z ?? 0) - (a2.z ?? 0), (a1.y ?? 0) - (a2.y ?? 0)); f.lines.push(`bogie ${b.name}: beams turn ±${b.pitch_max_deg}°, each hub rises or falls up to ${(L / 2 * Math.sin((b.pitch_max_deg || 0) * Math.PI / 180)).toFixed(2)} m`); } }
   return f;
 }
+// ---- suspension travel in the pose: each strut axle has a slider that moves its wheels (and their colliders) through the travel the game allows
+// the wheel hangs between suspension_min and suspension_max below the strut's top (axle.y); the model stands it somewhere in that range, so the
+// slider reads in metres from mid-travel, where the model is taken to stand the wheel (0 = as modelled)
+const strutAxles = () => (item().axle || []).filter((a) => (a.mount || "strut") === "strut");
+function axleTravel(a) {
+  const wh = item().wheels || {}, lo = a.suspension_min ?? wh.suspension_min ?? 0.05, hi = a.suspension_max ?? wh.suspension_max ?? 0.35;
+  return { lo, hi, drop: (lo + hi) / 2 }; // the model is taken to stand its wheel at mid-travel: the file does not say where it stands it
+}
+const suspOffset = (a) => S.pose["susp." + a.name] || 0;
 function drawSuspension(it, G) {
   const sel = S.selOverlay, anySel = !!sel && ["axle", "wheels", "bogie"].includes(sel.table);
   if (!S.showSuspension && !anySel) { const l = $("#suspleg"); if (l) l.hidden = true; return; }
@@ -708,7 +728,8 @@ function buildOverlays() {
     for (const sx of [1, -1]) G(bs[0]?.name).add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(sx * (t.x || 1), y - r, z0), new THREE.Vector3(sx * (t.x || 1), y - r, z1)]), matLine(0x56d4dd)));
   });
   // wheels: a mirrored pair on each axle, standing on the body the axle is fixed to
-  { const wh = it.wheels || {}; (boxes ? it.axle || [] : []).forEach((a, ai) => { const tr = (a.track ?? 2) / 2, sel = isSel("axle", ai); { const swing = a.oscillate ? S.pose["axle." + a.name] || 0 : 0, grp = new THREE.Group(); if (swing) { const pin = (S.rig?.beam || [])[0]?.at || [0, a.y ?? 0.5, a.z ?? 0]; grp.matrixAutoUpdate = false; grp.matrix.copy(rotAbout([0, 1, 0], swing, pin)); grp.matrixWorldNeedsUpdate = true; } G(a.body).add(grp);
+  { const wh = it.wheels || {}; (boxes ? it.axle || [] : []).forEach((a, ai) => { const tr = (a.track ?? 2) / 2, sel = isSel("axle", ai); { const swing = a.oscillate ? S.pose["axle." + a.name] || 0 : 0, grp = new THREE.Group(); const lift = (a.mount || "strut") === "strut" ? suspOffset(a) : 0;
+      if (swing || lift) { const pin = (S.rig?.beam || [])[0]?.at || [0, a.y ?? 0.5, a.z ?? 0]; grp.matrixAutoUpdate = false; grp.matrix.copy(new THREE.Matrix4().makeTranslation(0, -lift, 0).multiply(swing ? rotAbout([0, 1, 0], swing, pin) : new THREE.Matrix4())); grp.matrixWorldNeedsUpdate = true; } G(a.body).add(grp);
       for (const sx of [1, -1]) grp.add(mkCyl([sx * tr, a.y ?? 0.5, a.z ?? 0], wh.radius ?? 0.5, wh.width ?? 0.3, 0x4fb89a, { table: "axle", index: ai, field: null, label: `axle ${a.name} on ${a.body}` }, sel)); } }); }
   drawSuspension(it, G);
   drawDriverMarks();
@@ -2942,10 +2963,19 @@ function poseControls() {
     else if (j.min != null) rows.push([j.name, j.min, j.max, " m"]);
   }
   for (const ax of item().axle || []) if (ax.oscillate) rows.push([`axle.${ax.name}`, -(ax.oscillate.roll_max_deg ?? 8), ax.oscillate.roll_max_deg ?? 8, "°"]);
+  const struts = strutAxles().map((a) => ({ a, t: axleTravel(a) }));
+  for (const { a, t } of struts) rows.push([`susp.${a.name}`, r3(t.lo - t.drop), r3(t.hi - t.drop), " m"]);
   const box = el("div");
   if (!rows.length) return el("div", { class: "help" }, "Add a joint to pose it.");
   for (const [key, lo, hi, unit] of rows) box.append(poseRow(key, lo, hi, unit));
-  box.append(el("div", { class: "help" }, "Bodies, their model parts, shapes and tow points swing with each joint. Points are stored in the rest pose."));
+  if (struts.length) {
+    const set = (which) => { for (const { a, t } of struts) S.pose["susp." + a.name] = which === 0 ? 0 : which < 0 ? t.lo - t.drop : t.hi - t.drop; buildOverlays(); renderPanel(true); };
+    box.append(el("div", { class: "row" }, el("label", { title: "Move every strut axle's wheels through the travel the game allows" }, "suspension"),
+      el("button", { class: "small", title: "Every strut at its shortest: the wheels as close to the body as they can get", onclick: () => set(-1) }, "full bump"),
+      el("button", { class: "small", title: "Mid-travel, as the model stands the wheel", onclick: () => set(0) }, "mid-travel"),
+      el("button", { class: "small", title: "Every strut at its longest: the wheels as far from the body as they can get", onclick: () => set(1) }, "full droop")));
+  }
+  box.append(el("div", { class: "help" }, "Bodies, their model parts, shapes and tow points swing with each joint. Points are stored in the rest pose. A suspension slider reads in metres from mid-travel, where the model is taken to stand the wheel; its limits are the strut's travel (suspension_min and suspension_max)."));
   return box;
 }
 const panelJoints = (p) => {
@@ -4717,7 +4747,7 @@ if (new URLSearchParams(location.search).has("posetest")) {
         const rest = {}, P = (n) => { const o = S.scene.objects.find((x) => x.name === n); const m = objMeshes.get(n); return o?.origin && m ? new THREE.Vector3(...o.origin).applyMatrix4(m.matrix) : null; };
         const names = (S.rig?.pinned_ram || []).flatMap((r) => [r.barrel, r.rod]);
         for (const n of names) rest[n] = P(n);
-        S.pose = { lift: q[0] || 0, "hitch.steer": q[1] || 0, "axle.rear": q[2] || 0 }; const ax = oscillating(); if (ax) S.pose["axle." + ax.name] = q[2] || 0; buildOverlays();
+        S.pose = { lift: q[0] || 0, "hitch.steer": q[1] || 0, "axle.rear": q[2] || 0 }; const ax = oscillating(); if (ax) S.pose["axle." + ax.name] = q[2] || 0; for (const a of strutAxles()) if (q[3]) S.pose["susp." + a.name] = q[3]; out.push("travel " + strutAxles().map((a) => a.name + " " + JSON.stringify(axleTravel(a))).join("; ")); buildOverlays();
         for (const r of S.rig?.pinned_ram || []) { const b = P(r.barrel), d = P(r.rod); out.push(`${r.barrel} -> ${r.rod}: pins ${b && d ? b.distanceTo(d).toFixed(3) : "?"} apart`); }
         out.push("tp: " + (S.rig?.tp_linkage || []).map((r) => `lug ${P(r.lug)?.toArray().map((x) => x.toFixed(2))} dog_lug ${P(r.dog_lug)?.toArray().map((x) => x.toFixed(2))}`).join(" | "));
         const pickRow = (r) => ({ barrel: P(r.barrel), rod: P(r.rod) });
