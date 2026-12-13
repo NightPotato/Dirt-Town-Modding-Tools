@@ -381,3 +381,7 @@ canvas.wave{background:#101116;border-radius:4px;width:160px;height:26px}
 #vtools .vt.on{background:var(--acc-d);color:#fff}
 #vtools .vt:disabled{opacity:.3;cursor:default}
 #hud{max-width:calc(100% - 470px);overflow:hidden;text-overflow:ellipsis}
+/* the handles palette sits at the left, mid-height, clear of the paint-area card at the bottom and the legends at the top */
+#vtools{bottom:auto;top:50%;transform:translateY(-50%)}
+#hud{max-width:calc(100% - 520px)}
+#selbar{top:48px;z-index:3}

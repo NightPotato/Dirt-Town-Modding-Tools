@@ -3448,7 +3448,6 @@ function welcome() {
 addEventListener("error", (e) => toast("Script error: " + e.message + " | " + String(e.error?.stack || "").split("\n").slice(1, 4).join(" | "), true));
 addEventListener("unhandledrejection", (e) => toast("Error: " + (e.reason?.message || e.reason), true));
 window.__dt = { S, renderer, camera, orbit, scene3, modelGroup, info: () => `canvas ${renderer.domElement.width}x${renderer.domElement.height} meshes ${objMeshes.size} gl ${!!renderer.getContext()} lost ${renderer.getContext().isContextLost()} cam ${camera.position.toArray().map((x) => x.toFixed(1))} calls ${renderer.info.render.calls} tris ${renderer.info.render.triangles}` };
-setTimeout(() => { document.querySelector("#hud").textContent = window.__dt.info(); }, 6000);
 if (location.search.includes("shot")) setTimeout(() => { // test harness: headless Chrome does not capture WebGL canvases, so show a copy as an <img>
   renderer.render(scene3, camera);
   const img = new Image(); img.src = renderer.domElement.toDataURL("image/png"); img.style.cssText = "position:absolute;inset:0;width:100%;height:100%;z-index:1;pointer-events:none";
