@@ -1028,7 +1028,7 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
     for v in arr(item, "engine_voice") { for sm in arr(v, "samples") { push(&sm["file"]); } push(&v["start"]["file"]); }
     for v in arr(item, "pump_voice") { push(&v["relief"]["file"]); }
     for v in arr(item, "track_voice") { for h in arr(v, "hits") { push(h); } for b in arr(v, "beds") { push(&b["file"]); } }
-    for v in arr(item, "klonk") { for f in arr(v, "files") { push(f); } }
+    for v in arr(item, "klonk") { for k in ["files", "wiggles", "slams"] { for f in arr(v, k) { push(f); } } }
     for v in arr(item, "horn") { push(&v["file"]); }
     for v in arr(item, "bed_voice") { for k in ["bed_down", "bed_up"] { for f in arr(v, k) { push(f); } } push(&v["hydraulic_raise"]); push(&v["hydraulic_lower"]); }
     for v in arr(item, "jolt_voice") { for f in arr(v, "jolt_klonks") { push(f); } }
@@ -1333,6 +1333,10 @@ mod voice_tests {
         for k in ["driveline_whine", "driveline_hiss", "driveline_hz", "driveline_speed", "brake_hiss", "brake_hiss_gain", "park_brake", "park_brake_gain", "ground_gravel", "ground_gravel_gain", "ground_speed", "rolling_gain"] { assert!(keys.contains(&k), "{} missing", k); }
     }
     #[test] fn drive_voice_ground_speed_range() { assert!(has(&errs(|i| i["drive_voice"][0]["ground_speed"] = json!(99)), "outside 0.1..50")); }
+    #[test] fn a_pinned_klonk_and_a_ram_voice_count_their_sounds() {
+        let e = errs(|i| { i["klonk"] = json!([{"name": "bucket", "files": ["horn_2.wav"], "pinned": true, "slams": ["slam_missing.wav"]}]); });
+        assert!(e.iter().any(|m| m.contains("slam_missing.wav")), "{:?}", e);
+    }
     #[test] fn drive_voice_gain_range() { assert!(has(&errs(|i| i["drive_voice"][0]["park_brake_gain"] = json!(50)), "outside 0..20")); }
     #[test] fn drive_voice_sound_is_a_name() { assert!(has(&errs(|i| i["drive_voice"][0]["park_brake"] = json!(5)), "must be a string")); }
     #[test] fn engine_voice_range() { assert!(has(&errs(|i| i["engine_voice"][0]["knock"] = json!(99)), "outside 0..20")); }

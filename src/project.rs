@@ -165,7 +165,8 @@ pub fn referenced_files(item: &Value) -> Vec<String> {
     for e in item["engine_voice"].as_array().cloned().unwrap_or_default() { for s in e["samples"].as_array().cloned().unwrap_or_default() { add(&s["file"]); } add(&e["start"]["file"]); }
     for e in item["pump_voice"].as_array().cloned().unwrap_or_default() { add(&e["relief"]["file"]); }
     for e in item["track_voice"].as_array().cloned().unwrap_or_default() { for h in e["hits"].as_array().cloned().unwrap_or_default() { add(&h); } for b in e["beds"].as_array().cloned().unwrap_or_default() { add(&b["file"]); } }
-    for e in item["klonk"].as_array().cloned().unwrap_or_default() { for f in e["files"].as_array().cloned().unwrap_or_default() { add(&f); } }
+    for e in item["klonk"].as_array().cloned().unwrap_or_default() { for k in ["files", "wiggles", "slams"] { for f in e[k].as_array().cloned().unwrap_or_default() { add(&f); } } }
+    for e in item["ram_voice"].as_array().cloned().unwrap_or_default() { add(&e["hydraulic_raise"]); add(&e["hydraulic_lower"]); }
     for e in item["horn"].as_array().cloned().unwrap_or_default() { add(&e["file"]); }
     for e in item["bed_voice"].as_array().cloned().unwrap_or_default() { for k in ["bed_down", "bed_up"] { for f in e[k].as_array().cloned().unwrap_or_default() { add(&f); } } add(&e["hydraulic_raise"]); add(&e["hydraulic_lower"]); }
     for e in item["jolt_voice"].as_array().cloned().unwrap_or_default() { for f in e["jolt_klonks"].as_array().cloned().unwrap_or_default() { add(&f); } }
