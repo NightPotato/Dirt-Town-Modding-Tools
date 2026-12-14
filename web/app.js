@@ -715,7 +715,7 @@ function buildOverlays() {
     const B = pin(r.base), E = pin(r.end); if (!B || !E) continue;
     const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([B, E]), new THREE.LineBasicMaterial({ color: 0xffe14d, depthTest: false, transparent: true, opacity: 0.9 })); line.renderOrder = 9;
     overlayGroup.add(line);
-    for (const [P, c] of [[B, 0x4dff88], [E, 0xff4d4d]]) { const s = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), new THREE.MeshBasicMaterial({ color: c, depthTest: false })); s.position.copy(P); s.renderOrder = 10; overlayGroup.add(s); }
+    for (const [P, c] of [[B, 0x4dff88], [E, 0xff4d4d]]) { const s = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), new THREE.MeshBasicMaterial({ color: c, depthTest: false })); s.position.copy(P); s.renderOrder = 10; s.userData = { rigRam: [r.base, r.end] }; olPick.push(s); overlayGroup.add(s); }
   }
   (boxes ? bs : []).forEach((b, bi) => {
     const col = BODY_COLORS[bi % BODY_COLORS.length];
@@ -770,7 +770,7 @@ function buildOverlays() {
     const pin = (n) => { if (S.rigPins?.has(n)) return S.rigPins.get(n).clone(); const o = S.scene?.objects.find((x) => x.name === n); return o?.origin ? new THREE.Vector3(...o.origin).applyMatrix4(objMat(n)) : null; };
     const B = pin(r.barrel), E = pin(r.rod); if (!B || !E) continue;
     const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([B, E]), new THREE.LineBasicMaterial({ color: 0xffe14d, depthTest: false, transparent: true, opacity: 0.9 })); line.renderOrder = 9; overlayGroup.add(line);
-    for (const [P, c] of [[B, 0x4dff88], [E, 0xff4d4d]]) { const sp = new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 8), new THREE.MeshBasicMaterial({ color: c, depthTest: false })); sp.position.copy(P); sp.renderOrder = 10; overlayGroup.add(sp); }
+    for (const [P, c] of [[B, 0x4dff88], [E, 0xff4d4d]]) { const sp = new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 8), new THREE.MeshBasicMaterial({ color: c, depthTest: false })); sp.position.copy(P); sp.renderOrder = 10; sp.userData = { rigRam: [r.barrel, r.rod] }; olPick.push(sp); overlayGroup.add(sp); }
   }
   (S.showJoints ? it.joint || [] : []).forEach((j, i) => {
     if (!j.at) return;
@@ -940,6 +940,11 @@ function clickAt(additive) {
     const nrm = hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : null;
     const pk = S.pick; cancelPick(); pk.cb(p, hit.object.userData.name, nrm); return;
   }
+  if (S.jrMode) { // joints & rams only: nothing else in the viewport can be picked
+    const o = ray.intersectObjects(olPick, false).find((h) => h.object.userData.table === "joint" || h.object.userData.rigRam);
+    if (o) { const u = o.object.userData; if (u.rigRam) selectRigRam(u.rigRam); else selectOverlay(u); }
+    return;
+  }
   // a point (tow eye, hitch, seat eye, joint pivot ...) wins over the collision boxes around it: a box or wheel volume is always nearer the camera than a point inside it
   const hits = ray.intersectObjects(olPick, false), o = hits.find((h) => { const u = h.object.userData; return u.sub !== "shape" && !u.vol && u.table !== "axle" && u.table !== "track_pair"; }) || hits[0];
   if (o) { selectOverlay(o.object.userData); return; }
@@ -951,6 +956,15 @@ function clickAt(additive) {
     S.selOverlay = null;
   } else if (!additive) { S.sel.clear(); S.selOverlay = null; }
   applyObjectStyles(); buildOverlays(); renderPanel(true);
+}
+// a rig cylinder or pinned ram sits between the two bodies of one joint: pick that joint's ram (or the joint, when nothing drives it)
+function selectRigRam([a, b]) {
+  const ba = bindOf(a).body, bb = bindOf(b).body;
+  const ji = joints().findIndex((j) => (j.parent === ba && j.child === bb) || (j.parent === bb && j.child === ba));
+  if (ji < 0) { toast("That cylinder does not span one joint of this item.", true); return; }
+  const ri = (item().ram || []).findIndex((r) => r.joint === joints()[ji].name);
+  S.sel.clear(); applyObjectStyles();
+  selectItem(ri >= 0 ? "ram" : "joint", ri >= 0 ? ri : ji);
 }
 function selectOverlay(ud) {
   S.selOverlay = { table: ud.table, index: ud.index, sub: ud.sub, si: ud.si, field: ud.field, adapter: ud.adapter };
@@ -3506,6 +3520,14 @@ function setupShell() {
 }
 setupShell();
 addEventListener("beforeunload", (e) => { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
+S.jrMode = false;
+function setJrMode(on) {
+  if (typeof on !== "boolean") on = !!S.jrMode;
+  S.jrMode = on; if (on) { S.showJoints = true; localStorage.setItem("dt-show-joints", "1"); S.sel.clear(); }
+  S.jrBtn?.classList.toggle("on", on); cv.style.cursor = on ? "alias" : "";
+  document.querySelectorAll("#viewpanel input").forEach((i) => { const l = i.closest("label"); if (l && /select only joints/.test(l.textContent)) i.checked = on; else if (l && /^joints & rams$/.test(l.textContent.trim())) i.checked = S.showJoints; });
+  applyObjectStyles(); buildOverlays(); toast(on ? "Joints and rams only: click one to select it, J or the button to leave." : "Selecting everything again.");
+}
 (function viewbar() {
   // top right: the View menu and the camera; the switches live in the View menu, grouped, not in a bar
   const vb = $("#viewbar"), panel = $("#viewpanel");
@@ -3522,6 +3544,7 @@ addEventListener("beforeunload", (e) => { if (dirty) { e.preventDefault(); e.ret
     sec("Machine"),
     tog("showOverlays", null, "boxes", "Collision shapes, wheels, tracks, the seat's eye and the winch"),
     tog("showJoints", "dt-show-joints", "joints & rams", "Joints (pivot, axis and stops) and the rams' pins: select one and move it with the arrows"),
+    tog("jrMode", null, "select only joints & rams", "Clicks pick only joints and rams (J): the model, boxes and other points are left alone", setJrMode),
     tog("showCut", "dt-show-cut", "cutting edge", "A cutting body's edge line and cut face, a bucket's lip"),
     tog("showFill", "dt-show-fill", "fill", "What the machine carries: a container's room and load point, a bucket's load box and its lip and guard points"),
     tog("showTow", "dt-show-tow", "tow points", "The recovery points"), tog("showHitch", "dt-show-hitch", "hitch", "The hitch pin"),
@@ -3532,12 +3555,15 @@ addEventListener("beforeunload", (e) => { if (dirty) { e.preventDefault(); e.ret
   const open = () => { panel.hidden = !panel.hidden; btn.classList.toggle("on", !panel.hidden); };
   const btn = el("button", { class: "small vbtn", title: "What the viewport shows", onclick: (e) => { e.stopPropagation(); open(); } }, "View ▾");
   addEventListener("pointerdown", (e) => { if (!panel.hidden && !panel.contains(e.target) && !btn.contains(e.target)) { panel.hidden = true; btn.classList.remove("on"); } });
+  addEventListener("keydown", (e) => { if ((e.key === "j" || e.key === "J") && !e.ctrlKey && !e.metaKey && !e.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "")) setJrMode(!S.jrMode); });
   addEventListener("keydown", (e) => { if (e.key === "Escape" && !panel.hidden) { panel.hidden = true; btn.classList.remove("on"); } });
   const views = { Front: [Math.PI, 0.15], Back: [0, 0.15], Side: [Math.PI / 2, 0.1], Top: [0, 1.5] };
   const cam = el("div", { class: "vcam" }, ...Object.entries(views).map(([n, [y, pch]]) => el("button", { class: "small", title: n + " view", onclick: () => { orbit.yaw = y; orbit.pitch = pch; redraw(); } }, n)),
     el("button", { class: "small", title: "Frame the selection (F)", onclick: () => { S.sel.size ? frameBox(selectionBox()) : frameAll(); } }, "Frame"));
+  const jrBtn = el("button", { class: "small", id: "vb-jr", title: "Select only joints and rams (J): clicks ignore the model, boxes and other points", onclick: () => setJrMode(!S.jrMode) }, "Joints & rams");
+  S.jrBtn = jrBtn;
   if (new URLSearchParams(location.search).has("viewpanel")) open();
-  vb.append(el("button", { class: "small", id: "vb-showall", hidden: true, onclick: showAll }, "Show all"), el("button", { class: "small", title: "Put every joint back to 0", onclick: () => { S.pose = {}; buildOverlays(); renderChecks(); } }, "Rest pose"), cam, btn);
+  vb.append(jrBtn, el("button", { class: "small", id: "vb-showall", hidden: true, onclick: showAll }, "Show all"), el("button", { class: "small", title: "Put every joint back to 0", onclick: () => { S.pose = {}; buildOverlays(); renderChecks(); } }, "Rest pose"), cam, btn);
 })();
 function welcome() {
   const w = $("#welcome"); w.textContent = "";
@@ -5186,4 +5212,19 @@ if (new URLSearchParams(location.search).has("uptest")) setTimeout(() => {
     }
   } catch (e) { out.push("FAIL " + (e.stack || e)); }
   const pre = document.createElement("pre"); pre.id = "uptest"; pre.textContent = out.join("\n"); document.body.append(pre);
+}, 2500);
+// test hook: ?jrtest turns the joints & rams mode on, clicks a joint pivot, a rig ram pin and the model, and prints what got selected
+if (new URLSearchParams(location.search).has("jrtest")) setTimeout(async () => {
+  const out = [], wait = (ms = 300) => new Promise((r) => setTimeout(r, ms));
+  try {
+    setJrMode(true); await wait(); camera.updateMatrixWorld(); overlayGroup.updateMatrixWorld(true);
+    const r = cv.getBoundingClientRect(), scr = (v) => { const p = v.clone().project(camera); return { x: r.left + (p.x + 1) / 2 * r.width, y: r.top + (1 - p.y) / 2 * r.height }; };
+    const click = async (p) => { for (const t of ["pointerdown", "pointerup"]) cv.dispatchEvent(new PointerEvent(t, { clientX: p.x, clientY: p.y, button: 0, buttons: 1, pointerId: 1, bubbles: true })); await wait(); };
+    const J = olPick.find((m) => m.userData.table === "joint"), R = olPick.find((m) => m.userData.rigRam);
+    S.osel = null; S.selOverlay = null; await click(scr(J.getWorldPosition(new THREE.Vector3()))); out.push(`joint pivot click: osel ${JSON.stringify(S.osel)}`);
+    S.osel = null; S.selOverlay = null; buildOverlays(); await wait(); const R2 = olPick.find((m) => m.userData.rigRam && m.userData.rigRam[0] === "lift_left_barrel") || olPick.find((m) => m.userData.rigRam); if (R2) { await click(scr(R2.getWorldPosition(new THREE.Vector3()))); out.push(`ram pin click: osel ${JSON.stringify(S.osel)} overlay ${JSON.stringify(S.selOverlay)}`); }
+    S.osel = null; S.selOverlay = null; S.sel.clear(); await click({ x: r.left + r.width * 0.7, y: r.top + r.height * 0.55 }); out.push(`empty/model click: osel ${JSON.stringify(S.osel)} parts selected ${S.sel.size}`);
+    setJrMode(false); await wait(); await click({ x: r.left + r.width * 0.55, y: r.top + r.height * 0.5 }); out.push(`mode off, click: parts selected ${S.sel.size}`);
+  } catch (e) { out.push("FAIL " + (e.stack || e)); }
+  const pre = document.createElement("pre"); pre.id = "jrtest"; pre.textContent = out.join("\n"); document.body.append(pre);
 }, 2500);

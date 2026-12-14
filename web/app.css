@@ -402,3 +402,4 @@ canvas.wave{background:#101116;border-radius:4px;width:160px;height:26px}
 .ptab .pdot{width:6px;height:6px;border-radius:50%;background:var(--warn);flex:none}
 .ptab .px{background:transparent;border:0;color:inherit;opacity:.6;padding:0 3px;cursor:pointer}.ptab .px:hover{opacity:1}
 .psep{width:1px;height:16px;background:var(--line2);margin:0 8px 5px;align-self:flex-end}
+#vb-jr.on{background:var(--acc);color:#04201c;border-color:var(--acc)}
