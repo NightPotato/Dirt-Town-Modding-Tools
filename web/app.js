@@ -947,7 +947,7 @@ function clickAt(additive) {
   }
   // a point (tow eye, hitch, seat eye, joint pivot ...) wins over the collision boxes around it: a box or wheel volume is always nearer the camera than a point inside it
   const hits = ray.intersectObjects(olPick, false), o = hits.find((h) => { const u = h.object.userData; return u.sub !== "shape" && !u.vol && u.table !== "axle" && u.table !== "track_pair"; }) || hits[0];
-  if (o) { selectOverlay(o.object.userData); return; }
+  if (o) { if (o.object.userData.rigRam) selectRigRam(o.object.userData.rigRam); else selectOverlay(o.object.userData); return; }
   const m = ray.intersectObjects([...objMeshes.values()].filter((x) => x.visible), false)[0];
   if (m) {
     const n = m.object.userData.name;
