@@ -1360,21 +1360,12 @@ mod branch_tests {
     }
     fn has(e: &[String], n: &str) -> bool { e == ["SKIP"] || e.iter().any(|x| x.contains(n)) }
     #[test] fn the_dozer_is_fine_on_both() { for b in ["stable", "staging2"] { let e = errs_on("crawler_dozer", b, |_| {}); assert!(e == ["SKIP"] || e.is_empty(), "{}: {:?}", b, e); } }
-    #[test] fn the_truck_is_only_for_staging2() {
-        let e = errs_on("flatbed_truck", "stable", |_| {}); assert!(has(&e, "is not in the stable build"), "{:?}", e);
-        for what in ["[[road_drive]]", "[[passenger_seat]]", "[winch]", "[deck]", "[rings]", "chase_set", "lateral_friction", "[driver.rim]", "at most 1"] { assert!(has(&e, what), "{} not flagged: {:?}", what, e); }
-        let e2 = errs_on("flatbed_truck", "staging2", |_| {}); assert!(e2 == ["SKIP"] || e2.is_empty(), "{:?}", e2);
-    }
-    #[test] fn the_hauler_needs_only_its_camera_keys_taken_out_for_stable() {
-        let e = errs_on("articulated_hauler", "stable", |_| {}); assert!(has(&e, "chase_set"), "{:?}", e);
-        let e = errs_on("articulated_hauler", "stable", |i| { for k in ["chase_set", "chase_speed_full", "chase_distance_scale", "chase_elevation_offset_deg"] { if let Some(s) = i["seat"][0].as_object_mut() { s.remove(k); } } });
-        assert!(e == ["SKIP"] || e.is_empty(), "{:?}", e);
-    }
-    #[test] fn the_message_says_what_to_do() { let e = errs_on("flatbed_truck", "stable", |_| {}); assert!(has(&e, "set this vehicle's game build to staging2")); }
-    #[test] fn a_second_key_fob_is_refused_on_stable_only() {
+    // 2026-12-14: the public build reads everything the newest README describes, so the stable profile lacks nothing
+    #[test] fn the_truck_is_fine_on_stable_too() { for b in ["stable", "staging2"] { let e = errs_on("flatbed_truck", b, |_| {}); assert!(e == ["SKIP"] || e.is_empty(), "{}: {:?}", b, e); } }
+    #[test] fn the_hauler_is_fine_on_stable_too() { for b in ["stable", "staging2"] { let e = errs_on("articulated_hauler", b, |_| {}); assert!(e == ["SKIP"] || e.is_empty(), "{}: {:?}", b, e); } }
+    #[test] fn a_second_key_fob_is_fine_on_stable_too() {
         let two = |i: &mut Value| { let k = i["key_fob"][0].clone(); let mut k2 = k.clone(); k2["part"] = json!("cab_belt_l"); i["key_fob"] = json!([k, k2]); };
-        assert!(has(&errs_on("articulated_hauler", "stable", |i| { for k in ["chase_set", "chase_speed_full", "chase_distance_scale"] { if let Some(s) = i["seat"][0].as_object_mut() { s.remove(k); } } two(i); }), "at most 1"));
-        assert!(!errs_on("articulated_hauler", "staging2", two).iter().any(|x| x.contains("at most 1")));
+        assert!(!errs_on("articulated_hauler", "stable", two).iter().any(|x| x.contains("at most 1")));
     }
     #[test] fn an_unknown_branch_is_the_newest() { let e = errs_on("flatbed_truck", "nonsense", |_| {}); assert!(e == ["SKIP"] || e.is_empty(), "{:?}", e); }
 }

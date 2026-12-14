@@ -1,3 +1,4 @@
+// (2026-12-14: the public build now reads everything the newest README does, so schema.json "branches" has an empty stable profile; run this only if the builds differ again.)
 // Works out what the stable build lacks that staging2 has, and writes it into schema.json under "branches".
 //   node scripts/branch_profile.js <staging2 README> <stable README> [--strings-staging <strings.txt> --strings-stable <strings.txt>]
 // The two READMEs are the developers' documents for each build (stable's is the one from before the newest additions).

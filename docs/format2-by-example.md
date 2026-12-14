@@ -136,4 +136,4 @@ A loader's **bracket** (`[bracket]`, **Drive** tab) names the bracket body, the 
 
 ## Which game build
 
-New projects ask which game build they are for. **stable** is the public build: it lacks the road drive, passenger seats, the winch, the deck, tow rings, the loader's bracket, hooks, buckets, ram voices and the newest keys; **staging2** has everything. Mod Info → Game build changes the choice at any time.
+The game's public build (stable) reads everything the developers' latest README describes, so there is one set of rules and no build to choose. (If a later build adds keys the public one lacks, the editor's build choice, in `schema.json` under `branches`, comes back.)

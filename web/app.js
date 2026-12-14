@@ -1095,6 +1095,8 @@ function signalList() {
 }
 // ---- the game build a vehicle is for: "staging2" (the newest: everything) or "stable" (without what the newer README added; see schema.json "branches")
 const branchOf = () => (S.project && S.project.branch === "stable" ? "stable" : "staging2");
+// the game's public build reads everything the newest one does: when the two profiles lack nothing, there is no build to choose and the pickers stay out of the way
+const buildsDiffer = () => ["stable", "staging2"].some((b) => { const p = S.schema?.branches?.[b] || {}; return (p.missingTables || []).length || Object.keys(p.missingKeys || {}).length || Object.keys(p.maxRows || {}).length; });
 const branchProfile = () => (S.schema && S.schema.branches && S.schema.branches[branchOf()]) || {};
 const tableLacks = (t) => (branchProfile().missingTables || []).includes(t);
 const keyLacks = (path, key) => { const m = (branchProfile().missingKeys || {})[path]; return !!m && (m.includes(key) || m.includes("*")); };
@@ -2192,7 +2194,7 @@ function renderViewTabs() {
   }
   items.forEach((x, i) => {
     const on = i === (S.activeItem || 0);
-    const name = on ? (S.project?.item?.name || x.name || "Untitled") + (branchOf() === "stable" ? "  · stable" : "") : (x.name || x.id || "Item");
+    const name = on ? (S.project?.item?.name || x.name || "Untitled") + (branchOf() === "stable" && buildsDiffer() ? "  · stable" : "") : (x.name || x.id || "Item");
     const tab = el("span", { class: "vtab" + (on ? " on" : ""), title: x.id || "", onclick: () => switchItem(i) }, el("span", on ? { id: "vt-name" } : {}, name));
     if (on) tab.append(dot);
     box.append(tab);
@@ -2406,11 +2408,13 @@ function panelMod(p) {
     row("version", (() => { const i = el("input", { type: "number", step: 1, value: m.version }); i.addEventListener("change", () => { m.version = Math.max(0, Math.round(Number(i.value) || 1)); changed(false); }); return i; })()));
   p.append(el("div", { class: "help" }, "These belong to the whole mod, shared by all its items. Ids are 1 to 32 of a-z 0-9 _, starting with a letter. Digits are fine anywhere (mod2, a1_b); only a tail of _ and digits such as _2 is refused, because the game names a second machine that way."));
   if (S.project.conversion) p.append(el("div", { class: "note" }, "This item was converted from mod format 1. ", el("button", { class: "small", onclick: () => conversionDialog(S.project.conversion) }, "Conversion report…")));
+  if (buildsDiffer()) {
   p.append(el("h3", {}, "Game build"));
   const bsel = el("select", {}, ...["staging2", "stable"].map((b) => el("option", { value: b, selected: b === branchOf() }, `${b}  (build ${S.schema.branches[b].build})${b === "staging2" ? "  · newest, everything" : "  · the public build"}`)));
   bsel.addEventListener("change", () => chooseBranch(bsel.value));
   p.append(el("div", { class: "row" }, el("label", {}, "built for"), el("div", { class: "f" }, bsel)),
     el("div", { class: "help" }, branchOf() === "stable" ? "Stable is the public build. It lacks " + stableLacksText() + ". The Checks list refuses them, and the editor does not offer them." : "Staging2 is the newest build and reads everything this editor knows. Choose stable to make a vehicle the public build can load: the editor then refuses what only staging2 reads."));
+  }
   p.append(el("h3", {}, `Items (${S.items.length})`, el("span", { class: "sp" }), el("button", { class: "small", onclick: (e) => addItemMenu(e.currentTarget) }, "+ Add item")));
   const list = el("div", { class: "itemlist" });
   S.items.forEach((x, i) => list.append(el("div", { class: "itm" + (i === S.activeItem ? " on" : ""), onclick: () => switchItem(i) },
@@ -3386,6 +3390,7 @@ function menu(anchor, items) {
 }
 // Which game build is this for? Asked when a vehicle is started or a mod is imported; `onChoose` gets "staging2" or "stable"
 function branchDialog({ title, intro, button, onChoose }) {
+  if (!buildsDiffer()) { onChoose("stable"); return; }
   let b = localStorage.getItem("dt-new-branch") === "stable" ? "stable" : "staging2";
   const radios = ["staging2", "stable"].map((v) => { const r = el("input", { type: "radio", name: "nvb", value: v }); r.checked = v === b; r.onchange = () => { b = v; localStorage.setItem("dt-new-branch", v); }; return el("label", { class: "nvb" }, r, el("span", {}, el("b", {}, v), `  (build ${S.schema.branches[v].build})`, el("div", { class: "help" }, v === "staging2" ? "The newest build. Every row and key the developers' latest README describes: road drive, passenger seats, winch, deck, tow rings, the driver's steering hands ..." : "The public build. The editor refuses what only staging2 reads: " + stableLacksText() + "."))); });
   modal(title, el("div", {}, el("div", { class: "help" }, intro), ...radios), [{ label: "Cancel" }, { label: button, primary: true, run: (close) => { close(); onChoose(b); } }]);
