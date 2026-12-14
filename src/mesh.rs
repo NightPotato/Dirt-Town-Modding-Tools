@@ -233,8 +233,72 @@ pub fn recolor(bytes: &[u8], overrides: &serde_json::Map<String, Value>) -> Resu
     Ok((out, n))
 }
 
+/// Move part origins: `pins` maps a part name to where its origin goes, in the model's own frame. The geometry stays where it is in the model:
+/// the part's vertices and its children's offsets are written to make up the difference, so only the part's pivot (a ram's pin) moves.
+pub fn move_origins(bytes: &[u8], pins: &serde_json::Map<String, Value>) -> Result<Vec<u8>, String> {
+    let m = parse(bytes)?;
+    let np = m.parts.len();
+    // w[i]: how far part i's origin moves, in the model's frame
+    let mut w = vec![[0f32; 3]; np];
+    let mut any = false;
+    for (name, v) in pins {
+        let Some(i) = m.parts.iter().position(|p| &p.name == name) else { continue };
+        let Some(t) = v.as_array().filter(|a| a.len() == 3) else { return Err(format!("the pin of '{}' is not [x, y, z]", name)) };
+        let t: Vec<f32> = t.iter().map(|x| x.as_f64().unwrap_or(0.0) as f32).collect();
+        if t.iter().any(|x| !x.is_finite() || x.abs() > LIMIT_M) { return Err(format!("the pin of '{}' is more than 20 m from the model's origin", name)); }
+        let cur = m.part_world(i);
+        w[i] = [t[0] - cur[0], t[1] - cur[1], t[2] - cur[2]]; any = true;
+    }
+    if !any { return Ok(bytes.to_vec()); }
+    let mut out = bytes.to_vec();
+    let tr = |r: &[[f32; 3]; 3], v: [f32; 3]| [r[0][0] * v[0] + r[1][0] * v[1] + r[2][0] * v[2], r[0][1] * v[0] + r[1][1] * v[1] + r[2][1] * v[2], r[0][2] * v[0] + r[1][2] * v[1] + r[2][2] * v[2]]; // R^T v
+    for i in 0..np {
+        let p = &m.parts[i];
+        let mut d = w[i];
+        if p.parent >= 0 { let wp = w[p.parent as usize]; let (pr, _) = m.part_xf(p.parent as usize); let dw = [w[i][0] - wp[0], w[i][1] - wp[1], w[i][2] - wp[2]]; d = tr(&pr, dw); }
+        let o = 0x18 + i * 64 + 36;
+        for k in 0..3 { out[o + 4 * k..o + 4 * k + 4].copy_from_slice(&(p.pos[k] + d[k]).to_le_bytes()); }
+    }
+    // the part's own vertices: the origin moved, so every vertex is that much further from it (in the part's own, turned frame)
+    let vo = 0x18 + np * 64 + m.prims.len() * 20;
+    let mut done = vec![false; m.verts.len()];
+    for pr in &m.prims {
+        let i = pr.part as usize; if w[i] == [0.0; 3] { continue; }
+        let (r, _) = m.part_xf(i); let dl = tr(&r, w[i]);
+        for k in pr.first..pr.first + pr.count {
+            let v = (m.indices[k as usize] + pr.base) as usize; if done[v] { continue; } done[v] = true;
+            let b = vo + 28 * v;
+            for c in 0..3 { out[b + 4 * c..b + 4 * c + 4].copy_from_slice(&(m.verts[v][c] - dl[c]).to_le_bytes()); }
+        }
+    }
+    parse(&out)?; // the moved pivots must still make a mesh the game takes
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
+    use super::*;
+    #[test]
+    fn moving_a_pin_moves_only_the_origin() {
+        let Ok(bytes) = std::fs::read("../../Ref/official/examples_f2/wheel_loader/large_loader.mesh").or_else(|_| std::fs::read("../../Ref/official/examples/wheel_loader/large_loader.mesh")) else { eprintln!("skip"); return };
+        let m0 = parse(&bytes).unwrap();
+        // a part with a parent and some geometry
+        let i = (0..m0.parts.len()).rev().find(|&i| m0.parts[i].parent >= 0 && m0.prims.iter().any(|p| p.part as usize == i)).unwrap();
+        let w0 = m0.part_world(i);
+        let target = [w0[0] + 0.1, w0[1] - 0.2, w0[2] + 0.3];
+        let mut pins = serde_json::Map::new(); pins.insert(m0.parts[i].name.clone(), json!(target));
+        let out = move_origins(&bytes, &pins).unwrap();
+        let m1 = parse(&out).unwrap();
+        let w1 = m1.part_world(i);
+        for k in 0..3 { assert!((w1[k] - target[k]).abs() < 1e-4, "origin {:?} want {:?}", w1, target); }
+        // every part and every vertex stands where it did in the model
+        let mut b0 = vec![]; let mut b1 = vec![]; let s0 = m0.scene(&mut b0, &serde_json::Map::new()); let s1 = m1.scene(&mut b1, &serde_json::Map::new());
+        let (o0, o1) = (s0["objects"].as_array().unwrap(), s1["objects"].as_array().unwrap());
+        for (a, b) in o0.iter().zip(o1) { for r in 0..2 { for k in 0..3 { let (x, y) = (a["bbox"][r][k].as_f64().unwrap(), b["bbox"][r][k].as_f64().unwrap()); assert!((x - y).abs() < 1e-3, "{} bbox {} vs {}", a["name"], x, y); } } }
+        assert_eq!(m0.parts.len(), m1.parts.len());
+        for j in 0..m0.parts.len() { if j != i { let (p, q) = (m0.part_world(j), m1.part_world(j)); for k in 0..3 { assert!((p[k] - q[k]).abs() < 1e-4, "part {} moved", m0.parts[j].name); } } }
+    }
+
     use super::*;
 
     #[test]

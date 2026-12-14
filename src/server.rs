@@ -171,7 +171,8 @@ fn slot_for(st: &mut State, proj: Value) -> Result<Slot, String> {
         Some("mesh") => {
             let dir = PathBuf::from(proj["source"]["path"].as_str().unwrap_or(""));
             let (_, geom, extra) = project::import_mod(&dir, proj["itemId"].as_str(), "staging2")?;
-            Ok(Slot { project: proj, scene: extra["scene"].clone(), geom, mesh_info: extra["mesh"].clone(), rig: extra["rig"].clone() })
+            let (scene, geom, info) = if proj["pins"].as_object().map(|m| !m.is_empty()).unwrap_or(false) { project::mesh_scene(&proj)? } else { (extra["scene"].clone(), geom, extra["mesh"].clone()) };
+            Ok(Slot { project: proj, scene, geom, mesh_info: info, rig: extra["rig"].clone() })
         }
         _ => Ok(Slot { project: proj, scene: empty_scene(), geom: vec![], mesh_info: Value::Null, rig: Value::Null }),
     }
@@ -370,6 +371,12 @@ pub fn handle(st: &Mutex<State>, method: &Method, url: &str, body: &[u8]) -> Rep
         (Method::Get, "/api/schema") => json_reply(schema()),
         (Method::Get, "/api/templates") => json_reply(json!({"templates": auto::templates(), "suggested": auto::suggest(&s.scene, &s.project)})),
         (Method::Get, "/api/state") => json_reply(state_json(&s)),
+        // moved ram pins (project.pins) change where the mesh's part origins stand: draw the scene again with them
+        (Method::Post, "/api/rescene") => {
+            if s.project["source"]["kind"] != "mesh" { return Err("only an opened mod's mesh has pins to move".into()); }
+            let (scene, geom, info) = project::mesh_scene(&s.project)?;
+            s.scene = scene; s.geom = geom; s.mesh_info = info; json_reply(json!({"ok": true}))
+        }
         (Method::Get, "/api/scene") => json_reply(s.scene.clone()),
         (Method::Get, "/api/geom") => (200, "application/octet-stream", s.geom.clone()),
         (Method::Get, "/api/fs") => json_reply(list_dir(q.get("path").map(|x| x.as_str()).unwrap_or(""), &s)),

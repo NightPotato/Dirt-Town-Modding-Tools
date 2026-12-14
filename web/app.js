@@ -715,7 +715,7 @@ function buildOverlays() {
     const B = pin(r.base), E = pin(r.end); if (!B || !E) continue;
     const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([B, E]), new THREE.LineBasicMaterial({ color: 0xffe14d, depthTest: false, transparent: true, opacity: 0.9 })); line.renderOrder = 9;
     overlayGroup.add(line);
-    for (const [P, c] of [[B, 0x4dff88], [E, 0xff4d4d]]) { const s = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), new THREE.MeshBasicMaterial({ color: c, depthTest: false })); s.position.copy(P); s.renderOrder = 10; s.userData = { rigRam: [r.base, r.end] }; olPick.push(s); overlayGroup.add(s); }
+    for (const [P, c, part] of [[B, 0x4dff88, r.base], [E, 0xff4d4d, r.end]]) { const s = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), new THREE.MeshBasicMaterial({ color: c, depthTest: false })); s.position.copy(P); s.renderOrder = 10; s.userData = { rigRam: [r.base, r.end], pin: part }; olPick.push(s); overlayGroup.add(s); }
   }
   (boxes ? bs : []).forEach((b, bi) => {
     const col = BODY_COLORS[bi % BODY_COLORS.length];
@@ -770,7 +770,7 @@ function buildOverlays() {
     const pin = (n) => { if (S.rigPins?.has(n)) return S.rigPins.get(n).clone(); const o = S.scene?.objects.find((x) => x.name === n); return o?.origin ? new THREE.Vector3(...o.origin).applyMatrix4(objMat(n)) : null; };
     const B = pin(r.barrel), E = pin(r.rod); if (!B || !E) continue;
     const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([B, E]), new THREE.LineBasicMaterial({ color: 0xffe14d, depthTest: false, transparent: true, opacity: 0.9 })); line.renderOrder = 9; overlayGroup.add(line);
-    for (const [P, c] of [[B, 0x4dff88], [E, 0xff4d4d]]) { const sp = new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 8), new THREE.MeshBasicMaterial({ color: c, depthTest: false })); sp.position.copy(P); sp.renderOrder = 10; sp.userData = { rigRam: [r.barrel, r.rod] }; olPick.push(sp); overlayGroup.add(sp); }
+    for (const [P, c, part] of [[B, 0x4dff88, r.barrel], [E, 0xff4d4d, r.rod]]) { const sp = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), new THREE.MeshBasicMaterial({ color: c, depthTest: false })); sp.position.copy(P); sp.renderOrder = 10; sp.userData = { rigRam: [r.barrel, r.rod], pin: part }; olPick.push(sp); overlayGroup.add(sp); }
   }
   (S.showJoints ? it.joint || [] : []).forEach((j, i) => {
     if (!j.at) return;
@@ -794,6 +794,10 @@ const rowAt = (table, index) => { const v = item()[table]; return Array.isArray(
 function adapterOf(key) {
   const it = item(), [kind, name] = key.split(":");
   if (kind === "bucket") { const b = it.bucket; if (!b) return null; return { get: () => { const v = b[name]; return Array.isArray(v) ? [0, v[1], v[0]] : [0, 0, 0]; }, put: (v) => { b[name] = [r3(v[2]), r3(v[1])]; } }; }
+  if (kind === "pin") { // a ram pin is the origin of a model part: moved, the part's pivot moves and its geometry stays (written into the mesh on export)
+    const o = S.scene?.objects.find((x) => x.name === name); if (!o?.origin) return null;
+    return { free: true, get: () => [...o.origin], put: (v) => { o.origin = [r3(v[0]), r3(v[1]), r3(v[2])]; const T = modelXform(), d = T ? [v[0] - T.off[0], v[1] - T.off[1], v[2] - T.off[2]] : v; (S.project.pins ||= {})[name] = T ? [0, 1, 2].map((i) => r3(d[0] * T.ax[i][0] + d[1] * T.ax[i][1] + d[2] * T.ax[i][2])) : d.map(r3); S.pinsDirty = true; } };
+  }
   if (kind === "load") { const c = (it.container || [])[Number(name)]; const h = c && hopperOf(c); if (!h) return null; return { get: () => [h.x, h.rail_y + (c.load_rise ?? 0), (h.front_z + h.lip_z) / 2], put: (v) => { c.load_rise = Math.min(5, Math.max(0, r3(v[1] - h.rail_y))); } }; }
   return null;
 }
@@ -804,7 +808,7 @@ function hopperOf(c) {
 function targetOf(sel) {
   if (!sel) return null;
   const it = item(); let obj;
-  if (sel.adapter) { const a = adapterOf(sel.adapter); if (!a) return null; const o = { v: a.get() }; return { obj: o, field: "v", sync: () => { a.put(o.v); o.v[0] = 0; } }; }
+  if (sel.adapter) { const a = adapterOf(sel.adapter); if (!a) return null; const o = { v: a.get() }; return { obj: o, field: "v", sync: () => { a.put(o.v); if (!a.free) o.v[0] = 0; } }; }
   if (sel.sub === "cutface") {
     const f = it.body?.[sel.index]?.cut?.face; if (!f || !Array.isArray(f.at)) return null;
     const o = { box: [(f.width || 1) / 2, (f.height || 1) / 2, (f.thickness || 0.1) / 2], at: [...f.at] }, cl = (x, lo, hi) => Math.min(hi, Math.max(lo, r3(x)));
@@ -827,6 +831,7 @@ function gizmoOwner(sel) {
   if (!sel) return null;
   if (sel.table === "joint") return joints()[sel.index]?.parent || null;
   if (sel.table === "body") return bodies()[sel.index]?.name || null;
+  if (sel.table === "pin") return bindOf(sel.part).body || null;
   const r = rowAt(sel.table, sel.index); return r?.body || r?.edge?.body || null;
 }
 function placeGizmo(p) {
@@ -915,7 +920,7 @@ cv.addEventListener("pointermove", (ev) => {
   redraw();
 });
 cv.addEventListener("pointerup", (ev) => {
-  if (gdrag) { gdrag = null; S.snapGuide = null; changed(); renderPanel(true); return; }
+  if (gdrag) { gdrag = null; S.snapGuide = null; changed(); if (S.pinsDirty) rescenePins(); renderPanel(true); return; }
   const d = drag; drag = null;
   if (d && d.mode === "marquee" && d.moved) { marqueeSelect(d, ev); return; }
   if (d && !d.moved && d.btn === 0) { setRay(ev); clickAt(d.ctrl); }
@@ -942,12 +947,12 @@ function clickAt(additive) {
   }
   if (S.jrMode) { // joints & rams only: nothing else in the viewport can be picked
     const o = ray.intersectObjects(olPick, false).find((h) => h.object.userData.table === "joint" || h.object.userData.rigRam);
-    if (o) { const u = o.object.userData; if (u.rigRam) selectRigRam(u.rigRam); else selectOverlay(u); }
+    if (o) { const u = o.object.userData; if (u.rigRam) selectRigRam(u.rigRam, u.pin); else selectOverlay(u); }
     return;
   }
   // a point (tow eye, hitch, seat eye, joint pivot ...) wins over the collision boxes around it: a box or wheel volume is always nearer the camera than a point inside it
   const hits = ray.intersectObjects(olPick, false), o = hits.find((h) => { const u = h.object.userData; return u.sub !== "shape" && !u.vol && u.table !== "axle" && u.table !== "track_pair"; }) || hits[0];
-  if (o) { if (o.object.userData.rigRam) selectRigRam(o.object.userData.rigRam); else selectOverlay(o.object.userData); return; }
+  if (o) { if (o.object.userData.rigRam) selectRigRam(o.object.userData.rigRam, o.object.userData.pin); else selectOverlay(o.object.userData); return; }
   const m = ray.intersectObjects([...objMeshes.values()].filter((x) => x.visible), false)[0];
   if (m) {
     const n = m.object.userData.name;
@@ -958,13 +963,20 @@ function clickAt(additive) {
   applyObjectStyles(); buildOverlays(); renderPanel(true);
 }
 // a rig cylinder or pinned ram sits between the two bodies of one joint: pick that joint's ram (or the joint, when nothing drives it)
-function selectRigRam([a, b]) {
+// a moved pin is written into the mesh by the server: draw the model again with it (the geometry does not move, only the part's origin)
+async function rescenePins() {
+  S.pinsDirty = false;
+  try { await pushProjectNow(); await api("rescene", {}); await loadScene(); } catch (e) { toast(e.message, true); }
+}
+function resetPin(part) { delete (S.project.pins || {})[part]; if (!Object.keys(S.project.pins || {}).length) delete S.project.pins; changed(false); rescenePins().then(() => { renderPanel(true); }); }
+function selectRigRam([a, b], pin) {
   const ba = bindOf(a).body, bb = bindOf(b).body;
   const ji = joints().findIndex((j) => (j.parent === ba && j.child === bb) || (j.parent === bb && j.child === ba));
-  if (ji < 0) { toast("That cylinder does not span one joint of this item.", true); return; }
+  if (ji < 0) { if (pin && S.project.source.kind === "mesh") { S.osel = null; S.selOverlay = { table: "pin", index: 0, field: "v", adapter: "pin:" + pin, part: pin }; buildOverlays(); return; } toast("That cylinder does not span one joint of this item.", true); return; }
   const ri = (item().ram || []).findIndex((r) => r.joint === joints()[ji].name);
   S.sel.clear(); applyObjectStyles();
   selectItem(ri >= 0 ? "ram" : "joint", ri >= 0 ? ri : ji);
+  if (pin && S.project.source.kind === "mesh") { S.selOverlay = { table: "pin", index: 0, field: "v", adapter: "pin:" + pin, part: pin }; buildOverlays(); toast(`Pin ${pin}: drag the arrows to move it (the part's geometry stays where it is).`); }
 }
 function selectOverlay(ud) {
   S.selOverlay = { table: ud.table, index: ud.index, sub: ud.sub, si: ud.si, field: ud.field, adapter: ud.adapter };
@@ -2440,6 +2452,12 @@ function panelMod(p) {
   p.append(el("div", { class: "help" }, "The item id is what the mod's files are named after; every item in a mod needs its own."));
   p.append(singleSection("model"));
   sourceSection(p);
+  const pins = Object.keys(S.project.pins || {});
+  if (pins.length) {
+    p.append(el("h3", {}, `Moved ram pins (${pins.length})`));
+    for (const n of pins) p.append(el("div", { class: "row" }, el("label", { title: n }, n), el("span", { class: "dim" }, (S.project.pins[n] || []).join(", ")), el("button", { class: "small", title: "Put the pin back where the model has it", onclick: () => resetPin(n) }, "reset")));
+    p.append(el("div", { class: "help" }, "A pin is the origin of a model part. Moving it moves the part's pivot and leaves its shape where it is; Export writes that into the mesh and makes the far copy again."));
+  }
 }
 async function reloadSceneAfterFrameChange() {
   changed(false); await loadScene(); frameAll(); renderPanel(true);
@@ -5228,3 +5246,25 @@ if (new URLSearchParams(location.search).has("jrtest")) setTimeout(async () => {
   } catch (e) { out.push("FAIL " + (e.stack || e)); }
   const pre = document.createElement("pre"); pre.id = "jrtest"; pre.textContent = out.join("\n"); document.body.append(pre);
 }, 2500);
+// test hook: ?pintest=<save path> picks a ram pin, drags its x arrow 0.3 m, and saves the project there; ?pinshow prints a pin's origin (to compare after reopening)
+if (new URLSearchParams(location.search).has("pintest") || new URLSearchParams(location.search).has("pinshow")) setTimeout(async () => {
+  const out = [], wait = (ms = 400) => new Promise((r) => setTimeout(r, ms)), q = new URLSearchParams(location.search), PIN = "lift_left_barrel";
+  const org = () => S.scene.objects.find((x) => x.name === PIN).origin.map((v) => v.toFixed(3));
+  try {
+    out.push(`origin at start ${org()} pins ${JSON.stringify(S.project.pins || {})}`);
+    if (q.has("pintest")) {
+      S.showJoints = true; buildOverlays(); camera.updateMatrixWorld(); overlayGroup.updateMatrixWorld(true);
+      const r = cv.getBoundingClientRect(), scr = (v) => { const p = v.clone().project(camera); return { x: r.left + (p.x + 1) / 2 * r.width, y: r.top + (1 - p.y) / 2 * r.height }; };
+      const ev = (t, p) => cv.dispatchEvent(new PointerEvent(t, { clientX: p.x, clientY: p.y, button: 0, buttons: 1, pointerId: 1, bubbles: true }));
+      const m = olPick.find((x) => x.userData.pin === PIN); const wp = m.getWorldPosition(new THREE.Vector3());
+      ev("pointerdown", scr(wp)); ev("pointerup", scr(wp)); await wait();
+      out.push(`selected: ${JSON.stringify(S.selOverlay)} osel ${JSON.stringify(S.osel)} gizmo parts ${gizmo.children.length}`);
+      camera.updateMatrixWorld(); const g0 = gizmo.getWorldPosition(new THREE.Vector3());
+      const a = new THREE.Vector3(0.5, 0, 0).add(g0), b = new THREE.Vector3(0.8, 0, 0).add(g0);
+      ev("pointerdown", scr(a)); ev("pointermove", scr(b)); ev("pointerup", scr(b)); await wait(1200);
+      out.push(`after drag: origin ${org()} pins ${JSON.stringify(S.project.pins || {})}`);
+      await pushProjectNow(); await api("save", { path: q.get("pintest") }); out.push("saved");
+    }
+  } catch (e) { out.push("FAIL " + (e.stack || e)); }
+  const pre = document.createElement("pre"); pre.id = "pintest"; pre.textContent = out.join("\n"); document.body.append(pre);
+}, 3000);

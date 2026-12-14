@@ -152,6 +152,19 @@ pub fn import_mod(dir: &Path, want_item: Option<&str>, branch: &str) -> Result<(
     Ok((p, blob, json!({"scene": scene, "mesh": minfo, "rig": rig})))
 }
 
+/// The scene of an opened mod's mesh with the project's moved pins (`pins`: part -> new origin, in the model's frame) applied: the preview and the rig's pins follow them.
+pub fn mesh_scene(p: &Value) -> Result<(Value, Vec<u8>, Value), String> {
+    let dir = PathBuf::from(p["source"]["path"].as_str().unwrap_or(""));
+    let mf = p["source"]["mesh"].as_str().filter(|s| !s.is_empty()).ok_or("this item has no mesh")?;
+    let mut bytes = std::fs::read(dir.join(mf)).map_err(|e| format!("{}: {}", mf, e))?;
+    if let Some(pins) = p["pins"].as_object().filter(|m| !m.is_empty()) { bytes = mesh::move_origins(&bytes, pins)?; }
+    let m = mesh::parse(&bytes)?;
+    let colors = p["item"]["model"]["paint"].as_object().cloned().unwrap_or_default();
+    let mut blob = vec![];
+    let scene = m.scene(&mut blob, &colors);
+    Ok((scene, blob, m.summary()))
+}
+
 fn copy_file(src: &Path, dst: &Path) -> Result<(), String> {
     std::fs::copy(src, dst).map(|_| ()).map_err(|e| format!("copy {}: {}", src.display(), e))
 }
@@ -256,15 +269,14 @@ pub fn export(p: &Value, schema: &Value, blender_bin: Option<&Path>, outdir: &Pa
     } else if kind == "mesh" && p["source"]["mesh"].as_str().map(|s| !s.is_empty()).unwrap_or(false) { // an item with no model (drawn as its boxes) has no mesh to copy
         let src = Path::new(p["source"]["path"].as_str().unwrap_or("")).join(p["source"]["mesh"].as_str().unwrap_or(""));
         let dst = outdir.join(format!("{}.mesh", mesh_name));
-        match p["colors"].as_object().filter(|c| !c.is_empty()) {
-            Some(c) => {
-                let bytes = std::fs::read(&src).map_err(|e| format!("{}: {}", src.display(), e))?;
-                let (out, n) = mesh::recolor(&bytes, c)?;
-                std::fs::write(&dst, out).map_err(|e| format!("{}: {}", dst.display(), e))?;
-                recolored = n > 0;
-                log.push(format!("Recoloured {} vertices of the mesh", n));
-            }
-            None => if src != dst { copy_file(&src, &dst)?; },
+        let pins = p["pins"].as_object().filter(|m| !m.is_empty());
+        let colors = p["colors"].as_object().filter(|c| !c.is_empty());
+        if pins.is_none() && colors.is_none() { if src != dst { copy_file(&src, &dst)?; } }
+        else {
+            let mut bytes = std::fs::read(&src).map_err(|e| format!("{}: {}", src.display(), e))?;
+            if let Some(pn) = pins { bytes = mesh::move_origins(&bytes, pn)?; recolored = true; log.push(format!("Moved the pivot of {} part{} (ram pins); their geometry stays where it was", pn.len(), if pn.len() == 1 { "" } else { "s" })); }
+            if let Some(c) = colors { let (out, n) = mesh::recolor(&bytes, c)?; bytes = out; recolored = recolored || n > 0; log.push(format!("Recoloured {} vertices of the mesh", n)); }
+            std::fs::write(&dst, bytes).map_err(|e| format!("{}: {}", dst.display(), e))?;
         }
         files.push(format!("{}.mesh", mesh_name));
         if item["model"].is_object() { item["model"]["file"] = json!(format!("{}.mesh", mesh_name)); }
