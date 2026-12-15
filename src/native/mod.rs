@@ -2,6 +2,7 @@
 //! `mesh`) runs in-process: the screen talks to it through `server::handle`, with the very JSON API the web UI used, so open, save, export,
 //! settings and the checker are not rewritten. Layout and tokens mirror web/index.html and web/app.css.
 mod dialogs;
+mod controls;
 mod forms;
 mod graph;
 mod luau;
@@ -48,6 +49,9 @@ pub fn run(file: Option<String>) -> Result<(), String> {
 #[derive(Clone, Debug)]
 struct Gz { table: &'static str, index: usize, axis: usize, start: viewport::V3, t0: f32 }
 
+/// A binding being captured in the Controls window: which control and device, which of its two slots, and for an axis how far along it is.
+struct Cap { index: usize, dev: usize, slot: usize, stage: u8, first: Option<controls::Got>, typed: String, stick_dev: usize }
+
 /// A connection the user dragged in the graph that fits more than one input: the choices wait in a small window.
 struct PendingLink { at: egui::Pos2, title: String, cands: Vec<graph::Cand> }
 
@@ -92,6 +96,9 @@ struct App {
     pick: Option<forms::PickReq>,
     gview: graph::View,
     pose: HashMap<String, f64>,
+    ctl_open: bool,
+    ctl_cap: Option<Cap>,
+    ctl_auto: bool,
     scripts_open: bool,
     script_cur: Option<String>,
     script_disk: HashMap<String, String>,
@@ -120,7 +127,7 @@ impl App {
         let st = Arc::new(Mutex::new(crate::new_state()));
         let state = call(&st, Method::Get, "/api/state", &Value::Null).unwrap_or(Value::Null);
         App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: true,
-              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), scripts_open: false, script_cur: None, script_disk: HashMap::new(), stat_closed: Default::default(), sound_cache: None, posed_mats: vec![], right_w: 0.0, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
+              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), ctl_open: false, ctl_cap: None, ctl_auto: true, scripts_open: false, script_cur: None, script_disk: HashMap::new(), stat_closed: Default::default(), sound_cache: None, posed_mats: vec![], right_w: 0.0, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
     }
 
     // ---- state ----
@@ -161,6 +168,7 @@ impl App {
         self.gview = graph::View::default();
         self.pose.clear();
         self.script_disk.clear();
+        self.ctl_cap = None;
         self.script_cur = None;
         self.reload_scene(true);
         let (e, w) = self.counts();
@@ -314,6 +322,7 @@ impl eframe::App for App {
         self.dialogs(ctx);
         self.link_window(ctx);
         self.scripts_window(ctx);
+        self.controls_window(ctx);
         self.toast(ctx);
     }
 }
@@ -511,7 +520,7 @@ impl App {
         });
         ui.menu_button("Tools", |ui| {
             if ui.button("Scripts…").on_hover_text("Edit the item's step, render and cab scripts").clicked() { ui.close(); self.scripts_open = true; }
-            ui.add_enabled(false, egui::Button::new("Controls"));
+            if ui.button("Controls…").on_hover_text("Set the keys, gamepad and joystick inputs of each control").clicked() { ui.close(); self.ctl_open = true; }
         });
     }
 
@@ -729,6 +738,137 @@ impl App {
                 }
             });
         });
+    }
+
+    /// The prompt for the binding being captured.
+    fn cap_prompt(&self, c: &Cap, item: &Value) -> String {
+        let ctl = &item["control"][c.index];
+        let label = ctl["label"].as_str().filter(|s| !s.is_empty()).or(ctl["name"].as_str()).unwrap_or("control");
+        let dev = ["the keyboard and mouse", "the gamepad", "the joystick or wheel"][c.dev];
+        let ends = (ctl["ends"][0].as_str().unwrap_or("negative"), ctl["ends"][1].as_str().unwrap_or("positive"));
+        if ctl["kind"] == "axis" { if c.stage == 0 { format!("{} ({}): give “{}”, the positive end. Esc cancels.", label, dev, ends.1) } else { format!("{}: now “{}”, the negative end.", label, ends.0) } }
+        else { format!("{} ({}): give the input for this {}. Esc cancels.", label, dev, ctl["kind"].as_str().unwrap_or("control")) }
+    }
+
+    /// The Controls window: a table of controls with their keyboard, gamepad and joystick bindings. Click a binding to set it: keys and mouse buttons are
+    /// captured live; gamepad and joystick inputs are picked from lists (egui has no gamepad input) or typed.
+    fn controls_window(&mut self, ctx: &egui::Context) {
+        if !self.ctl_open { return; }
+        let mut open = true;
+        let proj = self.project().clone();
+        let list = proj["item"]["control"].as_array().cloned().unwrap_or_default();
+        let mut p2 = proj.clone();
+        let (mut changed, mut got, mut cancel): (bool, Option<controls::Got>, bool) = (false, None, false);
+        let mut start: Option<(usize, usize, usize)> = None;
+        let (mut mv, mut del, mut add): (Option<(usize, i32)>, Option<usize>, Option<&str>) = (None, None, None);
+        let prompt = self.ctl_cap.as_ref().map(|c| self.cap_prompt(c, &proj["item"]));
+        // a live key or mouse capture reads this frame's events
+        if let Some(c) = &self.ctl_cap { if c.dev == 0 {
+            let wants = ctx.egui_wants_keyboard_input();
+            let events: Vec<egui::Event> = ctx.input(|i| i.events.clone());
+            for e in &events { if let egui::Event::Key { key, pressed: true, repeat: false, .. } = e { if *key == egui::Key::Escape { cancel = true; } else if got.is_none() && !wants { got = Some(controls::Got::Key(controls::key_name(*key))); } } }
+        } }
+        egui::Window::new("Controls").id(egui::Id::new("controls-win")).open(&mut open).default_size([900.0, 520.0]).show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.menu_button("+ New control", |ui| { for (k, l) in controls::KINDS { if ui.button(l).clicked() { add = Some(k); ui.close(); } } });
+                ui.checkbox(&mut self.ctl_auto, "keep prompting for the next input");
+                ui.label(RichText::new("Click a binding to set it. Esc cancels a prompt.").size(11.0).color(DIM));
+            });
+            if let (Some(c), Some(text)) = (&mut self.ctl_cap, &prompt) {
+                egui::Frame::new().fill(BG).stroke(Stroke::new(1.0, ACC)).corner_radius(6).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
+                    ui.label(RichText::new(text).color(ACC));
+                    ui.horizontal_wrapped(|ui| {
+                        if c.dev == 0 {
+                            ui.label(RichText::new("press a key, or").size(11.0).color(DIM));
+                            let r = ui.button("click here with a mouse button");
+                            if r.hovered() { for (i, b) in [egui::PointerButton::Primary, egui::PointerButton::Middle, egui::PointerButton::Secondary, egui::PointerButton::Extra1, egui::PointerButton::Extra2].iter().enumerate() { if ctx.input(|x| x.pointer.button_pressed(*b)) { got = Some(controls::Got::Mouse(controls::MOUSE_NAMES[i].to_string())); } } }
+                        } else if c.dev == 1 {
+                            ui.menu_button("pick an input", |ui| {
+                                for a in controls::PAD_AXES.iter() { for (s, sg) in [("+", 1i8), ("−", -1i8)] { if ui.button(format!("{} {}", a, s)).clicked() { got = Some(controls::Got::Axis { name: a.to_string(), sign: sg }); ui.close(); } } }
+                                for b in controls::PAD_BUTTONS { if ui.button(b).clicked() { got = Some(if b == "LT" || b == "RT" { controls::Got::Axis { name: b.to_string(), sign: 1 } } else { controls::Got::Button(b.to_string()) }); ui.close(); } }
+                            });
+                        } else {
+                            egui::ComboBox::from_id_salt("stickdev").selected_text(controls::STICK_DEVICES[c.stick_dev]).show_ui(ui, |ui| { for (i, d) in controls::STICK_DEVICES.iter().enumerate() { ui.selectable_value(&mut c.stick_dev, i, *d); } });
+                            let dev = controls::STICK_DEVICES[c.stick_dev];
+                            ui.menu_button("pick an input", |ui| {
+                for base in ["x", "y", "axis 3", "axis 4", "axis 5", "axis 6", "axis 7", "axis 8"] { for (s, sg) in [("+", 1i8), ("−", -1i8)] { if ui.button(format!("{} {} {}", dev, base, s)).clicked() { got = Some(controls::Got::Axis { name: format!("{} {}", dev, base), sign: sg }); ui.close(); } } }
+                                for n in 1..=16 { if ui.button(format!("{} button {}", dev, n)).clicked() { got = Some(controls::Got::Button(format!("{} button {}", dev, n))); ui.close(); } }
+                            });
+                        }
+                        let r = ui.add(egui::TextEdit::singleline(&mut c.typed).desired_width(150.0).hint_text("or type it, e.g. W / S"));
+                        if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !c.typed.trim().is_empty() { got = Some(controls::Got::Text(c.typed.trim().to_string())); }
+                        if c.dev == 0 && ui.small_button("Left Shift").clicked() { got = Some(controls::Got::Key("Left Shift".into())); }
+                        if ui.button("Cancel").clicked() { cancel = true; }
+                    });
+                });
+            }
+            ui.add_space(4.0);
+            if list.is_empty() { ui.label(RichText::new("This item has no controls yet. Add one with “+ New control”.").color(DIM)); return; }
+            egui::ScrollArea::both().id_salt("ctlbody").auto_shrink([false, false]).show(ui, |ui| {
+                egui::Grid::new("ctltable").striped(true).spacing([14.0, 8.0]).min_col_width(60.0).show(ui, |ui| {
+                    for h in ["Control", "Kind", "Keyboard and mouse", "Gamepad", "Joystick and wheel", ""] { ui.label(RichText::new(h).size(10.5).color(DIM).strong()); }
+                    ui.end_row();
+                    for (i, c) in list.iter().enumerate() {
+                        let is_sel = c["kind"] == "select";
+                        ui.vertical(|ui| {
+                            ui.set_min_width(172.0);
+                            if is_sel { ui.label(RichText::new("speed range").color(DIM)); }
+                            else { let mut t = c["label"].as_str().unwrap_or("").to_string(); if ui.add(egui::TextEdit::singleline(&mut t).desired_width(160.0).hint_text("label")).changed() { p2["item"]["control"][i]["label"] = json!(t); changed = true; } }
+                            if c["kind"] == "axis" { ui.horizontal(|ui| { for x in 0..2 { let mut t = c["ends"][x].as_str().unwrap_or("").to_string(); if ui.add(egui::TextEdit::singleline(&mut t).desired_width(76.0).hint_text(if x == 1 { "positive end" } else { "negative end" })).changed() { let mut e = [c["ends"][0].as_str().unwrap_or("").to_string(), c["ends"][1].as_str().unwrap_or("").to_string()]; e[x] = t; p2["item"]["control"][i]["ends"] = json!(e); changed = true; } } }); }
+                            ui.label(RichText::new(format!("{}.value", c["name"].as_str().unwrap_or(""))).size(10.5).color(DIM));
+                        });
+                        let mut kind = c["kind"].as_str().unwrap_or("axis").to_string();
+                        ui.add_enabled_ui(!is_sel, |ui| egui::ComboBox::from_id_salt(("ckind", i)).selected_text(&kind).width(80.0).show_ui(ui, |ui| {
+                            for (k, _) in controls::KINDS { if ui.selectable_label(kind == k, k).clicked() { kind = k.to_string(); p2["item"]["control"][i]["kind"] = json!(k); if k == "axis" { if p2["item"]["control"][i].get("ends").is_none() { p2["item"]["control"][i]["ends"] = json!(["Down", "Up"]); } } else if let Some(o) = p2["item"]["control"][i].as_object_mut() { o.remove("ends"); } changed = true; } }
+                        }));
+                        for (d, dev) in controls::DEVS.iter().enumerate() {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.set_min_width(112.0);
+                                if is_sel { ui.label(RichText::new("—").color(DIM)); return; }
+                                let cur = controls::binding_list(c, dev);
+                                for (si, t) in cur.iter().enumerate() {
+                                    if ui.add(egui::Button::new(RichText::new(t).size(11.5)).small()).on_hover_text("Click to set again").clicked() { start = Some((i, d, si)); }
+                                    if icon_button(ui, Icon::Cross, egui::vec2(16.0, 16.0), BG3, true).on_hover_text("Clear").clicked() { controls::set_binding(&mut p2["item"]["control"][i], dev, si, None); changed = true; }
+                                }
+                                if cur.len() < 2 && ui.add(egui::Button::new(RichText::new(if cur.is_empty() { "click to set" } else { "+" }).size(11.0).color(DIM)).small()).clicked() { start = Some((i, d, cur.len())); }
+                            });
+                        }
+                        ui.horizontal(|ui| {
+                            if icon_button(ui, Icon::Up, egui::vec2(20.0, 20.0), BG3, true).on_hover_text("Move up").clicked() { mv = Some((i, -1)); }
+                            if icon_button(ui, Icon::Down, egui::vec2(20.0, 20.0), BG3, true).on_hover_text("Move down").clicked() { mv = Some((i, 1)); }
+                            if icon_button(ui, Icon::Cross, egui::vec2(20.0, 20.0), BG3, true).on_hover_text("Remove this control").clicked() { del = Some(i); }
+                        });
+                        ui.end_row();
+                    }
+                });
+            });
+        });
+        if !open { self.ctl_open = false; self.ctl_cap = None; }
+        // finish a capture
+        if cancel { self.ctl_cap = None; }
+        else if let (Some(g), true) = (got, self.ctl_cap.is_some()) {
+            let c = self.ctl_cap.take().unwrap();
+            let ctl = &p2["item"]["control"][c.index];
+            let axis = ctl["kind"] == "axis";
+            if axis && c.stage == 0 && !g.is_axis() { self.ctl_cap = Some(Cap { stage: 1, first: Some(g), typed: String::new(), ..c }); }
+            else {
+                let text = if axis { controls::axis_text(c.first.as_ref().unwrap_or(&g), if c.first.is_some() { Some(&g) } else { None }) } else { g.text() };
+                if text.len() > 64 { self.say("A binding is at most 64 bytes.", true); }
+                else {
+                    controls::set_binding(&mut p2["item"]["control"][c.index], controls::DEVS[c.dev], c.slot, Some(&text));
+                    changed = true;
+                    if self.ctl_auto { if let Some((r, d)) = controls::next_empty(p2["item"]["control"].as_array().map_or(&[][..], |a| a.as_slice()), c.index, c.dev) { self.ctl_cap = Some(Cap { index: r, dev: d, slot: 0, stage: 0, first: None, typed: String::new(), stick_dev: c.stick_dev }); } }
+                }
+            }
+        }
+        if let Some((i, d, s)) = start { self.ctl_cap = Some(Cap { index: i, dev: d, slot: s, stage: 0, first: None, typed: String::new(), stick_dev: 0 }); }
+        if let Some((i, d)) = mv { let j = i as i32 + d; if let Some(a) = p2["item"]["control"].as_array_mut() { if j >= 0 && (j as usize) < a.len() { a.swap(i, j as usize); changed = true; } } }
+        if let Some(i) = del { if let Some(a) = p2["item"]["control"].as_array_mut() { a.remove(i); if a.is_empty() { p2["item"].as_object_mut().map(|o| o.remove("control")); } changed = true; self.ctl_cap = None; } }
+        if let Some(k) = add {
+            if list.len() >= 32 { self.say("An item has at most 32 control channels.", true); }
+            else { let taken: Vec<String> = list.iter().filter_map(|c| c["name"].as_str().map(String::from)).collect(); let c = controls::new_control(k, &taken); if !p2["item"].is_object() { p2["item"] = json!({}); } p2["item"].as_object_mut().unwrap().entry("control").or_insert_with(|| json!([])).as_array_mut().unwrap().push(c); changed = true; }
+        }
+        if changed { self.commit(p2); }
     }
 
     /// The text of a script: the project's own edit if there is one, else the file in the mod's folder (read once).
