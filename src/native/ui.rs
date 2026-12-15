@@ -14,7 +14,7 @@ pub fn tab(ui: &mut egui::Ui, cur: &mut usize, i: usize, label: &str) {
 }
 
 #[derive(Clone, Copy)]
-pub enum Icon { Min, Max, Close, Gear, Down, Up, Save, Check, Export, Folder, File, Back, Cross }
+pub enum Icon { Min, Max, Close, Gear, Down, Up, Save, Check, Export, Folder, File, Back, Cross, Copy, Right }
 
 pub fn draw_icon(p: &egui::Painter, c: egui::Pos2, icon: Icon, col: Color32) {
     let s = Stroke::new(1.3, col);
@@ -43,6 +43,8 @@ pub fn draw_icon(p: &egui::Painter, c: egui::Pos2, icon: Icon, col: Color32) {
         }
         Icon::Folder => { p.add(egui::Shape::closed_line(vec![v(-6.0, -4.0), v(-2.0, -4.0), v(-1.0, -2.5), v(6.0, -2.5), v(6.0, 4.5), v(-6.0, 4.5)], s)); }
         Icon::File => { p.add(egui::Shape::closed_line(vec![v(-4.5, -6.0), v(1.5, -6.0), v(4.5, -3.0), v(4.5, 6.0), v(-4.5, 6.0)], s)); }
+        Icon::Copy => { p.rect_stroke(egui::Rect::from_min_size(v(-6.0, -3.0), egui::vec2(8.0, 9.0)), 1.0, s, egui::StrokeKind::Middle); p.add(egui::Shape::line(vec![v(-2.0, -6.0), v(6.0, -6.0), v(6.0, 3.0)], s)); }
+        Icon::Right => { p.add(egui::Shape::convex_polygon(vec![v(-2.0, -4.0), v(-2.0, 4.0), v(3.0, 0.0)], col, Stroke::NONE)); }
         Icon::Back => { p.add(egui::Shape::line(vec![v(3.0, -5.0), v(-3.0, 0.0), v(3.0, 5.0)], s)); }
     }
 }

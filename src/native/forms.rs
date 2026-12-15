@@ -1,0 +1,390 @@
+//! Forms generated from schema.json, as the web UI's fieldRow/formFor/arraySection did: every table of the item is edited in place on a copy
+//! of the project JSON; the caller commits the copy when `changed` comes back true (undo and the checker follow from that).
+use super::theme::*;
+use super::ui::*;
+use eframe::egui::{self, RichText, Stroke};
+use serde_json::{json, Map, Value};
+
+/// The names a field can point at: model parts, rows of other tables, and the signals units put out (`unit.output`).
+pub struct Refs {
+    parts: Vec<String>,
+    names: std::collections::HashMap<String, Vec<String>>,
+    pub signals: Vec<String>,
+    toggles: Vec<String>,
+    holds: Vec<String>,
+}
+
+impl Refs {
+    pub fn new(item: &Value, schema: &Value, parts: Vec<String>) -> Refs {
+        let mut names = std::collections::HashMap::new();
+        let mut signals = vec![];
+        for (t, rows) in item.as_object().into_iter().flatten() {
+            if let Some(a) = rows.as_array() { names.insert(t.clone(), a.iter().filter_map(|r| r["name"].as_str().map(String::from)).collect::<Vec<_>>()); }
+        }
+        for t in schema["unitTables"].as_array().into_iter().flatten().filter_map(|x| x.as_str()) {
+            for r in item[t].as_array().into_iter().flatten() {
+                let Some(n) = r["name"].as_str() else { continue };
+                let mut outs: Vec<String> = schema["outputs"][t].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect();
+                if t == "control" && r["kind"] == "select" { outs.push("position".into()); }
+                signals.extend(outs.into_iter().map(|o| format!("{}.{}", n, o)));
+            }
+        }
+        let of_kind = |k: &str| item["control"].as_array().into_iter().flatten().filter(|c| c["kind"] == k).filter_map(|c| c["name"].as_str().map(String::from)).collect();
+        Refs { parts, names, signals, toggles: of_kind("toggle"), holds: of_kind("hold") }
+    }
+    pub fn options(&self, kind: &str) -> Vec<String> {
+        match kind {
+            "part" => self.parts.clone(),
+            "toggle" => self.toggles.clone(),
+            "hold" => self.holds.clone(),
+            k => self.names.get(k).cloned().unwrap_or_default(),
+        }
+    }
+    fn taken(&self) -> Vec<String> { self.names.values().flatten().cloned().collect() }
+}
+
+/// Which keys and tables the chosen game build lacks (schema.json "branches").
+pub struct Branch<'a> { pub profile: &'a Value }
+impl Branch<'_> {
+    pub fn table_lacks(&self, t: &str) -> bool { self.profile["missingTables"].as_array().map_or(false, |a| a.iter().any(|x| x == t)) }
+    pub fn key_lacks(&self, path: &str, key: &str) -> bool { self.profile["missingKeys"][path].as_array().map_or(false, |a| a.iter().any(|x| x == key || x == "*")) }
+    pub fn max_rows(&self, t: &str, spec: &Value) -> Option<u64> { self.profile["maxRows"][t].as_u64().or(spec["max"].as_u64()) }
+}
+
+fn in_range(f: &Value, v: f64) -> bool { f["min"].as_f64().map_or(true, |m| v >= m) && f["max"].as_f64().map_or(true, |m| v <= m) }
+fn mark_bad(ui: &egui::Ui, r: &egui::Response) { ui.painter().rect_stroke(r.rect.expand(1.0), 4.0, Stroke::new(1.0, ERR), egui::StrokeKind::Outside); }
+
+pub fn unique(base: &str, taken: &[String]) -> String {
+    let stem = base.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end_matches('_');
+    let stem = if stem.is_empty() { "item" } else { stem };
+    (2..).map(|n| format!("{}{}", stem, n)).find(|c| !taken.contains(c)).unwrap()
+}
+
+/// The starting value of a key the user adds by hand (the "+ add key" list).
+fn blank(f: &Value) -> Value {
+    if let Some(d) = f.get("default") { return d.clone(); }
+    match f["type"].as_str().unwrap_or("") {
+        "bool" => json!(true), "vec3" => json!([0, 0, 0]), "str" | "id" => json!(""), "enum" => f["enum"][0].clone(), "strs2" => json!(["", ""]), "strlist" => json!([]), "any" => json!({}),
+        _ => f["min"].as_f64().filter(|m| *m > 0.0).map(|m| json!(m)).unwrap_or(json!(0)),
+    }
+}
+
+/// A new row of a table: its required keys, then what each table is usually started with.
+pub fn new_row(table: &str, spec: &Value, existing: &[Value], item: &Value, refs: &Refs) -> Value {
+    let mut o = Map::new();
+    for f in spec["fields"].as_array().into_iter().flatten().filter(|f| f["req"] == true) {
+        let k = f["key"].as_str().unwrap_or("").to_string();
+        let v = if let Some(d) = f.get("default") { d.clone() } else { match f["type"].as_str().unwrap_or("") {
+            "ref" => json!(refs.options(f["ref"].as_str().unwrap_or("")).first().cloned().unwrap_or_default()),
+            "str" | "id" => json!(""),
+            "signal" => refs.signals.iter().find(|s| s.ends_with(".value")).map(|s| json!(s)).unwrap_or(json!(0)),
+            "num" | "int" => json!(f["min"].as_f64().unwrap_or(0.0)),
+            "vec3" => json!([0, 0, 0]), "strlist" => json!([]), "enum" => f["enum"][0].clone(), "bool" => json!(false), "strs2" => json!(["", ""]), "any" => json!({}), _ => Value::Null,
+        } };
+        if !v.is_null() { o.insert(k, v); }
+    }
+    let ex: Vec<String> = existing.iter().filter_map(|r| r["name"].as_str().map(String::from)).collect();
+    let all = refs.taken();
+    let first = |t: &str| refs.options(t).first().cloned().unwrap_or_default();
+    let set = |o: &mut Map<String, Value>, k: &str, v: Value| { o.insert(k.to_string(), v); };
+    match table {
+        "body" => { set(&mut o, "name", json!(unique("body", &ex))); set(&mut o, "mass", json!(1000)); set(&mut o, "center_of_mass", json!([0, 1, 0])); set(&mut o, "shape", json!([{"box": [1, 1, 1], "at": [0, 1, 0]}])); if !existing.is_empty() { o.remove("origin"); } }
+        "joint" => { set(&mut o, "name", json!(unique("joint", &ex))); set(&mut o, "kind", json!("hinge")); set(&mut o, "parent", json!(first("body"))); set(&mut o, "child", json!(refs.options("body").get(1).cloned().unwrap_or_else(|| first("body")))); set(&mut o, "at", json!([0, 1, 0])); set(&mut o, "axis", json!([1, 0, 0])); set(&mut o, "min_deg", json!(-30)); set(&mut o, "max_deg", json!(30)); }
+        "seat" => { set(&mut o, "name", json!("seat")); set(&mut o, "body", json!(first("body"))); set(&mut o, "eye", json!([0.4, 2, 1])); }
+        "engine" => { set(&mut o, "name", json!("engine")); set(&mut o, "seat", json!(first("seat"))); set(&mut o, "power", json!(150000)); }
+        "pump" => { set(&mut o, "name", json!("pump")); set(&mut o, "engine", json!(first("engine"))); }
+        "ram" => { set(&mut o, "name", json!(unique("ram", &all))); set(&mut o, "joint", json!(first("joint"))); set(&mut o, "rate_deg", json!(20)); set(&mut o, "relief", json!(100000)); }
+        "filter" => { set(&mut o, "name", json!(unique("travel", &all))); set(&mut o, "throttle", json!("throttle.value")); set(&mut o, "steer", json!("steer.value")); }
+        "control" => { set(&mut o, "name", json!(unique("ctrl", &all))); set(&mut o, "label", json!("Control")); set(&mut o, "kind", json!("axis")); }
+        "track_pair" => { for (k, v) in [("name", json!("tracks")), ("x", json!(1)), ("axle_y", json!(0.4)), ("stations", json!(5)), ("spacing", json!(0.5)), ("radius", json!(0.3)), ("width", json!(0.5))] { set(&mut o, k, v); } }
+        "hydrostatic_drive" => { set(&mut o, "name", json!("drive")); set(&mut o, "engine", json!(first("engine"))); set(&mut o, "tracks", json!(first("track_pair"))); set(&mut o, "left", json!("travel.left")); set(&mut o, "right", json!("travel.right")); set(&mut o, "rimpull", json!(100000)); set(&mut o, "top_speed", json!(5)); }
+        "recovery" => { set(&mut o, "body", json!(first("body"))); set(&mut o, "side", json!("front")); set(&mut o, "at", json!([0, 0.6, 0])); }
+        "passenger_seat" => { set(&mut o, "body", json!(item["seat"][0]["body"].as_str().map(String::from).unwrap_or_else(|| first("body")))); set(&mut o, "at", json!([-0.45, 0.2, 0.8])); }
+        _ => {}
+    }
+    Value::Object(o)
+}
+
+enum Row { Same, Changed, Remove }
+
+/// Draw the fields of one object. Required keys and keys already set show; the rest sit behind "+ add key". True when anything changed.
+pub fn fields(ui: &mut egui::Ui, spec: &Value, obj: &mut Value, refs: &Refs, br: &Branch, path: &str, salt: &str) -> bool {
+    let mut changed = false;
+    if !obj.is_object() { *obj = json!({}); }
+    let list: Vec<Value> = spec["fields"].as_array().cloned().unwrap_or_default();
+    let shown: Vec<&Value> = list.iter().filter(|f| f["req"] == true || obj.get(f["key"].as_str().unwrap_or("")).is_some()).collect();
+    for f in &shown {
+        let key = f["key"].as_str().unwrap_or("");
+        let map = obj.as_object_mut().unwrap();
+        let res = ui.push_id((salt, key), |ui| field_row(ui, f, map, refs)).inner;
+        match res { Row::Changed => changed = true, Row::Remove => { map.remove(key); changed = true; } Row::Same => {} }
+        if f["req"] == true { if let Some(h) = f["help"].as_str() { ui.horizontal(|ui| { ui.add_space(138.0); ui.label(RichText::new(h).size(10.5).color(DIM)); }); } }
+    }
+    let rest: Vec<&Value> = list.iter().filter(|f| !shown.iter().any(|s| s["key"] == f["key"]) && !br.key_lacks(path, f["key"].as_str().unwrap_or(""))).collect();
+    if !rest.is_empty() {
+        ui.horizontal(|ui| {
+            ui.add_space(138.0);
+            egui::ComboBox::from_id_salt((salt, "addkey")).selected_text("+ add key…").width(200.0).show_ui(ui, |ui| {
+                for f in &rest {
+                    let k = f["key"].as_str().unwrap_or("");
+                    let r = ui.selectable_label(false, k);
+                    if let Some(h) = f["help"].as_str() { r.clone().on_hover_text(h); }
+                    if r.clicked() { obj[k] = blank(f); changed = true; }
+                }
+            });
+        });
+    }
+    changed
+}
+
+fn field_row(ui: &mut egui::Ui, f: &Value, obj: &mut Map<String, Value>, refs: &Refs) -> Row {
+    let key = f["key"].as_str().unwrap_or("").to_string();
+    let req = f["req"] == true;
+    let mut out = Row::Same;
+    let set = |obj: &mut Map<String, Value>, v: Option<Value>, out: &mut Row| { match v { Some(v) => { obj.insert(key.clone(), v); } None => { obj.remove(&key); } } *out = Row::Changed; };
+    ui.horizontal(|ui| {
+        let (lr, lab) = ui.allocate_exact_size(egui::vec2(130.0, 20.0), egui::Sense::hover());
+        ui.painter().with_clip_rect(lr).text(egui::pos2(lr.left(), lr.center().y), egui::Align2::LEFT_CENTER, &key, egui::FontId::proportional(12.5), if req { FG } else { DIM });
+        if let Some(h) = f["help"].as_str() { lab.on_hover_text(h); }
+        let cur = obj.get(&key).cloned();
+        match f["type"].as_str().unwrap_or("str") {
+            ty @ ("num" | "int") => {
+                let is_int = ty == "int";
+                let mut v = cur.as_ref().and_then(|c| c.as_f64()).unwrap_or_else(|| f["default"].as_f64().or(f["min"].as_f64()).unwrap_or(0.0));
+                let step = f["step"].as_f64().unwrap_or(if is_int { 1.0 } else { 0.1 });
+                let span = f["max"].as_f64().zip(f["min"].as_f64()).map(|(a, b)| (a - b) / 300.0).unwrap_or(0.0);
+                let mut dv = egui::DragValue::new(&mut v).speed(step.max(span)).max_decimals(5);
+                if is_int { dv = dv.fixed_decimals(0); }
+                let r = ui.add_sized([96.0, 20.0], dv);
+                if r.lost_focus() { r.surrender_focus(); }
+                if cur.is_some() && !in_range(f, v) { mark_bad(ui, &r); }
+                if r.changed() { let nv = if is_int { json!(v.round() as i64) } else { json!(v) }; set(obj, Some(nv), &mut out); }
+            }
+            "vec3" => {
+                let mut a: Vec<f64> = cur.as_ref().and_then(|c| c.as_array()).map(|a| a.iter().map(|x| x.as_f64().unwrap_or(0.0)).collect()).unwrap_or_else(|| vec![0.0; 3]);
+                a.resize(3, 0.0);
+                let step = f["step"].as_f64().unwrap_or(0.1);
+                let mut ch = false;
+                for i in 0..3 {
+                    let r = ui.add_sized([60.0, 20.0], egui::DragValue::new(&mut a[i]).speed(step).max_decimals(4));
+                    if r.lost_focus() { r.surrender_focus(); }
+                    if !in_range(f, a[i]) { mark_bad(ui, &r); }
+                    ch |= r.changed();
+                }
+                if ch { set(obj, Some(json!(a)), &mut out); }
+            }
+            "bool" => {
+                let mut b = cur.as_ref().and_then(|c| c.as_bool()).unwrap_or(f["default"] == true);
+                if ui.checkbox(&mut b, "").changed() { set(obj, if b { Some(json!(true)) } else if f["default"] == true { Some(json!(false)) } else { None }, &mut out); }
+            }
+            "enum" => {
+                let opts: Vec<String> = f["enum"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect();
+                let now = cur.as_ref().and_then(|c| c.as_str()).map(String::from);
+                egui::ComboBox::from_id_salt("e").selected_text(now.clone().unwrap_or_else(|| if req { String::new() } else { "(default)".into() })).width(140.0).show_ui(ui, |ui| {
+                    if !req && ui.selectable_label(now.is_none(), "(default)").clicked() { set(obj, None, &mut out); }
+                    for o in &opts { if ui.selectable_label(now.as_deref() == Some(o), o).clicked() { set(obj, Some(json!(o)), &mut out); } }
+                });
+            }
+            "ref" => {
+                let opts = refs.options(f["ref"].as_str().unwrap_or(""));
+                let now = cur.as_ref().and_then(|c| c.as_str()).map(String::from).unwrap_or_default();
+                let missing = !now.is_empty() && !opts.contains(&now);
+                let r = egui::ComboBox::from_id_salt("r").selected_text(if now.is_empty() { if req { "—" } else { "(none)" } } else { now.as_str() }).width(180.0).show_ui(ui, |ui| {
+                    if !req && ui.selectable_label(now.is_empty(), "(none)").clicked() { set(obj, None, &mut out); }
+                    if missing { ui.selectable_label(true, &now); }
+                    for o in &opts { if ui.selectable_label(&now == o, o).clicked() { set(obj, Some(json!(o)), &mut out); } }
+                });
+                if missing { mark_bad(ui, &r.response); }
+            }
+            "signal" => {
+                let mut t = match &cur { Some(Value::String(s)) => s.clone(), Some(Value::Number(n)) => n.to_string(), _ => String::new() };
+                let r = ui.add(egui::TextEdit::singleline(&mut t).desired_width(170.0).hint_text("unit.output or a number"));
+                let is_name = t.trim().parse::<f64>().is_err() && !t.trim().is_empty();
+                if is_name && !refs.signals.contains(&t.trim().to_string()) { mark_bad(ui, &r); }
+                let mut picked: Option<String> = None;
+                ui.menu_button("list", |ui| { egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| { for s in &refs.signals { if ui.button(s).clicked() { picked = Some(s.clone()); ui.close(); } } }); });
+                if let Some(p) = picked { set(obj, Some(json!(p)), &mut out); }
+                else if r.changed() { let tt = t.trim(); set(obj, if tt.is_empty() { None } else if let Ok(n) = tt.parse::<f64>() { Some(json!(n)) } else { Some(json!(tt)) }, &mut out); }
+            }
+            "strs2" => {
+                let a = cur.as_ref().and_then(|c| c.as_array()).cloned().unwrap_or_else(|| vec![json!(""), json!("")]);
+                let mut s: Vec<String> = (0..2).map(|i| a.get(i).and_then(|x| x.as_str()).unwrap_or("").to_string()).collect();
+                let mut ch = false;
+                for t in s.iter_mut() { ch |= ui.add(egui::TextEdit::singleline(t).desired_width(100.0)).changed(); }
+                if ch { set(obj, if s[0].is_empty() && s[1].is_empty() { None } else { Some(json!(s)) }, &mut out); }
+            }
+            "strlist" => {
+                let mut list: Vec<String> = cur.as_ref().and_then(|c| c.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+                let opts: Vec<String> = if let Some(r) = f["ref"].as_str() { refs.options(r) } else if let Some(o) = f["options"].as_array() { o.iter().filter_map(|x| x.as_str().map(String::from)).collect() } else { refs.options("part") };
+                let checked = f["ref"].is_string() || f["options"].is_array();
+                let cap = f["items"].as_u64().map(|n| n as usize);
+                ui.vertical(|ui| {
+                    let (mut ch, mut del, mut swap): (bool, Option<usize>, Option<usize>) = (false, None, None);
+                    for i in 0..list.len() {
+                        ui.horizontal(|ui| {
+                            let r = ui.add(egui::TextEdit::singleline(&mut list[i]).desired_width(150.0).hint_text(if f["ref"].is_string() { "name" } else { "part name or the start of one" }));
+                            if checked && !list[i].is_empty() && !opts.contains(&list[i]) { mark_bad(ui, &r); }
+                            ch |= r.changed();
+                            if i > 0 && ui.small_button("↑").clicked() { swap = Some(i - 1); }
+                            if icon_button(ui, Icon::Cross, egui::vec2(18.0, 18.0), BG3, true).clicked() { del = Some(i); }
+                        });
+                    }
+                    ui.horizontal(|ui| {
+                        let full = cap.map_or(false, |c| list.len() >= c);
+                        if ui.add_enabled(!full, egui::Button::new("+ add").small()).clicked() { list.push(String::new()); ch = true; }
+                        ui.label(RichText::new(if list.is_empty() { "none yet".to_string() } else { format!("{}{}", list.len(), cap.map(|c| format!(" of at most {}", c)).unwrap_or_default()) }).size(10.5).color(DIM));
+                    });
+                    if let Some(i) = swap { list.swap(i, i + 1); ch = true; }
+                    if let Some(i) = del { list.remove(i); ch = true; }
+                    if ch { let v: Vec<String> = list.iter().map(|s| s.trim().to_string()).collect(); set(obj, if v.iter().all(|s| s.is_empty()) && !req { None } else { Some(json!(v.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>())) }, &mut out); }
+                });
+            }
+            "any" => {
+                // data without a form (bindings, inertia, frames…): edited as JSON text that applies while it parses
+                let id = ui.id().with("json");
+                let mut text: String = ui.data_mut(|d| d.get_temp::<String>(id)).unwrap_or_else(|| cur.as_ref().map(|c| serde_json::to_string(c).unwrap_or_default()).unwrap_or_default());
+                let bad = !text.trim().is_empty() && serde_json::from_str::<Value>(&text).is_err();
+                let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(260.0).font(egui::TextStyle::Monospace));
+                if bad { mark_bad(ui, &r); }
+                if r.changed() {
+                    if text.trim().is_empty() { set(obj, None, &mut out); } else if let Ok(v) = serde_json::from_str::<Value>(&text) { set(obj, Some(v), &mut out); }
+                }
+                if r.has_focus() { ui.data_mut(|d| d.insert_temp(id, text)); } else { ui.data_mut(|d| d.remove_temp::<String>(id)); }
+            }
+            _ => { // str, id
+                let mut t = cur.as_ref().and_then(|c| c.as_str()).unwrap_or("").to_string();
+                let r = ui.add(egui::TextEdit::singleline(&mut t).desired_width(230.0));
+                if r.changed() { set(obj, if t.is_empty() && !req { None } else { Some(json!(t)) }, &mut out); }
+            }
+        }
+        if let Some(u) = f["unit"].as_str() { ui.label(RichText::new(u).size(10.5).color(DIM)); }
+        if !req && cur.is_some() && icon_button(ui, Icon::Cross, egui::vec2(18.0, 18.0), BG3, true).on_hover_text("Remove this key").clicked() { out = Row::Remove; }
+    });
+    out
+}
+
+/// A table of rows (array) or a single block, with its cards. True when anything changed.
+pub fn table(ui: &mut egui::Ui, name: &str, item: &mut Value, schema: &Value, refs: &Refs, br: &Branch) -> bool {
+    let spec = &schema["tables"][name];
+    if spec.is_null() { return false; }
+    let title = spec["title"].as_str().unwrap_or(name).to_string();
+    let lacks = br.table_lacks(name);
+    let mut changed = false;
+    if spec["array"] == true {
+        let cap = br.max_rows(name, spec);
+        let rows_now: Vec<Value> = item[name].as_array().cloned().unwrap_or_default();
+        let full = cap.map_or(false, |c| rows_now.len() as u64 >= c);
+        let mut add = false;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(&title).strong());
+            if !rows_now.is_empty() { ui.label(RichText::new(format!("{}", rows_now.len())).size(11.0).color(DIM)); }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let tip = if lacks { "Not in the stable build: only staging2 reads it." } else if full { "At the most rows this build allows" } else { "Add one" };
+                if ui.add_enabled(!lacks && !full, egui::Button::new("+ Add").small()).on_hover_text(tip).clicked() { add = true; }
+            });
+        });
+        if lacks { ui.label(RichText::new("Not in the stable build: only staging2 reads it. Set the game build under Mod Info to use it.").size(11.0).color(WARN)); }
+        if add { let row = new_row(name, spec, &rows_now, item, refs); if !item.is_object() { *item = json!({}); } let a = item.as_object_mut().unwrap().entry(name).or_insert_with(|| json!([])); a.as_array_mut().unwrap().push(row); changed = true; }
+        let n = item[name].as_array().map_or(0, |a| a.len());
+        let (mut dup, mut rem): (Option<usize>, Option<usize>) = (None, None);
+        for i in 0..n {
+            let label = { let r = &item[name][i]; r["name"].as_str().or(r["id"].as_str()).map(String::from).unwrap_or_else(|| format!("{} {}", title, i + 1)) };
+            let id = ui.make_persistent_id((name, i, "open"));
+            let mut open: bool = ui.data_mut(|d| d.get_temp::<bool>(id)).unwrap_or(n <= 3);
+            ui.horizontal(|ui| {
+                let arrow = if open { Icon::Down } else { Icon::Right };
+                let (r, resp) = ui.allocate_exact_size(egui::vec2(16.0, 20.0), egui::Sense::click());
+                draw_icon(ui.painter(), r.center(), arrow, DIM);
+                let l = ui.add(egui::Label::new(RichText::new(label).strong()).sense(egui::Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand);
+                if resp.clicked() || l.clicked() { open = !open; }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if icon_button(ui, Icon::Cross, egui::vec2(20.0, 20.0), BG3, true).on_hover_text("Remove").clicked() { rem = Some(i); }
+                    if icon_button(ui, Icon::Copy, egui::vec2(20.0, 20.0), BG3, true).on_hover_text("Duplicate").clicked() { dup = Some(i); }
+                });
+            });
+            ui.data_mut(|d| d.insert_temp(id, open));
+            if open {
+                ui.indent((name, i, "body"), |ui| {
+                    let row = &mut item[name][i];
+                    changed |= fields(ui, spec, row, refs, br, name, &format!("{}{}", name, i));
+                    changed |= children(ui, name, spec, row, refs, br, &format!("{}{}", name, i));
+                });
+            }
+        }
+        if let Some(i) = dup {
+            let mut c = item[name][i].clone();
+            let taken: Vec<String> = item[name].as_array().into_iter().flatten().filter_map(|r| r["name"].as_str().map(String::from)).collect();
+            if let Some(nm) = c["name"].as_str().map(String::from) { c["name"] = json!(unique(&nm, &taken)); }
+            item[name].as_array_mut().unwrap().insert(i + 1, c);
+            changed = true;
+        }
+        if let Some(i) = rem {
+            let arr = item[name].as_array_mut().unwrap();
+            arr.remove(i);
+            if arr.is_empty() { item.as_object_mut().unwrap().remove(name); }
+            changed = true;
+        }
+        if n == 0 { ui.label(RichText::new("none yet").size(11.0).color(DIM)); }
+    } else {
+        let present = item.get(name).map_or(false, |v| v.is_object());
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(&title).strong());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if present { if ui.add(egui::Button::new("remove").small()).clicked() { item.as_object_mut().unwrap().remove(name); changed = true; } }
+                else if ui.add_enabled(!lacks, egui::Button::new("+ Add").small()).clicked() { let row = new_row(name, spec, &[], item, refs); if !item.is_object() { *item = json!({}); } item[name] = row; changed = true; }
+            });
+        });
+        if lacks { ui.label(RichText::new("Not in the stable build: only staging2 reads it.").size(11.0).color(WARN)); }
+        if present {
+            let row = &mut item[name];
+            changed |= fields(ui, spec, row, refs, br, name, name);
+            changed |= children(ui, name, spec, row, refs, br, name);
+        }
+    }
+    changed
+}
+
+/// A row's nested tables (a joint's axes, a body's shapes…).
+fn children(ui: &mut egui::Ui, parent: &str, spec: &Value, row: &mut Value, refs: &Refs, br: &Branch, salt: &str) -> bool {
+    let mut changed = false;
+    let Some(ch) = spec["children"].as_object() else { return false };
+    for (ck, cs) in ch {
+        let path = format!("{}.{}", parent, ck);
+        if cs["array"] == true {
+            let mut add = false;
+            ui.horizontal(|ui| {
+                ui.add_space(8.0);
+                ui.label(RichText::new(cs["title"].as_str().unwrap_or(ck)).size(11.5).color(DIM));
+                if ui.add(egui::Button::new("+ Add").small()).clicked() { add = true; }
+            });
+            if add {
+                let mut o = new_row(&path, cs, &row[ck.as_str()].as_array().cloned().unwrap_or_default(), &Value::Null, refs);
+                if ck == "shape" { o["box"] = json!([1, 0.5, 1]); o["at"] = row["center_of_mass"].clone(); if o["at"].is_null() { o["at"] = json!([0, 1, 0]); } }
+                if ck == "axes" { let taken: Vec<String> = row[ck.as_str()].as_array().into_iter().flatten().filter_map(|r| r["name"].as_str().map(String::from)).collect(); o["name"] = json!(unique("axis", &taken)); o["axis"] = json!([0, 1, 0]); o["min_deg"] = json!(-20); o["max_deg"] = json!(20); }
+                row.as_object_mut().unwrap().entry(ck.as_str()).or_insert_with(|| json!([])).as_array_mut().unwrap().push(o);
+                changed = true;
+            }
+            let n = row[ck.as_str()].as_array().map_or(0, |a| a.len());
+            let mut rem = None;
+            for i in 0..n {
+                ui.indent((salt, ck, i), |ui| {
+                    ui.horizontal(|ui| {
+                        let nm = row[ck.as_str()][i]["name"].as_str().map(String::from).unwrap_or_else(|| format!("{} {}", cs["title"].as_str().unwrap_or(ck), i + 1));
+                        ui.label(RichText::new(nm).strong().size(11.5));
+                        if icon_button(ui, Icon::Cross, egui::vec2(18.0, 18.0), BG3, true).on_hover_text("Remove").clicked() { rem = Some(i); }
+                    });
+                    changed |= fields(ui, cs, &mut row[ck.as_str()][i], refs, br, &path, &format!("{}{}{}", salt, ck, i));
+                });
+            }
+            if let Some(i) = rem { let a = row[ck.as_str()].as_array_mut().unwrap(); a.remove(i); if a.is_empty() { row.as_object_mut().unwrap().remove(ck.as_str()); } changed = true; }
+        } else if row.get(ck.as_str()).map_or(false, |v| v.is_object()) {
+            let mut gone = false;
+            ui.horizontal(|ui| { ui.add_space(8.0); ui.label(RichText::new(cs["title"].as_str().unwrap_or(ck)).size(11.5).color(DIM)); if ui.add(egui::Button::new("remove").small()).clicked() { gone = true; } });
+            if gone { row.as_object_mut().unwrap().remove(ck.as_str()); changed = true; }
+            else { changed |= fields(ui, cs, &mut row[ck.as_str()], refs, br, &path, &format!("{}{}", salt, ck)); }
+        } else if ui.add(egui::Button::new(format!("+ {}", cs["title"].as_str().unwrap_or(ck))).small()).clicked() {
+            row[ck.as_str()] = new_row(&path, cs, &[], &Value::Null, refs); changed = true;
+        }
+    }
+    changed
+}

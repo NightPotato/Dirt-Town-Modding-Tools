@@ -69,3 +69,81 @@ fn frame_shows_everything() {
         assert!(r.expand(1.0).contains(p), "box corner {:?} falls outside the view at {:?}", c, p);
     }
 }
+
+// ---- forms ----
+use super::forms;
+use serde_json::{json, Value};
+
+fn backhoe_project() -> Option<(Value, Vec<String>)> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let ex = ["../../Ref/official/examples/backhoe", "../../../../../Ref/official/examples/backhoe"].iter().map(|r| dir.join(r)).find(|p| p.join("mod.toml").exists())?;
+    let mut st = crate::new_state();
+    crate::server::open_initial(&mut st, ex.to_str().unwrap()).expect("open");
+    let sc = Scene::build(&st.scene, &st.geom, 1);
+    Some((st.project.clone(), sc.objects.iter().map(|o| o.name.clone()).collect()))
+}
+
+/// Draw `f` for one headless frame (egui's own context, no window).
+fn frame(f: impl FnOnce(&mut egui::Ui)) {
+    let ctx = egui::Context::default();
+    let mut f = Some(f);
+    let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 700.0))), ..Default::default() }, |ui| {
+        if let Some(f) = f.take() { f(ui); }
+    });
+    out.textures_delta.clear();
+}
+
+/// Every table of the schema draws without panicking: on the real backhoe item, on an empty item, and after a row is added to each array table.
+#[test]
+fn every_table_draws() {
+    let Some((proj, parts)) = backhoe_project() else { eprintln!("backhoe example not found, skipped"); return };
+    let schema = crate::server::schema();
+    let names: Vec<String> = schema["tables"].as_object().unwrap().keys().cloned().collect();
+    assert!(names.len() > 50);
+    let profile = schema["branches"]["staging2"].clone();
+    for start in [proj["item"].clone(), json!({})] {
+        let mut item = start;
+        for pass in 0..2 {
+            let refs = forms::Refs::new(&item, &schema, parts.clone());
+            let br = forms::Branch { profile: &profile };
+            let mut changed_any = false;
+            frame(|ui| { for n in &names { changed_any |= forms::table(ui, n, &mut item, &schema, &refs, &br); } });
+            if pass == 0 {
+                // add one row (or the block) to every table by the same call the + Add button makes
+                for n in &names {
+                    let spec = &schema["tables"][n];
+                    let existing: Vec<Value> = item[n.as_str()].as_array().cloned().unwrap_or_default();
+                    let refs = forms::Refs::new(&item, &schema, parts.clone());
+                    let row = forms::new_row(n, spec, &existing, &item, &refs);
+                    assert!(row.is_object(), "{} makes no row", n);
+                    for f in spec["fields"].as_array().into_iter().flatten().filter(|f| f["req"] == true) {
+                        let k = f["key"].as_str().unwrap();
+                        if f["type"] == "ref" || f["type"] == "signal" { continue; } // a ref or signal with nothing to point at stays empty
+                        assert!(row.get(k).is_some() || f["default"].is_null() && f["type"] == "any", "new {} row lacks its required key {}", n, k);
+                    }
+                    if spec["array"] == true { item.as_object_mut().unwrap().entry(n.as_str()).or_insert_with(|| json!([])).as_array_mut().unwrap().push(row); } else { item[n.as_str()] = row; }
+                }
+            }
+            let _ = changed_any;
+        }
+    }
+}
+
+/// A name that is taken gets the next free number, not a repeat.
+#[test]
+fn unique_names_count_up() {
+    assert_eq!(forms::unique("axle", &["axle".into(), "axle2".into()]), "axle3");
+    assert_eq!(forms::unique("joint3", &["joint".into()]), "joint2");
+    assert_eq!(forms::unique("", &[]), "item2");
+}
+
+/// Signals come from unit rows and their outputs, so a filter's `travel.left` is offered once the filter exists.
+#[test]
+fn signals_follow_the_units() {
+    let Some((proj, parts)) = backhoe_project() else { return };
+    let schema = crate::server::schema();
+    let refs = forms::Refs::new(&proj["item"], &schema, parts);
+    assert!(!refs.signals.is_empty(), "the backhoe has controls and filters, so it puts out signals");
+    assert!(refs.signals.iter().all(|s| s.contains('.')), "{:?}", refs.signals);
+    assert!(refs.options("body").len() >= 5);
+}

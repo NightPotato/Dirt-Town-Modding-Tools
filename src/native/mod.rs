@@ -2,6 +2,7 @@
 //! `mesh`) runs in-process: the screen talks to it through `server::handle`, with the very JSON API the web UI used, so open, save, export,
 //! settings and the checker are not rewritten. Layout and tokens mirror web/index.html and web/app.css.
 mod dialogs;
+mod forms;
 mod theme;
 mod ui;
 mod viewport;
@@ -68,6 +69,8 @@ struct App {
     settings_open: bool,
     export_report: Option<Value>,
     last_export: String,
+    schema: Arc<Value>,
+    last_commit: Instant,
 }
 
 const DOCK_TABS: [&str; 7] = ["Signals", "Audio", "Paint", "Joints", "Drive", "Controls", "Extras"];
@@ -82,7 +85,7 @@ impl App {
         let st = Arc::new(Mutex::new(crate::new_state()));
         let state = call(&st, Method::Get, "/api/state", &Value::Null).unwrap_or(Value::Null);
         App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: true,
-              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new() }
+              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now() }
     }
 
     // ---- state ----
@@ -167,13 +170,14 @@ impl App {
     fn save_or_ask(&mut self) { if self.path().is_some() { self.save(None); } else { self.open_dialog(dialogs::Kind::SaveAs); } }
 
     /// Replace the project document (every edit goes through here): the old one is kept for Undo, the checker's answer comes back.
-    #[allow(dead_code)]
     fn commit(&mut self, new: Value) {
         let old = self.project().clone();
         if old == new { return; }
         match self.api(Method::Post, "/api/project", &new) {
             Ok(v) => {
-                self.undo.push(old);
+                let burst = self.last_commit.elapsed() < Duration::from_millis(600) && !self.undo.is_empty();
+                self.last_commit = Instant::now();
+                if !burst { self.undo.push(old); }
                 let cap = self.state["settings"]["undoSteps"].as_u64().unwrap_or(50) as usize;
                 if self.undo.len() > cap { self.undo.remove(0); }
                 self.redo.clear();
@@ -200,12 +204,18 @@ impl App {
 
     fn keys(&mut self, ctx: &egui::Context) {
         if ctx.egui_wants_keyboard_input() { return; }
-        let (cmd, shift) = ctx.input(|i| (i.modifiers.command, i.modifiers.shift));
-        let pressed = |k: egui::Key| ctx.input(|i| i.key_pressed(k));
-        if cmd && pressed(egui::Key::O) { self.open_dialog(dialogs::Kind::Open); }
-        if cmd && pressed(egui::Key::S) { if shift { self.open_dialog(dialogs::Kind::SaveAs); } else { self.save_or_ask(); } }
-        if cmd && pressed(egui::Key::Z) { self.step(!shift); }
-        if cmd && pressed(egui::Key::Y) { self.step(false); }
+        // each key event carries the modifiers held when it happened (the frame's own state can already show them released)
+        let evs: Vec<(egui::Key, egui::Modifiers)> = ctx.input(|i| i.events.iter().filter_map(|e| match e { egui::Event::Key { key, pressed: true, modifiers, .. } => Some((*key, *modifiers)), _ => None }).collect());
+        for (k, m) in evs {
+            if !m.command { continue; }
+            match k {
+                egui::Key::O => self.open_dialog(dialogs::Kind::Open),
+                egui::Key::S => { if m.shift { self.open_dialog(dialogs::Kind::SaveAs); } else { self.save_or_ask(); } }
+                egui::Key::Z => self.step(!m.shift),
+                egui::Key::Y => self.step(false),
+                _ => {}
+            }
+        }
     }
 }
 
@@ -227,8 +237,9 @@ impl eframe::App for App {
         self.right_panel(root, panel_frame);
 
         // ---- bottom dock ----
-        let dock_h = if self.dock_open { 190.0 } else { 30.0 };
-        egui::Panel::bottom("dock").exact_size(dock_h).frame(panel_frame).show(root, |ui| {
+        let dock = egui::Panel::bottom("dock");
+        let dock = if self.dock_open { dock.resizable(true).default_size(300.0).size_range(240.0..=640.0) } else { dock.resizable(false).exact_size(30.0) };
+        dock.frame(panel_frame).show(root, |ui| {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.add_space(10.0);
@@ -238,7 +249,7 @@ impl eframe::App for App {
                     if icon_button(ui, if self.dock_open { Icon::Down } else { Icon::Up }, egui::vec2(24.0, 20.0), BG3, true).clicked() { self.dock_open = !self.dock_open; }
                 });
             });
-            if self.dock_open { ui.separator(); ui.label(RichText::new(format!("   {}: not ported yet.", DOCK_TABS[self.dtab])).color(DIM)); }
+            if self.dock_open { ui.separator(); self.dock_body(ui); }
         });
 
         // ---- centre: tab strip + the 3D view ----
@@ -262,6 +273,39 @@ impl eframe::App for App {
 }
 
 impl App {
+    /// The dock's body: the tab's tables as forms (the tabs not ported yet say so).
+    fn dock_body(&mut self, ui: &mut egui::Ui) {
+        let tables: &[&str] = match self.dtab {
+            1 => &["engine_voice", "pump_voice", "track_voice", "klonk", "horn", "bed_voice", "jolt_voice", "drive_voice", "ram_voice"],
+            3 => &["body", "joint", "ram", "pump", "plane", "steer", "roll_spring"],
+            4 => &["seat", "passenger_seat", "engine", "track_pair", "wheels", "axle", "bogie", "hydrostatic_drive", "wheel_drive", "road_drive", "grade_hold", "hitch", "winch", "bracket"],
+            5 => &["control", "filter"],
+            6 => &["coupler", "s_pins", "hose", "hose_look", "hooks", "bucket", "deck", "rings", "container", "tailgate", "recovery", "lamp", "wipers", "exhaust", "warning_light", "tell_tale", "key_fob", "driver", "screen", "light_bar"],
+            _ => &[],
+        };
+        if tables.is_empty() { ui.label(RichText::new(format!("   {}: not ported yet.", DOCK_TABS[self.dtab])).color(DIM)); return; }
+        egui::ScrollArea::vertical().id_salt("dockbody").auto_shrink([false, false]).show(ui, |ui| { egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 0)).show(ui, |ui| { ui.add_space(4.0); self.edit_tables(ui, tables); }); });
+    }
+
+    /// Show tables of the item as forms and commit what the user changed (undo and the checker follow).
+    fn edit_tables(&mut self, ui: &mut egui::Ui, tables: &[&str]) {
+        if self.project()["item"].is_null() { ui.label(RichText::new("  Open or start a vehicle first.").color(DIM)); return; }
+        let schema = self.schema.clone();
+        let mut proj = self.project().clone();
+        let parts: Vec<String> = self.scene.objects.iter().map(|o| o.name.clone()).collect();
+        let refs = forms::Refs::new(&proj["item"], &schema, parts);
+        let build = if proj["branch"] == "stable" { "stable" } else { "staging2" };
+        let br = forms::Branch { profile: &schema["branches"][build] };
+        let mut changed = false;
+        for t in tables {
+            ui.add_space(4.0);
+            changed |= forms::table(ui, t, &mut proj["item"], &schema, &refs, &br);
+            ui.add_space(4.0);
+            ui.separator();
+        }
+        if changed { self.commit(proj); }
+    }
+
     /// The frameless window resizes from a thin band round its edge.
     fn window_edges(&mut self, ctx: &egui::Context) {
         if ctx.input(|i| i.viewport().maximized.unwrap_or(false)) { return; }
@@ -418,6 +462,7 @@ impl App {
             ui.horizontal(|ui| { ui.add_space(10.0); for (i, t) in RIGHT_TABS.iter().enumerate() { tab(ui, &mut self.rtab, i, t); } });
             ui.separator();
             egui::ScrollArea::vertical().id_salt("props").auto_shrink([false, false]).show(ui, |ui| {
+                if self.rtab == 1 { egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 0)).show(ui, |ui| { ui.add_space(6.0); self.edit_tables(ui, &["model", "scripts", "tune"]); }); return; }
                 ui.add_space(4.0);
                 ui.indent("p", |ui| {
                     match (self.rtab, self.sel.and_then(|i| self.scene.objects.get(i))) {
