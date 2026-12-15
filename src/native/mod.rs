@@ -9,6 +9,7 @@ mod overlays;
 mod paint;
 mod pose;
 mod rams;
+mod stats;
 mod theme;
 mod ui;
 mod viewport;
@@ -89,6 +90,8 @@ struct App {
     pick: Option<forms::PickReq>,
     gview: graph::View,
     pose: HashMap<String, f64>,
+    stat_closed: std::collections::HashSet<String>,
+    sound_cache: Option<(String, Option<u64>)>,
     posed_mats: Vec<pose::Mat>,
     right_w: f32,
     prop_row: Option<(String, usize)>,
@@ -112,7 +115,7 @@ impl App {
         let st = Arc::new(Mutex::new(crate::new_state()));
         let state = call(&st, Method::Get, "/api/state", &Value::Null).unwrap_or(Value::Null);
         App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: true,
-              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), posed_mats: vec![], right_w: 0.0, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
+              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), stat_closed: Default::default(), sound_cache: None, posed_mats: vec![], right_w: 0.0, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
     }
 
     // ---- state ----
@@ -494,6 +497,7 @@ impl App {
         });
         ui.menu_button("View", |ui| {
             if ui.add(egui::Button::new("Frame all").shortcut_text("F")).clicked() { ui.close(); if let Some(b) = self.scene.bounds { self.cam.frame(b, self.view_aspect); } }
+            if ui.add_enabled(!self.scene.hidden.is_empty(), egui::Button::new("Show all parts").shortcut_text("Alt+H")).clicked() { ui.close(); self.scene.hidden.clear(); }
             ui.separator();
             self.view_switches(ui);
         });
@@ -529,7 +533,7 @@ impl App {
                                 let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 21.0), Sense::click());
                                 if on { ui.painter().rect_filled(r, 0.0, BG4); ui.painter().rect_filled(egui::Rect::from_min_size(r.min, egui::vec2(2.0, r.height())), 0.0, ACC); }
                                 else if resp.hovered() { ui.painter().rect_filled(r, 0.0, BG3); }
-                                ui.painter().text(egui::pos2(r.left() + 12.0 + depth as f32 * 14.0, r.center().y), egui::Align2::LEFT_CENTER, &o.name, egui::FontId::proportional(12.5), if on { Color32::WHITE } else { FG });
+                                ui.painter().text(egui::pos2(r.left() + 12.0 + depth as f32 * 14.0, r.center().y), egui::Align2::LEFT_CENTER, &o.name, egui::FontId::proportional(12.5), if on { Color32::WHITE } else if app.scene.hidden.contains(&i) { DIM.gamma_multiply(0.6) } else { FG });
                                 if resp.clicked() { *click = Some(i); }
                             }
                             rows(app, ui, Some(&o.name), depth + 1, f, click);
@@ -562,7 +566,7 @@ impl App {
                 } else if self.ltab == 1 {
                     self.pose_tab(ui);
                 } else if self.ltab == 2 {
-                    ui.label(format!("  {} parts, {} triangles", self.scene.objects.len(), self.scene.soup.len() / 27));
+                    self.stats_tab(ui);
                 }
             });
         });
@@ -652,6 +656,45 @@ impl App {
             egui::Frame::new().fill(BG3).stroke(Stroke::new(1.0, if err { ERR } else { LINE2 })).corner_radius(6).inner_margin(egui::Margin::symmetric(12, 7)).show(ui, |ui| {
                 ui.label(RichText::new(msg).color(if err { ERR } else { FG }));
             });
+        });
+    }
+
+    /// The Stats tab: sizes against the game's limits, what the machine has, and the checks.
+    fn stats_tab(&mut self, ui: &mut egui::Ui) {
+        let item = self.project()["item"].clone();
+        if item.is_null() { ui.label(RichText::new("  Open or start a vehicle first.").color(DIM)); return; }
+        // the sound files' size on disk (read once per set of names)
+        let names = stats::sound_names(&item);
+        let dir = self.project()["source"]["path"].as_str().unwrap_or("").to_string();
+        let key = format!("{}|{}", dir, names.join(","));
+        if self.sound_cache.as_ref().map_or(true, |c| c.0 != key) {
+            let sizes: Vec<u64> = names.iter().filter_map(|n| std::fs::metadata(std::path::Path::new(&dir).join(n)).ok().map(|m| m.len())).collect();
+            self.sound_cache = Some((key, if sizes.is_empty() { None } else { Some(sizes.iter().sum()) }));
+        }
+        let sound = self.sound_cache.as_ref().and_then(|c| c.1);
+        let findings = self.state["findings"].as_array().cloned().unwrap_or_default();
+        let groups = stats::groups(&item, &self.state["mesh"], self.scene.objects.len(), sound, &findings);
+        egui::ScrollArea::vertical().id_salt("statsbody").auto_shrink([false, false]).show(ui, |ui| {
+            for (title, rows) in &groups {
+                let closed = self.stat_closed.contains(title);
+                let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 22.0), Sense::click());
+                draw_icon(ui.painter(), egui::pos2(r.left() + 12.0, r.center().y), if closed { Icon::Right } else { Icon::Down }, DIM);
+                ui.painter().text(egui::pos2(r.left() + 24.0, r.center().y), egui::Align2::LEFT_CENTER, title.to_uppercase(), egui::FontId::proportional(10.5), DIM);
+                if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() { if closed { self.stat_closed.remove(title); } else { self.stat_closed.insert(title.clone()); } }
+                if closed { continue; }
+                for s in rows {
+                    let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 21.0), Sense::hover());
+                    let f = stats::fill(s);
+                    if let Some(f) = f {
+                        let col = if f > 1.0 { ERR.gamma_multiply(0.35) } else if f > 0.8 { WARN.gamma_multiply(0.3) } else { BG3 };
+                        ui.painter().rect_filled(egui::Rect::from_min_size(r.min, egui::vec2(r.width() * (f as f32).clamp(0.0, 1.0), r.height())), 0.0, col);
+                    }
+                    ui.painter().text(egui::pos2(r.left() + 12.0, r.center().y), egui::Align2::LEFT_CENTER, &s.label, egui::FontId::proportional(12.0), FG);
+                    let mut x = r.right() - 10.0;
+                    if let Some(of) = &s.of { let g = ui.painter().layout_no_wrap(format!("of {}", of), egui::FontId::proportional(10.5), DIM); x -= g.size().x; ui.painter().galley(egui::pos2(x, r.center().y - g.size().y / 2.0), g, DIM); x -= 8.0; }
+                    ui.painter().text(egui::pos2(x, r.center().y), egui::Align2::RIGHT_CENTER, &s.value, egui::FontId::proportional(12.0), if s.bad { ERR } else if f.map_or(false, |f| f > 1.0) { ERR } else { FG });
+                }
+            }
         });
     }
 
@@ -1022,6 +1065,11 @@ impl App {
             let s = ui.input(|i| i.smooth_scroll_delta.y);
             if s != 0.0 { self.cam.zoom(s); }
             if ui.input(|i| i.key_pressed(egui::Key::F)) { if let Some(b) = self.scene.bounds { self.cam.frame(b, self.view_aspect); } }
+            let (kh, shift, alt) = ui.input(|i| (i.key_pressed(egui::Key::H), i.modifiers.shift, i.modifiers.alt));
+            if kh && !ctx.egui_wants_keyboard_input() {
+                if alt { self.scene.hidden.clear(); }
+                else if let Some(s) = self.sel { if shift { self.scene.hidden = (0..self.scene.objects.len()).filter(|i| *i != s).collect(); } else { self.scene.hidden.insert(s); self.sel = None; } }
+            }
         }
         if resp.clicked() {
             if let Some(p) = resp.interact_pointer_pos() {
@@ -1037,7 +1085,7 @@ impl App {
         let light = viewport::add(viewport::sub(viewport::mul(r, 0.5), f), viewport::mul(u, 0.9));
         let upload = if self.uploaded != self.scene.generation { self.uploaded = self.scene.generation; Some(self.scene.soup.clone()) } else { None };
         let hi = self.sel.and_then(|i| self.scene.objects.get(i)).map(|o| (o.first, o.count));
-        painter.add(viewport::callback(rect, self.gl.clone(), viewport::Draw { vp: self.cam.view_proj(rect.width() / rect.height().max(1.0)), light, hi, hi_model: self.sel.and_then(|i| obj_m.get(i).copied()).unwrap_or(pose::IDENT), upload, models: if posed { Some(obj_m.clone()) } else { None }, ranges: self.scene.objects.iter().map(|o| (o.first, o.count)).collect() }));
+        painter.add(viewport::callback(rect, self.gl.clone(), viewport::Draw { vp: self.cam.view_proj(rect.width() / rect.height().max(1.0)), light, hi, hi_model: self.sel.and_then(|i| obj_m.get(i).copied()).unwrap_or(pose::IDENT), upload, models: if posed { Some(obj_m.clone()) } else if !self.scene.hidden.is_empty() { Some(vec![pose::IDENT; self.scene.objects.len()]) } else { None }, ranges: self.scene.objects.iter().enumerate().map(|(i, o)| (o.first, if self.scene.hidden.contains(&i) { 0 } else { o.count })).collect() }));
         // ground grid and the axes through the origin
         let line = |a: viewport::V3, b: viewport::V3, c: Color32, w: f32| if let (Some(p), Some(q)) = (self.cam.project(a, rect), self.cam.project(b, rect)) { painter.line_segment([p, q], Stroke::new(w, c)); };
         if self.show.grid {
@@ -1069,6 +1117,7 @@ impl App {
         if parts > 0 { painter.text(egui::pos2(rect.left() + 12.0, rect.top() + 10.0), egui::Align2::LEFT_TOP, format!("{} parts · {} triangles", parts, tris), egui::FontId::proportional(11.5), DIM); }
         let mut y = rect.top() + 27.0;
         if posed { painter.text(egui::pos2(rect.left() + 12.0, y), egui::Align2::LEFT_TOP, "Posed (Rest pose in the Pose tab)", egui::FontId::proportional(11.5), ACC); y += 16.0; }
+        if !self.scene.hidden.is_empty() { painter.text(egui::pos2(rect.left() + 12.0, y), egui::Align2::LEFT_TOP, format!("{} hidden (Alt+H shows all)", self.scene.hidden.len()), egui::FontId::proportional(11.5), WARN); y += 16.0; }
         if let Some(o) = self.sel.and_then(|i| self.scene.objects.get(i)) { painter.text(egui::pos2(rect.left() + 12.0, y), egui::Align2::LEFT_TOP, &o.name, egui::FontId::proportional(12.5), ACC); y += 17.0; }
         let mut x = rect.left() + 12.0;
         for (t, col) in [("x left", hex(0xff5555)), ("y up", hex(0x5599ff)), ("z front", hex(0x55dd66))] {

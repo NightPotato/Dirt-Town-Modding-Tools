@@ -462,3 +462,17 @@ fn a_posed_backhoe_moves_the_parts_on_the_swung_body() {
     let root = item["body"][0]["name"].as_str().unwrap();
     assert!(pose::is_identity(&bodies[root]));
 }
+
+/// A hidden part cannot be picked: the ray goes through it to what is behind, or to nothing.
+#[test]
+fn hidden_parts_are_not_picked() {
+    let Some(mut sc) = backhoe() else { return };
+    let b = sc.bounds.unwrap();
+    let top = [(b[0][0] + b[1][0]) / 2.0, b[1][1] + 2.0, (b[0][2] + b[1][2]) / 2.0];
+    let first = sc.pick_hit(top, [0.0, -1.0, 0.0]).expect("a hit").obj;
+    sc.hidden.insert(first);
+    let again = sc.pick_hit(top, [0.0, -1.0, 0.0]);
+    assert!(again.map_or(true, |h| h.obj != first), "the hidden part was picked");
+    sc.hidden.clear();
+    assert_eq!(sc.pick_hit(top, [0.0, -1.0, 0.0]).unwrap().obj, first, "shown again, it is the first hit again");
+}
