@@ -162,3 +162,78 @@ fn frame_fits_a_narrow_view() {
         assert!(tall.expand(1.0).contains(p), "corner {:?} lands at {:?}, outside {:?}", c, p, tall);
     }
 }
+
+// ---- tow points and rams ----
+use super::{body_of_part, side_from_normal};
+
+#[test]
+fn a_surface_faces_a_side() {
+    assert_eq!(side_from_normal([0.0, 0.1, 1.0]), Some("front"));
+    assert_eq!(side_from_normal([0.0, 0.0, -1.0]), Some("rear"));
+    assert_eq!(side_from_normal([1.0, 0.0, 0.2]), Some("left"), "x is left in the game frame");
+    assert_eq!(side_from_normal([-0.9, 0.0, 0.1]), Some("right"));
+    assert_eq!(side_from_normal([0.0, 1.0, 0.1]), None, "a top face names no side");
+}
+
+/// A click on a part belongs to the body that part rides on, found through its ancestors.
+#[test]
+fn a_part_rides_the_body_that_draws_it_or_its_ancestor() {
+    let Some(sc) = backhoe() else { return };
+    let Some((proj, _)) = backhoe_project() else { return };
+    let item = &proj["item"];
+    let bodies: Vec<String> = item["body"].as_array().unwrap().iter().filter_map(|b| b["name"].as_str().map(String::from)).collect();
+    assert!(bodies.len() > 3);
+    // every part resolves to some body of the item, and a part that is a body's own `part` resolves to exactly that body
+    for (i, o) in sc.objects.iter().enumerate() {
+        let b = body_of_part(item, &sc.objects, i).expect("a body");
+        assert!(bodies.contains(&b), "{} -> {}", o.name, b);
+        if let Some(own) = item["body"].as_array().unwrap().iter().find(|x| x["part"] == o.name.as_str()) { assert_eq!(b, own["name"].as_str().unwrap()); }
+    }
+}
+
+/// A pick returns the surface normal: aimed at a flat roof from above it points up; its length is one.
+#[test]
+fn a_pick_reports_the_surface_normal() {
+    let Some(sc) = backhoe() else { return };
+    let b = sc.bounds.unwrap();
+    let mid = [(b[0][0] + b[1][0]) / 2.0, b[1][1] + 2.0, (b[0][2] + b[1][2]) / 2.0];
+    let h = sc.pick_hit(mid, [0.0, -1.0, 0.0]).expect("a ray down onto the machine hits it");
+    assert!(h.normal[1] > 0.5, "the top of a machine faces up: {:?}", h.normal);
+    assert!((dot(h.normal, h.normal) - 1.0).abs() < 1e-3);
+    assert!(h.t > 1.5 && h.t < 2.0 + (b[1][1] - b[0][1]), "t = {}", h.t);
+    // the part's own origin is known (used for the rig's cylinder pins)
+    assert!(sc.objects.iter().all(|o| o.origin.iter().all(|v| v.is_finite())));
+}
+
+#[test]
+fn rows_are_found_by_their_path() {
+    let mut item = json!({"recovery": [{"at": [0, 1, 2]}, {"at": [3, 3, 3]}], "joint": [{"axes": [{"name": "a"}, {"name": "b"}]}], "model": {"file": "x.mesh"}});
+    assert_eq!(forms::row_mut(&mut item, "recovery/1").unwrap()["at"], json!([3, 3, 3]));
+    assert_eq!(forms::row_mut(&mut item, "joint/0/axes/1").unwrap()["name"], "b");
+    assert_eq!(forms::row_mut(&mut item, "model").unwrap()["file"], "x.mesh");
+    assert!(forms::row_mut(&mut item, "recovery/5").is_none());
+    forms::row_mut(&mut item, "recovery/0").unwrap()["at"] = json!([9, 9, 9]);
+    assert_eq!(item["recovery"][0]["at"], json!([9, 9, 9]));
+}
+
+/// A ram can drive one axis of a gimbal: its joint list offers `joint.axis` beside the joint's own name.
+#[test]
+fn ram_joint_choices_include_gimbal_axes() {
+    let schema = crate::server::schema();
+    let item = json!({"joint": [{"name": "boom", "kind": "hinge"}, {"name": "hip", "kind": "gimbal", "axes": [{"name": "lift"}, {"name": "swing"}]}]});
+    let refs = forms::Refs::new(&item, &schema, vec![]);
+    let o = refs.options("joint");
+    assert!(o.contains(&"boom".to_string()) && o.contains(&"hip".to_string()));
+    assert!(o.contains(&"hip.lift".to_string()) && o.contains(&"hip.swing".to_string()), "{:?}", o);
+}
+
+#[test]
+fn banners_name_rows_from_one() {
+    // `recovery/0` reads as the first tow point, a nested row keeps its path in words
+    let schema = crate::server::schema();
+    let _ = schema;
+    assert_eq!(forms::human_row_for_tests("recovery/0"), "recovery 1");
+    assert_eq!(forms::human_row_for_tests("joint/1/axes/0"), "joint 2 axes 1");
+    assert_eq!(forms::human_row_for_tests("model"), "model");
+    assert_eq!(forms::human_row_for_tests("road_drive/0"), "road drive 1");
+}

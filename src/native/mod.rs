@@ -5,6 +5,7 @@ mod dialogs;
 mod forms;
 mod groups;
 mod overlays;
+mod rams;
 mod theme;
 mod ui;
 mod viewport;
@@ -74,6 +75,7 @@ struct App {
     schema: Arc<Value>,
     last_commit: Instant,
     show: overlays::Show,
+    pick: Option<forms::PickReq>,
     view_aspect: f32,
     want_frame: bool,
 }
@@ -90,7 +92,7 @@ impl App {
         let st = Arc::new(Mutex::new(crate::new_state()));
         let state = call(&st, Method::Get, "/api/state", &Value::Null).unwrap_or(Value::Null);
         App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: true,
-              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), view_aspect: 1.6, want_frame: false }
+              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, view_aspect: 1.6, want_frame: false }
     }
 
     // ---- state ----
@@ -281,6 +283,23 @@ impl eframe::App for App {
     }
 }
 
+/// The body a part rides on: the body whose `part` is this part or its nearest ancestor, else the first body.
+fn body_of_part(item: &Value, objs: &[viewport::Obj], idx: usize) -> Option<String> {
+    let bodies = item["body"].as_array()?;
+    let mut cur = objs.get(idx);
+    while let Some(o) = cur {
+        if let Some(b) = bodies.iter().find(|b| b["part"] == o.name.as_str()) { return b["name"].as_str().map(String::from); }
+        cur = o.parent.as_ref().and_then(|pn| objs.iter().find(|x| &x.name == pn));
+    }
+    bodies.first().and_then(|b| b["name"].as_str().map(String::from))
+}
+
+/// Which side of the machine a surface faces (its normal in the item frame): none when it faces up or down.
+fn side_from_normal(n: viewport::V3) -> Option<&'static str> {
+    if n[0].abs().max(n[2].abs()) <= 0.4 { return None; }
+    Some(if n[2].abs() >= n[0].abs() { if n[2] > 0.0 { "front" } else { "rear" } } else if n[0] > 0.0 { "left" } else { "right" })
+}
+
 /// Which tab holds the table a finding names (the first word of its `where`): (right panel?, index), as the web UI's WHERE_TAB.
 fn tab_of_where(w: &str) -> Option<(bool, usize)> {
     let t = w.split(|c| c == '[' || c == '.' || c == ' ').next().unwrap_or("");
@@ -324,6 +343,7 @@ impl App {
                     // a bar that would only repeat the one table's own title is left out
                     let same = tables.len() == 1 && self.schema["tables"][tables[0]]["title"].as_str().map_or(false, |t| t.eq_ignore_ascii_case(heading));
                     if !same { section_bar(ui, heading); }
+                    if self.dtab == 3 && *heading == "Hydraulics" { self.ram_overview(ui); }
                     self.edit_tables(ui, tables);
                 }
                 ui.add_space(12.0);
@@ -597,9 +617,65 @@ impl App {
         });
     }
 
+    /// What drives each joint axis, as a table (a click on a row selects the joint).
+    fn ram_overview(&mut self, ui: &mut egui::Ui) {
+        let rows = rams::ram_rows(&self.project()["item"]);
+        if rows.is_empty() { return; }
+        ui.add_space(4.0);
+        section_label(ui, "Ram overview");
+        let mut click = None;
+        egui::Grid::new("ramtab").striped(true).spacing([16.0, 5.0]).show(ui, |ui| {
+            for h in ["Axis", "Range", "Driven by", "Asked by", "Rate", "Full stroke", "Relief"] { ui.label(RichText::new(h).size(10.5).color(DIM).strong()); }
+            ui.end_row();
+            for r in &rows {
+                let col = match r.drive { rams::Drive::Ram | rams::Drive::Steer | rams::Drive::Spring => ACC, rams::Drive::Free => hex(0xc678dd), _ => DIM };
+                if ui.add(egui::Label::new(RichText::new(&r.axis)).sense(Sense::click())).on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Select this joint").clicked() { click = Some(r.joint); }
+                ui.label(&r.range);
+                ui.label(RichText::new(&r.ram).color(col));
+                ui.label(RichText::new(&r.asked_by).color(DIM));
+                ui.label(&r.rate);
+                ui.label(&r.stroke);
+                ui.label(&r.relief);
+                ui.end_row();
+            }
+        });
+        ui.label(RichText::new("Full stroke is the joint's travel at the ram's full rate. A joint with no ram swings free between its stops; green arcs in the view are driven, purple ones are free.").size(10.5).color(DIM));
+        if let Some(j) = click { let ctx = ui.ctx().clone(); self.select_marker(&ctx, overlays::Marker { table: "joint", index: j, at: [0.0; 3] }); }
+        ui.add_space(6.0);
+    }
+
+    /// A click on a marker in the view selects its row: its tab opens, the row opens and its overlay turns white.
+    fn select_marker(&mut self, ctx: &egui::Context, m: overlays::Marker) {
+        ctx.data_mut(|d| { d.insert_temp(forms::hl_id(), (m.table.to_string(), m.index)); d.insert_temp(forms::open_id(m.table, m.index), true); d.insert_temp(forms::scroll_id(), (m.table.to_string(), m.index)); });
+        if let Some((right, i)) = tab_of_where(m.table) { if right { self.rtab = i; } else { self.dtab = i; self.dock_open = true; } }
+        self.say(format!("{} {}", m.table.replace('_', " "), m.index + 1), false);
+    }
+
+    /// The model was clicked while a position was being picked: the point goes into the row; a row on a body takes the body the part rides on,
+    /// and a tow point faces the way the surface does.
+    fn apply_pick(&mut self, req: forms::PickReq, p: egui::Pos2, rect: egui::Rect) {
+        let (o, d) = self.cam.ray(p, rect);
+        let Some(h) = self.scene.pick_hit(o, d) else { self.say("No part under that click: click on the model.", true); self.pick = Some(req); return; };
+        let pt = viewport::add(o, viewport::mul(d, h.t));
+        let mut proj = self.project().clone();
+        let body = body_of_part(&proj["item"], &self.scene.objects, h.obj);
+        let r3 = |v: f32| (v as f64 * 1000.0).round() / 1000.0;
+        let Some(row) = forms::row_mut(&mut proj["item"], &req.row) else { self.say("That row is gone.", true); return };
+        row[req.key.as_str()] = json!([r3(pt[0]), r3(pt[1]), r3(pt[2])]);
+        if row.get("body").is_some() && matches!(req.key.as_str(), "at" | "eye") { if let Some(b) = body { row["body"] = json!(b); } }
+        if req.row.starts_with("recovery/") { if let Some(s) = side_from_normal(h.normal) { row["side"] = json!(s); } }
+        self.commit(proj);
+        let part = self.scene.objects[h.obj].name.clone();
+        self.say(format!("Set on {} at ({:.2}, {:.2}, {:.2})", part, pt[0], pt[1], pt[2]), false);
+    }
+
     fn viewport(&mut self, ui: &mut egui::Ui, rect: egui::Rect, resp: &egui::Response) {
         let painter = ui.painter_at(rect);
         self.view_aspect = rect.width() / rect.height().max(1.0);
+        let ctx = ui.ctx().clone();
+        if let Some(req) = ctx.data_mut(|d| d.remove_temp::<forms::PickReq>(forms::pick_id())) { self.pick = Some(req); }
+        let hl: Option<(String, usize)> = ctx.data(|d| d.get_temp(forms::hl_id()));
+        if self.pick.is_some() { if ui.input(|i| i.key_pressed(egui::Key::Escape)) { self.pick = None; } else if resp.hovered() { ctx.set_cursor_icon(CursorIcon::Crosshair); } }
         if self.want_frame { self.want_frame = false; if let Some(b) = self.scene.bounds { self.cam.frame(b, self.view_aspect); } }
         // input
         if resp.dragged_by(egui::PointerButton::Primary) { let d = resp.drag_delta(); self.cam.orbit(d.x, d.y); }
@@ -610,7 +686,11 @@ impl App {
             if ui.input(|i| i.key_pressed(egui::Key::F)) { if let Some(b) = self.scene.bounds { self.cam.frame(b, self.view_aspect); } }
         }
         if resp.clicked() {
-            if let Some(p) = resp.interact_pointer_pos() { let (o, d) = self.cam.ray(p, rect); self.sel = self.scene.pick(o, d); }
+            if let Some(p) = resp.interact_pointer_pos() {
+                if let Some(req) = self.pick.take() { self.apply_pick(req, p, rect); }
+                else if let Some(m) = overlays::marker_at(&overlays::markers(&self.project()["item"], &self.show), &self.cam, rect, p, 14.0) { self.select_marker(&ctx, m); }
+                else { let (o, d) = self.cam.ray(p, rect); self.sel = self.scene.pick(o, d); }
+            }
         }
         // the scene
         painter.rect_filled(rect, 0.0, BG0);
@@ -631,7 +711,13 @@ impl App {
         line([0.0; 3], [0.0, 1.5, 0.0], hex(0x5599ff), 2.0);
         line([0.0; 3], [0.0, 0.0, 1.5], hex(0x55dd66), 2.0);
         }
-        overlays::draw(&painter, &self.cam, rect, &self.project()["item"], &self.show);
+        { let cx = overlays::Cx { rig: &self.state["rig"], objs: &self.scene.objects, hl: hl.as_ref().map(|(t, i)| (t.as_str(), *i)) };
+          overlays::draw(&painter, &self.cam, rect, &self.project()["item"], &self.show, &cx); }
+        if let Some(req) = &self.pick {
+            let g = painter.layout_no_wrap(format!("Click the model to set {}   (Esc cancels)", req.label), egui::FontId::proportional(12.5), Color32::WHITE);
+            let r = egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.bottom() - 28.0), g.size() + egui::vec2(24.0, 12.0));
+            painter.rect_filled(r, 6.0, ACC_D); painter.galley(r.min + egui::vec2(12.0, 6.0), g, Color32::WHITE);
+        }
         // selection box
         if let Some(o) = self.sel.and_then(|i| self.scene.objects.get(i)) {
             let (a, b) = (o.bbox[0], o.bbox[1]);
@@ -660,7 +746,7 @@ impl App {
                 ui.spacing_mut().button_padding = egui::vec2(8.0, 2.0);
                 ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
                 for (name, yaw, pitch) in [("Front", 0.0f32, 0.15f32), ("Back", std::f32::consts::PI, 0.15), ("Side", std::f32::consts::FRAC_PI_2, 0.1), ("Top", 0.0, 1.5)] {
-                    if ui.add(egui::Button::new(RichText::new(name).size(11.5))).on_hover_text(format!("{} view", name)).clicked() { self.cam.yaw = yaw; self.cam.pitch = pitch; }
+                    if ui.add(egui::Button::new(RichText::new(name).size(11.5))).on_hover_text(format!("{} view", name)).clicked() { self.cam.yaw = yaw; self.cam.pitch = pitch; if let Some(b) = self.scene.bounds { self.cam.frame(b, self.view_aspect); } }
                 }
                 if ui.add(egui::Button::new(RichText::new("Frame").size(11.5))).on_hover_text("Fit the model in view (F)").clicked() { if let Some(b) = self.scene.bounds { self.cam.frame(b, self.view_aspect); } }
                 ui.menu_button(RichText::new("View").size(11.5), |ui| { ui.set_min_width(210.0); self.view_switches(ui); });
@@ -673,8 +759,10 @@ impl App {
         section_label(ui, "Machine");
         ui.checkbox(&mut self.show.boxes, "Collision shapes").on_hover_text("Each body's shapes and its centre of mass");
         ui.checkbox(&mut self.show.joints, "Joints").on_hover_text("Pivots and the axis a hinge turns about or a slider runs along");
+        ui.checkbox(&mut self.show.rams, "Joint travel and rams").on_hover_text("Each joint's range (green when a ram drives it, purple when it swings free) and the rig's cylinder pins");
         ui.checkbox(&mut self.show.wheels, "Wheels and tracks").on_hover_text("Axle wheels and the track pair's stations");
         ui.checkbox(&mut self.show.points, "Seat eye and hitch").on_hover_text("The driver's eye point and the hitch pin");
+        ui.checkbox(&mut self.show.tow, "Tow points").on_hover_text("The recovery points: a ring the hook passes through, and the side it faces");
         ui.add_space(4.0);
         section_label(ui, "Helpers");
         ui.checkbox(&mut self.show.grid, "Grid and axes");

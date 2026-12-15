@@ -29,6 +29,11 @@ impl Refs {
                 signals.extend(outs.into_iter().map(|o| format!("{}.{}", n, o)));
             }
         }
+        // a ram can drive one axis of a gimbal or articulation as well as a whole joint: offer `joint.axis` beside `joint`
+        for j in item["joint"].as_array().into_iter().flatten() {
+            let Some(jn) = j["name"].as_str() else { continue };
+            for a in j["axes"].as_array().into_iter().flatten().filter_map(|a| a["name"].as_str()) { names.entry("joint".to_string()).or_default().push(format!("{}.{}", jn, a)); }
+        }
         let of_kind = |k: &str| item["control"].as_array().into_iter().flatten().filter(|c| c["kind"] == k).filter_map(|c| c["name"].as_str().map(String::from)).collect();
         Refs { parts, names, signals, toggles: of_kind("toggle"), holds: of_kind("hold") }
     }
@@ -42,6 +47,16 @@ impl Refs {
     }
     fn taken(&self) -> Vec<String> { self.names.values().flatten().cloned().collect() }
 }
+
+/// A request to fill a position by clicking the model: the row (`recovery/2`, `joint/0/axes/1`, `model`), the key and a name for the banner.
+#[derive(Clone, Debug, Default)]
+pub struct PickReq { pub row: String, pub key: String, pub label: String }
+
+/// A row the user is working on (opened or clicked): its overlay is drawn white. Set here, read by the app.
+pub fn hl_id() -> egui::Id { egui::Id::new("dt-hl") }
+pub fn pick_id() -> egui::Id { egui::Id::new("dt-pickreq") }
+pub fn scroll_id() -> egui::Id { egui::Id::new("dt-scroll-to") }
+pub fn open_id(table: &str, i: usize) -> egui::Id { egui::Id::new(("dt-rowopen", table.to_string(), i)) }
 
 /// Which keys and tables the chosen game build lacks (schema.json "branches").
 pub struct Branch<'a> { pub profile: &'a Value }
@@ -109,7 +124,7 @@ enum Row { Same, Changed, Remove }
 
 /// Draw the fields of one object, sorted into the table's groups. Required keys and keys already set show; the rest sit behind "+ add key".
 /// True when anything changed.
-pub fn fields(ui: &mut egui::Ui, spec: &Value, obj: &mut Value, refs: &Refs, br: &Branch, path: &str, salt: &str) -> bool {
+pub fn fields(ui: &mut egui::Ui, spec: &Value, obj: &mut Value, refs: &Refs, br: &Branch, path: &str, salt: &str, rowp: &str) -> bool {
     let mut changed = false;
     if !obj.is_object() { *obj = json!({}); }
     let list: Vec<Value> = spec["fields"].as_array().cloned().unwrap_or_default();
@@ -124,7 +139,7 @@ pub fn fields(ui: &mut egui::Ui, spec: &Value, obj: &mut Value, refs: &Refs, br:
         for f in &gshown {
             let key = f["key"].as_str().unwrap_or("");
             let map = obj.as_object_mut().unwrap();
-            let res = ui.push_id((salt, key), |ui| field_row(ui, f, map, refs)).inner;
+            let res = ui.push_id((salt, key), |ui| field_row(ui, f, map, refs, rowp)).inner;
             match res { Row::Changed => changed = true, Row::Remove => { map.remove(key); changed = true; } Row::Same => {} }
             if f["req"] == true { if let Some(h) = f["help"].as_str() { ui.horizontal(|ui| { ui.add_space(150.0); ui.label(RichText::new(h).size(10.5).color(DIM)); }); } }
         }
@@ -177,7 +192,7 @@ fn toggle(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
 
 fn axis_color(i: usize) -> Color32 { [hex(0xff5555), hex(0x5599ff), hex(0x55dd66)][i] }
 
-fn field_row(ui: &mut egui::Ui, f: &Value, obj: &mut Map<String, Value>, refs: &Refs) -> Row {
+fn field_row(ui: &mut egui::Ui, f: &Value, obj: &mut Map<String, Value>, refs: &Refs, rowp: &str) -> Row {
     let key = f["key"].as_str().unwrap_or("").to_string();
     let req = f["req"] == true;
     let mut out = Row::Same;
@@ -236,6 +251,11 @@ fn field_row(ui: &mut egui::Ui, f: &Value, obj: &mut Map<String, Value>, refs: &
                     ch |= r.changed();
                 }
                 if ch { set(obj, Some(json!(a)), &mut out); }
+                // a position (not a direction or a size) can be set by clicking the model
+                let positional = f["max"].as_f64().map_or(true, |m| m > 1.0) && !matches!(key.as_str(), "axis" | "through" | "normal" | "aim" | "box" | "rot_deg" | "across" | "offset");
+                if positional && icon_button(ui, Icon::Target, egui::vec2(22.0, 22.0), BG3, true).on_hover_text("Click a point on the model to set this").clicked() {
+                    ui.ctx().data_mut(|d| d.insert_temp(pick_id(), PickReq { row: rowp.to_string(), key: key.clone(), label: format!("{} \u{2013} {}", human_row(rowp), lab_text.to_lowercase()) }));
+                }
             }
             "bool" => {
                 let mut b = cur.as_ref().and_then(|c| c.as_bool()).unwrap_or(f["default"] == true);
@@ -352,14 +372,15 @@ pub fn table(ui: &mut egui::Ui, name: &str, item: &mut Value, schema: &Value, re
         let (mut dup, mut rem): (Option<usize>, Option<usize>) = (None, None);
         for i in 0..n {
             let label = { let r = &item[name][i]; r["name"].as_str().or(r["id"].as_str()).map(String::from).unwrap_or_else(|| format!("{} {}", title, i + 1)) };
-            let id = ui.make_persistent_id((name, i, "open"));
+            let id = open_id(name, i);
             let mut open: bool = ui.data_mut(|d| d.get_temp::<bool>(id)).unwrap_or(n <= 3);
             ui.horizontal(|ui| {
                 let arrow = if open { Icon::Down } else { Icon::Right };
                 let (r, resp) = ui.allocate_exact_size(egui::vec2(16.0, 20.0), egui::Sense::click());
                 draw_icon(ui.painter(), r.center(), arrow, DIM);
                 let l = ui.add(egui::Label::new(RichText::new(label).strong()).sense(egui::Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand);
-                if resp.clicked() || l.clicked() { open = !open; }
+                if ui.ctx().data(|d| d.get_temp::<(String, usize)>(scroll_id())) == Some((name.to_string(), i)) { l.scroll_to_me(Some(egui::Align::TOP)); ui.ctx().data_mut(|d| d.remove_temp::<(String, usize)>(scroll_id())); }
+                if resp.clicked() || l.clicked() { open = !open; ui.ctx().data_mut(|d| d.insert_temp(hl_id(), (name.to_string(), i))); }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if icon_button(ui, Icon::Cross, egui::vec2(20.0, 20.0), BG3, true).on_hover_text("Remove").clicked() { rem = Some(i); }
                     if icon_button(ui, Icon::Copy, egui::vec2(20.0, 20.0), BG3, true).on_hover_text("Duplicate").clicked() { dup = Some(i); }
@@ -369,8 +390,8 @@ pub fn table(ui: &mut egui::Ui, name: &str, item: &mut Value, schema: &Value, re
             if open {
                 ui.indent((name, i, "body"), |ui| {
                     let row = &mut item[name][i];
-                    changed |= fields(ui, spec, row, refs, br, name, &format!("{}{}", name, i));
-                    changed |= children(ui, name, spec, row, refs, br, &format!("{}{}", name, i));
+                    changed |= fields(ui, spec, row, refs, br, name, &format!("{}{}", name, i), &format!("{}/{}", name, i));
+                    changed |= children(ui, name, spec, row, refs, br, &format!("{}{}", name, i), &format!("{}/{}", name, i));
                 });
             }
         }
@@ -400,15 +421,15 @@ pub fn table(ui: &mut egui::Ui, name: &str, item: &mut Value, schema: &Value, re
         if lacks { ui.label(RichText::new("Not in the stable build: only staging2 reads it.").size(11.0).color(WARN)); }
         if present {
             let row = &mut item[name];
-            changed |= fields(ui, spec, row, refs, br, name, name);
-            changed |= children(ui, name, spec, row, refs, br, name);
+            changed |= fields(ui, spec, row, refs, br, name, name, name);
+            changed |= children(ui, name, spec, row, refs, br, name, name);
         }
     }
     changed
 }
 
 /// A row's nested tables (a joint's axes, a body's shapes…).
-fn children(ui: &mut egui::Ui, parent: &str, spec: &Value, row: &mut Value, refs: &Refs, br: &Branch, salt: &str) -> bool {
+fn children(ui: &mut egui::Ui, parent: &str, spec: &Value, row: &mut Value, refs: &Refs, br: &Branch, salt: &str, rowp: &str) -> bool {
     let mut changed = false;
     let Some(ch) = spec["children"].as_object() else { return false };
     for (ck, cs) in ch {
@@ -436,7 +457,7 @@ fn children(ui: &mut egui::Ui, parent: &str, spec: &Value, row: &mut Value, refs
                         ui.label(RichText::new(nm).strong().size(11.5));
                         if icon_button(ui, Icon::Cross, egui::vec2(18.0, 18.0), BG3, true).on_hover_text("Remove").clicked() { rem = Some(i); }
                     });
-                    changed |= fields(ui, cs, &mut row[ck.as_str()][i], refs, br, &path, &format!("{}{}{}", salt, ck, i));
+                    changed |= fields(ui, cs, &mut row[ck.as_str()][i], refs, br, &path, &format!("{}{}{}", salt, ck, i), &format!("{}/{}/{}", rowp, ck, i));
                 });
             }
             if let Some(i) = rem { let a = row[ck.as_str()].as_array_mut().unwrap(); a.remove(i); if a.is_empty() { row.as_object_mut().unwrap().remove(ck.as_str()); } changed = true; }
@@ -444,10 +465,27 @@ fn children(ui: &mut egui::Ui, parent: &str, spec: &Value, row: &mut Value, refs
             let mut gone = false;
             ui.horizontal(|ui| { ui.add_space(8.0); ui.label(RichText::new(cs["title"].as_str().unwrap_or(ck)).size(11.5).color(DIM)); if ui.add(egui::Button::new("remove").small()).clicked() { gone = true; } });
             if gone { row.as_object_mut().unwrap().remove(ck.as_str()); changed = true; }
-            else { changed |= fields(ui, cs, &mut row[ck.as_str()], refs, br, &path, &format!("{}{}", salt, ck)); }
+            else { changed |= fields(ui, cs, &mut row[ck.as_str()], refs, br, &path, &format!("{}{}", salt, ck), &format!("{}/{}", rowp, ck)); }
         } else if ui.add(egui::Button::new(format!("+ {}", cs["title"].as_str().unwrap_or(ck))).small()).clicked() {
             row[ck.as_str()] = new_row(&path, cs, &[], &Value::Null, refs); changed = true;
         }
     }
     changed
 }
+
+/// `recovery/0` -> "tow point 1" style text for a banner: the table name, the row number counted from 1, then any nested names.
+fn human_row(rowp: &str) -> String {
+    rowp.split('/').map(|s| match s.parse::<usize>() { Ok(n) => (n + 1).to_string(), Err(_) => s.replace('_', " ") }).collect::<Vec<_>>().join(" ")
+}
+
+/// The row a path names inside the item: `recovery/2`, `joint/0/axes/1`, `model`.
+pub fn row_mut<'a>(item: &'a mut Value, path: &str) -> Option<&'a mut Value> {
+    let mut cur = item;
+    for seg in path.split('/').filter(|s| !s.is_empty()) {
+        cur = match seg.parse::<usize>() { Ok(i) => cur.get_mut(i)?, Err(_) => cur.get_mut(seg)? };
+    }
+    Some(cur)
+}
+
+#[cfg(test)]
+pub fn human_row_for_tests(p: &str) -> String { human_row(p) }

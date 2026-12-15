@@ -107,12 +107,17 @@ impl Xf {
     pub fn mirrors(&self) -> bool { dot(cross(self.ax[0], self.ax[1]), self.ax[2]) < 0.0 }
 }
 
-pub struct Obj { pub name: String, pub parent: Option<String>, pub first: usize, pub count: usize, pub bbox: [V3; 2] }
+pub struct Obj { pub name: String, pub parent: Option<String>, pub first: usize, pub count: usize, pub bbox: [V3; 2], pub origin: V3 }
+
+/// What a ray found: the part, how far along the ray, and the surface's normal there (item frame).
+#[derive(Clone, Copy, Debug)]
+pub struct Hit { pub obj: usize, pub t: f32, pub normal: V3 }
 
 /// The scene as a flat triangle soup: 9 floats a vertex (position, face normal, colour), `Obj` marks each part's range.
 #[derive(Default)]
 pub struct Scene { pub objects: Vec<Obj>, pub soup: Vec<f32>, pub bounds: Option<[V3; 2]>, pub generation: u64 }
 
+fn v3_of(x: &Value) -> Option<V3> { let a = x.as_array()?; if a.len() != 3 { return None; } Some([a[0].as_f64()? as f32, a[1].as_f64()? as f32, a[2].as_f64()? as f32]) }
 fn f32s(b: &[u8], off: usize, n: usize) -> Vec<f32> { (0..n).map(|i| f32::from_le_bytes(b[off + i * 4..off + i * 4 + 4].try_into().unwrap())).collect() }
 fn u32s(b: &[u8], off: usize, n: usize) -> Vec<u32> { (0..n).map(|i| u32::from_le_bytes(b[off + i * 4..off + i * 4 + 4].try_into().unwrap())).collect() }
 
@@ -155,26 +160,30 @@ impl Scene {
             let mut bb = [[0, 1, 2].map(|a| b[0][a].as_f64().unwrap_or(0.0) as f32), [0, 1, 2].map(|a| b[1][a].as_f64().unwrap_or(0.0) as f32)];
             if let Some(t) = &xf { let (p, q) = (t.point(bb[0]), t.point(bb[1])); bb = [[0, 1, 2].map(|a| p[a].min(q[a])), [0, 1, 2].map(|a| p[a].max(q[a]))]; }
             if count > 0 { for a in 0..3 { lo[a] = lo[a].min(bb[0][a]); hi[a] = hi[a].max(bb[1][a]); } }
-            out.objects.push(Obj { name: o["name"].as_str().unwrap_or("").to_string(), parent: o["parent"].as_str().map(|s| s.to_string()), first, count, bbox: bb });
+            let origin = v3_of(&o["origin"]).map(|p| xf.map_or(p, |t| t.point(p))).unwrap_or([(bb[0][0] + bb[1][0]) / 2.0, (bb[0][1] + bb[1][1]) / 2.0, (bb[0][2] + bb[1][2]) / 2.0]);
+            out.objects.push(Obj { name: o["name"].as_str().unwrap_or("").to_string(), parent: o["parent"].as_str().map(|s| s.to_string()), first, count, bbox: bb, origin });
         }
         if lo[0] < hi[0] { out.bounds = Some([lo, hi]); }
         out
     }
 
     /// The nearest part under a ray (Moller-Trumbore over each part's triangles, its box first).
-    pub fn pick(&self, o: V3, d: V3) -> Option<usize> { self.pick_t(o, d).map(|h| h.0) }
+    pub fn pick(&self, o: V3, d: V3) -> Option<usize> { self.pick_hit(o, d).map(|h| h.obj) }
 
     /// The nearest part under a ray and how far along the ray it is hit.
-    pub fn pick_t(&self, o: V3, d: V3) -> Option<(usize, f32)> {
-        let mut best: Option<(f32, usize)> = None;
+    pub fn pick_t(&self, o: V3, d: V3) -> Option<(usize, f32)> { self.pick_hit(o, d).map(|h| (h.obj, h.t)) }
+
+    /// The nearest surface under a ray: part, distance and the face's normal.
+    pub fn pick_hit(&self, o: V3, d: V3) -> Option<Hit> {
+        let mut best: Option<Hit> = None;
         for (oi, ob) in self.objects.iter().enumerate() {
             if ob.count == 0 || !ray_box(o, d, ob.bbox) { continue; }
             for t in 0..ob.count / 3 {
                 let at = |j: usize| { let s = (ob.first + t * 3 + j) * 9; [self.soup[s], self.soup[s + 1], self.soup[s + 2]] };
-                if let Some(h) = ray_tri(o, d, at(0), at(1), at(2)) { if best.map_or(true, |b| h < b.0) { best = Some((h, oi)); } }
+                if let Some(h) = ray_tri(o, d, at(0), at(1), at(2)) { if best.map_or(true, |b| h < b.t) { let s = (ob.first + t * 3) * 9; best = Some(Hit { obj: oi, t: h, normal: [self.soup[s + 3], self.soup[s + 4], self.soup[s + 5]] }); } }
             }
         }
-        best.map(|b| (b.1, b.0))
+        best
     }
 }
 
