@@ -808,7 +808,11 @@ function buildOverlays() {
     const n = new THREE.Vector3(...pl.normal); if (n.lengthSq() < 1e-9) continue;
     const m = new THREE.Mesh(new THREE.PlaneGeometry(3, 3), new THREE.MeshBasicMaterial({ color: 0x6fb0ff, transparent: true, opacity: 0.1, side: THREE.DoubleSide, depthWrite: false }));
     m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n.normalize()); m.position.set(...pl.at); m.renderOrder = 3;
-    m.add(new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry), matLine(0x6fb0ff))); G(pl.parent).add(m);
+    const pi = (it.plane || []).indexOf(pl), on = isSel("plane", pi);
+    m.material.opacity = on ? 0.25 : 0.1;
+    m.add(new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry), matLine(on ? 0xffffff : 0x6fb0ff))); G(pl.parent).add(m);
+    // the plane is picked by its point (like a joint's pivot): move it with the arrows, turn its normal with the ring
+    G(pl.parent).add(mkSphere(pl.at, 0x6fb0ff, 0.1, { table: "plane", index: pi, field: "at", label: `plane ${pl.name || pi + 1}: ${pl.child} in ${pl.parent}'s plane` }, on));
   }
   (S.showTow ? it.recovery || [] : []).forEach((r, i) => { if (r.at) G(r.body).add(mkEye(r.at, r.side, r.through, r.drawn, { table: "recovery", index: i, field: "at", label: `tow point ${i + 1} (${r.side}) on ${r.body}` }, isSel("recovery", i))); });
   if (S.showJoints) for (const r of S.rig?.pinned_ram || []) {
@@ -870,7 +874,7 @@ function targetOf(sel) {
 S.gizmoMode = "move";
 const boxRot = (sh) => new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(...(Array.isArray(sh.rot_deg) ? sh.rot_deg : [0, 0, 0]).map((d) => (d * Math.PI) / 180)));
 // what the handles can do to the selected point: move always; size a box shape or the cut face; turn a box shape or a joint's axis
-const capsOf = (t) => (!t ? [] : t.caps ? t.caps : shapeIsBox(t) ? ["move", "size", "rot"] : S.selOverlay?.table === "joint" && Array.isArray(t.obj.axis) ? ["move", "rot"] : ["move"]);
+const capsOf = (t) => (!t ? [] : t.caps ? t.caps : shapeIsBox(t) ? ["move", "size", "rot"] : (S.selOverlay?.table === "joint" && Array.isArray(t.obj.axis)) || (S.selOverlay?.table === "plane" && Array.isArray(t.obj.normal)) ? ["move", "rot"] : ["move"]);
 function shapeIsBox(t) { return t && Array.isArray(t.obj.box) && t.field === "at"; }
 // While a pose is shown the selected point rides the body that carries it (a joint's pivot rides its parent), so the handles are drawn and dragged in that body's frame: the stored numbers stay the rest-pose ones.
 let gframe = new THREE.Matrix4();
@@ -879,6 +883,7 @@ function gizmoOwner(sel) {
   if (sel.table === "joint") return joints()[sel.index]?.parent || null;
   if (sel.table === "body") return bodies()[sel.index]?.name || null;
   if (sel.table === "pin") return bindOf(sel.part).body || null;
+  if (sel.table === "plane") return (item().plane || [])[sel.index]?.parent || null;
   const r = rowAt(sel.table, sel.index); return r?.body || r?.edge?.body || null;
 }
 function placeGizmo(p) {
@@ -1048,7 +1053,7 @@ function startGizmoDrag(ud) {
   } else {
     const c = new THREE.Vector3(...t.obj.at), n = new THREE.Vector3(...AX[axis]);
     const a = new THREE.Vector3(...AX[(axis + 1) % 3]), b = new THREE.Vector3(...AX[(axis + 2) % 3]);
-    gdrag = { kind, axis, c, n, a, b, rot0: [...(t.obj.rot_deg || [0, 0, 0])], ang0: null, t, axis0: S.selOverlay?.table === "joint" && Array.isArray(t.obj.axis) ? [...t.obj.axis] : null };
+    gdrag = { kind, axis, c, n, a, b, rot0: [...(t.obj.rot_deg || [0, 0, 0])], ang0: null, t, axisKey: S.selOverlay?.table === "plane" ? "normal" : "axis", axis0: S.selOverlay?.table === "joint" && Array.isArray(t.obj.axis) ? [...t.obj.axis] : S.selOverlay?.table === "plane" && Array.isArray(t.obj.normal) ? [...t.obj.normal] : null };
     gdrag.ang0 = ringAngle(gdrag, lrr());
   }
 }
@@ -1128,8 +1133,8 @@ function moveGizmoDrag(ev) {
     const snap = ev.shiftKey ? 15 : 1;
     let d = ((ringAngle(g, lrr()) - g.ang0) * 180) / Math.PI; d = Math.round(d / snap) * snap;
     const v = new THREE.Vector3(...g.axis0).applyAxisAngle(g.n, (d * Math.PI) / 180).normalize();
-    obj.axis = [r3(v.x), r3(v.y), r3(v.z)].map((x) => (Math.abs(x) < 1e-6 ? 0 : x));
-    lbl.textContent = `axis ${obj.axis.join(", ")}`;
+    obj[g.axisKey] = [r3(v.x), r3(v.y), r3(v.z)].map((x) => (Math.abs(x) < 1e-6 ? 0 : x));
+    lbl.textContent = `${g.axisKey} ${obj[g.axisKey].join(", ")}`;
   } else {
     const snap = ev.shiftKey ? 15 : 1;
     let d = ((ringAngle(g, lrr()) - g.ang0) * 180) / Math.PI;
@@ -5322,4 +5327,18 @@ if (new URLSearchParams(location.search).has("savetest")) setTimeout(async () =>
   const pre = document.createElement("pre"); pre.id = "savetest";
   try { await pushProjectNow(); await api("save", { path: new URLSearchParams(location.search).get("savetest") }); pre.textContent = "saved; findings " + JSON.stringify((S.findings || []).filter((f) => f.level === "error").map((f) => f.msg).slice(0, 5)); } catch (e) { pre.textContent = "FAIL " + e; }
   document.body.append(pre);
+}, 3000);
+// test hook: ?planetest picks the first plane's point and drags its x arrow, then turns the normal with the ring, and prints the numbers
+if (new URLSearchParams(location.search).has("planetest")) setTimeout(async () => {
+  const out = [], wait = (ms = 300) => new Promise((r) => setTimeout(r, ms));
+  try {
+    const pl = (item().plane || [])[0]; out.push(`plane ${pl.name} at ${pl.at} normal ${pl.normal}`);
+    selectItem("plane", 0); await wait(); out.push(`selected ${JSON.stringify(S.selOverlay)} gizmo ${gizmo.children.length} caps ${JSON.stringify(capsOf(targetOf(S.selOverlay)))}`);
+    camera.updateMatrixWorld(); const r = cv.getBoundingClientRect(), scr = (v) => { const p = v.clone().project(camera); return { x: r.left + (p.x + 1) / 2 * r.width, y: r.top + (1 - p.y) / 2 * r.height }; };
+    const ev = (t, p) => cv.dispatchEvent(new PointerEvent(t, { clientX: p.x, clientY: p.y, button: 0, buttons: 1, pointerId: 1, bubbles: true }));
+    const g0 = gizmo.getWorldPosition(new THREE.Vector3()), a = g0.clone().add(new THREE.Vector3(0.5, 0, 0)), b = g0.clone().add(new THREE.Vector3(0.9, 0, 0));
+    ev("pointerdown", scr(a)); ev("pointermove", scr(b)); ev("pointerup", scr(b)); await wait(); out.push(`after move: at ${pl.at}`);
+    S.gizmoMode = "rot"; buildGizmo(); await wait(); out.push(`rot mode gizmo parts ${gizmo.children.length}`);
+  } catch (e) { out.push("FAIL " + (e.stack || e)); }
+  const pre = document.createElement("pre"); pre.id = "planetest"; pre.textContent = out.join("\n"); document.body.append(pre);
 }, 3000);
