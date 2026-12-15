@@ -290,6 +290,17 @@ fn field_row(ui: &mut egui::Ui, f: &Value, obj: &mut Map<String, Value>, refs: &
                 if let Some(p) = picked { set(obj, Some(json!(p)), &mut out); }
                 else if r.changed() { let tt = t.trim(); set(obj, if tt.is_empty() { None } else if let Ok(n) = tt.parse::<f64>() { Some(json!(n)) } else { Some(json!(tt)) }, &mut out); }
             }
+            // a row that names the joint it works on (a ram, a steering row, a roll spring) picks it from the item's joints, gimbal axes included
+            "str" if key == "joint" => {
+                let opts = refs.options("joint");
+                let now = cur.as_ref().and_then(|c| c.as_str()).map(String::from).unwrap_or_default();
+                let missing = !now.is_empty() && !opts.contains(&now);
+                let r = egui::ComboBox::from_id_salt("joint").selected_text(if now.is_empty() { "—" } else { now.as_str() }).width(210.0).show_ui(ui, |ui| {
+                    if missing { ui.selectable_label(true, &now); }
+                    for o in &opts { if ui.selectable_label(&now == o, o).clicked() { set(obj, Some(json!(o)), &mut out); } }
+                });
+                if missing { mark_bad(ui, &r.response); }
+            }
             "strs2" => {
                 let a = cur.as_ref().and_then(|c| c.as_array()).cloned().unwrap_or_else(|| vec![json!(""), json!("")]);
                 let mut s: Vec<String> = (0..2).map(|i| a.get(i).and_then(|x| x.as_str()).unwrap_or("").to_string()).collect();

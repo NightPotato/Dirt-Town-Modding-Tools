@@ -1,0 +1,378 @@
+//! The signal graph: which unit feeds which. A node is a row of a unit table (a control, a filter, a drive, a ram, a joint ...); an edge is a signal
+//! it reads (`throttle.value`), or a named link (`engine = "engine"`). Same reading as the old version's graph, as a pure model plus a canvas.
+use super::theme::*;
+use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+
+/// (table, column) in the order nodes are numbered: controls on the left, filters, drives, then what they drive, voices on the right.
+const COLS: &[(&str, usize)] = &[
+    ("control", 0), ("filter", 1), ("hydrostatic_drive", 2), ("wheel_drive", 2), ("road_drive", 2), ("steer", 2), ("roll_spring", 3), ("container", 3), ("tailgate", 3),
+    ("bed_voice", 4), ("jolt_voice", 4), ("drive_voice", 4), ("ram", 2), ("hitch", 2), ("grade_hold", 2), ("joint", 3), ("pump", 3), ("engine", 3), ("seat", 3), ("track_pair", 3),
+    ("engine_voice", 4), ("pump_voice", 4), ("track_voice", 4), ("klonk", 4), ("horn", 4), ("screen", 4), ("light_bar", 4), ("driver", 4),
+];
+
+pub fn table_color(t: &str) -> u32 {
+    match t {
+        "control" => 0x5aa7ff, "wheel_drive" => 0x4fb89a, "road_drive" => 0x3fc9b0, "steer" => 0xe08f5f, "roll_spring" => 0xb0a070, "container" | "tailgate" => 0xc9a066,
+        "filter" => 0x56d4dd, "hydrostatic_drive" => 0x6fcf8f, "ram" => 0xc678dd, "hitch" => 0x66e0a3, "grade_hold" => 0xd0d05a, "joint" => 0x8a7aa8, "pump" => 0xf2a33a,
+        "engine" => 0xff6b6b, "seat" => 0xffe066, "track_pair" => 0x4fb89a, "missing" => 0xff6b6b, _ => 0x8a90a0,
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Node { pub key: String, pub table: String, pub name: String, pub label: String, pub col: usize, pub order: usize }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kind { Signal, Link, Bad }
+
+#[derive(Clone, Debug)]
+pub struct Edge { pub from: String, pub to: String, pub label: String, pub kind: Kind, pub field: String }
+
+#[derive(Default, Debug)]
+pub struct Graph { pub nodes: Vec<Node>, pub edges: Vec<Edge>, pub problems: Vec<String> }
+
+impl Graph {
+    pub fn node(&self, key: &str) -> Option<&Node> { self.nodes.iter().find(|n| n.key == key) }
+}
+
+pub fn graph_model(item: &Value, schema: &Value) -> Graph {
+    let mut g = Graph::default();
+    let unit_tables: Vec<&str> = schema["unitTables"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).collect();
+    let mut unit_keys: HashMap<String, String> = HashMap::new();
+    let col_of = |t: &str| COLS.iter().find(|(x, _)| *x == t).map_or(4, |c| c.1);
+    let mut ord = 0usize;
+    let add = |g: &mut Graph, table: &str, name: &str, label: &str, order: usize| -> String {
+        let key = format!("{}:{}", table, name);
+        if g.node(&key).is_none() { g.nodes.push(Node { key: key.clone(), table: table.into(), name: name.into(), label: label.into(), col: col_of(table), order }); }
+        key
+    };
+    for (t, _) in COLS {
+        if *t == "joint" {
+            for j in item["joint"].as_array().into_iter().flatten() { let n = j["name"].as_str().unwrap_or(""); add(&mut g, "joint", n, &format!("{} ({})", n, j["kind"].as_str().unwrap_or("")), ord); ord += 1; }
+            continue;
+        }
+        for (i, r) in item[*t].as_array().into_iter().flatten().enumerate() {
+            let named = r["name"].as_str().filter(|s| !s.is_empty());
+            let n = named.map(String::from).unwrap_or_else(|| format!("{}{}", t, if i > 0 { (i + 1).to_string() } else { String::new() }));
+            let k = add(&mut g, t, &n, if named.is_some() { &n } else { t }, ord);
+            ord += 1;
+            if unit_tables.contains(t) { if let Some(nm) = named { unit_keys.insert(nm.to_string(), k); } }
+        }
+    }
+    // a signal read: `unit.output`
+    fn sig_from(g: &mut Graph, unit_keys: &HashMap<String, String>, item: &Value, schema: &Value, sig: &Value, target: &str, label: &str) {
+        let Some(s) = sig.as_str() else { return };
+        let mut parts = s.split('.');
+        let (u, o) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+        let src = unit_keys.get(u).cloned();
+        let Some(src) = src else {
+            let key = format!("missing:{}", if u.is_empty() { s } else { u });
+            if g.node(&key).is_none() { g.nodes.push(Node { key: key.clone(), table: "missing".into(), name: if u.is_empty() { s.into() } else { u.into() }, label: format!("{}?", if u.is_empty() { s } else { u }), col: 0, order: 999 }); }
+            g.edges.push(Edge { from: key, to: target.into(), label: format!("{} → {}", if o.is_empty() { "?" } else { o }, label), kind: Kind::Bad, field: label.into() });
+            g.problems.push(format!("{} = \"{}\": no unit is called '{}'", label, s, u));
+            return;
+        };
+        let tab = g.node(&src).map(|n| n.table.clone()).unwrap_or_default();
+        let mut outs: Vec<String> = schema["outputs"][tab.as_str()].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect();
+        if tab == "control" && item["control"].as_array().into_iter().flatten().any(|c| c["name"] == u && c["kind"] == "select") { outs.push("position".into()); }
+        if !outs.iter().any(|x| x == o) {
+            g.edges.push(Edge { from: src.clone(), to: target.into(), label: format!("{} → {}", if o.is_empty() { "?" } else { o }, label), kind: Kind::Bad, field: label.into() });
+            let have = if outs.is_empty() { "none".to_string() } else { outs.join(", ") };
+            g.problems.push(format!("{} = \"{}\": {} has no output '{}' (it has {})", label, s, g.node(&src).map(|n| n.name.clone()).unwrap_or_default(), o, have));
+            return;
+        }
+        g.edges.push(Edge { from: src, to: target.into(), label: format!("{} → {}", o, label), kind: Kind::Signal, field: label.into() });
+    }
+    fn ref_to(g: &mut Graph, name: &Value, target: &str, label: &str, tables: &[&str]) {
+        let Some(n) = name.as_str().filter(|s| !s.is_empty()) else { return };
+        match g.nodes.iter().find(|x| tables.contains(&x.table.as_str()) && x.name == n).map(|x| x.key.clone()) {
+            Some(src) => g.edges.push(Edge { from: src, to: target.into(), label: label.into(), kind: Kind::Link, field: label.into() }),
+            None => g.problems.push(format!("{} = \"{}\": no {} is called that", label, n, tables[0])),
+        }
+    }
+    for (t, _) in COLS {
+        if *t == "joint" { continue; }
+        let spec = &schema["tables"][*t];
+        for (i, r) in item[*t].as_array().into_iter().flatten().enumerate() {
+            let me = format!("{}:{}", t, r["name"].as_str().filter(|s| !s.is_empty()).map(String::from).unwrap_or_else(|| format!("{}{}", t, if i > 0 { (i + 1).to_string() } else { String::new() })));
+            for f in spec["fields"].as_array().into_iter().flatten() {
+                let key = f["key"].as_str().unwrap_or("");
+                let v = &r[key];
+                if v.is_null() { continue; }
+                if *t == "ram" && key == "joint" {
+                    // a ram moves a joint, or one axis of a gimbal (`joint.axis`)
+                    let jn = v.as_str().unwrap_or("").split('.').next().unwrap_or("");
+                    let jk = format!("joint:{}", jn);
+                    if g.node(&jk).is_some() { g.edges.push(Edge { from: jk, to: me.clone(), label: "moved by".into(), kind: Kind::Link, field: "joint".into() }); }
+                    else { g.problems.push(format!("ram {}: joint \"{}\" names no joint", r["name"].as_str().unwrap_or(""), v.as_str().unwrap_or(""))); }
+                    continue;
+                }
+                match f["type"].as_str().unwrap_or("") {
+                    "signal" => sig_from(&mut g, &unit_keys, item, schema, v, &me, key),
+                    "ref" => {
+                        let rf = f["ref"].as_str().unwrap_or("");
+                        if ["seat", "engine", "pump", "track_pair", "grade_hold", "screen", "container"].contains(&rf) { ref_to(&mut g, v, &me, key, &[rf]); }
+                        else if rf == "toggle" || rf == "hold" { ref_to(&mut g, v, &me, key, &["control"]); }
+                    }
+                    _ => {}
+                }
+            }
+            if *t == "engine" && r["governor"].is_object() { for k in ["range", "demand"] { sig_from(&mut g, &unit_keys, item, schema, &r["governor"][k], &me, &format!("governor.{}", k)); } }
+            if *t == "hydrostatic_drive" && r["range"].is_object() { sig_from(&mut g, &unit_keys, item, schema, &r["range"]["share"], &me, "range.share"); }
+            if *t == "track_voice" && r["speeds"].is_object() { for k in ["left", "right"] { sig_from(&mut g, &unit_keys, item, schema, &r["speeds"][k], &me, &format!("speeds.{}", k)); } }
+            if *t == "light_bar" { ref_to(&mut g, &r["screen"], &me, "screen", &["screen"]); }
+        }
+    }
+    g
+}
+
+/// The order units are worked in each step: a signal read from a unit that runs later arrives a step late (drawn dotted, yellow).
+fn tick(table: &str) -> f32 { match table { "control" => 0.0, "filter" => 1.0, "ram" => 2.0, "pump" => 2.5, "hydrostatic_drive" => 3.0, "engine" => 4.0, "hitch" => 5.0, _ => 9.0 } }
+
+pub const NODE_W: f32 = 170.0;
+pub const NODE_H: f32 = 36.0;
+
+/// Node positions in graph space: columns left to right (only the columns in use), then the user's moved nodes from the project's `graphPos`.
+pub fn layout(g: &Graph, graph_pos: &Value) -> HashMap<String, Pos2> {
+    let (gx, gy, pad) = (250.0, 50.0, 30.0);
+    let mut cols: Vec<Vec<&Node>> = vec![vec![]; 5];
+    for n in &g.nodes { cols[n.col.min(4)].push(n); }
+    for c in cols.iter_mut() { c.sort_by_key(|n| n.order); }
+    let mut pos = HashMap::new();
+    for (xi, c) in cols.iter().filter(|c| !c.is_empty()).enumerate() {
+        for (yi, n) in c.iter().enumerate() { pos.insert(n.key.clone(), Pos2::new(pad + xi as f32 * gx, pad + 26.0 + yi as f32 * gy)); }
+    }
+    for n in &g.nodes {
+        if let Some(o) = graph_pos.get(n.key.as_str()) { if let (Some(x), Some(y)) = (o["x"].as_f64(), o["y"].as_f64()) { pos.insert(n.key.clone(), Pos2::new(x as f32, y as f32)); } }
+    }
+    pos
+}
+
+/// What the canvas asks the app to do.
+#[derive(Debug)]
+pub enum Act { Select(String), Move(String, Pos2), PutBack(String), Disconnect { to: String, field: String }, AutoLayout }
+
+/// The canvas's own state: pan, zoom, the selected node, and a node being dragged.
+pub struct View { pub pan: Vec2, pub zoom: f32, pub sel: Option<String>, drag: Option<(String, Vec2)>, pub fitted: bool }
+impl Default for View { fn default() -> Self { View { pan: Vec2::new(10.0, 6.0), zoom: 1.0, sel: None, drag: None, fitted: false } } }
+
+fn bezier(p0: Pos2, p1: Pos2, p2: Pos2, p3: Pos2, n: usize) -> Vec<Pos2> {
+    (0..=n).map(|i| { let t = i as f32 / n as f32; let u = 1.0 - t; Pos2::new(u * u * u * p0.x + 3.0 * u * u * t * p1.x + 3.0 * u * t * t * p2.x + t * t * t * p3.x, u * u * u * p0.y + 3.0 * u * u * t * p1.y + 3.0 * u * t * t * p2.y + t * t * t * p3.y) }).collect()
+}
+
+fn dist_to_poly(pts: &[Pos2], p: Pos2) -> f32 {
+    pts.windows(2).map(|w| { let (a, b) = (w[0], w[1]); let ab = b - a; let t = (((p - a).x * ab.x + (p - a).y * ab.y) / ab.length_sq().max(1e-6)).clamp(0.0, 1.0); (a + ab * t).distance(p) }).fold(f32::MAX, f32::min)
+}
+
+/// Draw the graph into `rect` and return what the user did.
+pub fn show(ui: &mut egui::Ui, rect: Rect, g: &Graph, pos: &HashMap<String, Pos2>, v: &mut View) -> Vec<Act> {
+    let mut acts = vec![];
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 0.0, BG0);
+    let resp = ui.allocate_rect(rect, Sense::click_and_drag());
+    let (pan, k) = (v.pan, v.zoom);
+    let to_screen = |p: Pos2| rect.min + pan + p.to_vec2() * k;
+    let to_world = |s: Pos2| ((s - rect.min - pan) / k).to_pos2();
+    // the grid, minor and major
+    for (step, col) in [(25.0f32, hex(0x1c1e25)), (125.0, hex(0x272a33))] {
+        let s = step * k;
+        if s < 6.0 { continue; }
+        let (ox, oy) = ((pan.x % s + s) % s, (pan.y % s + s) % s);
+        let mut x = rect.left() + ox; while x < rect.right() { painter.line_segment([Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())], Stroke::new(1.0, col)); x += s; }
+        let mut y = rect.top() + oy; while y < rect.bottom() { painter.line_segment([Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)], Stroke::new(1.0, col)); y += s; }
+    }
+    let ptr = ui.input(|i| i.pointer.hover_pos()).filter(|p| rect.contains(*p));
+    let node_rect = |key: &str| pos.get(key).map(|p| Rect::from_min_size(to_screen(*p), Vec2::new(NODE_W, NODE_H) * k));
+    // which node is under the pointer
+    let hover_node = ptr.and_then(|p| g.nodes.iter().rev().find(|n| node_rect(&n.key).map_or(false, |r| r.contains(p))).map(|n| n.key.clone()));
+    // edges
+    let mut hover_edge: Option<usize> = None;
+    let mut polys: Vec<Vec<Pos2>> = vec![];
+    for e in &g.edges {
+        let (Some(ra), Some(rb)) = (node_rect(&e.from), node_rect(&e.to)) else { polys.push(vec![]); continue };
+        let left = rb.left() < ra.left() - 1.0;
+        let (p1, p2) = if left { (Pos2::new(ra.left(), ra.center().y), Pos2::new(rb.right(), rb.center().y)) } else { (Pos2::new(ra.right(), ra.center().y), Pos2::new(rb.left(), rb.center().y)) };
+        let off = 70.0 * k;
+        let (c1, c2) = if left { (p1 - Vec2::new(off, 0.0), p2 + Vec2::new(off, 0.0)) } else { (p1 + Vec2::new(off, 0.0), p2 - Vec2::new(off, 0.0)) };
+        polys.push(bezier(p1, c1, c2, p2, 28));
+    }
+    if let Some(p) = ptr { if hover_node.is_none() { hover_edge = polys.iter().enumerate().filter(|(_, pl)| pl.len() > 1).map(|(i, pl)| (i, dist_to_poly(pl, p))).filter(|(_, d)| *d < 7.0).min_by(|a, b| a.1.partial_cmp(&b.1).unwrap()).map(|x| x.0); } }
+    let sel = v.sel.clone();
+    for (i, e) in g.edges.iter().enumerate() {
+        let pl = &polys[i];
+        if pl.len() < 2 { continue; }
+        let (ta, tb) = (g.node(&e.from).map(|n| tick(&n.table)).unwrap_or(9.0), g.node(&e.to).map(|n| tick(&n.table)).unwrap_or(9.0));
+        let back = e.kind == Kind::Signal && ta > tb;
+        let base = match e.kind { Kind::Bad => hex(0xff6b6b), _ if back => hex(0xf0c040), Kind::Link => hex(0x586070), Kind::Signal => hex(0x7fb3ff) };
+        let lit = hover_edge == Some(i) || sel.as_deref().map_or(false, |s| s == e.from || s == e.to);
+        let dim = sel.is_some() && !lit;
+        let col = if dim { base.gamma_multiply(0.35) } else { base };
+        let w = (if e.kind == Kind::Signal { 1.8 } else { 1.3 } + if lit { 1.0 } else { 0.0 }) * k.clamp(0.7, 1.4);
+        match e.kind {
+            Kind::Link => { painter.extend(egui::Shape::dashed_line(pl, Stroke::new(w, col), 6.0 * k, 4.0 * k)); }
+            _ if back => { painter.extend(egui::Shape::dashed_line(pl, Stroke::new(w, col), 2.0 * k, 3.0 * k)); }
+            _ => { painter.add(egui::Shape::line(pl.clone(), Stroke::new(w, col))); }
+        }
+        // the arrowhead at the target end
+        let (b, a) = (pl[pl.len() - 1], pl[pl.len() - 4]);
+        let d = (b - a).normalized();
+        let n = Vec2::new(-d.y, d.x);
+        painter.add(egui::Shape::convex_polygon(vec![b, b - d * 9.0 * k + n * 4.5 * k, b - d * 9.0 * k - n * 4.5 * k], col, Stroke::NONE));
+        if k > 0.55 { painter.text(pl[pl.len() / 2] + Vec2::new(0.0, -4.0), egui::Align2::CENTER_BOTTOM, &e.label, egui::FontId::proportional(10.5 * k.clamp(0.8, 1.2)), col); }
+    }
+    // nodes
+    for n in &g.nodes {
+        let Some(r) = node_rect(&n.key) else { continue };
+        if !rect.intersects(r) { continue; }
+        let c = hex(table_color(&n.table));
+        let is_sel = sel.as_deref() == Some(n.key.as_str());
+        let connected = sel.as_deref().map_or(true, |s| s == n.key || g.edges.iter().any(|e| (e.from == s && e.to == n.key) || (e.to == s && e.from == n.key)));
+        let a = if connected { 1.0 } else { 0.4 };
+        painter.rect_filled(r, 6.0 * k, BG);
+        painter.rect_stroke(r, 6.0 * k, Stroke::new(if is_sel { 2.0 } else { 1.5 }, if is_sel { Color32::WHITE } else { c.gamma_multiply(a) }), egui::StrokeKind::Inside);
+        painter.text(r.left_top() + Vec2::new(10.0, 6.0) * k, egui::Align2::LEFT_TOP, &n.label, egui::FontId::proportional(12.5 * k.clamp(0.7, 1.3)), FG.gamma_multiply(a));
+        if k >= 0.8 {         painter.text(r.left_top() + Vec2::new(10.0, 21.0) * k, egui::Align2::LEFT_TOP, n.table.replace('_', " "), egui::FontId::proportional(10.0 * k.clamp(0.7, 1.3)), DIM.gamma_multiply(a)); }
+        for (px, py) in [(r.left(), r.center().y), (r.right(), r.center().y)] { painter.circle_filled(Pos2::new(px, py), 3.5 * k.clamp(0.7, 1.2), BG0); painter.circle_stroke(Pos2::new(px, py), 3.5 * k.clamp(0.7, 1.2), Stroke::new(1.2, c.gamma_multiply(a))); }
+    }
+    // input: zoom about the pointer, pan, drag nodes, select
+    if let Some(p) = ptr {
+        let s = ui.input(|i| i.smooth_scroll_delta.y);
+        if s != 0.0 && resp.hovered() {
+            let before = to_world(p);
+            v.zoom = (v.zoom * (s * 0.0015).exp()).clamp(0.3, 2.5);
+            v.pan = p - rect.min - before.to_vec2() * v.zoom;
+        }
+    }
+    if resp.drag_started_by(egui::PointerButton::Primary) {
+        if let (Some(h), Some(p)) = (hover_node.clone(), ptr) { if let Some(np) = pos.get(&h) { v.drag = Some((h, to_world(p) - *np)); } }
+    }
+    if let Some((key, grab)) = v.drag.clone() {
+        if resp.dragged_by(egui::PointerButton::Primary) || resp.drag_stopped() {
+            if let Some(p) = ui.input(|i| i.pointer.latest_pos()) { let w = to_world(p) - grab; acts.push(Act::Move(key, Pos2::new((w.x / 5.0).round() * 5.0, (w.y / 5.0).round() * 5.0))); }
+        }
+        if resp.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) { v.drag = None; }
+    } else if resp.dragged_by(egui::PointerButton::Primary) || resp.dragged_by(egui::PointerButton::Middle) || resp.dragged_by(egui::PointerButton::Secondary) { v.pan += resp.drag_delta(); }
+    if resp.clicked() {
+        match &hover_node { Some(h) => { v.sel = Some(h.clone()); acts.push(Act::Select(h.clone())); } None => { v.sel = None; } }
+    }
+    // right-click: an edge can be disconnected, a moved node put back
+    resp.context_menu(|ui| {
+        if let Some(i) = hover_edge {
+            let e = &g.edges[i];
+            ui.label(egui::RichText::new(&e.label).color(DIM));
+            if ui.add_enabled(!e.field.is_empty() && e.field != "joint", egui::Button::new(format!("Disconnect (clear {})", e.field))).clicked() { acts.push(Act::Disconnect { to: e.to.clone(), field: e.field.clone() }); ui.close(); }
+        } else if let Some(h) = &hover_node {
+            if ui.button("Select").clicked() { v.sel = Some(h.clone()); acts.push(Act::Select(h.clone())); ui.close(); }
+            if ui.button("Put back where it was").clicked() { acts.push(Act::PutBack(h.clone())); ui.close(); }
+        } else if ui.button("Auto layout").clicked() { acts.push(Act::AutoLayout); ui.close(); }
+    });
+    acts
+}
+
+/// Put a moved node's position into the project (`graphPos`), as the old version stored it.
+pub fn set_pos(project: &mut Value, key: &str, p: Pos2) { if !project["graphPos"].is_object() { project["graphPos"] = json!({}); } project["graphPos"][key] = json!({"x": p.x as f64, "y": p.y as f64}); }
+
+/// The row a node stands for: its table (as the static name the rest of the app uses) and index. An unnamed row is shown as `table`, `table2` ...
+pub fn row_of(item: &Value, key: &str) -> Option<(&'static str, usize)> {
+    let (table, name) = key.split_once(':')?;
+    let t = COLS.iter().find(|(x, _)| *x == table)?.0;
+    let rows = item[t].as_array()?;
+    rows.iter().position(|r| r["name"].as_str().unwrap_or("") == name).or_else(|| {
+        let stem = name.strip_prefix(t)?;
+        if stem.is_empty() { Some(0) } else { stem.parse::<usize>().ok().and_then(|n| n.checked_sub(1)) }
+    }).filter(|i| *i < rows.len()).map(|i| (t, i))
+}
+
+/// Clear the key an edge came from on its target row (`governor.range` reaches into a sub-table).
+pub fn clear_field(item: &mut Value, to_key: &str, field: &str) -> bool {
+    let Some((table, i)) = row_of(item, to_key) else { return false };
+    let mut cur = &mut item[table][i];
+    let path: Vec<&str> = field.split('.').collect();
+    for k in &path[..path.len() - 1] { match cur.get_mut(*k) { Some(n) => cur = n, None => return false } }
+    cur.as_object_mut().map_or(false, |o| o.remove(*path.last().unwrap()).is_some())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn schema() -> Value { crate::server::schema() }
+
+    #[test]
+    fn a_signal_read_makes_an_edge_and_a_wrong_one_a_problem() {
+        let item = json!({
+            "control": [{"name": "throttle", "kind": "axis"}, {"name": "steer", "kind": "axis"}],
+            "filter": [{"name": "travel", "throttle": "throttle.value", "steer": "steer.value"}],
+            "seat": [{"name": "cab", "body": "b", "eye": [0, 0, 0]}],
+            "engine": [{"name": "engine", "seat": "cab"}],
+            "hydrostatic_drive": [{"name": "drive", "engine": "engine", "tracks": "t", "left": "travel.left", "right": "travel.nothing"}],
+        });
+        let g = graph_model(&item, &schema());
+        assert!(g.node("control:throttle").is_some() && g.node("filter:travel").is_some());
+        let sig = |from: &str, to: &str| g.edges.iter().any(|e| e.from == from && e.to == to && e.kind == Kind::Signal);
+        assert!(sig("control:throttle", "filter:travel"), "{:?}", g.edges);
+        assert!(sig("filter:travel", "hydrostatic_drive:drive"), "travel.left resolves");
+        assert!(g.edges.iter().any(|e| e.kind == Kind::Link && e.from == "seat:cab" && e.to == "engine:engine"), "engine = seat link");
+        assert!(g.edges.iter().any(|e| e.kind == Kind::Bad && e.field == "right"), "travel.nothing is not an output");
+        assert!(g.problems.iter().any(|p| p.contains("travel.nothing") && p.contains("no output")), "{:?}", g.problems);
+        // an unknown unit becomes a "missing" node and a problem
+        let g2 = graph_model(&json!({"filter": [{"name": "f", "throttle": "ghost.value", "steer": "ghost.value"}]}), &schema());
+        assert!(g2.node("missing:ghost").is_some());
+        assert!(g2.problems.iter().any(|p| p.contains("no unit is called 'ghost'")));
+    }
+
+    #[test]
+    fn rows_without_names_are_numbered_like_the_old_graph() {
+        let g = graph_model(&json!({"horn": [{}, {}], "klonk": [{"name": "k"}]}), &schema());
+        assert!(g.node("horn:horn").is_some() && g.node("horn:horn2").is_some());
+        assert_eq!(g.node("klonk:k").unwrap().col, 4);
+    }
+
+    #[test]
+    fn layout_packs_columns_and_honours_moved_nodes() {
+        let item = json!({"control": [{"name": "a", "kind": "axis"}], "filter": [{"name": "f", "throttle": "a.value", "steer": "a.value"}]});
+        let g = graph_model(&item, &schema());
+        let p = layout(&g, &Value::Null);
+        assert_eq!(p["control:a"], Pos2::new(30.0, 56.0));
+        assert_eq!(p["filter:f"], Pos2::new(280.0, 56.0), "the next used column, one step right");
+        let moved = layout(&g, &json!({"filter:f": {"x": 400.0, "y": 90.0}}));
+        assert_eq!(moved["filter:f"], Pos2::new(400.0, 90.0));
+        assert_eq!(moved["control:a"], p["control:a"]);
+        // only columns in use take space: a lone voice (column 4) sits in the first slot
+        let lone = layout(&graph_model(&json!({"horn": [{"name": "h"}]}), &schema()), &Value::Null);
+        assert_eq!(lone["horn:h"], Pos2::new(30.0, 56.0));
+    }
+
+    #[test]
+    fn disconnecting_clears_the_key_on_the_target_row() {
+        let mut item = json!({"filter": [{"name": "f", "throttle": "a.value", "steer": "b.value"}], "engine": [{"name": "e", "governor": {"range": "x.y", "demand": "x.z"}}], "horn": [{}, {"sound": 1}]});
+        assert!(clear_field(&mut item, "filter:f", "throttle"));
+        assert!(item["filter"][0].get("throttle").is_none() && item["filter"][0].get("steer").is_some());
+        assert!(clear_field(&mut item, "engine:e", "governor.range"));
+        assert!(item["engine"][0]["governor"].get("range").is_none() && item["engine"][0]["governor"].get("demand").is_some());
+        assert!(clear_field(&mut item, "horn:horn2", "sound"), "an unnamed second row is `horn2`");
+        assert!(!clear_field(&mut item, "filter:nope", "throttle"));
+        assert!(!clear_field(&mut item, "filter:f", "throttle"), "already clear");
+    }
+
+    #[test]
+    fn the_backhoe_graph_has_every_unit_and_its_connections_resolve() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let Some(ex) = ["../../Ref/official/examples/backhoe", "../../../../../Ref/official/examples/backhoe"].iter().map(|r| dir.join(r)).find(|p| p.join("mod.toml").exists()) else { return };
+        let mut st = crate::new_state();
+        crate::server::open_initial(&mut st, ex.to_str().unwrap()).unwrap();
+        let item = &st.project["item"];
+        let g = graph_model(item, &schema());
+        for t in ["control", "filter", "ram", "engine", "seat"] {
+            for r in item[t].as_array().into_iter().flatten().filter_map(|r| r["name"].as_str()) { assert!(g.node(&format!("{}:{}", t, r)).is_some(), "{}:{} is missing", t, r); }
+        }
+        // its rams are driven by the script, so the wiring is: seat -> engine -> drive, and one joint -> ram link per ram
+        let rams = item["ram"].as_array().unwrap().len();
+        assert_eq!(g.edges.len(), 2 + rams, "{:?}", g.edges.iter().map(|e| format!("{} -> {}", e.from, e.to)).collect::<Vec<_>>());
+        assert!(g.problems.is_empty(), "an official example has no broken connection: {:?}", g.problems);
+        // every ram hangs off its joint
+        for r in item["ram"].as_array().unwrap() { let j = r["joint"].as_str().unwrap().split('.').next().unwrap(); assert!(g.edges.iter().any(|e| e.from == format!("joint:{}", j) && e.to == format!("ram:{}", r["name"].as_str().unwrap())), "ram {} has no edge from joint {}", r["name"], j); }
+    }
+}
+

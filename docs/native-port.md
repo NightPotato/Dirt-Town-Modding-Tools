@@ -36,10 +36,12 @@ Look: `src/native/theme.rs` holds the tokens of `web/app.css`; Inter is embedded
 - **Tow points** (recovery): drawn as eyes (ring the hook passes through, shank into the machine, direction tip; faint when `drawn = false`); click one in the view to open its row; the target button beside any position field lets you click the model to set it, which also sets the body that carries the part and a tow point's side from the surface (`src/native/mod.rs apply_pick`).
 - **Rams**: each joint's travel is drawn (hinge arc, slider line, gimbal axis arcs): green when a ram drives it, purple when it swings free; the rig's cylinder pins (green base, red end, line between); a Ram overview table in Joints and rams (`rams.rs`: axis, range, driven by, asked by, rate, full stroke, relief); a ram's joint list offers `joint.axis` for gimbals.
 - **Move gizmo**: select a tow point, joint pivot, seat eye or hitch pin (click it, or open its row) and three axis arrows appear (x red, y blue, z green, constant size on screen); drag one to move the point along it (Shift snaps to 5 cm). One drag is one undo step.
+- **Signals tab** (`graph.rs`): which unit feeds which, as a graph. Nodes are the rows of the unit tables (controls, filters, drives, rams, joints, engine, seat ...), edges are signals read (`throttle.value`), named links, and broken ones (red; a problem count with the list on hover); a signal read from a unit that runs later in the step is dotted yellow. Pan, zoom (wheel), drag nodes (positions saved in the project's `graphPos`, same as the old version), click a node to open its row, right-click a line to disconnect it (clears that key), right-click a node to put it back, Auto layout, Fit. Not done: drawing a new connection by dragging between ports, adding a unit from the graph.
+- A ram's joint (and a steering row's or roll spring's) is picked from a list of the item's joints, gimbal axes included.
 - Form rows and overlays are linked: opening a row draws its overlay white, clicking an overlay opens its row (scrolled into view).
 
 ## Not done
-Signals graph, Paint tab, Audio analysis/playback, Scripts and Controls windows, Export tab (right), per-body overlays (boxes, joints,
+Graph editing (new connections, add a unit), Paint tab, Audio analysis/playback, Scripts and Controls windows, Export tab (right), per-body overlays (boxes, joints,
 rams, eyes), gizmos, marquee select, hide/isolate, pose preview and the rig/cylinder logic (still only in `web/app.js`), outliner bodies
 and drag-drop, templates (auto-setup), conversion report dialog, updater UI, release packaging (CI, AppImage), Windows run.
 

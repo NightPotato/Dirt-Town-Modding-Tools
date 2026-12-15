@@ -3,6 +3,7 @@
 //! settings and the checker are not rewritten. Layout and tokens mirror web/index.html and web/app.css.
 mod dialogs;
 mod forms;
+mod graph;
 mod groups;
 mod overlays;
 mod rams;
@@ -80,6 +81,7 @@ struct App {
     last_commit: Instant,
     show: overlays::Show,
     pick: Option<forms::PickReq>,
+    gview: graph::View,
     gz: Option<Gz>,
     view_aspect: f32,
     want_frame: bool,
@@ -97,7 +99,7 @@ impl App {
         let st = Arc::new(Mutex::new(crate::new_state()));
         let state = call(&st, Method::Get, "/api/state", &Value::Null).unwrap_or(Value::Null);
         App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: true,
-              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, gz: None, view_aspect: 1.6, want_frame: false }
+              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, gview: graph::View::default(), gz: None, view_aspect: 1.6, want_frame: false }
     }
 
     // ---- state ----
@@ -134,6 +136,7 @@ impl App {
         self.dirty = false;
         self.undo.clear();
         self.redo.clear();
+        self.gview = graph::View::default();
         self.reload_scene(true);
         let (e, w) = self.counts();
         self.say(format!("Opened {}: {} parts, {} errors, {} warnings", self.name(), self.scene.objects.len(), e, w), e > 0);
@@ -340,6 +343,7 @@ impl App {
 
     /// The dock's body: the tab's tables as forms (the tabs not ported yet say so).
     fn dock_body(&mut self, ui: &mut egui::Ui) {
+        if self.dtab == 0 { self.signals_tab(ui); return; }
         let groups = groups::tab_groups(self.dtab);
         if groups.is_empty() { ui.label(RichText::new(format!("   {}: not ported yet.", DOCK_TABS[self.dtab])).color(DIM)); return; }
         egui::ScrollArea::vertical().id_salt("dockbody").auto_shrink([false, false]).show(ui, |ui| {
@@ -620,6 +624,69 @@ impl App {
                 ui.label(RichText::new(msg).color(if err { ERR } else { FG }));
             });
         });
+    }
+
+    /// The Signals tab: which unit feeds which, as a graph you can pan, zoom and rearrange; a click opens the row, a right-click on a line disconnects it.
+    fn signals_tab(&mut self, ui: &mut egui::Ui) {
+        if self.project()["item"].is_null() { ui.label(RichText::new("  Open or start a vehicle first.").color(DIM)); return; }
+        let ctx = ui.ctx().clone();
+        let item = self.project()["item"].clone();
+        let g = graph::graph_model(&item, &self.schema);
+        let pos = graph::layout(&g, &self.project()["graphPos"]);
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.add_space(10.0);
+            for (name, col, dashed) in [("signal", hex(0x7fb3ff), false), ("link", hex(0x586070), true), ("read a step late", hex(0xf0c040), true), ("broken", hex(0xff6b6b), false)] {
+                let (r, _) = ui.allocate_exact_size(egui::vec2(22.0, 14.0), Sense::hover());
+                if dashed { ui.painter().extend(egui::Shape::dashed_line(&[r.left_center(), r.right_center()], Stroke::new(2.0, col), 4.0, 3.0)); } else { ui.painter().line_segment([r.left_center(), r.right_center()], Stroke::new(2.0, col)); }
+                ui.label(RichText::new(name).size(11.0).color(DIM));
+                ui.add_space(6.0);
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add_space(8.0);
+                if ui.button("Auto layout").on_hover_text("Put every node back in its column").clicked() { self.graph_act(&ctx, graph::Act::AutoLayout); }
+                if ui.button("Fit").on_hover_text("Fit the whole graph in the panel").clicked() { self.gview.fitted = false; }
+                ui.label(RichText::new(format!("{}%", (self.gview.zoom * 100.0).round())).size(11.0).color(DIM));
+                if g.problems.is_empty() { ui.label(RichText::new("every connection resolves").size(11.5).color(ACC)); }
+                else { ui.label(RichText::new(format!("{} problem{}", g.problems.len(), if g.problems.len() == 1 { "" } else { "s" })).size(11.5).color(ERR)).on_hover_text(g.problems.join("\n")); }
+            });
+        });
+        ui.add_space(2.0);
+        let rect = ui.available_rect_before_wrap();
+        if g.nodes.is_empty() {
+            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "Nothing to connect yet: add a seat, an engine and controls (the Drive and Controls tabs).", egui::FontId::proportional(12.5), DIM);
+            return;
+        }
+        if !self.gview.fitted {
+            let (mut lo, mut hi) = (egui::pos2(f32::MAX, f32::MAX), egui::pos2(f32::MIN, f32::MIN));
+            for p in pos.values() { lo = lo.min(*p); hi = hi.max(*p + egui::vec2(graph::NODE_W, graph::NODE_H)); }
+            let size = hi - lo + egui::vec2(60.0, 60.0);
+            let z = (rect.width() / size.x).min(rect.height() / size.y).clamp(0.3, 1.0);
+            self.gview.zoom = z;
+            self.gview.pan = (rect.size() - (hi - lo) * z) / 2.0 - lo.to_vec2() * z;
+            self.gview.fitted = true;
+        }
+        let acts = graph::show(ui, rect, &g, &pos, &mut self.gview);
+        for a in acts { self.graph_act(&ctx, a); }
+    }
+
+    /// Carry out what the graph canvas asked for, through `commit` (so each is undoable, and a drag is one step).
+    fn graph_act(&mut self, ctx: &egui::Context, a: graph::Act) {
+        let mut proj = self.project().clone();
+        match a {
+            graph::Act::Select(key) => {
+                if let Some((table, index)) = graph::row_of(&proj["item"], &key) { self.select_marker(ctx, overlays::Marker { table, index, at: [0.0; 3] }); }
+                return;
+            }
+            graph::Act::Move(key, p) => graph::set_pos(&mut proj, &key, p),
+            graph::Act::PutBack(key) => { if let Some(o) = proj["graphPos"].as_object_mut() { o.remove(&key); } }
+            graph::Act::AutoLayout => { if let Some(o) = proj.as_object_mut() { o.remove("graphPos"); } self.gview.fitted = false; }
+            graph::Act::Disconnect { to, field } => {
+                if !graph::clear_field(&mut proj["item"], &to, &field) { return; }
+                self.say(format!("Cleared {} on {}.", field, to.split(':').nth(1).unwrap_or(&to)), false);
+            }
+        }
+        self.commit(proj);
     }
 
     /// What drives each joint axis, as a table (a click on a row selects the joint).
