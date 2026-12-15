@@ -38,10 +38,11 @@ Look: `src/native/theme.rs` holds the tokens of `web/app.css`; Inter is embedded
 - **Move gizmo**: select a tow point, joint pivot, seat eye or hitch pin (click it, or open its row) and three axis arrows appear (x red, y blue, z green, constant size on screen); drag one to move the point along it (Shift snaps to 5 cm). One drag is one undo step.
 - **Signals tab** (`graph.rs`): which unit feeds which, as a graph. Nodes are the rows of the unit tables (controls, filters, drives, rams, joints, engine, seat ...), edges are signals read (`throttle.value`), named links, and broken ones (red; a problem count with the list on hover); a signal read from a unit that runs later in the step is dotted yellow. Pan, zoom (wheel), drag nodes (positions saved in the project's `graphPos`, same as the old version), click a node to open its row, right-click a line to disconnect it (clears that key), right-click a node to put it back, Auto layout, Fit. Drag from a node's port (the small circle on its left or right) onto another node to connect them: a small window lists the inputs that fit (the old version's rules, `link_candidates`), a current one marked; right-click empty canvas to add a unit (the same defaults as the forms' + Add), placed where you clicked.
 - A ram's joint (and a steering row's or roll spring's) is picked from a list of the item's joints, gimbal axes included.
+- **Paint tab** (`paint.rs`): the model's paint areas (name, colour picker, how many materials use each) and its materials; a colour change recolours the model in the view at once (`Scene::recolor` rewrites only the triangles of the changed materials). For a .blend source it also edits each material's slot and area, the vertex-colour mode, and adds, renames and removes areas (not exercised against a real .blend here: Blender is needed).
 - Form rows and overlays are linked: opening a row draws its overlay white, clicking an overlay opens its row (scrolled into view).
 
 ## Not done
-Graph editing (new connections, add a unit), Paint tab, Audio analysis/playback, Scripts and Controls windows, Export tab (right), per-body overlays (boxes, joints,
+Graph editing (new connections, add a unit), Audio analysis/playback, Scripts and Controls windows, Export tab (right), per-body overlays (boxes, joints,
 rams, eyes), gizmos, marquee select, hide/isolate, pose preview and the rig/cylinder logic (still only in `web/app.js`), outliner bodies
 and drag-drop, templates (auto-setup), conversion report dialog, updater UI, release packaging (CI, AppImage), Windows run.
 

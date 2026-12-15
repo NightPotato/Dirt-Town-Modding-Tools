@@ -113,9 +113,13 @@ pub struct Obj { pub name: String, pub parent: Option<String>, pub first: usize,
 #[derive(Clone, Copy, Debug)]
 pub struct Hit { pub obj: usize, pub t: f32, pub normal: V3 }
 
+/// A material as the backend names it: what slot it is in, which paint area (if any) colours it, and its colour as exported.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MatInfo { pub name: String, pub slot: String, pub area: String, pub color: V3 }
+
 /// The scene as a flat triangle soup: 9 floats a vertex (position, face normal, colour), `Obj` marks each part's range.
 #[derive(Default)]
-pub struct Scene { pub objects: Vec<Obj>, pub soup: Vec<f32>, pub bounds: Option<[V3; 2]>, pub generation: u64 }
+pub struct Scene { pub objects: Vec<Obj>, pub soup: Vec<f32>, pub bounds: Option<[V3; 2]>, pub generation: u64, pub mats: Vec<MatInfo>, tri_mat: Vec<u32>, applied: Vec<V3> }
 
 fn v3_of(x: &Value) -> Option<V3> { let a = x.as_array()?; if a.len() != 3 { return None; } Some([a[0].as_f64()? as f32, a[1].as_f64()? as f32, a[2].as_f64()? as f32]) }
 fn f32s(b: &[u8], off: usize, n: usize) -> Vec<f32> { (0..n).map(|i| f32::from_le_bytes(b[off + i * 4..off + i * 4 + 4].try_into().unwrap())).collect() }
@@ -130,6 +134,8 @@ impl Scene {
         let mats: Vec<V3> = scene["materials"].as_array().map(|a| a.iter().map(|m| {
             let c = &m["color"]; [c[0].as_f64().unwrap_or(0.6) as f32, c[1].as_f64().unwrap_or(0.6) as f32, c[2].as_f64().unwrap_or(0.6) as f32]
         }).collect()).unwrap_or_default();
+        out.mats = scene["materials"].as_array().map(|a| a.iter().enumerate().map(|(i, m)| MatInfo { name: m["name"].as_str().unwrap_or("").to_string(), slot: m["slot"].as_str().unwrap_or("").to_string(), area: m["area"].as_str().unwrap_or("").to_string(), color: mats.get(i).copied().unwrap_or([0.6; 3]) }).collect()).unwrap_or_default();
+        out.applied = out.mats.iter().map(|m| m.color).collect();
         let (mut lo, mut hi) = ([1e9f32; 3], [-1e9f32; 3]);
         for o in scene["objects"].as_array().map(|a| a.as_slice()).unwrap_or(&[]) {
             let (vo, vn) = (o["v"][0].as_u64().unwrap_or(0) as usize, o["v"][1].as_u64().unwrap_or(0) as usize);
@@ -152,6 +158,7 @@ impl Scene {
                     let mut nrm = norm(cross(sub(p[1], p[0]), sub(p[2], p[0])));
                     if xf.map_or(false, |t| t.mirrors()) { nrm = mul(nrm, -1.0); }
                     for v in &p { out.soup.extend_from_slice(v); out.soup.extend_from_slice(&nrm); out.soup.extend_from_slice(&col); }
+                    out.tri_mat.push(if m < out.mats.len() { m as u32 } else { u32::MAX });
                     k += 3;
                 }
             }
@@ -165,6 +172,19 @@ impl Scene {
         }
         if lo[0] < hi[0] { out.bounds = Some([lo, hi]); }
         out
+    }
+
+    /// Give materials new colours without rebuilding: only the triangles of a material whose colour changed are rewritten. True when anything changed (the view re-uploads).
+    pub fn recolor(&mut self, cols: &[V3]) -> bool {
+        let n = self.applied.len().min(cols.len());
+        let changed: Vec<bool> = (0..self.applied.len()).map(|i| i < n && cols[i] != self.applied[i]).collect();
+        if !changed.iter().any(|c| *c) { return false; }
+        for (t, &m) in self.tri_mat.iter().enumerate() {
+            if m != u32::MAX && changed[m as usize] { for v in 0..3 { let s = (t * 3 + v) * 9 + 6; self.soup[s..s + 3].copy_from_slice(&cols[m as usize]); } }
+        }
+        for (i, c) in changed.iter().enumerate() { if *c { self.applied[i] = cols[i]; } }
+        self.generation += 1;
+        true
     }
 
     /// The nearest part under a ray (Moller-Trumbore over each part's triangles, its box first).

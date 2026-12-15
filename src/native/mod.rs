@@ -6,6 +6,7 @@ mod forms;
 mod graph;
 mod groups;
 mod overlays;
+mod paint;
 mod rams;
 mod theme;
 mod ui;
@@ -349,6 +350,7 @@ impl App {
     /// The dock's body: the tab's tables as forms (the tabs not ported yet say so).
     fn dock_body(&mut self, ui: &mut egui::Ui) {
         if self.dtab == 0 { self.signals_tab(ui); return; }
+        if self.dtab == 2 { self.paint_tab(ui); return; }
         let groups = groups::tab_groups(self.dtab);
         if groups.is_empty() { ui.label(RichText::new(format!("   {}: not ported yet.", DOCK_TABS[self.dtab])).color(DIM)); return; }
         egui::ScrollArea::vertical().id_salt("dockbody").auto_shrink([false, false]).show(ui, |ui| {
@@ -631,6 +633,19 @@ impl App {
         });
     }
 
+    /// The Paint tab: areas and materials with colour pickers (changes recolour the model at once).
+    fn paint_tab(&mut self, ui: &mut egui::Ui) {
+        if self.project()["item"].is_null() { ui.label(RichText::new("  Open or start a vehicle first.").color(DIM)); return; }
+        let mut proj = self.project().clone();
+        let mats = self.scene.mats.clone();
+        let schema = self.schema.clone();
+        let mut changed = false;
+        egui::ScrollArea::vertical().id_salt("paintbody").auto_shrink([false, false]).show(ui, |ui| {
+            egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 6)).show(ui, |ui| { changed = paint::show(ui, &mut proj, &mats, &schema); ui.add_space(12.0); });
+        });
+        if changed { self.commit(proj); }
+    }
+
     /// The Signals tab: which unit feeds which, as a graph you can pan, zoom and rearrange; a click opens the row, a right-click on a line disconnects it.
     fn signals_tab(&mut self, ui: &mut egui::Ui) {
         if self.project()["item"].is_null() { ui.label(RichText::new("  Open or start a vehicle first.").color(DIM)); return; }
@@ -811,6 +826,7 @@ impl App {
     fn viewport(&mut self, ui: &mut egui::Ui, rect: egui::Rect, resp: &egui::Response) {
         let painter = ui.painter_at(rect);
         self.view_aspect = rect.width() / rect.height().max(1.0);
+        { let cols: Vec<viewport::V3> = self.scene.mats.iter().map(|m| paint::eff_color(self.project(), m)).collect(); self.scene.recolor(&cols); }
         let ctx = ui.ctx().clone();
         if let Some(req) = ctx.data_mut(|d| d.remove_temp::<forms::PickReq>(forms::pick_id())) { self.pick = Some(req); }
         let hl: Option<(String, usize)> = ctx.data(|d| d.get_temp(forms::hl_id()));
