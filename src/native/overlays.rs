@@ -4,7 +4,9 @@
 use super::theme::hex;
 use super::viewport::*;
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke};
+use super::pose::{self, Mat, IDENT};
 use serde_json::Value;
+use std::collections::HashMap;
 
 const BODY_COLORS: [u32; 11] = [0x6fcf8f, 0x5aa7ff, 0xf2a33a, 0xc678dd, 0xff6b6b, 0x56d4dd, 0xd0d05a, 0xff8fb1, 0xaaaaaa, 0x88ddaa, 0xddaa88];
 const RAM_COLOR: u32 = 0x2fd3a0; // a joint a ram drives
@@ -49,7 +51,7 @@ impl Default for Show { fn default() -> Self { Show { boxes: true, joints: true,
 
 /// What the drawing needs beside the item: the rig file (cylinders), the scene's parts (their origins are the cylinders' pins) and the row
 /// the user has selected in a form, drawn white.
-pub struct Cx<'a> { pub rig: &'a Value, pub objs: &'a [Obj], pub hl: Option<(&'a str, usize)>, pub hot_handle: Option<usize> }
+pub struct Cx<'a> { pub rig: &'a Value, pub objs: &'a [Obj], pub hl: Option<(&'a str, usize)>, pub hot_handle: Option<usize>, pub bodies: &'a HashMap<String, Mat>, pub posed: bool }
 impl Cx<'_> { fn is(&self, table: &str, i: usize) -> bool { self.hl == Some((table, i)) } }
 
 /// A point in the view the user can click to select its row.
@@ -111,7 +113,7 @@ pub fn gizmo_axis_at(cam: &Camera, rect: Rect, at: V3, pt: Pos2, reach: f32) -> 
 
 /// Draw the move gizmo on a point; `hot` is the arrow under the pointer or being dragged.
 pub fn draw_gizmo(p: &egui::Painter, cam: &Camera, rect: Rect, at: V3, hot: Option<usize>) {
-    let pen = Pen { p, cam, rect };
+    let pen = Pen { p, cam, rect, xf: std::cell::Cell::new(IDENT) };
     let len = gizmo_len(cam, rect, at, 74.0);
     for i in 0..3 {
         let c = hex(AXIS_COLORS[i]);
@@ -277,10 +279,13 @@ pub fn ram_pins(rig: &Value, objs: &[Obj]) -> Vec<(String, V3)> {
     ram_geometry(rig, objs).into_iter().flat_map(|g| [(g.barrel, g.b), (g.rod, g.e)]).collect()
 }
 
-pub struct Pen<'a> { p: &'a egui::Painter, cam: &'a Camera, rect: Rect }
+pub struct Pen<'a> { p: &'a egui::Painter, cam: &'a Camera, rect: Rect, xf: std::cell::Cell<Mat> }
 impl Pen<'_> {
+    /// A point as the current pose places it (the pen carries one transform at a time: a body's).
+    fn tp(&self, p: V3) -> V3 { let m = self.xf.get(); if pose::is_identity(&m) { p } else { pose::point(&m, p) } }
     /// An arrowhead at `to`, pointing from `from` (drawn in screen space, a fixed size).
     fn arrow(&self, from: V3, to: V3, c: Color32) {
+        let (from, to) = (self.tp(from), self.tp(to));
         let (Some(a), Some(b)) = (self.cam.project(from, self.rect), self.cam.project(to, self.rect)) else { return };
         let d = (b - a).normalized();
         if !d.x.is_finite() { return; }
@@ -288,9 +293,10 @@ impl Pen<'_> {
         self.p.add(egui::Shape::convex_polygon(vec![b + d * 3.0, b - d * 9.0 + n * 5.0, b - d * 9.0 - n * 5.0], c, Stroke::NONE));
     }
     fn label(&self, at: V3, text: &str, c: Color32, off: egui::Vec2) {
+        let at = self.tp(at);
         if let Some(s) = self.cam.project(at, self.rect) { self.p.text(s + off, egui::Align2::LEFT_BOTTOM, text, egui::FontId::proportional(10.5), c); }
     }
-    fn line(&self, a: V3, b: V3, c: Color32, w: f32) { if let (Some(x), Some(y)) = (self.cam.project(a, self.rect), self.cam.project(b, self.rect)) { self.p.line_segment([x, y], Stroke::new(w, c)); } }
+    fn line(&self, a: V3, b: V3, c: Color32, w: f32) { let (a, b) = (self.tp(a), self.tp(b)); if let (Some(x), Some(y)) = (self.cam.project(a, self.rect), self.cam.project(b, self.rect)) { self.p.line_segment([x, y], Stroke::new(w, c)); } }
     fn poly(&self, pts: &[V3], c: Color32, w: f32) { for k in 0..pts.len().saturating_sub(1) { self.line(pts[k], pts[k + 1], c, w); } }
     /// Pixels a metre covers at the depth of `p`.
     fn px_per_m(&self, p: V3) -> f32 {
@@ -299,6 +305,7 @@ impl Pen<'_> {
         (self.rect.height() * 0.5) / (depth * (0.7854f32 / 2.0).tan())
     }
     fn dot(&self, at: V3, r_m: f32, c: Color32) {
+        let at = self.tp(at);
         if let Some(x) = self.cam.project(at, self.rect) { let r = (r_m * self.px_per_m(at)).clamp(3.0, 24.0); self.p.circle_filled(x, r, alpha(c, 235)); self.p.circle_stroke(x, r, Stroke::new(1.0, Color32::from_black_alpha(120))); }
     }
     fn box_(&self, at: V3, half: V3, rot: Option<V3>, c: Color32, w: f32) {
@@ -330,10 +337,12 @@ impl Pen<'_> {
 }
 
 pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Show, cx: &Cx) {
-    let pen = Pen { p, cam, rect };
+    let pen = Pen { p, cam, rect, xf: std::cell::Cell::new(IDENT) };
     let white = Color32::WHITE;
+    let bm = |b: &str| cx.bodies.get(b).copied().unwrap_or(IDENT);
     for (bi, b) in item["body"].as_array().into_iter().flatten().enumerate() {
         let sel = cx.is("body", bi);
+        pen.xf.set(bm(b["name"].as_str().unwrap_or("")));
         let col = if sel { white } else { hex(BODY_COLORS[bi % BODY_COLORS.len()]) };
         for sh in b["shape"].as_array().into_iter().flatten().filter(|_| show.boxes) {
             let at = v3(&sh["at"]).unwrap_or([0.0; 3]);
@@ -348,12 +357,14 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
         }
         if let Some(c) = v3(&b["center_of_mass"]).filter(|_| show.boxes) { pen.dot(c, 0.12, hex(0xff4fa0)); }
     }
+    pen.xf.set(IDENT);
     let sel_ji = cx.hl.and_then(|(t, i)| joint_of(item, t, i));
     // joints: the pivot, and the line a hinge turns about or a slider runs along
     let rams = item["ram"].as_array().cloned().unwrap_or_default();
     let driven = |key: &str| rams.iter().any(|r| r["joint"] == key);
     for (ji, j) in item["joint"].as_array().into_iter().flatten().enumerate() {
         let Some(at) = v3(&j["at"]) else { continue };
+        pen.xf.set(bm(j["parent"].as_str().unwrap_or("")));
         let sel = sel_ji == Some(ji);
         let name = j["name"].as_str().unwrap_or("");
         if show.joints {
@@ -397,6 +408,7 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
             _ => {}
         }
     }
+    pen.xf.set(IDENT);
     // rams: each pinned at both ends (green = barrel's pin, red = rod's pin), the barrel a thick shaft reaching from its pin, the rod a thinner one from its
     // pin, and a thin line between the pins
     if show.rams {
@@ -427,14 +439,18 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
     let wh = &item["wheels"];
     let (wr, ww) = (wh["radius"].as_f64().unwrap_or(0.5) as f32, wh["width"].as_f64().unwrap_or(0.3) as f32);
     for a in item["axle"].as_array().into_iter().flatten().filter(|_| show.wheels) {
+        pen.xf.set(bm(a["body"].as_str().unwrap_or("")));
         let tr = a["track"].as_f64().unwrap_or(2.0) as f32 / 2.0;
         for sx in [1.0f32, -1.0] { pen.wheel([sx * tr, a["y"].as_f64().unwrap_or(0.5) as f32, a["z"].as_f64().unwrap_or(0.0) as f32], wr, ww, hex(0x4fb89a)); }
     }
-    for (i, s) in item["seat"].as_array().into_iter().flatten().enumerate().filter(|_| show.points) { if let Some(e) = v3(&s["eye"]) { pen.dot(e, 0.16, if cx.is("seat", i) { white } else { hex(0xffe066) }); } }
-    for (i, h) in item["hitch"].as_array().into_iter().flatten().enumerate().filter(|_| show.points) { if let Some(e) = v3(&h["at"]) { pen.dot(e, 0.13, if cx.is("hitch", i) { white } else { hex(0x66e0a3) }); } }
-    if let Some(ji) = sel_ji { if show.joints || show.rams { draw_handles(p, cam, rect, &joint_handles(item, ji), cx.hot_handle); } }
+    pen.xf.set(IDENT);
+    for (i, s) in item["seat"].as_array().into_iter().flatten().enumerate().filter(|_| show.points) { pen.xf.set(bm(s["body"].as_str().unwrap_or(""))); if let Some(e) = v3(&s["eye"]) { pen.dot(e, 0.16, if cx.is("seat", i) { white } else { hex(0xffe066) }); } }
+    for (i, h) in item["hitch"].as_array().into_iter().flatten().enumerate().filter(|_| show.points) { pen.xf.set(bm(h["body"].as_str().unwrap_or(""))); if let Some(e) = v3(&h["at"]) { pen.dot(e, 0.13, if cx.is("hitch", i) { white } else { hex(0x66e0a3) }); } }
+    pen.xf.set(IDENT);
+    if let Some(ji) = sel_ji { if (show.joints || show.rams) && !cx.posed { draw_handles(p, cam, rect, &joint_handles(item, ji), cx.hot_handle); } }
     // tow points
     for (i, r) in item["recovery"].as_array().into_iter().flatten().enumerate().filter(|_| show.tow) {
+        pen.xf.set(bm(r["body"].as_str().unwrap_or("")));
         if let Some(at) = v3(&r["at"]) { pen.eye(at, r["side"].as_str().unwrap_or("front"), v3(&r["through"]).unwrap_or([0.0, 1.0, 0.0]), r["drawn"] != false, if cx.is("recovery", i) { white } else { hex(TOW_COLOR) }); }
     }
 }
@@ -511,12 +527,12 @@ mod tests {
         let mut none = Show::default(); none.boxes = false; none.joints = false; none.rams = false; none.wheels = false; none.points = false; none.tow = false; none.grid = false;
         let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(rect), ..Default::default() }, |ui| {
             let p = ui.painter().clone();
-            let cx = Cx { rig: &st.rig, objs: &sc.objects, hl: Some(("joint", 0)), hot_handle: None };
+            let cx = Cx { rig: &st.rig, objs: &sc.objects, hl: Some(("joint", 0)), hot_handle: None, bodies: &HashMap::new(), posed: false };
             draw(&p, &cam, rect, &st.project["item"], &Show::default(), &cx);
             draw(&p, &cam, rect, &st.project["item"], &none, &cx);
-            draw(&p, &cam, rect, &json!({}), &Show::default(), &Cx { rig: &Value::Null, objs: &[], hl: None, hot_handle: None });
+            draw(&p, &cam, rect, &json!({}), &Show::default(), &Cx { rig: &Value::Null, objs: &[], hl: None, hot_handle: None, bodies: &HashMap::new(), posed: false });
             // odd rows: a joint with no limits, a gimbal axis set by script, a tow point with nothing else
-            draw(&p, &cam, rect, &json!({"joint": [{"kind": "hinge", "at": [0, 1, 0]}, {"kind": "gimbal", "at": [0, 1, 0], "axes": [{"axis": [0, 1, 0], "set": true}, {"axis": [1, 0, 0], "min_deg": -10, "max_deg": 10, "name": "a"}]}], "recovery": [{"at": [0, 1, 0]}]}), &Show::default(), &Cx { rig: &Value::Null, objs: &[], hl: None, hot_handle: None });
+            draw(&p, &cam, rect, &json!({"joint": [{"kind": "hinge", "at": [0, 1, 0]}, {"kind": "gimbal", "at": [0, 1, 0], "axes": [{"axis": [0, 1, 0], "set": true}, {"axis": [1, 0, 0], "min_deg": -10, "max_deg": 10, "name": "a"}]}], "recovery": [{"at": [0, 1, 0]}]}), &Show::default(), &Cx { rig: &Value::Null, objs: &[], hl: None, hot_handle: None, bodies: &HashMap::new(), posed: false });
         });
         out.textures_delta.clear();
         assert!(st.project["item"]["body"].as_array().map_or(false, |a| !a.is_empty()));

@@ -107,6 +107,7 @@ impl Xf {
     pub fn mirrors(&self) -> bool { dot(cross(self.ax[0], self.ax[1]), self.ax[2]) < 0.0 }
 }
 
+#[derive(Clone, Debug)]
 pub struct Obj { pub name: String, pub parent: Option<String>, pub first: usize, pub count: usize, pub bbox: [V3; 2], pub origin: V3, pub aim: V3, pub len: f32 }
 
 /// What a ray found: the part, how far along the ray, and the surface's normal there (item frame).
@@ -197,13 +198,18 @@ impl Scene {
     pub fn pick_t(&self, o: V3, d: V3) -> Option<(usize, f32)> { self.pick_hit(o, d).map(|h| (h.obj, h.t)) }
 
     /// The nearest surface under a ray: part, distance and the face's normal.
-    pub fn pick_hit(&self, o: V3, d: V3) -> Option<Hit> {
+    pub fn pick_hit(&self, o: V3, d: V3) -> Option<Hit> { self.pick_hit_posed(o, d, None) }
+
+    /// The same, with each part posed by its matrix: the ray goes into the part's own frame, the normal comes back out.
+    pub fn pick_hit_posed(&self, o: V3, d: V3, mats: Option<&[super::pose::Mat]>) -> Option<Hit> {
         let mut best: Option<Hit> = None;
         for (oi, ob) in self.objects.iter().enumerate() {
+            let m = mats.and_then(|ms| ms.get(oi)).filter(|m| !super::pose::is_identity(m)).copied();
+            let (o, d) = match &m { Some(m) => { let inv = super::pose::inverse_rigid(m); (super::pose::point(&inv, o), super::pose::dir(&inv, d)) } None => (o, d) };
             if ob.count == 0 || !ray_box(o, d, ob.bbox) { continue; }
             for t in 0..ob.count / 3 {
                 let at = |j: usize| { let s = (ob.first + t * 3 + j) * 9; [self.soup[s], self.soup[s + 1], self.soup[s + 2]] };
-                if let Some(h) = ray_tri(o, d, at(0), at(1), at(2)) { if best.map_or(true, |b| h < b.t) { let s = (ob.first + t * 3) * 9; best = Some(Hit { obj: oi, t: h, normal: [self.soup[s + 3], self.soup[s + 4], self.soup[s + 5]] }); } }
+                if let Some(h) = ray_tri(o, d, at(0), at(1), at(2)) { if best.map_or(true, |b| h < b.t) { let s = (ob.first + t * 3) * 9; let n = [self.soup[s + 3], self.soup[s + 4], self.soup[s + 5]]; best = Some(Hit { obj: oi, t: h, normal: m.map_or(n, |m| super::pose::dir(&m, n)) }); } }
             }
         }
         best
@@ -241,8 +247,9 @@ fn ray_tri(o: V3, d: V3, a: V3, b: V3, c: V3) -> Option<f32> {
 const VS: &str = "#version 140
 in vec3 aPos; in vec3 aNrm; in vec3 aCol;
 uniform mat4 uVP;
+uniform mat4 uModel;
 out vec3 vNrm; out vec3 vCol;
-void main(){ vNrm = aNrm; vCol = aCol; gl_Position = uVP * vec4(aPos, 1.0); }";
+void main(){ vNrm = mat3(uModel) * aNrm; vCol = aCol; gl_Position = uVP * uModel * vec4(aPos, 1.0); }";
 const FS: &str = "#version 140
 in vec3 vNrm; in vec3 vCol;
 uniform vec3 uLight; uniform vec3 uTint; uniform float uMix;
@@ -255,7 +262,8 @@ void main(){
 }";
 
 pub struct Gl { gl: Arc<glow::Context>, prog: glow::Program, vao: glow::VertexArray, vbo: glow::Buffer, nverts: i32 }
-pub struct Draw { pub vp: [f32; 16], pub light: V3, pub hi: Option<(usize, usize)>, pub upload: Option<Vec<f32>> }
+/// One frame of the 3D view. `models` (one matrix per part, in `ranges` order) poses the parts; None draws the model as modelled.
+pub struct Draw { pub vp: [f32; 16], pub light: V3, pub hi: Option<(usize, usize)>, pub hi_model: [f32; 16], pub upload: Option<Vec<f32>>, pub models: Option<Vec<[f32; 16]>>, pub ranges: Vec<(usize, usize)> }
 
 impl Gl {
     pub fn new(gl: Arc<glow::Context>) -> Result<Gl, String> {
@@ -304,8 +312,18 @@ impl Gl {
             gl.uniform_3_f32(gl.get_uniform_location(self.prog, "uTint").as_ref(), 0.18, 0.83, 0.63);
             gl.bind_vertex_array(Some(self.vao));
             gl.uniform_1_f32(gl.get_uniform_location(self.prog, "uMix").as_ref(), 0.0);
-            gl.draw_arrays(glow::TRIANGLES, 0, self.nverts);
+            let um = gl.get_uniform_location(self.prog, "uModel");
+            let ident: [f32; 16] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+            match &d.models {
+                Some(models) => for (i, (first, count)) in d.ranges.iter().enumerate() {
+                    if *count == 0 { continue; }
+                    gl.uniform_matrix_4_f32_slice(um.as_ref(), false, models.get(i).unwrap_or(&ident));
+                    gl.draw_arrays(glow::TRIANGLES, *first as i32, *count as i32);
+                },
+                None => { gl.uniform_matrix_4_f32_slice(um.as_ref(), false, &ident); gl.draw_arrays(glow::TRIANGLES, 0, self.nverts); }
+            }
             if let Some((first, count)) = d.hi {
+                gl.uniform_matrix_4_f32_slice(um.as_ref(), false, &d.hi_model);
                 gl.uniform_1_f32(gl.get_uniform_location(self.prog, "uMix").as_ref(), 0.55);
                 gl.draw_arrays(glow::TRIANGLES, first as i32, count as i32);
             }

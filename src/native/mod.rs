@@ -7,6 +7,7 @@ mod graph;
 mod groups;
 mod overlays;
 mod paint;
+mod pose;
 mod rams;
 mod theme;
 mod ui;
@@ -17,6 +18,7 @@ mod tests;
 use crate::server;
 use eframe::egui::{self, Align, Color32, CursorIcon, Layout, RichText, Sense, Stroke, ViewportCommand};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 use theme::*;
@@ -86,6 +88,8 @@ struct App {
     show: overlays::Show,
     pick: Option<forms::PickReq>,
     gview: graph::View,
+    pose: HashMap<String, f64>,
+    posed_mats: Vec<pose::Mat>,
     right_w: f32,
     prop_row: Option<(String, usize)>,
     pending_link: Option<PendingLink>,
@@ -108,7 +112,7 @@ impl App {
         let st = Arc::new(Mutex::new(crate::new_state()));
         let state = call(&st, Method::Get, "/api/state", &Value::Null).unwrap_or(Value::Null);
         App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: true,
-              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), right_w: 0.0, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
+              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), posed_mats: vec![], right_w: 0.0, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
     }
 
     // ---- state ----
@@ -147,6 +151,7 @@ impl App {
         self.undo.clear();
         self.redo.clear();
         self.gview = graph::View::default();
+        self.pose.clear();
         self.reload_scene(true);
         let (e, w) = self.counts();
         self.say(format!("Opened {}: {} parts, {} errors, {} warnings", self.name(), self.scene.objects.len(), e, w), e > 0);
@@ -554,6 +559,8 @@ impl App {
                         ui.add_space(2.0);
                     }
                     if let Some((right, i)) = jump { if right { self.rtab = i; } else { self.dtab = i; self.dock_open = true; } }
+                } else if self.ltab == 1 {
+                    self.pose_tab(ui);
                 } else if self.ltab == 2 {
                     ui.label(format!("  {} parts, {} triangles", self.scene.objects.len(), self.scene.soup.len() / 27));
                 }
@@ -644,6 +651,31 @@ impl App {
         egui::Area::new(egui::Id::new("toast")).anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -34.0)).order(egui::Order::Tooltip).show(ctx, |ui| {
             egui::Frame::new().fill(BG3).stroke(Stroke::new(1.0, if err { ERR } else { LINE2 })).corner_radius(6).inner_margin(egui::Margin::symmetric(12, 7)).show(ui, |ui| {
                 ui.label(RichText::new(msg).color(if err { ERR } else { FG }));
+            });
+        });
+    }
+
+    /// The Pose tab: a slider per joint axis. Nothing here is saved; it only shows how the machine moves.
+    fn pose_tab(&mut self, ui: &mut egui::Ui) {
+        let item = self.project()["item"].clone();
+        let axes = pose::pose_axes(&item);
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.add_space(8.0);
+            if ui.add_enabled(pose::is_posed(&self.pose), egui::Button::new("Rest pose").small()).on_hover_text("Put every joint back to 0").clicked() { self.pose.clear(); }
+            ui.label(RichText::new(if axes.is_empty() { "no joints yet" } else { "drag a slider to swing a joint" }).size(11.0).color(DIM));
+        });
+        egui::ScrollArea::vertical().id_salt("posebody").auto_shrink([false, false]).show(ui, |ui| {
+            egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 4)).show(ui, |ui| {
+                for a in &axes {
+                    let mut v = self.pose.get(&a.key).copied().unwrap_or(0.0);
+                    ui.label(RichText::new(&a.label).size(11.5).color(if v.abs() > 1e-9 { ACC } else { FG })).on_hover_text(format!("{} to {}{}", a.lo, a.hi, a.unit));
+                    ui.spacing_mut().slider_width = (ui.available_width() - 74.0).max(60.0);
+                    let r = ui.add(egui::Slider::new(&mut v, a.lo..=a.hi).suffix(a.unit).max_decimals(2).clamping(egui::SliderClamping::Always));
+                    if r.changed() { if v.abs() < 1e-9 { self.pose.remove(&a.key); } else { self.pose.insert(a.key.clone(), v); } }
+                    if r.double_clicked() { self.pose.remove(&a.key); }
+                    ui.add_space(4.0);
+                }
             });
         });
     }
@@ -920,8 +952,11 @@ impl App {
     /// and a tow point faces the way the surface does.
     fn apply_pick(&mut self, req: forms::PickReq, p: egui::Pos2, rect: egui::Rect) {
         let (o, d) = self.cam.ray(p, rect);
-        let Some(h) = self.scene.pick_hit(o, d) else { self.say("No part under that click: click on the model.", true); self.pick = Some(req); return; };
-        let pt = viewport::add(o, viewport::mul(d, h.t));
+        // posed, the click lands on the part as it stands now; the point is stored in the model's rest frame (the part's matrix undone)
+        let mats = if pose::is_posed(&self.pose) { Some(self.posed_mats.clone()) } else { None };
+        let Some(mut h) = self.scene.pick_hit_posed(o, d, mats.as_deref()) else { self.say("No part under that click: click on the model.", true); self.pick = Some(req); return; };
+        let mut pt = viewport::add(o, viewport::mul(d, h.t));
+        if let Some(m) = mats.as_ref().and_then(|ms| ms.get(h.obj)) { let inv = pose::inverse_rigid(m); pt = pose::point(&inv, pt); h.normal = pose::dir(&inv, h.normal); }
         let mut proj = self.project().clone();
         let body = body_of_part(&proj["item"], &self.scene.objects, h.obj);
         let r3 = |v: f32| (v as f64 * 1000.0).round() / 1000.0;
@@ -937,6 +972,16 @@ impl App {
     fn viewport(&mut self, ui: &mut egui::Ui, rect: egui::Rect, resp: &egui::Response) {
         let painter = ui.painter_at(rect);
         self.view_aspect = rect.width() / rect.height().max(1.0);
+        // the pose: where each body stands, each part's matrix, and the parts' origins as posed (the ram pins follow them)
+        let posed = pose::is_posed(&self.pose);
+        let (body_m, obj_m, posed_objs): (HashMap<String, pose::Mat>, Vec<pose::Mat>, Vec<viewport::Obj>) = if posed {
+            let item = &self.project()["item"];
+            let b = pose::body_mats(item, &self.pose);
+            let om = pose::object_mats(item, &self.project()["bind"], &self.scene.objects, &b);
+            let po = self.scene.objects.iter().enumerate().map(|(i, o)| viewport::Obj { origin: pose::point(&om[i], o.origin), aim: pose::dir(&om[i], o.aim), ..o.clone() }).collect();
+            (b, om, po)
+        } else { (HashMap::new(), vec![], vec![]) };
+        self.posed_mats = obj_m.clone();
         { let cols: Vec<viewport::V3> = self.scene.mats.iter().map(|m| paint::eff_color(self.project(), m)).collect(); self.scene.recolor(&cols); }
         let ctx = ui.ctx().clone();
         if let Some(req) = ctx.data_mut(|d| d.remove_temp::<forms::PickReq>(forms::pick_id())) { self.pick = Some(req); }
@@ -948,10 +993,10 @@ impl App {
         let mks = overlays::markers(&self.project()["item"], &self.show);
         let sel_ji = hl.as_ref().and_then(|(t, i)| overlays::joint_of(&self.project()["item"], t, *i));
         let sel_key: Option<(String, usize)> = match (&hl, sel_ji) { (Some((t, _)), Some(j)) if t != "joint" => Some(("joint".to_string(), j)), (Some((t, i)), _) => Some((t.clone(), *i)), _ => None };
-        let sel_marker = sel_key.as_ref().and_then(|(t, i)| mks.iter().find(|m| m.table == t.as_str() && m.index == *i)).cloned();
+        let sel_marker = sel_key.as_ref().filter(|_| !posed).and_then(|(t, i)| mks.iter().find(|m| m.table == t.as_str() && m.index == *i)).cloned();
         let ptr = ui.input(|i| i.pointer.hover_pos());
         // the selected joint's handles: the two ends of its travel and its axis
-        let handles = if self.show.joints || self.show.rams { sel_ji.map(|ji| overlays::joint_handles(&self.project()["item"], ji)).unwrap_or_default() } else { vec![] };
+        let handles = if (self.show.joints || self.show.rams) && !posed { sel_ji.map(|ji| overlays::joint_handles(&self.project()["item"], ji)).unwrap_or_default() } else { vec![] };
         let hover_h = match ptr { Some(p) if rect.contains(p) && self.gz.is_none() && self.jh.is_none() && self.pick.is_none() => overlays::handle_at(&handles, &self.cam, rect, p, 10.0), _ => None };
         self.hot_handle = self.jh.as_ref().and_then(|h| handles.iter().position(|x| x.kind == h.kind && x.joint == h.joint)).or(hover_h);
         if hover_h.is_some() { ctx.set_cursor_icon(CursorIcon::Grab); }
@@ -981,9 +1026,9 @@ impl App {
         if resp.clicked() {
             if let Some(p) = resp.interact_pointer_pos() {
                 if let Some(req) = self.pick.take() { self.apply_pick(req, p, rect); }
-                else if let Some(m) = overlays::marker_at(&overlays::markers(&self.project()["item"], &self.show), &self.cam, rect, p, 14.0) { self.select_marker(&ctx, m); }
-                else if let Some(ji) = (if self.show.rams { overlays::arc_hit(&self.project()["item"], &self.cam, rect, p, 8.0) } else { None }) { self.select_marker(&ctx, overlays::Marker { table: "joint", index: ji, at: [0.0; 3] }); }
-                else { let (o, d) = self.cam.ray(p, rect); self.sel = self.scene.pick(o, d); if self.sel.is_some() { self.prop_row = None; } }
+                else if let Some(m) = (if posed { None } else { overlays::marker_at(&overlays::markers(&self.project()["item"], &self.show), &self.cam, rect, p, 14.0) })  { self.select_marker(&ctx, m); }
+                else if let Some(ji) = (if self.show.rams && !posed { overlays::arc_hit(&self.project()["item"], &self.cam, rect, p, 8.0) } else { None }) { self.select_marker(&ctx, overlays::Marker { table: "joint", index: ji, at: [0.0; 3] }); }
+                else { let (o, d) = self.cam.ray(p, rect); self.sel = self.scene.pick_hit_posed(o, d, if posed { Some(&obj_m) } else { None }).map(|h| h.obj); if self.sel.is_some() { self.prop_row = None; } }
             }
         }
         // the scene
@@ -992,7 +1037,7 @@ impl App {
         let light = viewport::add(viewport::sub(viewport::mul(r, 0.5), f), viewport::mul(u, 0.9));
         let upload = if self.uploaded != self.scene.generation { self.uploaded = self.scene.generation; Some(self.scene.soup.clone()) } else { None };
         let hi = self.sel.and_then(|i| self.scene.objects.get(i)).map(|o| (o.first, o.count));
-        painter.add(viewport::callback(rect, self.gl.clone(), viewport::Draw { vp: self.cam.view_proj(rect.width() / rect.height().max(1.0)), light, hi, upload }));
+        painter.add(viewport::callback(rect, self.gl.clone(), viewport::Draw { vp: self.cam.view_proj(rect.width() / rect.height().max(1.0)), light, hi, hi_model: self.sel.and_then(|i| obj_m.get(i).copied()).unwrap_or(pose::IDENT), upload, models: if posed { Some(obj_m.clone()) } else { None }, ranges: self.scene.objects.iter().map(|o| (o.first, o.count)).collect() }));
         // ground grid and the axes through the origin
         let line = |a: viewport::V3, b: viewport::V3, c: Color32, w: f32| if let (Some(p), Some(q)) = (self.cam.project(a, rect), self.cam.project(b, rect)) { painter.line_segment([p, q], Stroke::new(w, c)); };
         if self.show.grid {
@@ -1005,7 +1050,7 @@ impl App {
         line([0.0; 3], [0.0, 1.5, 0.0], hex(0x5599ff), 2.0);
         line([0.0; 3], [0.0, 0.0, 1.5], hex(0x55dd66), 2.0);
         }
-        { let cx = overlays::Cx { rig: &self.state["rig"], objs: &self.scene.objects, hl: hl.as_ref().map(|(t, i)| (t.as_str(), *i)), hot_handle: self.hot_handle };
+        { let cx = overlays::Cx { rig: &self.state["rig"], objs: if posed { &posed_objs } else { &self.scene.objects }, bodies: &body_m, posed, hl: hl.as_ref().map(|(t, i)| (t.as_str(), *i)), hot_handle: self.hot_handle };
           overlays::draw(&painter, &self.cam, rect, &self.project()["item"], &self.show, &cx); }
         if let Some(m) = &sel_marker { overlays::draw_gizmo(&painter, &self.cam, rect, m.at, self.gz.as_ref().map(|g| g.axis).or(hover_axis)); }
         if let Some(req) = &self.pick {
@@ -1023,6 +1068,7 @@ impl App {
         let (parts, tris) = (self.scene.objects.len(), self.scene.soup.len() / 27);
         if parts > 0 { painter.text(egui::pos2(rect.left() + 12.0, rect.top() + 10.0), egui::Align2::LEFT_TOP, format!("{} parts · {} triangles", parts, tris), egui::FontId::proportional(11.5), DIM); }
         let mut y = rect.top() + 27.0;
+        if posed { painter.text(egui::pos2(rect.left() + 12.0, y), egui::Align2::LEFT_TOP, "Posed (Rest pose in the Pose tab)", egui::FontId::proportional(11.5), ACC); y += 16.0; }
         if let Some(o) = self.sel.and_then(|i| self.scene.objects.get(i)) { painter.text(egui::pos2(rect.left() + 12.0, y), egui::Align2::LEFT_TOP, &o.name, egui::FontId::proportional(12.5), ACC); y += 17.0; }
         let mut x = rect.left() + 12.0;
         for (t, col) in [("x left", hex(0xff5555)), ("y up", hex(0x5599ff)), ("z front", hex(0x55dd66))] {

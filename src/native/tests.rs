@@ -421,3 +421,44 @@ fn the_excavators_five_rams_have_pins_and_shafts() {
         assert!(r.blen > 0.05 && r.blen <= dist + 1e-4 && r.rlen > 0.05 && r.rlen <= dist + 1e-4, "{:?}", r);
     }
 }
+
+// ---- posing ----
+use super::pose;
+
+/// A part posed by a turn is picked where it stands now, not where it was modelled; the normal comes back in the world frame.
+#[test]
+fn picking_follows_a_posed_part() {
+    let Some(sc) = backhoe() else { return };
+    let b = sc.bounds.unwrap();
+    let top = [(b[0][0] + b[1][0]) / 2.0, b[1][1] + 2.0, (b[0][2] + b[1][2]) / 2.0];
+    let rest = sc.pick_hit(top, [0.0, -1.0, 0.0]).expect("rest hit");
+    // pose every part by a quarter turn about the vertical through the model's centre: the hit moves with it
+    let c = [(b[0][0] + b[1][0]) / 2.0, 0.0, (b[0][2] + b[1][2]) / 2.0];
+    let m = pose::rotate_about([0.0, 1.0, 0.0], 90.0, c);
+    let mats = vec![m; sc.objects.len()];
+    let p = pose::point(&m, add(top, mul([0.0, -1.0, 0.0], rest.t)));
+    let o2 = add(p, [0.0, 5.0, 0.0]);
+    let posed = sc.pick_hit_posed(o2, [0.0, -1.0, 0.0], Some(&mats)).expect("posed hit");
+    assert!((posed.t - 5.0).abs() < 2e-2, "the surface is where the pose put it: t = {}", posed.t);
+    assert!(posed.normal[1] > 0.5, "a roof still faces up after a turn about the vertical: {:?}", posed.normal);
+    // and with no matrices it is the plain pick
+    assert_eq!(sc.pick_hit_posed(top, [0.0, -1.0, 0.0], None).unwrap().obj, rest.obj);
+}
+
+/// The backhoe's boom turned by its own limit moves the parts that ride it and nothing that rides the chassis.
+#[test]
+fn a_posed_backhoe_moves_the_parts_on_the_swung_body() {
+    let Some(sc) = backhoe() else { return };
+    let Some((proj, _)) = backhoe_project() else { return };
+    let item = &proj["item"];
+    let axes = pose::pose_axes(item);
+    assert!(axes.len() >= 5, "the backhoe has joints to pose");
+    let a = axes.iter().find(|a| a.key == "boom").or(axes.first()).unwrap();
+    let pose_map = std::collections::HashMap::from([(a.key.clone(), a.hi * 0.7)]);
+    let bodies = pose::body_mats(item, &pose_map);
+    let mats = pose::object_mats(item, &proj["bind"], &sc.objects, &bodies);
+    let moved = mats.iter().filter(|m| !pose::is_identity(m)).count();
+    assert!(moved > 0 && moved < mats.len(), "some parts move ({}), the chassis's do not ({} parts)", moved, mats.len());
+    let root = item["body"][0]["name"].as_str().unwrap();
+    assert!(pose::is_identity(&bodies[root]));
+}
