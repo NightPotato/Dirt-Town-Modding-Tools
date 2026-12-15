@@ -107,7 +107,7 @@ impl Xf {
     pub fn mirrors(&self) -> bool { dot(cross(self.ax[0], self.ax[1]), self.ax[2]) < 0.0 }
 }
 
-pub struct Obj { pub name: String, pub parent: Option<String>, pub first: usize, pub count: usize, pub bbox: [V3; 2], pub origin: V3 }
+pub struct Obj { pub name: String, pub parent: Option<String>, pub first: usize, pub count: usize, pub bbox: [V3; 2], pub origin: V3, pub aim: V3, pub len: f32 }
 
 /// What a ray found: the part, how far along the ray, and the surface's normal there (item frame).
 #[derive(Clone, Copy, Debug)]
@@ -168,7 +168,10 @@ impl Scene {
             if let Some(t) = &xf { let (p, q) = (t.point(bb[0]), t.point(bb[1])); bb = [[0, 1, 2].map(|a| p[a].min(q[a])), [0, 1, 2].map(|a| p[a].max(q[a]))]; }
             if count > 0 { for a in 0..3 { lo[a] = lo[a].min(bb[0][a]); hi[a] = hi[a].max(bb[1][a]); } }
             let origin = v3_of(&o["origin"]).map(|p| xf.map_or(p, |t| t.point(p))).unwrap_or([(bb[0][0] + bb[1][0]) / 2.0, (bb[0][1] + bb[1][1]) / 2.0, (bb[0][2] + bb[1][2]) / 2.0]);
-            out.objects.push(Obj { name: o["name"].as_str().unwrap_or("").to_string(), parent: o["parent"].as_str().map(|s| s.to_string()), first, count, bbox: bb, origin });
+            // the way the game aims a part is its own +z, turned by the part's rotation; its length is its extent along that
+            let aim = { let r = o["rot"].as_array().filter(|a| a.len() == 9); let a = r.map_or([0.0, 0.0, 1.0], |a| [a[2].as_f64().unwrap_or(0.0) as f32, a[5].as_f64().unwrap_or(0.0) as f32, a[8].as_f64().unwrap_or(1.0) as f32]); norm(xf.map_or(a, |t| t.lin(a))) };
+            let len = { let l = &o["lbox"]; let lz = l[1][2].as_f64().zip(l[0][2].as_f64()).map(|(h, lo)| (h - lo) as f32).filter(|v| v.is_finite() && *v > 0.0 && *v < 1e6); lz.unwrap_or_else(|| (0..3).map(|i| aim[i].abs() * (bb[1][i] - bb[0][i])).sum()) };
+            out.objects.push(Obj { name: o["name"].as_str().unwrap_or("").to_string(), parent: o["parent"].as_str().map(|s| s.to_string()), first, count, bbox: bb, origin, aim, len });
         }
         if lo[0] < hi[0] { out.bounds = Some([lo, hi]); }
         out

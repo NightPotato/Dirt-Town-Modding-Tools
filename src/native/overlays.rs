@@ -243,6 +243,40 @@ pub fn snap_axis(cam: &Camera, rect: Rect, at: V3, pt: Pos2) -> Option<V3> {
     best.map(|b| b.1)
 }
 
+/// A hydraulic ram as the rig describes it: the barrel part pinned at `b`, the rod part pinned at `e`, and how far each reaches toward the other.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RamGeom { pub barrel: String, pub rod: String, pub b: V3, pub e: V3, pub blen: f32, pub rlen: f32 }
+
+/// Every ram of the rig file: `[[pinned_ram]]` rows (barrel and rod parts, each pinned at its own origin, looking at the other's) and `[[cylinder]]`
+/// rows (`base` and `end` parts are the pins, `barrel` and `shaft` the parts drawn between them, `barrel_length_m` how long the barrel is).
+pub fn ram_geometry(rig: &Value, objs: &[Obj]) -> Vec<RamGeom> {
+    let find = |n: &str| objs.iter().find(|o| o.name == n);
+    let mut out = vec![];
+    let mut push = |barrel: &str, rod: &str, pb: Option<&Obj>, pe: Option<&Obj>, bpart: Option<&Obj>, rpart: Option<&Obj>, blen_fixed: Option<f32>| {
+        let (Some(pb), Some(pe)) = (pb, pe) else { return };
+        let dist = dot(sub(pe.origin, pb.origin), sub(pe.origin, pb.origin)).sqrt();
+        if dist < 1e-5 { return; }
+        let blen = blen_fixed.or(bpart.map(|o| o.len)).filter(|l| *l > 1e-4).unwrap_or(dist * 0.5).min(dist);
+        let rlen = rpart.map(|o| o.len).filter(|l| *l > 1e-4).unwrap_or((dist - blen).max(dist * 0.4)).min(dist);
+        out.push(RamGeom { barrel: barrel.into(), rod: rod.into(), b: pb.origin, e: pe.origin, blen, rlen });
+    };
+    for r in rig["pinned_ram"].as_array().into_iter().flatten() {
+        let (b, d) = (r["barrel"].as_str().unwrap_or(""), r["rod"].as_str().unwrap_or(""));
+        push(b, d, find(b), find(d), find(b), find(d), None);
+    }
+    for r in rig["cylinder"].as_array().into_iter().flatten() {
+        let (base, end) = (r["base"].as_str().unwrap_or(""), r["end"].as_str().unwrap_or(""));
+        let (b, s) = (r["barrel"].as_str().unwrap_or(base), r["shaft"].as_str().unwrap_or(end));
+        push(base, end, find(base), find(end), find(b), find(s), r["barrel_length_m"].as_f64().map(|v| v as f32));
+    }
+    out
+}
+
+/// The part pins of every ram (name, place): what a click in the view can pick.
+pub fn ram_pins(rig: &Value, objs: &[Obj]) -> Vec<(String, V3)> {
+    ram_geometry(rig, objs).into_iter().flat_map(|g| [(g.barrel, g.b), (g.rod, g.e)]).collect()
+}
+
 pub struct Pen<'a> { p: &'a egui::Painter, cam: &'a Camera, rect: Rect }
 impl Pen<'_> {
     /// An arrowhead at `to`, pointing from `from` (drawn in screen space, a fixed size).
@@ -363,15 +397,19 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
             _ => {}
         }
     }
-    // rams: the rig's cylinders stand between two parts' pins (green = base, red = end)
+    // rams: each pinned at both ends (green = barrel's pin, red = rod's pin), the barrel a thick shaft reaching from its pin, the rod a thinner one from its
+    // pin, and a thin line between the pins
     if show.rams {
-        let origin = |n: &str| cx.objs.iter().find(|o| o.name == n).map(|o| o.origin);
-        for r in cx.rig["cylinder"].as_array().into_iter().flatten() {
-            let (Some(b), Some(e)) = (r["base"].as_str().and_then(origin), r["end"].as_str().and_then(origin)) else { continue };
-            pen.line(b, e, hex(0xffe14d), 2.5);
-            pen.dot(b, 0.07, hex(0x4dff88));
-            pen.dot(e, 0.07, hex(0xff4d4d));
-            if let (Some(bn), Some(en)) = (r["base"].as_str(), r["end"].as_str()) { pen.label(b, bn, alpha(hex(0x4dff88), 200), egui::vec2(8.0, -5.0)); pen.label(e, en, alpha(hex(0xff4d4d), 200), egui::vec2(8.0, -5.0)); }
+        for g in ram_geometry(cx.rig, cx.objs) {
+            let d = norm(sub(g.e, g.b));
+            pen.line(g.b, g.e, alpha(hex(0xffe14d), 150), 1.0);
+            let (wb, wr) = (pen.px_per_m(g.b) * 0.075, pen.px_per_m(g.e) * 0.045);
+            pen.line(g.b, add(g.b, mul(d, g.blen)), alpha(hex(0xaab4c4), 230), wb.clamp(3.0, 12.0));
+            pen.line(g.e, sub(g.e, mul(d, g.rlen)), alpha(hex(0xf2f4f8), 245), wr.clamp(2.0, 8.0));
+            pen.dot(g.b, 0.07, hex(0x4dff88));
+            pen.dot(g.e, 0.07, hex(0xff4d4d));
+            pen.label(g.b, &g.barrel, alpha(hex(0x4dff88), 210), egui::vec2(8.0, -5.0));
+            pen.label(g.e, &g.rod, alpha(hex(0xff4d4d), 210), egui::vec2(8.0, -5.0));
         }
     }
     // the track pair stands under the root: a row of stations each side, about z = 0

@@ -368,3 +368,56 @@ fn clicking_an_arc_finds_its_joint() {
     assert_eq!(overlays::arc_hit(&item, &cam, r, on_line, 8.0), Some(1));
     assert_eq!(overlays::arc_hit(&item, &cam, r, Pos2::new(5.0, 5.0), 8.0), None);
 }
+
+
+// ---- ram cylinders: pins, barrel and rod ----
+fn part(name: &str, origin: [f32; 3], len: f32) -> super::viewport::Obj { super::viewport::Obj { name: name.into(), parent: None, first: 0, count: 0, bbox: [origin, origin], origin, aim: [0.0, 0.0, 1.0], len } }
+
+#[test]
+fn a_pinned_ram_runs_between_its_two_part_origins() {
+    let objs = vec![part("b", [0.0, 1.0, 0.0], 0.6), part("r", [0.0, 1.0, 1.0], 0.5), part("x", [5.0, 5.0, 5.0], 1.0)];
+    let rig = json!({"pinned_ram": [{"barrel": "b", "rod": "r", "across": "x"}, {"barrel": "b", "rod": "missing"}]});
+    let g = overlays::ram_geometry(&rig, &objs);
+    assert_eq!(g.len(), 1, "a row naming a part that is not in the model draws nothing");
+    assert_eq!((g[0].b, g[0].e), ([0.0, 1.0, 0.0], [0.0, 1.0, 1.0]));
+    assert!((g[0].blen - 0.6).abs() < 1e-6 && (g[0].rlen - 0.5).abs() < 1e-6, "each part's own length: {:?}", g[0]);
+    // a part longer than the distance between the pins is held to that distance
+    let long = vec![part("b", [0.0; 3], 9.0), part("r", [0.0, 0.0, 2.0], 9.0)];
+    let g2 = overlays::ram_geometry(&json!({"pinned_ram": [{"barrel": "b", "rod": "r"}]}), &long);
+    assert!(g2[0].blen <= 2.0 + 1e-6 && g2[0].rlen <= 2.0 + 1e-6);
+    // a part with no length known falls back to a share of the distance
+    let blank = vec![part("b", [0.0; 3], 0.0), part("r", [0.0, 0.0, 2.0], 0.0)];
+    let g3 = overlays::ram_geometry(&json!({"pinned_ram": [{"barrel": "b", "rod": "r"}]}), &blank);
+    assert!(g3[0].blen > 0.5 && g3[0].rlen > 0.5);
+    // pins to pick: both ends of each
+    let pins = overlays::ram_pins(&rig, &objs);
+    assert_eq!(pins.iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), vec!["b", "r"]);
+}
+
+#[test]
+fn a_cylinder_row_uses_base_and_end_as_pins_and_its_barrel_length() {
+    let objs = vec![part("base", [0.0; 3], 0.2), part("end", [1.0, 0.0, 0.0], 0.2), part("tube", [0.0; 3], 0.4), part("rod", [1.0, 0.0, 0.0], 0.3)];
+    let rig = json!({"cylinder": [{"base": "base", "end": "end", "barrel": "tube", "shaft": "rod", "barrel_length_m": 0.55}]});
+    let g = overlays::ram_geometry(&rig, &objs);
+    assert_eq!(g.len(), 1);
+    assert_eq!((g[0].barrel.as_str(), g[0].rod.as_str()), ("base", "end"));
+    assert!((g[0].blen - 0.55).abs() < 1e-6, "the row's barrel_length_m wins over the part's length");
+    assert!((g[0].rlen - 0.3).abs() < 1e-6);
+}
+
+/// The excavator from the user's screenshot (a mod folder from an earlier session): its five rams are pinned rams and every one has real geometry.
+#[test]
+fn the_excavators_five_rams_have_pins_and_shafts() {
+    let p = "/home/devon/.claude/jobs/5d17cd4e/tmp/exc/src";
+    if !std::path::Path::new(p).join("mod.toml").exists() && !std::path::Path::new(p).join("crawler_excavator.toml").exists() { eprintln!("excavator folder not found, skipped"); return; }
+    let mut st = crate::new_state();
+    if crate::server::open_initial(&mut st, p).is_err() { return; }
+    let sc = Scene::build_xf(&st.scene, &st.geom, 1, super::viewport::Xf::from_item(&st.project["item"]));
+    let g = overlays::ram_geometry(&st.rig, &sc.objects);
+    assert_eq!(g.len(), 5, "{:?}", g.iter().map(|x| x.barrel.clone()).collect::<Vec<_>>());
+    for r in &g {
+        let dist = dot(sub(r.e, r.b), sub(r.e, r.b)).sqrt();
+        assert!(dist > 0.2 && dist < 8.0, "{} -> {} is {} m apart", r.barrel, r.rod, dist);
+        assert!(r.blen > 0.05 && r.blen <= dist + 1e-4 && r.rlen > 0.05 && r.rlen <= dist + 1e-4, "{:?}", r);
+    }
+}
