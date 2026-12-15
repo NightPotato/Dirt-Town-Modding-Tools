@@ -20,6 +20,7 @@ export DISPLAY="$disp"
 while [ $# -gt 0 ]; do
   case "$1" in
     click)  xdotool mousemove "$2" "$3"; sleep 0.3; xdotool click 1; shift 3 ;;
+    rclick) xdotool mousemove "$2" "$3"; sleep 0.3; xdotool click 3; shift 3 ;;
     dclick) xdotool mousemove "$2" "$3"; sleep 0.3; xdotool click --repeat 2 --delay 80 1; shift 3 ;;
     type)   xdotool type --delay 40 "$2"; shift 2 ;;
     key)    xdotool key "$2"; shift 2 ;;

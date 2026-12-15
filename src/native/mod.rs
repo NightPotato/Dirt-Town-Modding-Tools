@@ -42,6 +42,9 @@ pub fn run(file: Option<String>) -> Result<(), String> {
 #[derive(Clone, Debug)]
 struct Gz { table: &'static str, index: usize, axis: usize, start: viewport::V3, t0: f32 }
 
+/// A connection the user dragged in the graph that fits more than one input: the choices wait in a small window.
+struct PendingLink { at: egui::Pos2, title: String, cands: Vec<graph::Cand> }
+
 /// One request to the backend, in-process: the JSON the web UI used to fetch over HTTP.
 pub fn call(st: &Mutex<server::State>, m: Method, url: &str, body: &Value) -> Result<Value, String> {
     let bytes = if body.is_null() { vec![] } else { serde_json::to_vec(body).unwrap_or_default() };
@@ -82,6 +85,7 @@ struct App {
     show: overlays::Show,
     pick: Option<forms::PickReq>,
     gview: graph::View,
+    pending_link: Option<PendingLink>,
     gz: Option<Gz>,
     view_aspect: f32,
     want_frame: bool,
@@ -99,7 +103,7 @@ impl App {
         let st = Arc::new(Mutex::new(crate::new_state()));
         let state = call(&st, Method::Get, "/api/state", &Value::Null).unwrap_or(Value::Null);
         App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: true,
-              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, gview: graph::View::default(), gz: None, view_aspect: 1.6, want_frame: false }
+              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, gview: graph::View::default(), pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
     }
 
     // ---- state ----
@@ -287,6 +291,7 @@ impl eframe::App for App {
         });
 
         self.dialogs(ctx);
+        self.link_window(ctx);
         self.toast(ctx);
     }
 }
@@ -666,8 +671,33 @@ impl App {
             self.gview.pan = (rect.size() - (hi - lo) * z) / 2.0 - lo.to_vec2() * z;
             self.gview.fitted = true;
         }
-        let acts = graph::show(ui, rect, &g, &pos, &mut self.gview);
+        let build = if self.project()["branch"] == "stable" { "stable" } else { "staging2" };
+        let lacks = forms::Branch { profile: &self.schema["branches"][build] };
+        let addable: Vec<String> = graph::ADD.iter().flat_map(|(_, ts)| ts.iter()).filter(|t| !self.schema["tables"][**t].is_null() && !lacks.table_lacks(t)).map(|t| t.to_string()).collect();
+        let acts = graph::show(ui, rect, &g, &pos, &mut self.gview, &addable);
         for a in acts { self.graph_act(&ctx, a); }
+    }
+
+    /// The window that asks which input a dragged connection should set.
+    fn link_window(&mut self, ctx: &egui::Context) {
+        let Some(p) = &self.pending_link else { return };
+        let mut chosen: Option<usize> = None;
+        let mut close = false;
+        egui::Window::new(p.title.clone()).id(egui::Id::new("link-window")).fixed_pos(p.at).collapsible(false).resizable(false).show(ctx, |ui| {
+            for (i, c) in p.cands.iter().enumerate() {
+                if ui.button(format!("{}{}", if c.cur { "• " } else { "" }, c.label)).clicked() { chosen = Some(i); }
+            }
+            ui.add_space(2.0);
+            if ui.button("Cancel").clicked() { close = true; }
+        });
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) { close = true; }
+        if let Some(i) = chosen {
+            let c = self.pending_link.take().unwrap().cands[i].clone();
+            let mut proj = self.project().clone();
+            graph::apply_cand(&mut proj["item"], &c);
+            self.commit(proj);
+            self.say(format!("Connected: {}", c.label), false);
+        } else if close { self.pending_link = None; }
     }
 
     /// Carry out what the graph canvas asked for, through `commit` (so each is undoable, and a drag is one step).
@@ -681,6 +711,30 @@ impl App {
             graph::Act::Move(key, p) => graph::set_pos(&mut proj, &key, p),
             graph::Act::PutBack(key) => { if let Some(o) = proj["graphPos"].as_object_mut() { o.remove(&key); } }
             graph::Act::AutoLayout => { if let Some(o) = proj.as_object_mut() { o.remove("graphPos"); } self.gview.fitted = false; }
+            graph::Act::Link { from, to, at } => {
+                let g = graph::graph_model(&proj["item"], &self.schema);
+                let (Some(src), Some(dst)) = (g.node(&from).cloned(), g.node(&to).cloned()) else { return };
+                let cands = graph::link_candidates(&proj["item"], &self.schema, &src, &dst);
+                if cands.is_empty() { self.say(format!("{} has no input that takes {}.", dst.name, src.name), true); return; }
+                self.pending_link = Some(PendingLink { at, title: format!("Connect {} → {}", src.name, dst.name), cands });
+                return;
+            }
+            graph::Act::AddNode(table, p) => {
+                let parts: Vec<String> = self.scene.objects.iter().map(|o| o.name.clone()).collect();
+                let refs = forms::Refs::new(&proj["item"], &self.schema, parts);
+                let existing = proj["item"][table.as_str()].as_array().cloned().unwrap_or_default();
+                let row = forms::new_row(&table, &self.schema["tables"][table.as_str()], &existing, &proj["item"], &refs);
+                if !proj["item"].is_object() { proj["item"] = json!({}); }
+                let arr = proj["item"].as_object_mut().unwrap().entry(table.clone()).or_insert_with(|| json!([])).as_array_mut().unwrap();
+                arr.push(row.clone());
+                let n = arr.len();
+                let name = row["name"].as_str().filter(|s| !s.is_empty()).map(String::from).unwrap_or_else(|| format!("{}{}", table, if n > 1 { n.to_string() } else { String::new() }));
+                let key = format!("{}:{}", table, name);
+                graph::set_pos(&mut proj, &key, p);
+                self.commit(proj);
+                if let Some((t, i)) = graph::row_of(&self.project()["item"], &key) { self.select_marker(ctx, overlays::Marker { table: t, index: i, at: [0.0; 3] }); }
+                return;
+            }
             graph::Act::Disconnect { to, field } => {
                 if !graph::clear_field(&mut proj["item"], &to, &field) { return; }
                 self.say(format!("Cleared {} on {}.", field, to.split(':').nth(1).unwrap_or(&to)), false);

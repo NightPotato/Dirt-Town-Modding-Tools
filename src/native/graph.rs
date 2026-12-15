@@ -151,11 +151,11 @@ pub fn layout(g: &Graph, graph_pos: &Value) -> HashMap<String, Pos2> {
 
 /// What the canvas asks the app to do.
 #[derive(Debug)]
-pub enum Act { Select(String), Move(String, Pos2), PutBack(String), Disconnect { to: String, field: String }, AutoLayout }
+pub enum Act { Select(String), Move(String, Pos2), PutBack(String), Disconnect { to: String, field: String }, AutoLayout, Link { from: String, to: String, at: Pos2 }, AddNode(String, Pos2) }
 
 /// The canvas's own state: pan, zoom, the selected node, and a node being dragged.
-pub struct View { pub pan: Vec2, pub zoom: f32, pub sel: Option<String>, drag: Option<(String, Vec2)>, pub fitted: bool }
-impl Default for View { fn default() -> Self { View { pan: Vec2::new(10.0, 6.0), zoom: 1.0, sel: None, drag: None, fitted: false } } }
+pub struct View { pub pan: Vec2, pub zoom: f32, pub sel: Option<String>, drag: Option<(String, Vec2)>, pub fitted: bool, link: Option<(String, bool)>, ctx_pos: Pos2 }
+impl Default for View { fn default() -> Self { View { pan: Vec2::new(10.0, 6.0), zoom: 1.0, sel: None, drag: None, fitted: false, link: None, ctx_pos: Pos2::ZERO } } }
 
 fn bezier(p0: Pos2, p1: Pos2, p2: Pos2, p3: Pos2, n: usize) -> Vec<Pos2> {
     (0..=n).map(|i| { let t = i as f32 / n as f32; let u = 1.0 - t; Pos2::new(u * u * u * p0.x + 3.0 * u * u * t * p1.x + 3.0 * u * t * t * p2.x + t * t * t * p3.x, u * u * u * p0.y + 3.0 * u * u * t * p1.y + 3.0 * u * t * t * p2.y + t * t * t * p3.y) }).collect()
@@ -166,7 +166,7 @@ fn dist_to_poly(pts: &[Pos2], p: Pos2) -> f32 {
 }
 
 /// Draw the graph into `rect` and return what the user did.
-pub fn show(ui: &mut egui::Ui, rect: Rect, g: &Graph, pos: &HashMap<String, Pos2>, v: &mut View) -> Vec<Act> {
+pub fn show(ui: &mut egui::Ui, rect: Rect, g: &Graph, pos: &HashMap<String, Pos2>, v: &mut View, addable: &[String]) -> Vec<Act> {
     let mut acts = vec![];
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, BG0);
@@ -186,6 +186,10 @@ pub fn show(ui: &mut egui::Ui, rect: Rect, g: &Graph, pos: &HashMap<String, Pos2
     let node_rect = |key: &str| pos.get(key).map(|p| Rect::from_min_size(to_screen(*p), Vec2::new(NODE_W, NODE_H) * k));
     // which node is under the pointer
     let hover_node = ptr.and_then(|p| g.nodes.iter().rev().find(|n| node_rect(&n.key).map_or(false, |r| r.contains(p))).map(|n| n.key.clone()));
+    // a port (the small circle at a node's left or right middle) starts a connection
+    let port_at = |p: Pos2| -> Option<(String, bool)> { g.nodes.iter().find_map(|n| { let r = node_rect(&n.key)?; let reach = (10.0 * k).max(8.0); if r.left_center().distance(p) <= reach { Some((n.key.clone(), false)) } else if r.right_center().distance(p) <= reach { Some((n.key.clone(), true)) } else { None } }) };
+    let node_at = |p: Pos2| -> Option<String> { g.nodes.iter().rev().find(|n| node_rect(&n.key).map_or(false, |r| r.contains(p))).map(|n| n.key.clone()) };
+    let hover_port = ptr.and_then(port_at);
     // edges
     let mut hover_edge: Option<usize> = None;
     let mut polys: Vec<Vec<Pos2>> = vec![];
@@ -221,6 +225,7 @@ pub fn show(ui: &mut egui::Ui, rect: Rect, g: &Graph, pos: &HashMap<String, Pos2
         painter.add(egui::Shape::convex_polygon(vec![b, b - d * 9.0 * k + n * 4.5 * k, b - d * 9.0 * k - n * 4.5 * k], col, Stroke::NONE));
         if k > 0.55 { painter.text(pl[pl.len() / 2] + Vec2::new(0.0, -4.0), egui::Align2::CENTER_BOTTOM, &e.label, egui::FontId::proportional(10.5 * k.clamp(0.8, 1.2)), col); }
     }
+    if resp.secondary_clicked() { if let Some(p) = ptr { v.ctx_pos = to_world(p); } }
     // nodes
     for n in &g.nodes {
         let Some(r) = node_rect(&n.key) else { continue };
@@ -245,13 +250,29 @@ pub fn show(ui: &mut egui::Ui, rect: Rect, g: &Graph, pos: &HashMap<String, Pos2
         }
     }
     if resp.drag_started_by(egui::PointerButton::Primary) {
-        if let (Some(h), Some(p)) = (hover_node.clone(), ptr) { if let Some(np) = pos.get(&h) { v.drag = Some((h, to_world(p) - *np)); } }
+        let origin = ui.input(|i| i.pointer.press_origin()).or(ptr);
+        if let Some((key, out)) = origin.and_then(port_at) { v.link = Some((key, out)); }
+        else if let (Some(h), Some(o)) = (origin.and_then(node_at), origin) { if let Some(np) = pos.get(&h) { v.drag = Some((h, to_world(o) - *np)); } }
+    }
+    if let Some((from, out)) = v.link.clone() {
+        // the connection being drawn: a curve from the port to the pointer; dropped on another node it asks what to connect
+        if let (Some(r), Some(p)) = (node_rect(&from), ui.input(|i| i.pointer.latest_pos())) {
+            let (p1, dir) = if out { (r.right_center(), 1.0) } else { (r.left_center(), -1.0) };
+            let pts = bezier(p1, p1 + Vec2::new(70.0 * k * dir, 0.0), p + Vec2::new(-70.0 * k * dir, 0.0), p, 24);
+            painter.extend(egui::Shape::dashed_line(&pts, Stroke::new(2.0, ACC), 6.0, 4.0));
+            if let Some(t) = &hover_node { if *t != from { if let Some(tr) = node_rect(t) { painter.rect_stroke(tr, 6.0 * k, Stroke::new(2.0, ACC), egui::StrokeKind::Outside); } } }
+            if resp.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) {
+                if let Some(t) = hover_node.clone().filter(|t| *t != from) { let (a, b) = if out { (from.clone(), t) } else { (t, from.clone()) }; acts.push(Act::Link { from: a, to: b, at: p }); }
+                v.link = None;
+            }
+        } else { v.link = None; }
     }
     if let Some((key, grab)) = v.drag.clone() {
         if resp.dragged_by(egui::PointerButton::Primary) || resp.drag_stopped() {
             if let Some(p) = ui.input(|i| i.pointer.latest_pos()) { let w = to_world(p) - grab; acts.push(Act::Move(key, Pos2::new((w.x / 5.0).round() * 5.0, (w.y / 5.0).round() * 5.0))); }
         }
         if resp.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) { v.drag = None; }
+    } else if v.link.is_some() {
     } else if resp.dragged_by(egui::PointerButton::Primary) || resp.dragged_by(egui::PointerButton::Middle) || resp.dragged_by(egui::PointerButton::Secondary) { v.pan += resp.drag_delta(); }
     if resp.clicked() {
         match &hover_node { Some(h) => { v.sel = Some(h.clone()); acts.push(Act::Select(h.clone())); } None => { v.sel = None; } }
@@ -265,13 +286,75 @@ pub fn show(ui: &mut egui::Ui, rect: Rect, g: &Graph, pos: &HashMap<String, Pos2
         } else if let Some(h) = &hover_node {
             if ui.button("Select").clicked() { v.sel = Some(h.clone()); acts.push(Act::Select(h.clone())); ui.close(); }
             if ui.button("Put back where it was").clicked() { acts.push(Act::PutBack(h.clone())); ui.close(); }
-        } else if ui.button("Auto layout").clicked() { acts.push(Act::AutoLayout); ui.close(); }
+        } else {
+            for (head, tables) in ADD {
+                let ok: Vec<&&str> = tables.iter().filter(|t| addable.iter().any(|a| a == **t)).collect();
+                if ok.is_empty() { continue; }
+                ui.menu_button(*head, |ui| { for t in ok { let label = { let s = t.replace('_', " "); let mut c = s.chars(); c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() }; if ui.button(label).clicked() { acts.push(Act::AddNode(t.to_string(), Pos2::new((v.ctx_pos.x - NODE_W / 2.0 / 1.0).round(), (v.ctx_pos.y - NODE_H / 2.0).round()))); ui.close(); } } });
+            }
+            ui.separator();
+            if ui.button("Auto layout").clicked() { acts.push(Act::AutoLayout); ui.close(); }
+        }
     });
     acts
 }
 
 /// Put a moved node's position into the project (`graphPos`), as the old version stored it.
 pub fn set_pos(project: &mut Value, key: &str, p: Pos2) { if !project["graphPos"].is_object() { project["graphPos"] = json!({}); } project["graphPos"][key] = json!({"x": p.x as f64, "y": p.y as f64}); }
+
+/// What dragging a link from one node to another could set: a signal input, a named reference, a ram's joint, a sub-table's input.
+#[derive(Clone, Debug)]
+pub struct Cand { pub label: String, pub cur: bool, pub row: (&'static str, usize), pub path: Vec<String>, pub value: Value }
+
+pub fn link_candidates(item: &Value, schema: &Value, src: &Node, dst: &Node) -> Vec<Cand> {
+    if src.table == "missing" || dst.table == "missing" { return vec![]; }
+    let Some((table, idx)) = row_of(item, &dst.key) else { return vec![] };
+    let row = &item[table][idx];
+    let mut outs: Vec<String> = schema["outputs"][src.table.as_str()].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect();
+    if src.table == "control" && item["control"].as_array().into_iter().flatten().any(|c| c["name"] == src.name.as_str() && c["kind"] == "select") { outs.push("position".into()); }
+    let mut c: Vec<Cand> = vec![];
+    let mut sig = |c: &mut Vec<Cand>, base: &Value, path: Vec<&str>, label: &str| {
+        let mut cur = base;
+        for k in &path[..path.len() - 1] { cur = &cur[*k]; }
+        for o in &outs {
+            let v = format!("{}.{}", src.name, o);
+            c.push(Cand { label: format!("{} ← {}", label, v), cur: cur[*path.last().unwrap()] == v.as_str(), row: (table, idx), path: path.iter().map(|s| s.to_string()).collect(), value: json!(v) });
+        }
+    };
+    for f in schema["tables"][dst.table.as_str()]["fields"].as_array().into_iter().flatten() {
+        let key = f["key"].as_str().unwrap_or("");
+        match f["type"].as_str().unwrap_or("") {
+            "signal" => sig(&mut c, row, vec![key], key),
+            "ref" => {
+                let rf = f["ref"].as_str().unwrap_or("");
+                let ok = (["seat", "engine", "pump", "track_pair", "grade_hold", "screen", "container"].contains(&rf) && src.table == rf) || ((rf == "toggle" || rf == "hold") && src.table == "control");
+                if ok { c.push(Cand { label: format!("{} ← {}", key, src.name), cur: row[key] == src.name.as_str(), row: (table, idx), path: vec![key.into()], value: json!(src.name) }); }
+            }
+            _ => {}
+        }
+    }
+    if dst.table == "ram" && src.table == "joint" { c.push(Cand { label: format!("joint ← {}", src.name), cur: row["joint"] == src.name.as_str(), row: (table, idx), path: vec!["joint".into()], value: json!(src.name) }); }
+    if dst.table == "engine" && row["governor"].is_object() { sig(&mut c, row, vec!["governor", "range"], "governor.range"); sig(&mut c, row, vec!["governor", "demand"], "governor.demand"); }
+    if dst.table == "hydrostatic_drive" && row["range"].is_object() { sig(&mut c, row, vec!["range", "share"], "range.share"); }
+    if dst.table == "track_voice" && row["speeds"].is_object() { sig(&mut c, row, vec!["speeds", "left"], "speeds.left"); sig(&mut c, row, vec!["speeds", "right"], "speeds.right"); }
+    c
+}
+
+/// Write a candidate's value into its row.
+pub fn apply_cand(item: &mut Value, c: &Cand) {
+    let mut cur = &mut item[c.row.0][c.row.1];
+    for k in &c.path[..c.path.len() - 1] { cur = &mut cur[k.as_str()]; }
+    cur[c.path.last().unwrap().as_str()] = c.value.clone();
+}
+
+/// The units the graph's right-click menu can add, in groups.
+pub const ADD: &[(&str, &[&str])] = &[
+    ("Controls and mixes", &["control", "filter"]),
+    ("Drive and hydraulics", &["engine", "pump", "ram", "hydrostatic_drive", "wheel_drive", "road_drive", "grade_hold", "hitch", "steer", "roll_spring"]),
+    ("Machine", &["seat", "track_pair", "joint", "container", "tailgate"]),
+    ("Voices", &["engine_voice", "pump_voice", "track_voice", "klonk", "horn", "bed_voice", "jolt_voice", "drive_voice"]),
+    ("Other", &["screen", "light_bar", "driver"]),
+];
 
 /// The row a node stands for: its table (as the static name the rest of the app uses) and index. An unnamed row is shown as `table`, `table2` ...
 pub fn row_of(item: &Value, key: &str) -> Option<(&'static str, usize)> {
@@ -354,6 +437,55 @@ mod tests {
         assert!(clear_field(&mut item, "horn:horn2", "sound"), "an unnamed second row is `horn2`");
         assert!(!clear_field(&mut item, "filter:nope", "throttle"));
         assert!(!clear_field(&mut item, "filter:f", "throttle"), "already clear");
+    }
+
+
+    fn two_nodes(item: &Value, a: &str, b: &str) -> (Node, Node) {
+        let g = graph_model(item, &schema());
+        (g.node(a).cloned().unwrap(), g.node(b).cloned().unwrap())
+    }
+
+    #[test]
+    fn dragging_a_control_onto_a_filter_offers_each_signal_input() {
+        let item = json!({"control": [{"name": "lever", "kind": "axis"}], "filter": [{"name": "travel", "throttle": "lever.value", "steer": "other.value"}]});
+        let (src, dst) = two_nodes(&item, "control:lever", "filter:travel");
+        let c = link_candidates(&item, &schema(), &src, &dst);
+        let labels: Vec<&str> = c.iter().map(|c| c.label.as_str()).collect();
+        assert!(labels.contains(&"throttle ← lever.value") && labels.contains(&"steer ← lever.value"), "{:?}", labels);
+        // the input already wired to this very signal is marked current
+        assert!(c.iter().find(|c| c.label == "throttle ← lever.value").unwrap().cur);
+        assert!(!c.iter().find(|c| c.label == "steer ← lever.value").unwrap().cur);
+        let mut item2 = item.clone();
+        apply_cand(&mut item2, c.iter().find(|c| c.label == "steer ← lever.value").unwrap());
+        assert_eq!(item2["filter"][0]["steer"], "lever.value");
+        assert_eq!(item2["filter"][0]["throttle"], "lever.value", "the other input is untouched");
+    }
+
+    #[test]
+    fn named_links_and_a_rams_joint_and_sub_tables_are_offered() {
+        let item = json!({"seat": [{"name": "cab", "body": "b", "eye": [0, 0, 0]}], "engine": [{"name": "eng", "seat": "cab", "governor": {"range": "x.y"}}],
+                          "joint": [{"name": "boom", "kind": "hinge"}], "ram": [{"name": "boom_ram", "joint": "boom"}], "control": [{"name": "c", "kind": "axis"}]});
+        let (seat, eng) = two_nodes(&item, "seat:cab", "engine:eng");
+        let c = link_candidates(&item, &schema(), &seat, &eng);
+        assert!(c.iter().any(|c| c.label == "seat ← cab" && c.cur));
+        let (joint, ram) = two_nodes(&item, "joint:boom", "ram:boom_ram");
+        assert!(link_candidates(&item, &schema(), &joint, &ram).iter().any(|c| c.label == "joint ← boom" && c.cur));
+        // a control into an engine reaches the governor's own signal inputs
+        let (ctl, eng2) = two_nodes(&item, "control:c", "engine:eng");
+        let c2 = link_candidates(&item, &schema(), &ctl, &eng2);
+        let gov = c2.iter().find(|c| c.label == "governor.range ← c.value").expect("governor.range");
+        let mut it = item.clone();
+        apply_cand(&mut it, gov);
+        assert_eq!(it["engine"][0]["governor"]["range"], "c.value");
+        // nothing fits: a joint cannot feed a seat
+        let (j2, s2) = two_nodes(&item, "joint:boom", "seat:cab");
+        assert!(link_candidates(&item, &schema(), &j2, &s2).is_empty());
+    }
+
+    #[test]
+    fn the_add_menu_names_only_real_tables() {
+        let s = schema();
+        for (_, ts) in ADD { for t in ts.iter() { assert!(!s["tables"][*t].is_null(), "{} is not a table", t); assert!(COLS.iter().any(|(x, _)| x == t), "{} has no graph column", t); } }
     }
 
     #[test]
