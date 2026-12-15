@@ -28,7 +28,7 @@ while [ $# -gt 0 ]; do
     focus)  xdotool windowfocus "$(xdotool search --onlyvisible --name "Dirt Town" | head -1)"; shift 1 ;;
     scroll) xdotool click --repeat "$2" 4; shift 2 ;;
     down)   xdotool click --repeat "$2" 5; shift 2 ;;
-    drag)   xdotool mousemove "$2" "$3"; sleep 0.2; xdotool mousedown 1; sleep 0.2; xdotool mousemove "$4" "$5"; sleep 0.3; xdotool mouseup 1; shift 5 ;;
+    drag)   xdotool mousemove "$2" "$3"; sleep 0.2; xdotool mousedown 1; sleep 0.2; for k in 1 2 3 4 5 6 7 8; do xdotool mousemove $(( $2 + ($4 - $2) * k / 8 )) $(( $3 + ($5 - $3) * k / 8 )); sleep 0.08; done; sleep 0.2; xdotool mouseup 1; shift 5 ;;
     shot)   sleep 0.8; import -window root "$out/$2.png"; shift 2 ;;
     *) echo "unknown step $1"; break ;;
   esac

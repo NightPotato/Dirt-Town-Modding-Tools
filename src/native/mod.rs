@@ -37,6 +37,10 @@ pub fn run(file: Option<String>) -> Result<(), String> {
     })).map_err(|e| e.to_string())
 }
 
+/// A drag of one of the move gizmo's arrows: which marker, which axis, where it started and how far along the axis the pointer began.
+#[derive(Clone, Debug)]
+struct Gz { table: &'static str, index: usize, axis: usize, start: viewport::V3, t0: f32 }
+
 /// One request to the backend, in-process: the JSON the web UI used to fetch over HTTP.
 pub fn call(st: &Mutex<server::State>, m: Method, url: &str, body: &Value) -> Result<Value, String> {
     let bytes = if body.is_null() { vec![] } else { serde_json::to_vec(body).unwrap_or_default() };
@@ -76,6 +80,7 @@ struct App {
     last_commit: Instant,
     show: overlays::Show,
     pick: Option<forms::PickReq>,
+    gz: Option<Gz>,
     view_aspect: f32,
     want_frame: bool,
 }
@@ -92,7 +97,7 @@ impl App {
         let st = Arc::new(Mutex::new(crate::new_state()));
         let state = call(&st, Method::Get, "/api/state", &Value::Null).unwrap_or(Value::Null);
         App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: true,
-              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, view_aspect: 1.6, want_frame: false }
+              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, gz: None, view_aspect: 1.6, want_frame: false }
     }
 
     // ---- state ----
@@ -240,7 +245,7 @@ impl eframe::App for App {
 
         // ---- footer ----
         egui::Panel::bottom("foot").exact_size(22.0).frame(egui::Frame::new().fill(BG2).stroke(Stroke::new(1.0, LINE)).inner_margin(egui::Margin::symmetric(10, 3))).show(root, |ui| {
-            ui.label(RichText::new("Left-drag orbit · right-drag pan · wheel zoom · F frame · click to select").size(11.0).color(DIM));
+            ui.label(RichText::new("Left-drag orbit · right-drag pan · wheel zoom · F frame · click a part or a point to select · drag its arrows to move it (Shift snaps)").size(11.0).color(DIM));
         });
 
         let panel_frame = egui::Frame::new().fill(BG2).stroke(Stroke::new(1.0, LINE));
@@ -644,6 +649,19 @@ impl App {
         ui.add_space(6.0);
     }
 
+    /// One step of a gizmo drag: the point goes to where the pointer's ray comes nearest the axis (shift snaps to 5 cm), through `commit`.
+    fn drag_gizmo(&mut self, g: &Gz, p: egui::Pos2, rect: egui::Rect, snap: bool) {
+        let (o, d) = self.cam.ray(p, rect);
+        let Some(t) = overlays::closest_on_axis(o, d, g.start, overlays::AXES[g.axis]) else { return };
+        let mut v = g.start;
+        v[g.axis] += t - g.t0;
+        let q = |x: f32| -> f64 { let x = x as f64; if snap { (((x / 0.05).round() * 0.05) * 1000.0).round() / 1000.0 } else { (x * 1000.0).round() / 1000.0 } };
+        let mut proj = self.project().clone();
+        let Some(row) = forms::row_mut(&mut proj["item"], &format!("{}/{}", g.table, g.index)) else { return };
+        row[overlays::marker_key(g.table)] = json!([q(v[0]), q(v[1]), q(v[2])]);
+        self.commit(proj);
+    }
+
     /// A click on a marker in the view selects its row: its tab opens, the row opens and its overlay turns white.
     fn select_marker(&mut self, ctx: &egui::Context, m: overlays::Marker) {
         ctx.data_mut(|d| { d.insert_temp(forms::hl_id(), (m.table.to_string(), m.index)); d.insert_temp(forms::open_id(m.table, m.index), true); d.insert_temp(forms::scroll_id(), (m.table.to_string(), m.index)); });
@@ -678,7 +696,22 @@ impl App {
         if self.pick.is_some() { if ui.input(|i| i.key_pressed(egui::Key::Escape)) { self.pick = None; } else if resp.hovered() { ctx.set_cursor_icon(CursorIcon::Crosshair); } }
         if self.want_frame { self.want_frame = false; if let Some(b) = self.scene.bounds { self.cam.frame(b, self.view_aspect); } }
         // input
-        if resp.dragged_by(egui::PointerButton::Primary) { let d = resp.drag_delta(); self.cam.orbit(d.x, d.y); }
+        // the move gizmo: arrows on the selected marker; dragging one moves the point along its axis
+        let mks = overlays::markers(&self.project()["item"], &self.show);
+        let sel_marker = hl.as_ref().and_then(|(t, i)| mks.iter().find(|m| m.table == t.as_str() && m.index == *i)).cloned();
+        let ptr = ui.input(|i| i.pointer.hover_pos());
+        let hover_axis = match (&sel_marker, ptr) { (Some(m), Some(p)) if rect.contains(p) && self.gz.is_none() && self.pick.is_none() => overlays::gizmo_axis_at(&self.cam, rect, m.at, p, 9.0), _ => None };
+        if hover_axis.is_some() { ctx.set_cursor_icon(CursorIcon::Grab); }
+        if resp.drag_started_by(egui::PointerButton::Primary) && self.pick.is_none() {
+            if let (Some(m), Some(ax), Some(p)) = (&sel_marker, hover_axis, resp.interact_pointer_pos()) {
+                let (o, d) = self.cam.ray(p, rect);
+                if let Some(t0) = overlays::closest_on_axis(o, d, m.at, overlays::AXES[ax]) { self.gz = Some(Gz { table: m.table, index: m.index, axis: ax, start: m.at, t0 }); }
+            }
+        }
+        if let Some(g) = self.gz.clone() {
+            if resp.dragged_by(egui::PointerButton::Primary) || resp.drag_stopped() { if let Some(p) = ui.input(|i| i.pointer.latest_pos()) { let snap = ui.input(|i| i.modifiers.shift); self.drag_gizmo(&g, p, rect, snap); } }
+            if resp.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) { self.gz = None; }
+        } else if resp.dragged_by(egui::PointerButton::Primary) { let d = resp.drag_delta(); self.cam.orbit(d.x, d.y); }
         if resp.dragged_by(egui::PointerButton::Secondary) || resp.dragged_by(egui::PointerButton::Middle) { let d = resp.drag_delta(); self.cam.pan(d.x, d.y, rect.height()); }
         if resp.hovered() {
             let s = ui.input(|i| i.smooth_scroll_delta.y);
@@ -713,6 +746,7 @@ impl App {
         }
         { let cx = overlays::Cx { rig: &self.state["rig"], objs: &self.scene.objects, hl: hl.as_ref().map(|(t, i)| (t.as_str(), *i)) };
           overlays::draw(&painter, &self.cam, rect, &self.project()["item"], &self.show, &cx); }
+        if let Some(m) = &sel_marker { overlays::draw_gizmo(&painter, &self.cam, rect, m.at, self.gz.as_ref().map(|g| g.axis).or(hover_axis)); }
         if let Some(req) = &self.pick {
             let g = painter.layout_no_wrap(format!("Click the model to set {}   (Esc cancels)", req.label), egui::FontId::proportional(12.5), Color32::WHITE);
             let r = egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.bottom() - 28.0), g.size() + egui::vec2(24.0, 12.0));

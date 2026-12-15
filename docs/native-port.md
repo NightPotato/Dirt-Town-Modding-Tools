@@ -35,6 +35,7 @@ Look: `src/native/theme.rs` holds the tokens of `web/app.css`; Inter is embedded
 - Export tab (verdict, export button); clicking a finding opens the dock tab that holds its table.
 - **Tow points** (recovery): drawn as eyes (ring the hook passes through, shank into the machine, direction tip; faint when `drawn = false`); click one in the view to open its row; the target button beside any position field lets you click the model to set it, which also sets the body that carries the part and a tow point's side from the surface (`src/native/mod.rs apply_pick`).
 - **Rams**: each joint's travel is drawn (hinge arc, slider line, gimbal axis arcs): green when a ram drives it, purple when it swings free; the rig's cylinder pins (green base, red end, line between); a Ram overview table in Joints and rams (`rams.rs`: axis, range, driven by, asked by, rate, full stroke, relief); a ram's joint list offers `joint.axis` for gimbals.
+- **Move gizmo**: select a tow point, joint pivot, seat eye or hitch pin (click it, or open its row) and three axis arrows appear (x red, y blue, z green, constant size on screen); drag one to move the point along it (Shift snaps to 5 cm). One drag is one undo step.
 - Form rows and overlays are linked: opening a row draws its overlay white, clicking an overlay opens its row (scrolled into view).
 
 ## Not done

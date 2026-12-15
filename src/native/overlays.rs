@@ -72,6 +72,58 @@ pub fn marker_at(ms: &[Marker], cam: &Camera, rect: Rect, pt: Pos2, reach: f32) 
     ms.iter().filter_map(|m| { let s = cam.project(m.at, rect)?; let d = s.distance(pt); (d <= reach).then(|| (d, m.clone())) }).min_by(|a, b| a.0.partial_cmp(&b.0).unwrap()).map(|x| x.1)
 }
 
+/// The key a marker's position is stored under in its row.
+pub fn marker_key(table: &str) -> &'static str { match table { "seat" => "eye", _ => "at" } }
+
+pub const AXES: [V3; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+pub const AXIS_COLORS: [u32; 3] = [0xff5555, 0x5599ff, 0x55dd66];
+
+/// How far along the line `p0 + a t` (a unit) the point nearest the ray `o + d s` (d unit) lies; None when the two are parallel.
+pub fn closest_on_axis(o: V3, d: V3, p0: V3, a: V3) -> Option<f32> {
+    let w0 = sub(p0, o);
+    let b = dot(a, d);
+    let denom = 1.0 - b * b;
+    if denom.abs() < 1e-5 { return None; }
+    Some((b * dot(d, w0) - dot(a, w0)) / denom)
+}
+
+/// A gizmo's arrow length in metres: the same on screen (`px` pixels) wherever the camera is.
+pub fn gizmo_len(cam: &Camera, rect: Rect, at: V3, px: f32) -> f32 {
+    let (f, _, _) = cam.basis();
+    let depth = dot(sub(at, cam.eye()), f).max(0.05);
+    px * depth * (0.7854f32 / 2.0).tan() / (rect.height() * 0.5)
+}
+
+/// The axis arrow under a screen point (within `reach` pixels of its line), if any.
+pub fn gizmo_axis_at(cam: &Camera, rect: Rect, at: V3, pt: Pos2, reach: f32) -> Option<usize> {
+    let len = gizmo_len(cam, rect, at, 74.0);
+    let a = cam.project(at, rect)?;
+    (0..3).filter_map(|i| {
+        let b = cam.project(add(at, mul(AXES[i], len)), rect)?;
+        let (ab, ap) = (b - a, pt - a);
+        let l2 = ab.length_sq().max(1e-6);
+        let t = (ap.x * ab.x + ap.y * ab.y) / l2;
+        let t = t.clamp(0.0, 1.0);
+        let d = (a + ab * t).distance(pt);
+        (d <= reach).then(|| (d, i))
+    }).min_by(|x, y| x.0.partial_cmp(&y.0).unwrap()).map(|x| x.1)
+}
+
+/// Draw the move gizmo on a point; `hot` is the arrow under the pointer or being dragged.
+pub fn draw_gizmo(p: &egui::Painter, cam: &Camera, rect: Rect, at: V3, hot: Option<usize>) {
+    let pen = Pen { p, cam, rect };
+    let len = gizmo_len(cam, rect, at, 74.0);
+    for i in 0..3 {
+        let c = hex(AXIS_COLORS[i]);
+        let tip = add(at, mul(AXES[i], len));
+        let w = if hot == Some(i) { 4.0 } else { 2.5 };
+        pen.line(at, tip, c, w);
+        // an arrowhead: two short strokes back from the tip, across the other two axes
+        let back = add(at, mul(AXES[i], len * 0.84));
+        for j in (0..3).filter(|j| *j != i) { for s in [1.0f32, -1.0] { pen.line(tip, add(back, mul(AXES[j], len * 0.07 * s)), c, w); } }
+    }
+}
+
 pub struct Pen<'a> { p: &'a egui::Painter, cam: &'a Camera, rect: Rect }
 impl Pen<'_> {
     fn line(&self, a: V3, b: V3, c: Color32, w: f32) { if let (Some(x), Some(y)) = (self.cam.project(a, self.rect), self.cam.project(b, self.rect)) { self.p.line_segment([x, y], Stroke::new(w, c)); } }

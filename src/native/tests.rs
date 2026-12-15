@@ -237,3 +237,56 @@ fn banners_name_rows_from_one() {
     assert_eq!(forms::human_row_for_tests("model"), "model");
     assert_eq!(forms::human_row_for_tests("road_drive/0"), "road drive 1");
 }
+
+// ---- the move gizmo ----
+use super::overlays;
+
+#[test]
+fn the_axis_solver_finds_the_nearest_point_on_a_line() {
+    // a ray along -z at x = y = 0 meets the x axis through (1,0,0) at x = 0, so t = -1 along +x
+    let t = overlays::closest_on_axis([0.0, 0.0, 10.0], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0], [1.0, 0.0, 0.0]).unwrap();
+    assert!((t + 1.0).abs() < 1e-4, "t = {}", t);
+    // parallel lines have no nearest point
+    assert!(overlays::closest_on_axis([0.0, 5.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]).is_none());
+}
+
+/// Pointing at a place on an axis arrow gives back that place: project, cast a ray through the pixel, solve for the axis.
+#[test]
+fn dragging_follows_the_pointer_along_each_axis() {
+    let mut cam = Camera::new();
+    cam.yaw = 0.9; cam.pitch = 0.4; cam.dist = 8.0;
+    let r = rect();
+    let p0 = [0.4, 1.1, -0.7];
+    for (i, a) in overlays::AXES.iter().enumerate() {
+        for want in [-0.8f32, 0.3, 1.2] {
+            let world = add(p0, mul(*a, want));
+            let px = cam.project(world, r).unwrap();
+            let (o, d) = cam.ray(px, r);
+            let t = overlays::closest_on_axis(o, d, p0, *a).unwrap();
+            assert!((t - want).abs() < 2e-3, "axis {} wanted {} got {}", i, want, t);
+        }
+    }
+}
+
+#[test]
+fn gizmo_arrows_keep_their_size_on_screen_and_are_hit_by_their_own_pixels() {
+    let r = rect();
+    let at = [0.0, 1.0, 0.0];
+    for dist in [3.0f32, 9.0, 40.0] {
+        let mut cam = Camera::new();
+        cam.target = at; cam.yaw = 0.7; cam.pitch = 0.3; cam.dist = dist;
+        let len = overlays::gizmo_len(&cam, r, at, 74.0);
+        let (a, b) = (cam.project(at, r).unwrap(), cam.project(add(at, mul([0.0, 1.0, 0.0], len)), r).unwrap());
+        assert!(a.distance(b) > 55.0 && a.distance(b) < 90.0, "dist {} arrow {} px", dist, a.distance(b));
+        // the middle of the y arrow picks y; a point far from every arrow picks nothing
+        let mid = a + (b - a) * 0.5;
+        assert_eq!(overlays::gizmo_axis_at(&cam, r, at, mid, 9.0), Some(1));
+        assert_eq!(overlays::gizmo_axis_at(&cam, r, at, a + egui::vec2(-200.0, 150.0), 9.0), None);
+    }
+}
+
+#[test]
+fn markers_say_which_key_they_move() {
+    assert_eq!(overlays::marker_key("seat"), "eye");
+    for t in ["recovery", "hitch", "joint"] { assert_eq!(overlays::marker_key(t), "at"); }
+}
