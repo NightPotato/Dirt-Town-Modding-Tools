@@ -12,7 +12,7 @@
       devShells.${system}.default = pkgs.mkShell {
         # uv, python3 and a C/C++ compiler with make are what a full export needs: the developers' mod_walk.py (scipy, numpy) and
         # mod_coarse.py (meshoptimizer, built from source) run through uv. mod_build.py runs inside Blender's own Python.
-        packages = [ pkgs.cargo pkgs.rustc pkgs.gcc pkgs.gnumake pkgs.pkg-config pkgs.blender pkgs.jq pkgs.cargo-tauri pkgs.wrapGAppsHook3 pkgs.uv pkgs.python313 pkgs.xvfb-run (pkgs.xorg-server or pkgs.xorg.xorgserver) pkgs.imagemagick (pkgs.xwininfo or pkgs.xorg.xwininfo) pkgs.mesa-demos ] ++ libs ++ nativeLibs;
+        packages = [ pkgs.cargo pkgs.rustc pkgs.gcc pkgs.gnumake pkgs.pkg-config pkgs.blender pkgs.jq pkgs.cargo-tauri pkgs.wrapGAppsHook3 pkgs.uv pkgs.python313 pkgs.xvfb-run (pkgs.xorg-server or pkgs.xorg.xorgserver) pkgs.imagemagick (pkgs.xwininfo or pkgs.xorg.xwininfo) pkgs.mesa-demos pkgs.xdotool ] ++ libs ++ nativeLibs;
         shellHook = ''
           # uv uses this shell's Python instead of downloading one (a downloaded interpreter does not run on NixOS)
           export UV_PYTHON_DOWNLOADS=never UV_PYTHON="${pkgs.python313}/bin/python3"

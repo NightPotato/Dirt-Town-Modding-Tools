@@ -311,7 +311,7 @@ impl App {
                 let (txt, col) = if let Some(j) = &self.job { (j.label.clone(), ACC) } else if self.dirty || self.path().is_none() { ("not saved".to_string(), DIM) } else { (String::new(), DIM) };
                 let (e, w) = self.counts();
                 let status = if txt.is_empty() && e + w > 0 { format!("{} errors · {} warnings", e, w) } else { txt };
-                ui.painter().text(egui::pos2(area.right() - 8.0, area.center().y), egui::Align2::RIGHT_CENTER, status, egui::FontId::proportional(11.5), if self.job.is_none() && e > 0 { ERR } else { col });
+                ui.painter().text(egui::pos2(area.right() - 8.0, area.center().y), egui::Align2::RIGHT_CENTER, status, egui::FontId::proportional(11.5), if self.job.is_none() && e > 0 && !self.dirty && self.path().is_some() { ERR } else { col });
                 if icon_button(ui, Icon::Gear, egui::vec2(28.0, 24.0), BG3, true).clicked() { self.settings_open = true; }
                 ui.spacing_mut().item_spacing.x = 0.0;
                 if win_button(ui, Icon::Min, BG3).clicked() { ctx.send_viewport_cmd(ViewportCommand::Minimized(true)); }
@@ -396,11 +396,14 @@ impl App {
                     if findings.is_empty() { ui.label(RichText::new("  All checks pass.").color(DIM)); }
                     for f in &findings {
                         let err = f["level"] == "error";
-                        ui.horizontal_wrapped(|ui| {
-                            ui.add_space(8.0);
-                            ui.label(RichText::new("●").color(if err { ERR } else { WARN }));
-                            ui.label(RichText::new(format!("[{}] {}", f["where"].as_str().unwrap_or(""), f["msg"].as_str().unwrap_or(""))).size(11.5));
-                        });
+                        // one wrapped block: a coloured dot, then the text, so a long message wraps under itself
+                        let mut job = egui::text::LayoutJob::default();
+                        job.wrap.max_width = ui.available_width() - 16.0;
+                        let font = egui::FontId::proportional(11.5);
+                        job.append("●  ", 0.0, egui::TextFormat::simple(font.clone(), if err { ERR } else { WARN }));
+                        job.append(&format!("[{}] {}", f["where"].as_str().unwrap_or(""), f["msg"].as_str().unwrap_or("")), 0.0, egui::TextFormat::simple(font, FG));
+                        egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 0)).show(ui, |ui| { ui.label(job); });
+                        ui.add_space(2.0);
                     }
                 } else if self.ltab == 2 {
                     ui.label(format!("  {} parts, {} triangles", self.scene.objects.len(), self.scene.soup.len() / 27));

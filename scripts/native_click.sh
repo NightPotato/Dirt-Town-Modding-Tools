@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Drive the native window with real mouse/keyboard events on a virtual X display and take screenshots.
+#   nix develop -c scripts/native_click.sh OUTDIR [FILE] -- STEP...
+# STEP is one of:  focus | click X Y | dclick X Y | type TEXT | key NAME | wait SECONDS | shot NAME | drag X1 Y1 X2 Y2 | scroll N
+# Example: scripts/native_click.sh /tmp/o -- wait 6 click 461 262 wait 2 shot open
+set -u
+cd "$(dirname "$0")/.."
+out="$1"; shift
+file=""; if [ "$1" != "--" ]; then file="$1"; shift; fi
+shift  # the --
+mkdir -p "$out"
+disp=":$((60 + RANDOM % 30))"
+Xvfb "$disp" -screen 0 "${DT_SHOT_SIZE:-1360x840}x24" >/dev/null 2>&1 &
+xp=$!
+sleep 1
+log="$out/app.log"
+env -u WAYLAND_DISPLAY WINIT_UNIX_BACKEND=x11 DISPLAY="$disp" LIBGL_ALWAYS_SOFTWARE=1 ./target/debug/dt-studio --native ${file:+"$file"} >"$log" 2>&1 &
+ap=$!
+export DISPLAY="$disp"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    click)  xdotool mousemove "$2" "$3"; sleep 0.3; xdotool click 1; shift 3 ;;
+    dclick) xdotool mousemove "$2" "$3"; sleep 0.3; xdotool click --repeat 2 --delay 80 1; shift 3 ;;
+    type)   xdotool type --delay 40 "$2"; shift 2 ;;
+    key)    xdotool key "$2"; shift 2 ;;
+    wait)   sleep "$2"; shift 2 ;;
+    focus)  xdotool windowfocus "$(xdotool search --onlyvisible --name "Dirt Town" | head -1)"; shift 1 ;;
+    scroll) xdotool click --repeat "$2" 4; shift 2 ;;
+    drag)   xdotool mousemove "$2" "$3"; sleep 0.2; xdotool mousedown 1; sleep 0.2; xdotool mousemove "$4" "$5"; sleep 0.3; xdotool mouseup 1; shift 5 ;;
+    shot)   sleep 0.8; import -window root "$out/$2.png"; shift 2 ;;
+    *) echo "unknown step $1"; break ;;
+  esac
+done
+kill "$ap" "$xp" 2>/dev/null
+tail -5 "$log"
