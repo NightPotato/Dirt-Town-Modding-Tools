@@ -4,11 +4,13 @@
 mod dialogs;
 mod forms;
 mod graph;
+mod luau;
 mod groups;
 mod overlays;
 mod paint;
 mod pose;
 mod rams;
+mod scripts;
 mod stats;
 mod theme;
 mod ui;
@@ -90,6 +92,9 @@ struct App {
     pick: Option<forms::PickReq>,
     gview: graph::View,
     pose: HashMap<String, f64>,
+    scripts_open: bool,
+    script_cur: Option<String>,
+    script_disk: HashMap<String, String>,
     stat_closed: std::collections::HashSet<String>,
     sound_cache: Option<(String, Option<u64>)>,
     posed_mats: Vec<pose::Mat>,
@@ -115,7 +120,7 @@ impl App {
         let st = Arc::new(Mutex::new(crate::new_state()));
         let state = call(&st, Method::Get, "/api/state", &Value::Null).unwrap_or(Value::Null);
         App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: true,
-              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), stat_closed: Default::default(), sound_cache: None, posed_mats: vec![], right_w: 0.0, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
+              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), scripts_open: false, script_cur: None, script_disk: HashMap::new(), stat_closed: Default::default(), sound_cache: None, posed_mats: vec![], right_w: 0.0, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
     }
 
     // ---- state ----
@@ -155,6 +160,8 @@ impl App {
         self.redo.clear();
         self.gview = graph::View::default();
         self.pose.clear();
+        self.script_disk.clear();
+        self.script_cur = None;
         self.reload_scene(true);
         let (e, w) = self.counts();
         self.say(format!("Opened {}: {} parts, {} errors, {} warnings", self.name(), self.scene.objects.len(), e, w), e > 0);
@@ -306,6 +313,7 @@ impl eframe::App for App {
 
         self.dialogs(ctx);
         self.link_window(ctx);
+        self.scripts_window(ctx);
         self.toast(ctx);
     }
 }
@@ -502,7 +510,7 @@ impl App {
             self.view_switches(ui);
         });
         ui.menu_button("Tools", |ui| {
-            ui.add_enabled(false, egui::Button::new("Scripts"));
+            if ui.button("Scripts…").on_hover_text("Edit the item's step, render and cab scripts").clicked() { ui.close(); self.scripts_open = true; }
             ui.add_enabled(false, egui::Button::new("Controls"));
         });
     }
@@ -721,6 +729,56 @@ impl App {
                 }
             });
         });
+    }
+
+    /// The text of a script: the project's own edit if there is one, else the file in the mod's folder (read once).
+    fn script_text(&mut self, file: &str) -> String {
+        if let Some(t) = self.project()["scriptsText"][file].as_str() { return t.to_string(); }
+        if let Some(t) = self.script_disk.get(file) { return t.clone(); }
+        let t = self.api(Method::Post, "/api/script", &json!({"name": file})).ok().and_then(|v| v["text"].as_str().map(String::from)).unwrap_or_default();
+        self.script_disk.insert(file.to_string(), t.clone());
+        t
+    }
+
+    /// The Scripts window: the item's script slots, a code editor with Luau colouring, and what it is saved as.
+    fn scripts_window(&mut self, ctx: &egui::Context) {
+        if !self.scripts_open { return; }
+        let mut open = true;
+        let proj = self.project().clone();
+        let slots = scripts::slots(&proj["item"]);
+        if self.script_cur.as_ref().map_or(true, |k| !slots.iter().any(|s| &s.0 == k)) { self.script_cur = slots.first().map(|s| s.0.clone()); }
+        let cur = self.script_cur.clone();
+        let file = cur.as_ref().and_then(|k| slots.iter().find(|s| &s.0 == k)).map(|s| s.1.clone());
+        let mut text = file.as_ref().map(|f| self.script_text(f)).unwrap_or_default();
+        let (mut pick, mut add, mut revert, mut remove): (Option<String>, Option<&str>, bool, bool) = (None, None, false, false);
+        let mut changed_text = false;
+        egui::Window::new("Scripts").id(egui::Id::new("scripts-win")).open(&mut open).default_size([760.0, 520.0]).show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                for (k, f) in &slots { if ui.selectable_label(cur.as_deref() == Some(k.as_str()), format!("{}  ·  {}", k, f)).clicked() { pick = Some(k.clone()); } }
+                for k in scripts::KEYS.iter().filter(|k| !slots.iter().any(|s| s.0 == **k)) { if ui.add(egui::Button::new(format!("+ {}", k)).small()).on_hover_text("Start a script for this with a template").clicked() { add = Some(*k); } }
+            });
+            let Some(f) = &file else { ui.add_space(8.0); ui.label(RichText::new("No script yet. Add one with a + button above.").color(DIM)); return; };
+            let edited = proj["scriptsText"][f.as_str()].is_string();
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(if edited { "edited here: written to the mod on export" } else { "as in the mod's file" }).size(11.0).color(if edited { ACC } else { DIM }));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.add(egui::Button::new(RichText::new("Stop using").color(ERR)).small()).on_hover_text("Take this script out of the item (the file is not touched)").clicked() { remove = true; }
+                    if ui.add_enabled(edited, egui::Button::new("Revert to the file").small()).clicked() { revert = true; }
+                });
+            });
+            ui.add_space(2.0);
+            egui::ScrollArea::both().id_salt("scriptbody").auto_shrink([false, false]).show(ui, |ui| {
+                let mut lay = |ui: &egui::Ui, t: &dyn egui::TextBuffer, w: f32| luau::layouter(ui, t, w);
+                let r = ui.add(egui::TextEdit::multiline(&mut text).code_editor().desired_width(f32::INFINITY).desired_rows(26).layouter(&mut lay));
+                if r.changed() { changed_text = true; }
+            });
+        });
+        if !open { self.scripts_open = false; }
+        if let Some(k) = pick { self.script_cur = Some(k); }
+        if let Some(k) = add { let mut p = self.project().clone(); scripts::add(&mut p, k); self.script_cur = Some(k.to_string()); self.commit(p); }
+        if let (Some(f), true) = (&file, changed_text) { let mut p = self.project().clone(); if !p["scriptsText"].is_object() { p["scriptsText"] = json!({}); } p["scriptsText"][f.as_str()] = json!(text); self.commit(p); }
+        if let (Some(f), true) = (&file, revert) { let mut p = self.project().clone(); if let Some(o) = p["scriptsText"].as_object_mut() { o.remove(f); } self.script_disk.remove(f); self.commit(p); }
+        if let (Some(k), true) = (&cur, remove) { let mut p = self.project().clone(); scripts::remove(&mut p, k); self.commit(p); }
     }
 
     /// The Paint tab: areas and materials with colour pickers (changes recolour the model at once).
