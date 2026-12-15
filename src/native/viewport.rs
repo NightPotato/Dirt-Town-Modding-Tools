@@ -84,6 +84,26 @@ impl Camera {
     }
 }
 
+/// `[model] axes` and `offset`: where the model's own x, y and z point in the item's frame, and where its origin stands there.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Xf { pub ax: [V3; 3], pub off: V3 }
+impl Xf {
+    pub fn from_item(item: &Value) -> Option<Xf> {
+        let m = &item["model"];
+        let dir = |s: &str| -> Option<V3> { Some(match s { "left" => [1.0, 0.0, 0.0], "right" => [-1.0, 0.0, 0.0], "up" => [0.0, 1.0, 0.0], "down" => [0.0, -1.0, 0.0], "forward" => [0.0, 0.0, 1.0], "back" => [0.0, 0.0, -1.0], _ => return None }) };
+        let ax: [V3; 3] = match m["axes"].as_array().map(|a| a.iter().map(|x| x.as_str().and_then(dir)).collect::<Vec<_>>()) {
+            Some(v) if v.len() == 3 && v.iter().all(|x| x.is_some()) => [v[0].unwrap(), v[1].unwrap(), v[2].unwrap()],
+            _ => [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        };
+        let off = match m["offset"].as_array() { Some(a) if a.len() == 3 => [0, 1, 2].map(|i| a[i].as_f64().unwrap_or(0.0) as f32), _ => [0.0; 3] };
+        if ax == [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]] && off == [0.0; 3] { None } else { Some(Xf { ax, off }) }
+    }
+    pub fn lin(&self, p: V3) -> V3 { [0, 1, 2].map(|c| p[0] * self.ax[0][c] + p[1] * self.ax[1][c] + p[2] * self.ax[2][c]) }
+    pub fn point(&self, p: V3) -> V3 { add(self.lin(p), self.off) }
+    /// A mirroring axes choice turns triangles inside out: their normals must flip.
+    pub fn mirrors(&self) -> bool { dot(cross(self.ax[0], self.ax[1]), self.ax[2]) < 0.0 }
+}
+
 pub struct Obj { pub name: String, pub parent: Option<String>, pub first: usize, pub count: usize, pub bbox: [V3; 2] }
 
 /// The scene as a flat triangle soup: 9 floats a vertex (position, face normal, colour), `Obj` marks each part's range.
@@ -94,7 +114,10 @@ fn f32s(b: &[u8], off: usize, n: usize) -> Vec<f32> { (0..n).map(|i| f32::from_l
 fn u32s(b: &[u8], off: usize, n: usize) -> Vec<u32> { (0..n).map(|i| u32::from_le_bytes(b[off + i * 4..off + i * 4 + 4].try_into().unwrap())).collect() }
 
 impl Scene {
-    pub fn build(scene: &Value, geom: &[u8], generation: u64) -> Scene {
+    pub fn build(scene: &Value, geom: &[u8], generation: u64) -> Scene { Self::build_xf(scene, geom, generation, None) }
+
+    /// The scene drawn through `[model] axes/offset` (the item's frame).
+    pub fn build_xf(scene: &Value, geom: &[u8], generation: u64, xf: Option<Xf>) -> Scene {
         let mut out = Scene { generation, ..Default::default() };
         let mats: Vec<V3> = scene["materials"].as_array().map(|a| a.iter().map(|m| {
             let c = &m["color"]; [c[0].as_f64().unwrap_or(0.6) as f32, c[1].as_f64().unwrap_or(0.6) as f32, c[2].as_f64().unwrap_or(0.6) as f32]
@@ -104,7 +127,8 @@ impl Scene {
             let (vo, vn) = (o["v"][0].as_u64().unwrap_or(0) as usize, o["v"][1].as_u64().unwrap_or(0) as usize);
             let (io, inn) = (o["i"][0].as_u64().unwrap_or(0) as usize, o["i"][1].as_u64().unwrap_or(0) as usize);
             if vo + vn * 12 > geom.len() || io + inn * 4 > geom.len() { continue; }
-            let pos = f32s(geom, vo, vn * 3);
+            let mut pos = f32s(geom, vo, vn * 3);
+            if let Some(t) = &xf { for c in pos.chunks_mut(3) { let q = t.point([c[0], c[1], c[2]]); c.copy_from_slice(&q); } }
             let idx = u32s(geom, io, inn);
             let groups: Vec<(usize, usize, usize)> = match o["groups"].as_array() {
                 Some(g) if !g.is_empty() => g.iter().map(|x| (x[0].as_u64().unwrap_or(0) as usize, x[1].as_u64().unwrap_or(0) as usize, x[2].as_i64().unwrap_or(-1).max(0) as usize)).collect(),
@@ -117,14 +141,16 @@ impl Scene {
                 let mut k = start;
                 while k + 2 < end + 0 && k + 3 <= end {
                     let p: Vec<V3> = (0..3).map(|j| { let i = idx[k + j] as usize * 3; if i + 2 < pos.len() { [pos[i], pos[i + 1], pos[i + 2]] } else { [0.0; 3] } }).collect();
-                    let nrm = norm(cross(sub(p[1], p[0]), sub(p[2], p[0])));
+                    let mut nrm = norm(cross(sub(p[1], p[0]), sub(p[2], p[0])));
+                    if xf.map_or(false, |t| t.mirrors()) { nrm = mul(nrm, -1.0); }
                     for v in &p { out.soup.extend_from_slice(v); out.soup.extend_from_slice(&nrm); out.soup.extend_from_slice(&col); }
                     k += 3;
                 }
             }
             let count = out.soup.len() / 9 - first;
             let b = &o["bbox"];
-            let bb = [[0, 1, 2].map(|a| b[0][a].as_f64().unwrap_or(0.0) as f32), [0, 1, 2].map(|a| b[1][a].as_f64().unwrap_or(0.0) as f32)];
+            let mut bb = [[0, 1, 2].map(|a| b[0][a].as_f64().unwrap_or(0.0) as f32), [0, 1, 2].map(|a| b[1][a].as_f64().unwrap_or(0.0) as f32)];
+            if let Some(t) = &xf { let (p, q) = (t.point(bb[0]), t.point(bb[1])); bb = [[0, 1, 2].map(|a| p[a].min(q[a])), [0, 1, 2].map(|a| p[a].max(q[a]))]; }
             if count > 0 { for a in 0..3 { lo[a] = lo[a].min(bb[0][a]); hi[a] = hi[a].max(bb[1][a]); } }
             out.objects.push(Obj { name: o["name"].as_str().unwrap_or("").to_string(), parent: o["parent"].as_str().map(|s| s.to_string()), first, count, bbox: bb });
         }

@@ -30,6 +30,9 @@ Look: `src/native/theme.rs` holds the tokens of `web/app.css`; Inter is embedded
 - 3D view with orbit/pan/zoom/frame/pick, outliner tree + filter, checks list, part properties.
 - Forms in the dock (Audio voices, Joints & rams incl. bodies, Drive, Controls, Extras) and Mod Info (model, scripts, tune); every edit
   goes through `commit` (undo, checker, dirty marker). Verified with real clicks: typed a mass, saw the dirty dot, undo and redo.
+- Overlays over the model (`overlays.rs`): body shape boxes per body colour, centres of mass, joint pivots and axes, seat eye, hitch pin,
+  track pairs, wheels; the mesh is drawn through `[model] axes/offset` (redrawn when those are edited). View menu switch.
+- Export tab (verdict, export button); clicking a finding opens the dock tab that holds its table.
 
 ## Not done
 Signals graph, Paint tab, Audio analysis/playback, Scripts and Controls windows, Export tab (right), per-body overlays (boxes, joints,

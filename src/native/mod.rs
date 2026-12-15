@@ -3,6 +3,7 @@
 //! settings and the checker are not rewritten. Layout and tokens mirror web/index.html and web/app.css.
 mod dialogs;
 mod forms;
+mod overlays;
 mod theme;
 mod ui;
 mod viewport;
@@ -71,6 +72,7 @@ struct App {
     last_export: String,
     schema: Arc<Value>,
     last_commit: Instant,
+    show_boxes: bool,
 }
 
 const DOCK_TABS: [&str; 7] = ["Signals", "Audio", "Paint", "Joints", "Drive", "Controls", "Extras"];
@@ -85,7 +87,7 @@ impl App {
         let st = Arc::new(Mutex::new(crate::new_state()));
         let state = call(&st, Method::Get, "/api/state", &Value::Null).unwrap_or(Value::Null);
         App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: true,
-              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now() }
+              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show_boxes: true }
     }
 
     // ---- state ----
@@ -111,7 +113,8 @@ impl App {
     fn reload_scene(&mut self, frame: bool) {
         self.gen += 1;
         let (scene, geom) = { let s = self.st.lock().unwrap(); (s.scene.clone(), s.geom.clone()) };
-        self.scene = Scene::build(&scene, &geom, self.gen);
+        let xf = viewport::Xf::from_item(&self.project()["item"]);
+        self.scene = Scene::build_xf(&scene, &geom, self.gen, xf);
         self.sel = None;
         if frame { if let Some(b) = self.scene.bounds { self.cam.frame(b); } }
     }
@@ -173,6 +176,7 @@ impl App {
     fn commit(&mut self, new: Value) {
         let old = self.project().clone();
         if old == new { return; }
+        let old_model = old["item"]["model"].clone();
         match self.api(Method::Post, "/api/project", &new) {
             Ok(v) => {
                 let burst = self.last_commit.elapsed() < Duration::from_millis(600) && !self.undo.is_empty();
@@ -181,9 +185,11 @@ impl App {
                 let cap = self.state["settings"]["undoSteps"].as_u64().unwrap_or(50) as usize;
                 if self.undo.len() > cap { self.undo.remove(0); }
                 self.redo.clear();
+                let model_changed = old_model != new["item"]["model"];
                 self.state["project"] = new;
                 if let Some(f) = v.get("findings") { self.state["findings"] = f.clone(); }
                 self.dirty = true;
+                if model_changed { let sel = self.sel; self.reload_scene(false); self.sel = sel; }
             }
             Err(e) => self.say(e, true),
         }
@@ -272,7 +278,39 @@ impl eframe::App for App {
     }
 }
 
+/// Which tab holds the table a finding names (the first word of its `where`): (right panel?, index), as the web UI's WHERE_TAB.
+fn tab_of_where(w: &str) -> Option<(bool, usize)> {
+    let t = w.split(|c| c == '[' || c == '.' || c == ' ').next().unwrap_or("");
+    Some(match t {
+        "model" | "item" | "mod" | "scripts" | "tune" => (true, 1),
+        "engine_voice" | "pump_voice" | "track_voice" | "klonk" | "horn" | "bed_voice" | "jolt_voice" | "drive_voice" | "ram_voice" | "sound" => (false, 1),
+        "body" | "joint" | "ram" | "pump" | "plane" | "steer" | "roll_spring" => (false, 3),
+        "seat" | "passenger_seat" | "engine" | "track_pair" | "wheels" | "axle" | "bogie" | "hydrostatic_drive" | "wheel_drive" | "road_drive" | "grade_hold" | "hitch" | "winch" | "bracket" => (false, 4),
+        "control" | "filter" => (false, 5),
+        "" => return None,
+        _ => (false, 6),
+    })
+}
+
 impl App {
+    /// The right panel's Export tab: the checker's verdict and the export button.
+    fn export_tab(&mut self, ui: &mut egui::Ui) {
+        let (e, w) = self.counts();
+        section_label(ui, "Export");
+        ui.add_space(4.0);
+        if e == 0 { ui.label(RichText::new(if w == 0 { "All checks pass." } else { "No errors." }).color(ACC)); }
+        else { ui.label(RichText::new(format!("{} problems must be fixed first (see the Checks list).", e)).color(ERR)); }
+        if w > 0 { ui.label(RichText::new(format!("{} warnings", w)).color(WARN)); }
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if ui.add_enabled(self.job.is_none(), egui::Button::new(RichText::new("Export mod…").color(Color32::WHITE)).fill(ACC_D)).clicked() { self.open_dialog(dialogs::Kind::ExportDir); }
+            if ui.button("Check again").clicked() { self.refresh(); }
+        });
+        if !self.last_export.is_empty() { ui.add_space(6.0); ui.label(RichText::new(format!("Last exported to {}", self.last_export)).size(11.5).color(DIM)); }
+        ui.add_space(6.0);
+        ui.label(RichText::new("The folder you pick receives the packed mesh, mod.toml and every file the item names.").size(11.5).color(DIM));
+    }
+
     /// The dock's body: the tab's tables as forms (the tabs not ported yet say so).
     fn dock_body(&mut self, ui: &mut egui::Ui) {
         let tables: &[&str] = match self.dtab {
@@ -390,6 +428,7 @@ impl App {
         });
         ui.menu_button("View", |ui| {
             if ui.add(egui::Button::new("Frame all").shortcut_text("F")).clicked() { ui.close(); if let Some(b) = self.scene.bounds { self.cam.frame(b); } }
+            ui.checkbox(&mut self.show_boxes, "Boxes, joints and wheels");
         });
         ui.menu_button("Tools", |ui| {
             ui.add_enabled(false, egui::Button::new("Scripts"));
@@ -437,6 +476,7 @@ impl App {
             egui::ScrollArea::vertical().id_salt("chk").auto_shrink([false, false]).show(ui, |ui| {
                 if self.ltab == 0 {
                     let findings = self.state["findings"].as_array().cloned().unwrap_or_default();
+                    let mut jump: Option<(bool, usize)> = None;
                     if findings.is_empty() { ui.label(RichText::new("  All checks pass.").color(DIM)); }
                     for f in &findings {
                         let err = f["level"] == "error";
@@ -446,9 +486,11 @@ impl App {
                         let font = egui::FontId::proportional(11.5);
                         job.append("●  ", 0.0, egui::TextFormat::simple(font.clone(), if err { ERR } else { WARN }));
                         job.append(&format!("[{}] {}", f["where"].as_str().unwrap_or(""), f["msg"].as_str().unwrap_or("")), 0.0, egui::TextFormat::simple(font, FG));
-                        egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 0)).show(ui, |ui| { ui.label(job); });
+                        let r = egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 0)).show(ui, |ui| ui.add(egui::Label::new(job).sense(Sense::click()))).inner;
+                        if r.on_hover_cursor(CursorIcon::PointingHand).clicked() { jump = tab_of_where(f["where"].as_str().unwrap_or("")); }
                         ui.add_space(2.0);
                     }
+                    if let Some((right, i)) = jump { if right { self.rtab = i; } else { self.dtab = i; self.dock_open = true; } }
                 } else if self.ltab == 2 {
                     ui.label(format!("  {} parts, {} triangles", self.scene.objects.len(), self.scene.soup.len() / 27));
                 }
@@ -462,6 +504,7 @@ impl App {
             ui.horizontal(|ui| { ui.add_space(10.0); for (i, t) in RIGHT_TABS.iter().enumerate() { tab(ui, &mut self.rtab, i, t); } });
             ui.separator();
             egui::ScrollArea::vertical().id_salt("props").auto_shrink([false, false]).show(ui, |ui| {
+                if self.rtab == 2 { egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 0)).show(ui, |ui| { ui.add_space(6.0); self.export_tab(ui); }); return; }
                 if self.rtab == 1 { egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 0)).show(ui, |ui| { ui.add_space(6.0); self.edit_tables(ui, &["model", "scripts", "tune"]); }); return; }
                 ui.add_space(4.0);
                 ui.indent("p", |ui| {
@@ -563,6 +606,7 @@ impl App {
         line([0.0; 3], [1.5, 0.0, 0.0], hex(0xff5555), 2.0);
         line([0.0; 3], [0.0, 1.5, 0.0], hex(0x5599ff), 2.0);
         line([0.0; 3], [0.0, 0.0, 1.5], hex(0x55dd66), 2.0);
+        if self.show_boxes { overlays::draw(&painter, &self.cam, rect, &self.project()["item"]); }
         // selection box
         if let Some(o) = self.sel.and_then(|i| self.scene.objects.get(i)) {
             let (a, b) = (o.bbox[0], o.bbox[1]);
