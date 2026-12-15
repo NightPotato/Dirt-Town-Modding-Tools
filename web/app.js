@@ -844,6 +844,10 @@ const rowAt = (table, index) => { const v = item()[table]; return Array.isArray(
 function adapterOf(key) {
   const it = item(), [kind, name] = key.split(":");
   if (kind === "bucket") { const b = it.bucket; if (!b) return null; return { get: () => { const v = b[name]; return Array.isArray(v) ? [0, v[1], v[0]] : [0, 0, 0]; }, put: (v) => { b[name] = [r3(v[2]), r3(v[1])]; } }; }
+  if (kind === "rigat") { // a lamp's or an exhaust's point: stored in its part's own frame, moved in the item's
+    const [, tb, ix] = key.split(":"), row = rowAt(tb, Number(ix)); if (!row?.part) return null; const f = partFrame(row.part); if (!f) return null;
+    return { free: true, get: () => { const v = partVec(f, row.at || [0, 0, 0]); return [f.org[0] + v[0], f.org[1] + v[1], f.org[2] + v[2]]; }, put: (w) => { const l = partLocal(f, [w[0] - f.org[0], w[1] - f.org[1], w[2] - f.org[2]]); row.at = l.map(r3); } };
+  }
   if (kind === "spin") { const p = it.s_pins?.pins?.[Number(name)]; if (!Array.isArray(p)) return null; return { get: () => [...p], put: (v) => { it.s_pins.pins[Number(name)] = [0, r3(v[1]), r3(v[2])]; } }; }
   if (kind === "pin") { // a ram pin is the origin of a model part: moved, the part's pivot moves and its geometry stays (written into the mesh on export)
     const o = S.scene?.objects.find((x) => x.name === name); if (!o?.origin) return null;
@@ -883,6 +887,7 @@ function gizmoOwner(sel) {
   if (sel.table === "joint") return joints()[sel.index]?.parent || null;
   if (sel.table === "body") return bodies()[sel.index]?.name || null;
   if (sel.table === "pin") return bindOf(sel.part).body || null;
+  if ((sel.table === "lamp" || sel.table === "exhaust") && rowAt(sel.table, sel.index)?.part) return bindOf(rowAt(sel.table, sel.index).part).body || null;
   if (sel.table === "plane") return (item().plane || [])[sel.index]?.parent || null;
   const r = rowAt(sel.table, sel.index); return r?.body || r?.edge?.body || null;
 }
@@ -4851,7 +4856,21 @@ const DRIVER_COLORS = { lh: 0x4da3ff, rh: 0x4dffe0, lf: 0x7be06f, rf: 0xd8e65a, 
 S.showDriverMarks = true;
 const marksOfPart = (p) => partNames().filter((n) => n.startsWith(p + "_") && n.length > p.length + 1).map((n) => n.slice(p.length + 1));
 const driverRow = () => (item().driver || [])[0];
-const partOrigin = (name) => (S.project.parts || []).find((x) => x.name === name)?.origin;
+// A model part's frame in the item's frame: where its origin stands once [model] axes and offset are applied, and how its axes are turned. A part with geometry is read from the scene
+// (already put through axes and offset); a part with none (an empty node) from the project's part list, put through them here.
+function partFrame(name) {
+  const o = S.scene?.objects.find((x) => x.name === name), T = modelXform();
+  const lin = (v) => (T ? [0, 1, 2].map((c) => v[0] * T.ax[0][c] + v[1] * T.ax[1][c] + v[2] * T.ax[2][c]) : [...v]);
+  if (o?.origin) return { org: [...o.origin], R: Array.isArray(o.rot) && o.rot.length === 9 ? o.rot : null, lin };
+  const po = (S.project?.parts || []).find((x) => x.name === name)?.origin; if (!po) return null;
+  return { org: lin(po).map((v, c) => v + (T ? T.off[c] : 0)), R: null, lin };
+}
+const partVec = (f, v) => { const R = f.R; return R ? [R[0] * v[0] + R[1] * v[1] + R[2] * v[2], R[3] * v[0] + R[4] * v[1] + R[5] * v[2], R[6] * v[0] + R[7] * v[1] + R[8] * v[2]] : f.lin(v); };
+const partLocal = (f, w) => { // the inverse: an item-frame vector back into the part's own frame (the axes are a rotation, so the inverse is the transpose)
+  const R = f.R || (() => { const a = f.lin([1, 0, 0]), b = f.lin([0, 1, 0]), c = f.lin([0, 0, 1]); return [a[0], b[0], c[0], a[1], b[1], c[1], a[2], b[2], c[2]]; })();
+  return [R[0] * w[0] + R[3] * w[1] + R[6] * w[2], R[1] * w[0] + R[4] * w[1] + R[7] * w[2], R[2] * w[0] + R[5] * w[1] + R[8] * w[2]];
+};
+const partOrigin = (name) => partFrame(name)?.org;
 // every place the figure is sent, with whether the model has it
 function driverTargets(d) {
   const out = [], add = (who, color, part, mark) => { if (!part) return; const name = mark ? `${part}_${mark}` : part; out.push({ who, color, part, mark, name, ok: !partNames().length || partNames().includes(name), partOk: !partNames().length || partNames().includes(part) }); };
@@ -4869,16 +4888,16 @@ function labelSprite(text, pos, color) {
 function drawRigPreview(it, G) {
   S.rigMarks = [];
   if (!S.showRig || !S.project) return;
-  const put = (pos, color, text, r = 0.045) => {
-    const m = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 10), new THREE.MeshBasicMaterial({ color, depthTest: false })); m.position.copy(pos); m.renderOrder = 10; overlayGroup.add(m);
+  const put = (pos, color, text, r = 0.045, ud) => {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 10), new THREE.MeshBasicMaterial({ color: ud && isSel(ud.table, ud.index) ? 0xffffff : color, depthTest: false })); m.position.copy(pos); m.renderOrder = 10; overlayGroup.add(m); if (ud) { m.userData = ud; olPick.push(m); }
     overlayGroup.add(labelSprite(text, pos, color)); S.rigMarks.push(text); return pos;
   };
   const arrow = (from, dir, color, len = 0.4) => { const d = dir.clone().normalize(); const a = new THREE.ArrowHelper(d, from, len, color, 0.09, 0.05); a.renderOrder = 10; a.traverse((o) => { if (o.material) { o.material.depthTest = false; } }); overlayGroup.add(a); };
   // a point in a model part's frame (the model's own axes): translated from the part's origin, carried with whatever moves the part
-  const onPart = (part, at) => { const o = partOrigin(part); if (!o) return null; return new THREE.Vector3(o[0] + (at?.[0] || 0), o[1] + (at?.[1] || 0), o[2] + (at?.[2] || 0)).applyMatrix4(objMat(part)); };
-  const dirOn = (part, d) => new THREE.Vector3(...d).transformDirection(objMat(part));
-  for (const l of it.lamp || []) { const p = onPart(l.part, l.at); if (!p) continue; const c = l.kind === "tail" ? 0xff5050 : l.kind === "marker" ? 0xffb347 : l.kind === "backup" ? 0xf2f2f2 : 0xfff3a0; put(p, c, `${l.kind || "headlight"} · ${l.part}`); if (Array.isArray(l.aim)) arrow(p, dirOn(l.part, l.aim), c); }
-  for (const e of [].concat(it.exhaust || [])) { const p = onPart(e.part, e.at); if (p) { put(p, 0xb0b8c4, `exhaust · ${e.part}`); arrow(p, new THREE.Vector3(0, 1, 0), 0xb0b8c4, 0.3); } }
+  const onPart = (part, at) => { const f = partFrame(part); if (!f) return null; const v = partVec(f, [at?.[0] || 0, at?.[1] || 0, at?.[2] || 0]); return new THREE.Vector3(f.org[0] + v[0], f.org[1] + v[1], f.org[2] + v[2]).applyMatrix4(objMat(part)); };
+  const dirOn = (part, d) => { const f = partFrame(part); return new THREE.Vector3(...(f ? partVec(f, d) : d)).transformDirection(objMat(part)); };
+  for (const [li, l] of (it.lamp || []).entries()) { const p = onPart(l.part, l.at); if (!p) continue; const c = l.kind === "tail" ? 0xff5050 : l.kind === "marker" ? 0xffb347 : l.kind === "backup" ? 0xf2f2f2 : 0xfff3a0; put(p, c, `${l.kind || "headlight"} · ${l.part}`, 0.045, { table: "lamp", index: li, adapter: "rigat:lamp:" + li, field: "v", label: `${l.kind || "headlight"} on ${l.part}` }); if (Array.isArray(l.aim)) arrow(p, dirOn(l.part, l.aim), c); }
+  for (const [ei, e] of [].concat(it.exhaust || []).entries()) { const p = onPart(e.part, e.at); if (p) { put(p, 0xb0b8c4, `exhaust · ${e.part}`, 0.045, { table: "exhaust", index: ei, adapter: "rigat:exhaust:" + ei, field: "v", label: `exhaust on ${e.part}` }); arrow(p, new THREE.Vector3(0, 1, 0), 0xb0b8c4, 0.3); } }
   for (const p of S.project.parts || []) if (/^wiper/.test(p.name) && !/_axis$/.test(p.name)) { const v = onPart(p.name, [0, 0, 0]); if (v) put(v, 0x7ad7f0, p.name); }
   for (const f of [].concat(it.key_fob || [])) { const v = f.part ? onPart(f.part, [0, 0, 0]) : null; if (v) put(v, 0xd7a0ff, `key fob · ${f.part}`); }
   for (const st of it.seat || []) if (st.eye) { const g = G(st.body), v = new THREE.Vector3(...st.eye).applyMatrix4(g.matrix); put(v, 0xffe066, `eye · ${st.name || "seat"}`, 0.06); }
@@ -5341,4 +5360,18 @@ if (new URLSearchParams(location.search).has("planetest")) setTimeout(async () =
     S.gizmoMode = "rot"; buildGizmo(); await wait(); out.push(`rot mode gizmo parts ${gizmo.children.length}`);
   } catch (e) { out.push("FAIL " + (e.stack || e)); }
   const pre = document.createElement("pre"); pre.id = "planetest"; pre.textContent = out.join("\n"); document.body.append(pre);
+}, 3000);
+// test hook: ?riglamps checks every lamp's mark stands inside (or just over) its part's drawn bounds, then drags the first lamp 0.3 m along x and reads its `at` change
+if (new URLSearchParams(location.search).has("riglamps")) setTimeout(async () => {
+  const out = [], wait = (ms = 300) => new Promise((r) => setTimeout(r, ms));
+  try {
+    S.showRig = true; buildOverlays(); await wait();
+    for (const l of (item().lamp || []).slice(0, 3)) { const f = partFrame(l.part), v = partVec(f, l.at), obj = S.scene.objects.find((o) => o.name === l.part); out.push(`lamp on ${l.part}: at ${l.at} -> item ${[f.org[0] + v[0], f.org[1] + v[1], f.org[2] + v[2]].map((x) => x.toFixed(2))}; part origin ${f.org.map((x) => x.toFixed(2))}; part bbox ${obj ? JSON.stringify(obj.bbox.map((b) => b.map((x) => +x.toFixed(2)))) : "none (empty node)"}`); }
+    const l0 = item().lamp[0], before = [...l0.at]; selectItem("lamp", 0); S.selOverlay = { table: "lamp", index: 0, adapter: "rigat:lamp:0", field: "v" }; buildOverlays(); await wait();
+    camera.updateMatrixWorld(); const r = cv.getBoundingClientRect(), scr = (v) => { const p = v.clone().project(camera); return { x: r.left + (p.x + 1) / 2 * r.width, y: r.top + (1 - p.y) / 2 * r.height }; };
+    const ev = (t, p) => cv.dispatchEvent(new PointerEvent(t, { clientX: p.x, clientY: p.y, button: 0, buttons: 1, pointerId: 1, bubbles: true }));
+    const g0 = gizmo.getWorldPosition(new THREE.Vector3()); ev("pointerdown", scr(g0.clone().add(new THREE.Vector3(0.5, 0, 0)))); ev("pointermove", scr(g0.clone().add(new THREE.Vector3(0.8, 0, 0)))); ev("pointerup", scr(g0.clone().add(new THREE.Vector3(0.8, 0, 0)))); await wait();
+    out.push(`dragged: at ${before} -> ${l0.at}`);
+  } catch (e) { out.push("FAIL " + (e.stack || e)); }
+  const pre = document.createElement("pre"); pre.id = "riglamps"; pre.textContent = out.join("\n"); document.body.append(pre);
 }, 3000);
