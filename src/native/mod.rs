@@ -1,13 +1,21 @@
-//! Dirt Town Mod Suite, native window (egui + OpenGL). Spike of the port away from the Tauri webview: the same backend (`server`, `check`,
-//! `project`, `mesh`) is called in-process; only the screen is new. Layout and tokens mirror web/index.html and web/app.css.
+//! Dirt Town Mod Suite, native window (egui + OpenGL): the port away from the Tauri webview. The same backend (`server`, `check`, `project`,
+//! `mesh`) runs in-process: the screen talks to it through `server::handle`, with the very JSON API the web UI used, so open, save, export,
+//! settings and the checker are not rewritten. Layout and tokens mirror web/index.html and web/app.css.
+mod dialogs;
 mod theme;
+mod ui;
 mod viewport;
 #[cfg(test)]
 mod tests;
 
 use crate::server;
-use eframe::egui::{self, Align, Color32, CursorIcon, Layout, RichText, Sense, Stroke, UiBuilder, ViewportCommand};
+use eframe::egui::{self, Align, Color32, CursorIcon, Layout, RichText, Sense, Stroke, ViewportCommand};
+use serde_json::{json, Value};
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::{Duration, Instant};
 use theme::*;
+use tiny_http::Method;
+use ui::*;
 use viewport::{Camera, Scene, SharedGl};
 
 pub fn run(file: Option<String>) -> Result<(), String> {
@@ -17,19 +25,32 @@ pub fn run(file: Option<String>) -> Result<(), String> {
         ..Default::default()
     };
     eframe::run_native("Dirt Town Mod Suite", opts, Box::new(move |cc| {
+        theme::fonts(&cc.egui_ctx);
         theme::apply(&cc.egui_ctx);
         let mut app = App::new(cc);
-        if let Some(f) = &file { app.open(f); }
+        if let Some(f) = &file { app.open_now(f); }
         Ok(Box::new(app))
     })).map_err(|e| e.to_string())
 }
 
+/// One request to the backend, in-process: the JSON the web UI used to fetch over HTTP.
+pub fn call(st: &Mutex<server::State>, m: Method, url: &str, body: &Value) -> Result<Value, String> {
+    let bytes = if body.is_null() { vec![] } else { serde_json::to_vec(body).unwrap_or_default() };
+    let (code, _, out) = server::handle(st, &m, url, &bytes);
+    let v: Value = serde_json::from_slice(&out).unwrap_or(Value::Null);
+    if code >= 400 { Err(v["error"].as_str().unwrap_or("the request failed").to_string()) } else { Ok(v) }
+}
+
+/// Work that can take a while (Blender, the packer) runs on a thread; its answer comes back through a channel.
+enum JobKind { Open, Export }
+struct Job { kind: JobKind, rx: mpsc::Receiver<Result<Value, String>>, label: String }
+
 struct App {
-    st: server::State,
+    st: Arc<Mutex<server::State>>,
+    state: Value, // the last /api/state: project, findings, items, path, settings
     scene: Scene,
     cam: Camera,
     sel: Option<usize>,
-    findings: Vec<serde_json::Value>,
     filter: String,
     ltab: usize,
     dtab: usize,
@@ -37,8 +58,16 @@ struct App {
     gl: SharedGl,
     uploaded: u64,
     gen: u64,
-    status: String,
     dock_open: bool,
+    dirty: bool,
+    undo: Vec<Value>,
+    redo: Vec<Value>,
+    notice: Option<(String, bool, Instant)>,
+    job: Option<Job>,
+    dialog: Option<dialogs::Browser>,
+    settings_open: bool,
+    export_report: Option<Value>,
+    last_export: String,
 }
 
 const DOCK_TABS: [&str; 7] = ["Signals", "Audio", "Paint", "Joints", "Drive", "Controls", "Extras"];
@@ -50,126 +79,282 @@ impl App {
         if let Some(g) = &cc.gl {
             match viewport::Gl::new(g.clone()) { Ok(v) => *gl.lock().unwrap() = Some(v), Err(e) => eprintln!("viewport: {}", e) }
         }
-        App { st: crate::new_state(), scene: Scene::default(), cam: Camera::new(), sel: None, findings: vec![], filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, status: String::new(), dock_open: true }
+        let st = Arc::new(Mutex::new(crate::new_state()));
+        let state = call(&st, Method::Get, "/api/state", &Value::Null).unwrap_or(Value::Null);
+        App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: true,
+              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new() }
     }
 
-    fn open(&mut self, path: &str) {
-        let mut st = crate::new_state();
-        match server::open_initial(&mut st, path) {
-            Ok(()) => {
-                self.gen += 1;
-                self.scene = Scene::build(&st.scene, &st.geom, self.gen);
-                self.findings = server::findings(&st);
-                self.st = st;
-                self.sel = None;
-                if let Some(b) = self.scene.bounds { self.cam.frame(b); }
-                self.status = format!("{} parts, {} triangles", self.scene.objects.len(), self.scene.soup.len() / 27);
+    // ---- state ----
+    fn api(&self, m: Method, url: &str, body: &Value) -> Result<Value, String> { call(&self.st, m, url, body) }
+    fn project(&self) -> &Value { &self.state["project"] }
+    fn path(&self) -> Option<String> { self.state["path"].as_str().map(|s| s.to_string()) }
+    fn name(&self) -> String {
+        let p = self.project();
+        [&p["item"]["name"], &p["name"]].iter().filter_map(|v| v.as_str()).find(|s| !s.is_empty()).unwrap_or("Untitled").to_string()
+    }
+    fn say(&mut self, msg: impl Into<String>, error: bool) { self.notice = Some((msg.into(), error, Instant::now())); }
+    fn counts(&self) -> (usize, usize) {
+        let f = self.state["findings"].as_array().map(|a| a.as_slice()).unwrap_or(&[]);
+        let e = f.iter().filter(|x| x["level"] == "error").count();
+        (e, f.len() - e)
+    }
+
+    fn refresh(&mut self) {
+        match self.api(Method::Get, "/api/state", &Value::Null) { Ok(v) => self.state = v, Err(e) => self.say(e, true) }
+    }
+
+    /// Rebuild the drawn scene from the backend's (after an open, an item switch or a re-scene).
+    fn reload_scene(&mut self, frame: bool) {
+        self.gen += 1;
+        let (scene, geom) = { let s = self.st.lock().unwrap(); (s.scene.clone(), s.geom.clone()) };
+        self.scene = Scene::build(&scene, &geom, self.gen);
+        self.sel = None;
+        if frame { if let Some(b) = self.scene.bounds { self.cam.frame(b); } }
+    }
+
+    fn loaded(&mut self, state: Value) {
+        self.state = state;
+        self.dirty = false;
+        self.undo.clear();
+        self.redo.clear();
+        self.reload_scene(true);
+        let (e, w) = self.counts();
+        self.say(format!("Opened {}: {} parts, {} errors, {} warnings", self.name(), self.scene.objects.len(), e, w), e > 0);
+    }
+
+    /// Open a file or folder on the spot (start-up and tests); the menu goes through `start_open` and a thread.
+    fn open_now(&mut self, path: &str) {
+        match self.api(Method::Post, "/api/open", &json!({"path": path})) { Ok(v) => self.loaded(v), Err(e) => self.say(e, true) }
+    }
+
+    fn start(&mut self, ctx: &egui::Context, kind: JobKind, url: &'static str, body: Value, label: &str) {
+        if self.job.is_some() { return; }
+        let (tx, rx) = mpsc::channel();
+        let (st, ctx) = (self.st.clone(), ctx.clone());
+        std::thread::spawn(move || { let r = call(&st, Method::Post, url, &body); let _ = tx.send(r); ctx.request_repaint(); });
+        self.job = Some(Job { kind, rx, label: label.to_string() });
+    }
+
+    fn start_open(&mut self, ctx: &egui::Context, path: &str) { self.start(ctx, JobKind::Open, "/api/open", json!({"path": path}), "Opening…"); }
+
+    fn poll_job(&mut self, ctx: &egui::Context) {
+        let Some(job) = &self.job else { return };
+        let Ok(res) = job.rx.try_recv() else { ctx.request_repaint_after(Duration::from_millis(120)); return };
+        let kind = match job.kind { JobKind::Open => 0, JobKind::Export => 1 };
+        self.job = None;
+        match (kind, res) {
+            (0, Ok(v)) => self.loaded(v),
+            (1, Ok(v)) => {
+                if let Some(p) = v.get("project").filter(|p| !p.is_null()) { self.state["project"] = p.clone(); }
+                if let Some(f) = v.get("findings") { self.state["findings"] = f.clone(); }
+                self.say(if v["ok"] == true { "Exported." } else { "The export stopped: see the report." }, v["ok"] != true);
+                self.export_report = Some(v);
             }
-            Err(e) => self.status = e,
+            (_, Err(e)) => self.say(e, true),
+            _ => {}
         }
     }
 
-    fn title(&self) -> String {
-        self.st.project["name"].as_str().filter(|s| !s.is_empty()).unwrap_or("Untitled").to_string()
-    }
-}
-
-fn section_label(ui: &mut egui::Ui, s: &str) { ui.label(RichText::new(s.to_uppercase()).size(10.5).color(DIM).strong()); }
-
-/// A header tab like the web dock tabs: text, with a teal underline on the current one.
-fn tab(ui: &mut egui::Ui, cur: &mut usize, i: usize, label: &str) {
-    let on = *cur == i;
-    let r = ui.add(egui::Label::new(RichText::new(label).color(if on { FG } else { DIM })).sense(Sense::click()));
-    if on { ui.painter().hline(r.rect.x_range(), r.rect.bottom() + 2.0, Stroke::new(2.0, ACC)); }
-    if r.on_hover_cursor(CursorIcon::PointingHand).clicked() { *cur = i; }
-    ui.add_space(8.0);
-}
-
-/// Icons are drawn with the painter (the bundled fonts have no symbol glyphs): the same shapes the web header uses.
-#[derive(Clone, Copy)]
-enum Icon { Min, Max, Close, Gear, Down, Up }
-
-fn draw_icon(p: &egui::Painter, c: egui::Pos2, icon: Icon, col: Color32) {
-    let s = Stroke::new(1.3, col);
-    let v = |x: f32, y: f32| c + egui::vec2(x, y);
-    match icon {
-        Icon::Min => { p.line_segment([v(-5.0, 0.5), v(5.0, 0.5)], s); }
-        Icon::Max => { p.rect_stroke(egui::Rect::from_center_size(c, egui::vec2(9.0, 9.0)), 1.0, s, egui::StrokeKind::Middle); }
-        Icon::Close => { p.line_segment([v(-4.5, -4.5), v(4.5, 4.5)], s); p.line_segment([v(-4.5, 4.5), v(4.5, -4.5)], s); }
-        Icon::Gear => {
-            p.circle_stroke(c, 4.0, s);
-            for k in 0..8 { let a = k as f32 * std::f32::consts::FRAC_PI_4; p.line_segment([v(a.cos() * 5.2, a.sin() * 5.2), v(a.cos() * 7.0, a.sin() * 7.0)], Stroke::new(2.0, col)); }
+    // ---- saving, undo ----
+    fn save(&mut self, path: Option<String>) {
+        let body = match &path { Some(p) => json!({"path": p}), None => json!({}) };
+        match self.api(Method::Post, "/api/save", &body) {
+            Ok(v) => { self.refresh(); self.dirty = false; self.say(format!("Saved {}", v["path"].as_str().unwrap_or("")), false); }
+            Err(e) => self.say(e, true),
         }
-        Icon::Down => { p.add(egui::Shape::convex_polygon(vec![v(-4.0, -2.0), v(4.0, -2.0), v(0.0, 3.0)], col, Stroke::NONE)); }
-        Icon::Up => { p.add(egui::Shape::convex_polygon(vec![v(-4.0, 2.0), v(4.0, 2.0), v(0.0, -3.0)], col, Stroke::NONE)); }
+    }
+    fn save_or_ask(&mut self) { if self.path().is_some() { self.save(None); } else { self.open_dialog(dialogs::Kind::SaveAs); } }
+
+    /// Replace the project document (every edit goes through here): the old one is kept for Undo, the checker's answer comes back.
+    #[allow(dead_code)]
+    fn commit(&mut self, new: Value) {
+        let old = self.project().clone();
+        if old == new { return; }
+        match self.api(Method::Post, "/api/project", &new) {
+            Ok(v) => {
+                self.undo.push(old);
+                let cap = self.state["settings"]["undoSteps"].as_u64().unwrap_or(50) as usize;
+                if self.undo.len() > cap { self.undo.remove(0); }
+                self.redo.clear();
+                self.state["project"] = new;
+                if let Some(f) = v.get("findings") { self.state["findings"] = f.clone(); }
+                self.dirty = true;
+            }
+            Err(e) => self.say(e, true),
+        }
+    }
+    fn step(&mut self, back: bool) {
+        let Some(target) = (if back { self.undo.pop() } else { self.redo.pop() }) else { return };
+        let cur = self.project().clone();
+        match self.api(Method::Post, "/api/project", &target) {
+            Ok(v) => {
+                if back { self.redo.push(cur) } else { self.undo.push(cur) }
+                self.state["project"] = target;
+                if let Some(f) = v.get("findings") { self.state["findings"] = f.clone(); }
+                self.dirty = true;
+            }
+            Err(e) => self.say(e, true),
+        }
+    }
+
+    fn keys(&mut self, ctx: &egui::Context) {
+        if ctx.egui_wants_keyboard_input() { return; }
+        let (cmd, shift) = ctx.input(|i| (i.modifiers.command, i.modifiers.shift));
+        let pressed = |k: egui::Key| ctx.input(|i| i.key_pressed(k));
+        if cmd && pressed(egui::Key::O) { self.open_dialog(dialogs::Kind::Open); }
+        if cmd && pressed(egui::Key::S) { if shift { self.open_dialog(dialogs::Kind::SaveAs); } else { self.save_or_ask(); } }
+        if cmd && pressed(egui::Key::Z) { self.step(!shift); }
+        if cmd && pressed(egui::Key::Y) { self.step(false); }
     }
 }
 
-fn icon_button(ui: &mut egui::Ui, icon: Icon, size: egui::Vec2, hover: Color32, rounded: bool) -> egui::Response {
-    let (r, resp) = ui.allocate_exact_size(size, Sense::click());
-    if resp.hovered() { ui.painter().rect_filled(r, if rounded { 5.0 } else { 0.0 }, hover); }
-    draw_icon(ui.painter(), r.center(), icon, if resp.hovered() { Color32::WHITE } else { DIM });
-    resp.on_hover_cursor(CursorIcon::PointingHand)
-}
-
-fn win_button(ui: &mut egui::Ui, icon: Icon, hover: Color32) -> egui::Response { icon_button(ui, icon, egui::vec2(40.0, 30.0), hover, false) }
 impl eframe::App for App {
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = &root.ctx().clone();
-        // ---- window edges (the frameless window resizes from a thin band round it) ----
-        let sr = ctx.viewport_rect();
-        if !ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
-            if let Some(p) = ctx.pointer_hover_pos() {
-                use egui::viewport::ResizeDirection as D;
-                let (l, r, t, b) = (p.x < 5.0, p.x > sr.right() - 5.0, p.y < 5.0, p.y > sr.bottom() - 5.0);
-                let dir = match (l, r, t, b) { (true, _, true, _) => Some(D::NorthWest), (_, true, true, _) => Some(D::NorthEast), (true, _, _, true) => Some(D::SouthWest), (_, true, _, true) => Some(D::SouthEast),
-                    (true, ..) => Some(D::West), (_, true, ..) => Some(D::East), (_, _, true, _) => Some(D::North), (.., true) => Some(D::South), _ => None };
-                if let Some(d) = dir {
-                    ctx.set_cursor_icon(match d { D::North | D::South => CursorIcon::ResizeVertical, D::East | D::West => CursorIcon::ResizeHorizontal, D::NorthWest | D::SouthEast => CursorIcon::ResizeNwSe, _ => CursorIcon::ResizeNeSw });
-                    if ctx.input(|i| i.pointer.primary_pressed()) { ctx.send_viewport_cmd(ViewportCommand::BeginResize(d)); }
-                }
-            }
-        }
-
-        // ---- header ----
-        egui::Panel::top("top").exact_size(32.0).frame(egui::Frame::new().fill(BG2).stroke(Stroke::new(1.0, LINE))).show(root, |ui| {
-            ui.horizontal_centered(|ui| {
-                ui.add_space(12.0);
-                ui.label(RichText::new("Dirt Town ").color(DIM));
-                ui.label(RichText::new("Mod Suite").strong());
-                ui.add_space(10.0);
-                for (name, items) in [("File", &["Open…", "Save project", "Export mod", "Quit"][..]), ("Edit", &["Undo", "Redo"][..]), ("View", &["Frame all"][..]), ("Tools", &["Scripts", "Controls"][..])] {
-                    ui.menu_button(name, |ui| {
-                        for it in items {
-                            if ui.button(*it).clicked() {
-                                ui.close();
-                                match *it { "Quit" => ctx.send_viewport_cmd(ViewportCommand::Close), "Frame all" => { if let Some(b) = self.scene.bounds { self.cam.frame(b); } } _ => {} }
-                            }
-                        }
-                    });
-                }
-                // the empty stretch drags the window, double-click maximises (like #drag)
-                let w = (ui.available_width() - 150.0).max(0.0);
-                let (dr, dresp) = ui.allocate_exact_size(egui::vec2(w, 32.0), Sense::click_and_drag());
-                if dresp.drag_started() { ctx.send_viewport_cmd(ViewportCommand::StartDrag); }
-                if dresp.double_clicked() { let m = ctx.input(|i| i.viewport().maximized.unwrap_or(false)); ctx.send_viewport_cmd(ViewportCommand::Maximized(!m)); }
-                ui.painter().text(egui::pos2(dr.left() + 6.0, dr.center().y), egui::Align2::LEFT_CENTER, &self.status, egui::FontId::proportional(11.5), DIM);
-                icon_button(ui, Icon::Gear, egui::vec2(28.0, 24.0), BG3, true);
-                ui.spacing_mut().item_spacing.x = 0.0;
-                if win_button(ui, Icon::Min, BG3).clicked() { ctx.send_viewport_cmd(ViewportCommand::Minimized(true)); }
-                if win_button(ui, Icon::Max, BG3).clicked() { let m = ctx.input(|i| i.viewport().maximized.unwrap_or(false)); ctx.send_viewport_cmd(ViewportCommand::Maximized(!m)); }
-                if win_button(ui, Icon::Close, hex(0xc42b1c)).clicked() { ctx.send_viewport_cmd(ViewportCommand::Close); }
-            });
-        });
+        self.poll_job(ctx);
+        self.keys(ctx);
+        self.window_edges(ctx);
+        self.header(root, ctx);
 
         // ---- footer ----
         egui::Panel::bottom("foot").exact_size(22.0).frame(egui::Frame::new().fill(BG2).stroke(Stroke::new(1.0, LINE)).inner_margin(egui::Margin::symmetric(10, 3))).show(root, |ui| {
             ui.label(RichText::new("Left-drag orbit · right-drag pan · wheel zoom · F frame · click to select").size(11.0).color(DIM));
         });
 
-        // ---- left: outliner above, checks below ----
         let panel_frame = egui::Frame::new().fill(BG2).stroke(Stroke::new(1.0, LINE));
-        egui::Panel::left("left").default_size(250.0).size_range(160.0..=520.0).frame(panel_frame).show(root, |ui| {
+        self.left_panel(root, panel_frame);
+        self.right_panel(root, panel_frame);
+
+        // ---- bottom dock ----
+        let dock_h = if self.dock_open { 190.0 } else { 30.0 };
+        egui::Panel::bottom("dock").exact_size(dock_h).frame(panel_frame).show(root, |ui| {
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.add_space(10.0);
+                for (i, t) in DOCK_TABS.iter().enumerate() { tab(ui, &mut self.dtab, i, t); }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.add_space(8.0);
+                    if icon_button(ui, if self.dock_open { Icon::Down } else { Icon::Up }, egui::vec2(24.0, 20.0), BG3, true).clicked() { self.dock_open = !self.dock_open; }
+                });
+            });
+            if self.dock_open { ui.separator(); ui.label(RichText::new(format!("   {}: not ported yet.", DOCK_TABS[self.dtab])).color(DIM)); }
+        });
+
+        // ---- centre: tab strip + the 3D view ----
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(BG0)).show(root, |ui| {
+            egui::Panel::top("vtabs").exact_size(28.0).frame(egui::Frame::new().fill(BG2).stroke(Stroke::new(1.0, LINE))).show(ui, |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.add_space(12.0);
+                    ui.label(self.name());
+                    if self.dirty { ui.label(RichText::new("●").size(8.0).color(ACC)); }
+                });
+            });
+            let rect = ui.available_rect_before_wrap();
+            let resp = ui.allocate_rect(rect, Sense::click_and_drag());
+            self.viewport(ui, rect, &resp);
+            if self.scene.objects.is_empty() && self.job.is_none() { self.welcome(ui, rect); }
+        });
+
+        self.dialogs(ctx);
+        self.toast(ctx);
+    }
+}
+
+impl App {
+    /// The frameless window resizes from a thin band round its edge.
+    fn window_edges(&mut self, ctx: &egui::Context) {
+        if ctx.input(|i| i.viewport().maximized.unwrap_or(false)) { return; }
+        let sr = ctx.viewport_rect();
+        let Some(p) = ctx.pointer_hover_pos() else { return };
+        use egui::viewport::ResizeDirection as D;
+        let (l, r, t, b) = (p.x < 5.0, p.x > sr.right() - 5.0, p.y < 5.0, p.y > sr.bottom() - 5.0);
+        let dir = match (l, r, t, b) { (true, _, true, _) => Some(D::NorthWest), (_, true, true, _) => Some(D::NorthEast), (true, _, _, true) => Some(D::SouthWest), (_, true, _, true) => Some(D::SouthEast),
+            (true, ..) => Some(D::West), (_, true, ..) => Some(D::East), (_, _, true, _) => Some(D::North), (.., true) => Some(D::South), _ => None };
+        if let Some(d) = dir {
+            ctx.set_cursor_icon(match d { D::North | D::South => CursorIcon::ResizeVertical, D::East | D::West => CursorIcon::ResizeHorizontal, D::NorthWest | D::SouthEast => CursorIcon::ResizeNwSe, _ => CursorIcon::ResizeNeSw });
+            if ctx.input(|i| i.pointer.primary_pressed()) { ctx.send_viewport_cmd(ViewportCommand::BeginResize(d)); }
+        }
+    }
+
+    fn header(&mut self, root: &mut egui::Ui, ctx: &egui::Context) {
+        let busy = self.job.is_some();
+        egui::Panel::top("top").exact_size(32.0).frame(egui::Frame::new().fill(BG2).stroke(Stroke::new(1.0, LINE))).show(root, |ui| {
+            ui.horizontal_centered(|ui| {
+                ui.add_space(12.0);
+                ui.label(RichText::new("Dirt Town ").color(DIM));
+                ui.label(RichText::new("Mod Suite").strong());
+                ui.add_space(10.0);
+                self.menus(ui, ctx);
+                // the empty stretches drag the window and double-click maximises (like #drag); the quick icons sit in the middle
+                let rest = ui.available_width();
+                let (icons_w, right_w) = (104.0, 190.0 + 28.0 + 120.0);
+                let drag = |ui: &mut egui::Ui, w: f32| -> egui::Rect {
+                    let (r, resp) = ui.allocate_exact_size(egui::vec2(w.max(0.0), 32.0), Sense::click_and_drag());
+                    if resp.drag_started() { ctx.send_viewport_cmd(ViewportCommand::StartDrag); }
+                    if resp.double_clicked() { let m = ctx.input(|i| i.viewport().maximized.unwrap_or(false)); ctx.send_viewport_cmd(ViewportCommand::Maximized(!m)); }
+                    r
+                };
+                drag(ui, (rest - icons_w - right_w) / 2.0);
+                let (r, _) = ui.allocate_exact_size(egui::vec2(icons_w, 32.0), Sense::hover());
+                ui.painter().rect_filled(egui::Rect::from_center_size(r.center(), egui::vec2(icons_w - 8.0, 26.0)), 6.0, BG);
+                let mut act = None;
+                for (k, (icon, tip)) in [(Icon::Save, "Save project (Ctrl+S)"), (Icon::Check, "Run the checks"), (Icon::Export, "Export the mod")].into_iter().enumerate() {
+                    let cell = egui::Rect::from_center_size(egui::pos2(r.left() + 20.0 + k as f32 * 32.0, r.center().y), egui::vec2(28.0, 24.0));
+                    let resp = ui.interact(cell, ui.id().with(("quick", k)), Sense::click()).on_hover_text(tip).on_hover_cursor(CursorIcon::PointingHand);
+                    if resp.hovered() { ui.painter().rect_filled(cell, 5.0, BG3); }
+                    draw_icon(ui.painter(), cell.center(), icon, if resp.hovered() { Color32::WHITE } else { DIM });
+                    if resp.clicked() && !busy { act = Some(k); }
+                }
+                match act { Some(0) => self.save_or_ask(), Some(1) => { self.refresh(); self.ltab = 0; let (e, w) = self.counts(); self.say(if e + w == 0 { "All checks pass.".to_string() } else { format!("{} errors, {} warnings", e, w) }, e > 0); } Some(2) => self.open_dialog(dialogs::Kind::ExportDir), _ => {} }
+                let area = drag(ui, ui.available_width() - 28.0 - 120.0);
+                let (txt, col) = if let Some(j) = &self.job { (j.label.clone(), ACC) } else if self.dirty || self.path().is_none() { ("not saved".to_string(), DIM) } else { (String::new(), DIM) };
+                let (e, w) = self.counts();
+                let status = if txt.is_empty() && e + w > 0 { format!("{} errors · {} warnings", e, w) } else { txt };
+                ui.painter().text(egui::pos2(area.right() - 8.0, area.center().y), egui::Align2::RIGHT_CENTER, status, egui::FontId::proportional(11.5), if self.job.is_none() && e > 0 { ERR } else { col });
+                if icon_button(ui, Icon::Gear, egui::vec2(28.0, 24.0), BG3, true).clicked() { self.settings_open = true; }
+                ui.spacing_mut().item_spacing.x = 0.0;
+                if win_button(ui, Icon::Min, BG3).clicked() { ctx.send_viewport_cmd(ViewportCommand::Minimized(true)); }
+                if win_button(ui, Icon::Max, BG3).clicked() { let m = ctx.input(|i| i.viewport().maximized.unwrap_or(false)); ctx.send_viewport_cmd(ViewportCommand::Maximized(!m)); }
+                if win_button(ui, Icon::Close, hex(0xc42b1c)).clicked() { ctx.send_viewport_cmd(ViewportCommand::Close); }
+            });
+        });
+    }
+
+    fn menus(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let busy = self.job.is_some();
+        ui.menu_button("File", |ui| {
+            if ui.add_enabled(!busy, egui::Button::new("Open…").shortcut_text("Ctrl+O")).clicked() { ui.close(); self.open_dialog(dialogs::Kind::Open); }
+            let recent: Vec<Value> = self.state["settings"]["recent"].as_array().cloned().unwrap_or_default();
+            ui.add_enabled_ui(!recent.is_empty() && !busy, |ui| ui.menu_button("Open recent", |ui| {
+                for r in recent.iter().take(10).filter(|r| r["exists"] == true) {
+                    let (n, p) = (r["name"].as_str().filter(|s| !s.is_empty()).or(r["path"].as_str()).unwrap_or("?"), r["path"].as_str().unwrap_or(""));
+                    if ui.button(n).on_hover_text(p).clicked() { ui.close(); let p = p.to_string(); self.start_open(ctx, &p); }
+                }
+            }));
+            ui.separator();
+            if ui.add_enabled(!busy, egui::Button::new("Save project").shortcut_text("Ctrl+S")).clicked() { ui.close(); self.save_or_ask(); }
+            if ui.add_enabled(!busy, egui::Button::new("Save project as…").shortcut_text("Ctrl+Shift+S")).clicked() { ui.close(); self.open_dialog(dialogs::Kind::SaveAs); }
+            if ui.add_enabled(!busy, egui::Button::new("Export mod…")).clicked() { ui.close(); self.open_dialog(dialogs::Kind::ExportDir); }
+            ui.separator();
+            if ui.button("Settings…").clicked() { ui.close(); self.settings_open = true; }
+            if ui.button("Quit").clicked() { ctx.send_viewport_cmd(ViewportCommand::Close); }
+        });
+        ui.menu_button("Edit", |ui| {
+            if ui.add_enabled(!self.undo.is_empty(), egui::Button::new("Undo").shortcut_text("Ctrl+Z")).clicked() { ui.close(); self.step(true); }
+            if ui.add_enabled(!self.redo.is_empty(), egui::Button::new("Redo").shortcut_text("Ctrl+Shift+Z")).clicked() { ui.close(); self.step(false); }
+        });
+        ui.menu_button("View", |ui| {
+            if ui.add(egui::Button::new("Frame all").shortcut_text("F")).clicked() { ui.close(); if let Some(b) = self.scene.bounds { self.cam.frame(b); } }
+        });
+        ui.menu_button("Tools", |ui| {
+            ui.add_enabled(false, egui::Button::new("Scripts"));
+            ui.add_enabled(false, egui::Button::new("Controls"));
+        });
+    }
+
+    fn left_panel(&mut self, root: &mut egui::Ui, frame: egui::Frame) {
+        egui::Panel::left("left").default_size(250.0).size_range(160.0..=520.0).frame(frame).show(root, |ui| {
             let h = ui.available_height();
             ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), h * 0.62), Layout::top_down(Align::Min), |ui| {
                 ui.add_space(6.0);
@@ -207,8 +392,9 @@ impl eframe::App for App {
             ui.horizontal(|ui| { ui.add_space(8.0); for (i, t) in ["Checks", "Pose", "Stats"].iter().enumerate() { tab(ui, &mut self.ltab, i, t); } });
             egui::ScrollArea::vertical().id_salt("chk").auto_shrink([false, false]).show(ui, |ui| {
                 if self.ltab == 0 {
-                    if self.findings.is_empty() { ui.label(RichText::new("  No findings.").color(DIM)); }
-                    for f in &self.findings {
+                    let findings = self.state["findings"].as_array().cloned().unwrap_or_default();
+                    if findings.is_empty() { ui.label(RichText::new("  All checks pass.").color(DIM)); }
+                    for f in &findings {
                         let err = f["level"] == "error";
                         ui.horizontal_wrapped(|ui| {
                             ui.add_space(8.0);
@@ -221,9 +407,10 @@ impl eframe::App for App {
                 }
             });
         });
+    }
 
-        // ---- right: properties ----
-        egui::Panel::right("right").default_size(330.0).size_range(240.0..=640.0).frame(panel_frame).show(root, |ui| {
+    fn right_panel(&mut self, root: &mut egui::Ui, frame: egui::Frame) {
+        egui::Panel::right("right").default_size(330.0).size_range(240.0..=640.0).frame(frame).show(root, |ui| {
             ui.add_space(6.0);
             ui.horizontal(|ui| { ui.add_space(10.0); for (i, t) in RIGHT_TABS.iter().enumerate() { tab(ui, &mut self.rtab, i, t); } });
             ui.separator();
@@ -245,35 +432,59 @@ impl eframe::App for App {
                 });
             });
         });
+    }
 
-        // ---- bottom dock ----
-        let dock_h = if self.dock_open { 190.0 } else { 30.0 };
-        egui::Panel::bottom("dock").exact_size(dock_h).frame(panel_frame).show(root, |ui| {
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
+    /// The card over an empty view: open something, or pick up where the last session left off.
+    fn welcome(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
+        let mut open: Option<String> = None;
+        let mut remove: Option<String> = None;
+        let mut want_open = false;
+        let card = egui::Rect::from_center_size(rect.center(), egui::vec2(460.0_f32.min(rect.width() - 24.0), 330.0_f32.min(rect.height() - 24.0)));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(card), |ui| {
+            egui::Frame::new().fill(BG2).stroke(Stroke::new(1.0, LINE2)).corner_radius(8).inner_margin(egui::Margin::same(18)).show(ui, |ui| {
+                ui.set_width(card.width() - 38.0);
+                ui.label(RichText::new("Dirt Town Mod Suite").size(16.0).strong());
+                ui.label(RichText::new("Turn a Blender model into a Dirt Town vehicle mod and edit it here.").color(DIM));
                 ui.add_space(10.0);
-                for (i, t) in DOCK_TABS.iter().enumerate() { tab(ui, &mut self.dtab, i, t); }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.add_space(8.0);
-                    if icon_button(ui, if self.dock_open { Icon::Down } else { Icon::Up }, egui::vec2(24.0, 20.0), BG3, true).clicked() { self.dock_open = !self.dock_open; }
+                ui.horizontal(|ui| {
+                    if primary(ui, "Open…").clicked() { want_open = true; }
+                    ui.label(RichText::new("a .blend, a .dtproj, a .zip or a mod folder").size(11.5).color(DIM));
+                });
+                ui.add_space(12.0);
+                section_label(ui, "Recent");
+                let recent: Vec<Value> = self.state["settings"]["recent"].as_array().cloned().unwrap_or_default();
+                if recent.is_empty() { ui.label(RichText::new("Nothing opened yet.").color(DIM)); }
+                egui::ScrollArea::vertical().max_height(170.0).show(ui, |ui| {
+                    for r in &recent {
+                        let (p, exists) = (r["path"].as_str().unwrap_or(""), r["exists"] == true);
+                        let n = r["name"].as_str().filter(|s| !s.is_empty()).unwrap_or(p.rsplit('/').next().unwrap_or(p));
+                        ui.horizontal(|ui| {
+                            let resp = ui.add_enabled(exists, egui::Label::new(RichText::new(n).color(if exists { FG } else { DIM })).sense(Sense::click()));
+                            if resp.on_hover_text(p).on_hover_cursor(CursorIcon::PointingHand).clicked() { open = Some(p.to_string()); }
+                            ui.label(RichText::new(r["kind"].as_str().unwrap_or("")).size(11.0).color(DIM));
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| { if icon_button(ui, Icon::Cross, egui::vec2(18.0, 18.0), BG3, true).on_hover_text("Remove from the list").clicked() { remove = Some(p.to_string()); } });
+                        });
+                    }
                 });
             });
-            if self.dock_open { ui.separator(); ui.label(RichText::new(format!("   {}: not ported yet.", DOCK_TABS[self.dtab])).color(DIM)); }
         });
+        if want_open { self.open_dialog(dialogs::Kind::Open); }
+        if let Some(p) = open { let ctx = ui.ctx().clone(); self.start_open(&ctx, &p); }
+        if let Some(p) = remove { if let Ok(v) = self.api(Method::Post, "/api/recent", &json!({"path": p, "remove": true})) { self.state = v; } }
+    }
 
-        // ---- centre: tab strip + the 3D view ----
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(BG0)).show(root, |ui| {
-            egui::Panel::top("vtabs").exact_size(28.0).frame(egui::Frame::new().fill(BG2).stroke(Stroke::new(1.0, LINE))).show_inside(ui, |ui| {
-                ui.horizontal_centered(|ui| { ui.add_space(12.0); ui.label(self.title()); });
+    fn toast(&mut self, ctx: &egui::Context) {
+        let Some((msg, err, at)) = &self.notice else { return };
+        if at.elapsed() > Duration::from_secs(if *err { 8 } else { 4 }) { self.notice = None; return; }
+        ctx.request_repaint_after(Duration::from_millis(500));
+        let (msg, err) = (msg.clone(), *err);
+        egui::Area::new(egui::Id::new("toast")).anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -34.0)).order(egui::Order::Tooltip).show(ctx, |ui| {
+            egui::Frame::new().fill(BG3).stroke(Stroke::new(1.0, if err { ERR } else { LINE2 })).corner_radius(6).inner_margin(egui::Margin::symmetric(12, 7)).show(ui, |ui| {
+                ui.label(RichText::new(msg).color(if err { ERR } else { FG }));
             });
-            let rect = ui.available_rect_before_wrap();
-            let resp = ui.allocate_rect(rect, Sense::click_and_drag());
-            self.viewport(ui, rect, &resp);
         });
     }
-}
 
-impl App {
     fn viewport(&mut self, ui: &mut egui::Ui, rect: egui::Rect, resp: &egui::Response) {
         let painter = ui.painter_at(rect);
         // input
@@ -318,9 +529,5 @@ impl App {
             painter.galley(egui::pos2(x, rect.top() + 10.0), g.clone(), col);
             x -= 10.0;
         }
-        if self.scene.objects.is_empty() {
-            painter.text(rect.center(), egui::Align2::CENTER_CENTER, "Open a .blend, a mod folder or a .dtproj", egui::FontId::proportional(14.0), DIM);
-        }
-        let _ = UiBuilder::new();
     }
 }

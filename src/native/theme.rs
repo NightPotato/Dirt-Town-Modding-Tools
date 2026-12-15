@@ -77,3 +77,11 @@ pub fn apply(ctx: &egui::Context) {
         ].into();
     });
 }
+
+/// Inter, the web UI's font, ahead of egui's default; the default stays as the fallback for glyphs Inter lacks.
+pub fn fonts(ctx: &egui::Context) {
+    let mut f = egui::FontDefinitions::default();
+    f.font_data.insert("inter".into(), std::sync::Arc::new(egui::FontData::from_static(include_bytes!("../../assets/fonts/InterVariable.ttf"))));
+    f.families.entry(egui::FontFamily::Proportional).or_default().insert(0, "inter".into());
+    ctx.set_fonts(f);
+}
