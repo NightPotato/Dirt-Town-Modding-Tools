@@ -805,42 +805,52 @@ impl App {
             ui.add_space(4.0);
             if list.is_empty() { ui.label(RichText::new("This item has no controls yet. Add one with “+ New control”.").color(DIM)); return; }
             egui::ScrollArea::both().id_salt("ctlbody").auto_shrink([false, false]).show(ui, |ui| {
-                egui::Grid::new("ctltable").striped(true).spacing([14.0, 8.0]).min_col_width(60.0).show(ui, |ui| {
-                    for h in ["Control", "Kind", "Keyboard and mouse", "Gamepad", "Joystick and wheel", ""] { ui.label(RichText::new(h).size(10.5).color(DIM).strong()); }
-                    ui.end_row();
-                    for (i, c) in list.iter().enumerate() {
-                        let is_sel = c["kind"] == "select";
-                        ui.vertical(|ui| {
-                            ui.set_min_width(172.0);
+                // the columns share the window's width, so the table follows the window as it is resized
+                let total = (ui.available_width() - 6.0).max(600.0);
+                let fr = [0.24f32, 0.10, 0.22, 0.18, 0.18, 0.08];
+                let w = |k: usize| (total * fr[k] - 8.0).max(60.0);
+                let cell = |ui: &mut egui::Ui, k: usize, f: &mut dyn FnMut(&mut egui::Ui)| { ui.allocate_ui_with_layout(egui::vec2(w(k), 0.0), Layout::top_down(Align::Min), |ui| { ui.set_min_width(w(k)); ui.set_max_width(w(k)); f(ui); }); };
+                ui.horizontal_top(|ui| { for (k, h) in ["Control", "Kind", "Keyboard and mouse", "Gamepad", "Joystick and wheel", ""].iter().enumerate() { cell(ui, k, &mut |ui| { ui.label(RichText::new(*h).size(10.5).color(DIM).strong()); }); } });
+                ui.separator();
+                for (i, c) in list.iter().enumerate() {
+                    let is_sel = c["kind"] == "select";
+                    ui.horizontal_top(|ui| {
+                        cell(ui, 0, &mut |ui| {
+                            let half = ((w(0) - 10.0) / 2.0).max(40.0);
                             if is_sel { ui.label(RichText::new("speed range").color(DIM)); }
-                            else { let mut t = c["label"].as_str().unwrap_or("").to_string(); if ui.add(egui::TextEdit::singleline(&mut t).desired_width(160.0).hint_text("label")).changed() { p2["item"]["control"][i]["label"] = json!(t); changed = true; } }
-                            if c["kind"] == "axis" { ui.horizontal(|ui| { for x in 0..2 { let mut t = c["ends"][x].as_str().unwrap_or("").to_string(); if ui.add(egui::TextEdit::singleline(&mut t).desired_width(76.0).hint_text(if x == 1 { "positive end" } else { "negative end" })).changed() { let mut e = [c["ends"][0].as_str().unwrap_or("").to_string(), c["ends"][1].as_str().unwrap_or("").to_string()]; e[x] = t; p2["item"]["control"][i]["ends"] = json!(e); changed = true; } } }); }
+                            else { let mut t = c["label"].as_str().unwrap_or("").to_string(); if ui.add(egui::TextEdit::singleline(&mut t).desired_width(w(0) - 4.0).hint_text("label")).changed() { p2["item"]["control"][i]["label"] = json!(t); changed = true; } }
+                            if c["kind"] == "axis" { ui.horizontal(|ui| { for x in 0..2 { let mut t = c["ends"][x].as_str().unwrap_or("").to_string(); if ui.add(egui::TextEdit::singleline(&mut t).desired_width(half).hint_text(if x == 1 { "positive end" } else { "negative end" })).changed() { let mut e = [c["ends"][0].as_str().unwrap_or("").to_string(), c["ends"][1].as_str().unwrap_or("").to_string()]; e[x] = t; p2["item"]["control"][i]["ends"] = json!(e); changed = true; } } }); }
                             ui.label(RichText::new(format!("{}.value", c["name"].as_str().unwrap_or(""))).size(10.5).color(DIM));
                         });
-                        let mut kind = c["kind"].as_str().unwrap_or("axis").to_string();
-                        ui.add_enabled_ui(!is_sel, |ui| egui::ComboBox::from_id_salt(("ckind", i)).selected_text(&kind).width(80.0).show_ui(ui, |ui| {
-                            for (k, _) in controls::KINDS { if ui.selectable_label(kind == k, k).clicked() { kind = k.to_string(); p2["item"]["control"][i]["kind"] = json!(k); if k == "axis" { if p2["item"]["control"][i].get("ends").is_none() { p2["item"]["control"][i]["ends"] = json!(["Down", "Up"]); } } else if let Some(o) = p2["item"]["control"][i].as_object_mut() { o.remove("ends"); } changed = true; } }
-                        }));
+                        cell(ui, 1, &mut |ui| {
+                            let mut kind = c["kind"].as_str().unwrap_or("axis").to_string();
+                            ui.add_enabled_ui(!is_sel, |ui| egui::ComboBox::from_id_salt(("ckind", i)).selected_text(&kind).width((w(1) - 24.0).max(50.0)).show_ui(ui, |ui| {
+                                for (k, _) in controls::KINDS { if ui.selectable_label(kind == k, k).clicked() { kind = k.to_string(); p2["item"]["control"][i]["kind"] = json!(k); if k == "axis" { if p2["item"]["control"][i].get("ends").is_none() { p2["item"]["control"][i]["ends"] = json!(["Down", "Up"]); } } else if let Some(o) = p2["item"]["control"][i].as_object_mut() { o.remove("ends"); } changed = true; } }
+                            }));
+                        });
                         for (d, dev) in controls::DEVS.iter().enumerate() {
-                            ui.horizontal_wrapped(|ui| {
-                                ui.set_min_width(112.0);
-                                if is_sel { ui.label(RichText::new("—").color(DIM)); return; }
-                                let cur = controls::binding_list(c, dev);
-                                for (si, t) in cur.iter().enumerate() {
-                                    if ui.add(egui::Button::new(RichText::new(t).size(11.5)).small()).on_hover_text("Click to set again").clicked() { start = Some((i, d, si)); }
-                                    if icon_button(ui, Icon::Cross, egui::vec2(16.0, 16.0), BG3, true).on_hover_text("Clear").clicked() { controls::set_binding(&mut p2["item"]["control"][i], dev, si, None); changed = true; }
-                                }
-                                if cur.len() < 2 && ui.add(egui::Button::new(RichText::new(if cur.is_empty() { "click to set" } else { "+" }).size(11.0).color(DIM)).small()).clicked() { start = Some((i, d, cur.len())); }
+                            cell(ui, 2 + d, &mut |ui| {
+                                ui.horizontal_wrapped(|ui| {
+                                    if is_sel { ui.label(RichText::new("—").color(DIM)); return; }
+                                    let cur = controls::binding_list(c, dev);
+                                    for (si, t) in cur.iter().enumerate() {
+                                        if ui.add(egui::Button::new(RichText::new(t).size(11.5)).small()).on_hover_text("Click to set again").clicked() { start = Some((i, d, si)); }
+                                        if icon_button(ui, Icon::Cross, egui::vec2(16.0, 16.0), BG3, true).on_hover_text("Clear").clicked() { controls::set_binding(&mut p2["item"]["control"][i], dev, si, None); changed = true; }
+                                    }
+                                    if cur.len() < 2 && ui.add(egui::Button::new(RichText::new(if cur.is_empty() { "click to set" } else { "+" }).size(11.0).color(DIM)).small()).clicked() { start = Some((i, d, cur.len())); }
+                                });
                             });
                         }
-                        ui.horizontal(|ui| {
-                            if icon_button(ui, Icon::Up, egui::vec2(20.0, 20.0), BG3, true).on_hover_text("Move up").clicked() { mv = Some((i, -1)); }
-                            if icon_button(ui, Icon::Down, egui::vec2(20.0, 20.0), BG3, true).on_hover_text("Move down").clicked() { mv = Some((i, 1)); }
-                            if icon_button(ui, Icon::Cross, egui::vec2(20.0, 20.0), BG3, true).on_hover_text("Remove this control").clicked() { del = Some(i); }
+                        cell(ui, 5, &mut |ui| {
+                            ui.horizontal(|ui| {
+                                if icon_button(ui, Icon::Up, egui::vec2(20.0, 20.0), BG3, true).on_hover_text("Move up").clicked() { mv = Some((i, -1)); }
+                                if icon_button(ui, Icon::Down, egui::vec2(20.0, 20.0), BG3, true).on_hover_text("Move down").clicked() { mv = Some((i, 1)); }
+                                if icon_button(ui, Icon::Cross, egui::vec2(20.0, 20.0), BG3, true).on_hover_text("Remove this control").clicked() { del = Some(i); }
+                            });
                         });
-                        ui.end_row();
-                    }
-                });
+                    });
+                    ui.separator();
+                }
             });
         });
         if !open { self.ctl_open = false; self.ctl_cap = None; }
