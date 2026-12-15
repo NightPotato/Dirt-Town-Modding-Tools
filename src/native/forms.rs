@@ -2,7 +2,7 @@
 //! of the project JSON; the caller commits the copy when `changed` comes back true (undo and the checker follow from that).
 use super::theme::*;
 use super::ui::*;
-use eframe::egui::{self, RichText, Stroke};
+use eframe::egui::{self, Color32, RichText, Stroke};
 use serde_json::{json, Map, Value};
 
 /// The names a field can point at: model parts, rows of other tables, and the signals units put out (`unit.output`).
@@ -107,29 +107,45 @@ pub fn new_row(table: &str, spec: &Value, existing: &[Value], item: &Value, refs
 
 enum Row { Same, Changed, Remove }
 
-/// Draw the fields of one object. Required keys and keys already set show; the rest sit behind "+ add key". True when anything changed.
+/// Draw the fields of one object, sorted into the table's groups. Required keys and keys already set show; the rest sit behind "+ add key".
+/// True when anything changed.
 pub fn fields(ui: &mut egui::Ui, spec: &Value, obj: &mut Value, refs: &Refs, br: &Branch, path: &str, salt: &str) -> bool {
     let mut changed = false;
     if !obj.is_object() { *obj = json!({}); }
     let list: Vec<Value> = spec["fields"].as_array().cloned().unwrap_or_default();
-    let shown: Vec<&Value> = list.iter().filter(|f| f["req"] == true || obj.get(f["key"].as_str().unwrap_or("")).is_some()).collect();
-    for f in &shown {
-        let key = f["key"].as_str().unwrap_or("");
-        let map = obj.as_object_mut().unwrap();
-        let res = ui.push_id((salt, key), |ui| field_row(ui, f, map, refs)).inner;
-        match res { Row::Changed => changed = true, Row::Remove => { map.remove(key); changed = true; } Row::Same => {} }
-        if f["req"] == true { if let Some(h) = f["help"].as_str() { ui.horizontal(|ui| { ui.add_space(138.0); ui.label(RichText::new(h).size(10.5).color(DIM)); }); } }
+    let keys: Vec<(String, bool)> = list.iter().map(|f| (f["key"].as_str().unwrap_or("").to_string(), f["req"] == true)).collect();
+    let groups = super::groups::groups_of(path, &keys);
+    let is_shown = |obj: &Value, f: &Value| f["req"] == true || obj.get(f["key"].as_str().unwrap_or("")).is_some();
+    let several = groups.len() > 1;
+    for (gname, gkeys) in &groups {
+        let gshown: Vec<Value> = gkeys.iter().filter_map(|k| list.iter().find(|f| f["key"] == k.as_str())).filter(|f| is_shown(obj, f)).cloned().collect();
+        if gshown.is_empty() { continue; }
+        if several { ui.add_space(6.0); ui.label(RichText::new(gname.to_uppercase()).size(10.0).color(DIM).strong()); }
+        for f in &gshown {
+            let key = f["key"].as_str().unwrap_or("");
+            let map = obj.as_object_mut().unwrap();
+            let res = ui.push_id((salt, key), |ui| field_row(ui, f, map, refs)).inner;
+            match res { Row::Changed => changed = true, Row::Remove => { map.remove(key); changed = true; } Row::Same => {} }
+            if f["req"] == true { if let Some(h) = f["help"].as_str() { ui.horizontal(|ui| { ui.add_space(150.0); ui.label(RichText::new(h).size(10.5).color(DIM)); }); } }
+        }
     }
-    let rest: Vec<&Value> = list.iter().filter(|f| !shown.iter().any(|s| s["key"] == f["key"]) && !br.key_lacks(path, f["key"].as_str().unwrap_or(""))).collect();
+    // the keys not set yet, listed under their group
+    let rest: Vec<&Value> = list.iter().filter(|f| !is_shown(obj, f) && !br.key_lacks(path, f["key"].as_str().unwrap_or(""))).collect();
     if !rest.is_empty() {
+        ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.add_space(138.0);
-            egui::ComboBox::from_id_salt((salt, "addkey")).selected_text("+ add key…").width(200.0).show_ui(ui, |ui| {
-                for f in &rest {
-                    let k = f["key"].as_str().unwrap_or("");
-                    let r = ui.selectable_label(false, k);
-                    if let Some(h) = f["help"].as_str() { r.clone().on_hover_text(h); }
-                    if r.clicked() { obj[k] = blank(f); changed = true; }
+            ui.add_space(150.0);
+            egui::ComboBox::from_id_salt((salt, "addkey")).selected_text("+ Add a setting").width(210.0).show_ui(ui, |ui| {
+                for (gname, gkeys) in &groups {
+                    let items: Vec<&&Value> = gkeys.iter().filter_map(|k| rest.iter().find(|f| f["key"] == k.as_str())).collect();
+                    if items.is_empty() { continue; }
+                    if several { ui.label(RichText::new(gname.to_uppercase()).size(10.0).color(DIM).strong()); }
+                    for f in items {
+                        let k = f["key"].as_str().unwrap_or("");
+                        let r = ui.selectable_label(false, super::groups::label(k).0);
+                        r.clone().on_hover_text(format!("{}{}", k, f["help"].as_str().map(|h| format!("\n\n{}", h)).unwrap_or_default()));
+                        if r.clicked() { obj[k] = blank(f); changed = true; }
+                    }
                 }
             });
         });
@@ -137,25 +153,68 @@ pub fn fields(ui: &mut egui::Ui, spec: &Value, obj: &mut Value, refs: &Refs, br:
     changed
 }
 
+/// Inputs look like inputs: a dark well with a hairline edge that lights up on hover and focus (set on the row's own style).
+fn input_style(ui: &mut egui::Ui) {
+    let v = ui.visuals_mut();
+    v.extreme_bg_color = BG;
+    for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active] { w.bg_fill = BG; w.weak_bg_fill = BG; w.corner_radius = egui::CornerRadius::same(4); }
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0, LINE);
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0, LINE2);
+    v.widgets.active.bg_stroke = Stroke::new(1.0, ACC);
+    v.selection.stroke = Stroke::new(1.0, ACC);
+}
+
+/// An on/off switch (a pill with a knob) instead of a tick box.
+fn toggle(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
+    let (rect, mut resp) = ui.allocate_exact_size(egui::vec2(32.0, 18.0), egui::Sense::click());
+    if resp.clicked() { *on = !*on; resp.mark_changed(); }
+    let t = ui.ctx().animate_bool(resp.id, *on);
+    let fill = BG4.lerp_to_gamma(ACC_D, t);
+    ui.painter().rect_filled(rect, 9.0, fill);
+    ui.painter().circle_filled(egui::pos2(egui::lerp(rect.left() + 9.0..=rect.right() - 9.0, t), rect.center().y), 6.5, if *on { Color32::WHITE } else { DIM });
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn axis_color(i: usize) -> Color32 { [hex(0xff5555), hex(0x5599ff), hex(0x55dd66)][i] }
+
 fn field_row(ui: &mut egui::Ui, f: &Value, obj: &mut Map<String, Value>, refs: &Refs) -> Row {
     let key = f["key"].as_str().unwrap_or("").to_string();
     let req = f["req"] == true;
     let mut out = Row::Same;
     let set = |obj: &mut Map<String, Value>, v: Option<Value>, out: &mut Row| { match v { Some(v) => { obj.insert(key.clone(), v); } None => { obj.remove(&key); } } *out = Row::Changed; };
     ui.horizontal(|ui| {
-        let (lr, lab) = ui.allocate_exact_size(egui::vec2(130.0, 20.0), egui::Sense::hover());
-        ui.painter().with_clip_rect(lr).text(egui::pos2(lr.left(), lr.center().y), egui::Align2::LEFT_CENTER, &key, egui::FontId::proportional(12.5), if req { FG } else { DIM });
-        if let Some(h) = f["help"].as_str() { lab.on_hover_text(h); }
+        let (lab_text, lab_unit) = super::groups::label(&key);
+        let unit = f["unit"].as_str().or(lab_unit).map(String::from);
+        let sfx = unit.as_ref().map(|u| format!(" {}", u));
+        let (lr, lab) = ui.allocate_exact_size(egui::vec2(142.0, 22.0), egui::Sense::hover());
+        ui.painter().with_clip_rect(lr).text(egui::pos2(lr.left(), lr.center().y), egui::Align2::LEFT_CENTER, &lab_text, egui::FontId::proportional(12.5), if req { FG } else { hex(0xb4b8c2) });
+        lab.on_hover_text(format!("{}{}", key, f["help"].as_str().map(|h| format!("\n\n{}", h)).unwrap_or_default()));
+        input_style(ui);
         let cur = obj.get(&key).cloned();
         match f["type"].as_str().unwrap_or("str") {
             ty @ ("num" | "int") => {
                 let is_int = ty == "int";
                 let mut v = cur.as_ref().and_then(|c| c.as_f64()).unwrap_or_else(|| f["default"].as_f64().or(f["min"].as_f64()).unwrap_or(0.0));
                 let step = f["step"].as_f64().unwrap_or(if is_int { 1.0 } else { 0.1 });
-                let span = f["max"].as_f64().zip(f["min"].as_f64()).map(|(a, b)| (a - b) / 300.0).unwrap_or(0.0);
-                let mut dv = egui::DragValue::new(&mut v).speed(step.max(span)).max_decimals(5);
-                if is_int { dv = dv.fixed_decimals(0); }
-                let r = ui.add_sized([96.0, 20.0], dv);
+                let (lo, hi) = (f["min"].as_f64(), f["max"].as_f64());
+                let bounded = match (lo, hi) { (Some(a), Some(b)) => b > a && b - a <= 100.0, _ => false };
+                let r = if bounded {
+                    // a bounded value gets a slider with its number box
+                    ui.scope(|ui| {
+                        ui.spacing_mut().slider_width = 118.0;
+                        ui.visuals_mut().widgets.inactive.bg_fill = hex(0x3a3d48);
+                        let mut s = egui::Slider::new(&mut v, lo.unwrap()..=hi.unwrap()).clamping(egui::SliderClamping::Never).max_decimals(if is_int { 0 } else { 4 });
+                        if is_int { s = s.step_by(1.0); }
+                        if let Some(sf) = &sfx { s = s.suffix(sf.clone()); }
+                        ui.add(s)
+                    }).inner
+                } else {
+                    let span = hi.zip(lo).map(|(a, b)| (a - b) / 300.0).unwrap_or(0.0);
+                    let mut dv = egui::DragValue::new(&mut v).speed(step.max(span)).max_decimals(5);
+                    if is_int { dv = dv.fixed_decimals(0); }
+                    if let Some(sf) = &sfx { dv = dv.suffix(sf.clone()); }
+                    ui.add_sized([118.0, 22.0], dv)
+                };
                 if r.lost_focus() { r.surrender_focus(); }
                 if cur.is_some() && !in_range(f, v) { mark_bad(ui, &r); }
                 if r.changed() { let nv = if is_int { json!(v.round() as i64) } else { json!(v) }; set(obj, Some(nv), &mut out); }
@@ -165,8 +224,13 @@ fn field_row(ui: &mut egui::Ui, f: &Value, obj: &mut Map<String, Value>, refs: &
                 a.resize(3, 0.0);
                 let step = f["step"].as_f64().unwrap_or(0.1);
                 let mut ch = false;
+                ui.spacing_mut().item_spacing.x = 4.0;
                 for i in 0..3 {
-                    let r = ui.add_sized([60.0, 20.0], egui::DragValue::new(&mut a[i]).speed(step).max_decimals(4));
+                    let mut dv = egui::DragValue::new(&mut a[i]).speed(step).max_decimals(4);
+                    if i == 2 { if let Some(sf) = &sfx { dv = dv.suffix(sf.clone()); } }
+                    let r = ui.add_sized([68.0, 22.0], dv);
+                    // a thin bar in the axis colour marks which of x, y, z this is (x left, y up, z front)
+                    ui.painter().rect_filled(egui::Rect::from_min_size(r.rect.left_top() + egui::vec2(0.0, 3.0), egui::vec2(2.0, r.rect.height() - 6.0)), 1.0, axis_color(i));
                     if r.lost_focus() { r.surrender_focus(); }
                     if !in_range(f, a[i]) { mark_bad(ui, &r); }
                     ch |= r.changed();
@@ -175,7 +239,7 @@ fn field_row(ui: &mut egui::Ui, f: &Value, obj: &mut Map<String, Value>, refs: &
             }
             "bool" => {
                 let mut b = cur.as_ref().and_then(|c| c.as_bool()).unwrap_or(f["default"] == true);
-                if ui.checkbox(&mut b, "").changed() { set(obj, if b { Some(json!(true)) } else if f["default"] == true { Some(json!(false)) } else { None }, &mut out); }
+                if toggle(ui, &mut b).changed() { set(obj, if b { Some(json!(true)) } else if f["default"] == true { Some(json!(false)) } else { None }, &mut out); }
             }
             "enum" => {
                 let opts: Vec<String> = f["enum"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect();
@@ -257,8 +321,7 @@ fn field_row(ui: &mut egui::Ui, f: &Value, obj: &mut Map<String, Value>, refs: &
                 if r.changed() { set(obj, if t.is_empty() && !req { None } else { Some(json!(t)) }, &mut out); }
             }
         }
-        if let Some(u) = f["unit"].as_str() { ui.label(RichText::new(u).size(10.5).color(DIM)); }
-        if !req && cur.is_some() && icon_button(ui, Icon::Cross, egui::vec2(18.0, 18.0), BG3, true).on_hover_text("Remove this key").clicked() { out = Row::Remove; }
+        if !req && cur.is_some() && icon_button(ui, Icon::Cross, egui::vec2(18.0, 18.0), BG3, true).on_hover_text(if f.get("default").is_some() { "Back to the default (removes this key)" } else { "Remove this key" }).clicked() { out = Row::Remove; }
     });
     out
 }

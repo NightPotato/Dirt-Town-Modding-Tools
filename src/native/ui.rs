@@ -67,3 +67,13 @@ pub fn enc(s: &str) -> String {
 pub fn primary(ui: &mut egui::Ui, text: &str) -> egui::Response {
     ui.add(egui::Button::new(RichText::new(text).color(Color32::WHITE)).fill(ACC_D))
 }
+
+/// A heading bar that starts a group of tables in a dock tab (the tab's own sub-sections).
+pub fn section_bar(ui: &mut egui::Ui, title: &str) {
+    ui.add_space(8.0);
+    let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), Sense::hover());
+    ui.painter().rect_filled(r, 5.0, BG);
+    ui.painter().rect_filled(egui::Rect::from_min_size(r.min + egui::vec2(0.0, 4.0), egui::vec2(3.0, 16.0)), 1.5, ACC);
+    ui.painter().text(egui::pos2(r.left() + 12.0, r.center().y), egui::Align2::LEFT_CENTER, title, egui::FontId::proportional(12.5), FG);
+    ui.add_space(4.0);
+}

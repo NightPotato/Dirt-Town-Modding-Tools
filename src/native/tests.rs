@@ -32,7 +32,7 @@ fn picks_real_parts() {
     let Some(sc) = backhoe() else { eprintln!("backhoe example not found, skipped"); return };
     assert!(sc.objects.len() > 10 && sc.soup.len() > 9 * 3 * 1000, "scene built: {} parts, {} floats", sc.objects.len(), sc.soup.len());
     let mut cam = Camera::new();
-    cam.frame(sc.bounds.expect("bounds"));
+    cam.frame(sc.bounds.expect("bounds"), 1.6);
     let r = rect();
     let (o, d) = cam.ray(Pos2::new(r.left() + 2.0, r.top() + 2.0), r);
     assert!(sc.pick(o, d).is_none(), "the corner of the view is empty");
@@ -61,7 +61,7 @@ fn frame_shows_everything() {
     let Some(sc) = backhoe() else { return };
     let mut cam = Camera::new();
     let b = sc.bounds.unwrap();
-    cam.frame(b);
+    cam.frame(b, 1.6);
     let r = rect();
     for i in 0..8usize {
         let c = [if i & 1 == 0 { b[0][0] } else { b[1][0] }, if i & 2 == 0 { b[0][1] } else { b[1][1] }, if i & 4 == 0 { b[0][2] } else { b[1][2] }];
@@ -146,4 +146,19 @@ fn signals_follow_the_units() {
     assert!(!refs.signals.is_empty(), "the backhoe has controls and filters, so it puts out signals");
     assert!(refs.signals.iter().all(|s| s.contains('.')), "{:?}", refs.signals);
     assert!(refs.options("body").len() >= 5);
+}
+
+/// A tall, narrow view (a small window, a tiled one) still shows the whole model: the narrower angle decides the distance.
+#[test]
+fn frame_fits_a_narrow_view() {
+    let Some(sc) = backhoe() else { return };
+    let b = sc.bounds.unwrap();
+    let tall = Rect::from_min_size(Pos2::new(0.0, 0.0), egui::vec2(380.0, 760.0));
+    let mut cam = Camera::new();
+    cam.frame(b, tall.width() / tall.height());
+    for i in 0..8usize {
+        let c = [if i & 1 == 0 { b[0][0] } else { b[1][0] }, if i & 2 == 0 { b[0][1] } else { b[1][1] }, if i & 4 == 0 { b[0][2] } else { b[1][2] }];
+        let p = cam.project(c, tall).expect("in front");
+        assert!(tall.expand(1.0).contains(p), "corner {:?} lands at {:?}, outside {:?}", c, p, tall);
+    }
 }

@@ -42,3 +42,14 @@ and drag-drop, templates (auto-setup), conversion report dialog, updater UI, rel
 ## Notes
 - Edits to files in this checkout from a background session need `.claude/settings.json` `worktree.bgIsolation = none`.
 - The test windows must go through the scripts (X11 on Xvfb); a bare `--native` run opens on the real desktop.
+
+## Naming and grouping conventions (src/native/groups.rs)
+- The schema's keys are the game's own and stay as they are in files; the screen shows sentence-case labels ("Center of mass"), the raw key on hover.
+- Units go inside the field (`5400 kg`, `0.30 m`, `15 °`), never in the label: they come from the schema's `unit` or a trailing `_deg`, `_hz`, `_s`, `_m`, `_kg`, `_n`.
+- A table's keys are sorted into named groups (nouns: "Mass and balance", "Gearbox", "Chase camera"); the main tables are hand-sorted, the rest are split
+  by the first word of their keys, and unknown keys land in "More". A test checks every hand-sorted key exists in the schema.
+- Dock tabs split their tables under sub-headings (`tab_groups`): Drive = Seat and engine / Tracks / Wheels and axles / Towing and tools, and so on.
+- Inputs: dark wells with a hairline edge; bounded numbers get a slider (with its number box), unbounded ones a drag box; x/y/z carry axis-colour bars;
+  switches are pills; the ✕ on a key says "back to the default" when the key has one.
+- The window: the header lays the window controls out first from the right edge, so they cannot be pushed off the screen; panels are a fraction of
+  the window width; the camera frames the model for the view's actual aspect.

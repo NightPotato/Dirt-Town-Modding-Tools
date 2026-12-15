@@ -45,11 +45,16 @@ impl Pen<'_> {
     }
 }
 
-pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value) {
+/// What the view shows over the model (the View menu's switches).
+#[derive(Clone, Copy)]
+pub struct Show { pub boxes: bool, pub joints: bool, pub wheels: bool, pub points: bool, pub grid: bool }
+impl Default for Show { fn default() -> Self { Show { boxes: true, joints: true, wheels: true, points: true, grid: true } } }
+
+pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Show) {
     let pen = Pen { p, cam, rect };
     for (bi, b) in item["body"].as_array().into_iter().flatten().enumerate() {
         let col = hex(BODY_COLORS[bi % BODY_COLORS.len()]);
-        for sh in b["shape"].as_array().into_iter().flatten() {
+        for sh in b["shape"].as_array().into_iter().flatten().filter(|_| show.boxes) {
             let at = v3(&sh["at"]).unwrap_or([0.0; 3]);
             // a profile (a curved blade face) is the box that holds it: width along x, its points along y and z
             let half = v3(&sh["box"]).or_else(|| {
@@ -60,16 +65,16 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value) {
             });
             if let Some(h) = half { pen.box_(at, h, v3(&sh["rot_deg"]), col); }
         }
-        if let Some(c) = v3(&b["center_of_mass"]) { pen.dot(c, 0.12, hex(0xff4fa0)); }
+        if let Some(c) = v3(&b["center_of_mass"]).filter(|_| show.boxes) { pen.dot(c, 0.12, hex(0xff4fa0)); }
     }
     // joints: the pivot, and the line a hinge turns about or a slider runs along
-    for j in item["joint"].as_array().into_iter().flatten() {
+    for j in item["joint"].as_array().into_iter().flatten().filter(|_| show.joints) {
         let Some(at) = v3(&j["at"]) else { continue };
         pen.dot(at, 0.07, hex(0xdddddd));
         if let Some(ax) = v3(&j["axis"]) { let a = norm(ax); pen.line(sub(at, mul(a, 0.5)), add(at, mul(a, 0.5)), hex(0xff9a3c), 2.0); }
     }
     // the track pair stands under the root: a row of stations each side, about z = 0
-    for t in item["track_pair"].as_array().into_iter().flatten() {
+    for t in item["track_pair"].as_array().into_iter().flatten().filter(|_| show.wheels) {
         let n = t["stations"].as_f64().unwrap_or(2.0).round().max(2.0) as usize;
         let (sp, r, y, x, w) = (t["spacing"].as_f64().unwrap_or(0.5) as f32, t["radius"].as_f64().unwrap_or(0.3) as f32, t["axle_y"].as_f64().unwrap_or(0.4) as f32, t["x"].as_f64().unwrap_or(1.0) as f32, t["width"].as_f64().unwrap_or(0.5) as f32);
         let c = hex(0x56d4dd);
@@ -82,12 +87,12 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value) {
     // wheels: a mirrored pair on each axle
     let wh = &item["wheels"];
     let (wr, ww) = (wh["radius"].as_f64().unwrap_or(0.5) as f32, wh["width"].as_f64().unwrap_or(0.3) as f32);
-    for a in item["axle"].as_array().into_iter().flatten() {
+    for a in item["axle"].as_array().into_iter().flatten().filter(|_| show.wheels) {
         let tr = a["track"].as_f64().unwrap_or(2.0) as f32 / 2.0;
         for sx in [1.0f32, -1.0] { pen.wheel([sx * tr, a["y"].as_f64().unwrap_or(0.5) as f32, a["z"].as_f64().unwrap_or(0.0) as f32], wr, ww, hex(0x4fb89a)); }
     }
-    for s in item["seat"].as_array().into_iter().flatten() { if let Some(e) = v3(&s["eye"]) { pen.dot(e, 0.16, hex(0xffe066)); } }
-    for h in item["hitch"].as_array().into_iter().flatten() { if let Some(e) = v3(&h["at"]) { pen.dot(e, 0.13, hex(0x66e0a3)); } }
+    for s in item["seat"].as_array().into_iter().flatten().filter(|_| show.points) { if let Some(e) = v3(&s["eye"]) { pen.dot(e, 0.16, hex(0xffe066)); } }
+    for h in item["hitch"].as_array().into_iter().flatten().filter(|_| show.points) { if let Some(e) = v3(&h["at"]) { pen.dot(e, 0.13, hex(0x66e0a3)); } }
     let _: Option<Pos2> = None;
 }
 
@@ -133,11 +138,11 @@ mod tests {
         let ctx = egui::Context::default();
         let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 500.0));
         let mut cam = Camera::new();
-        cam.frame([[-2.0, 0.0, -3.0], [2.0, 3.0, 3.0]]);
+        cam.frame([[-2.0, 0.0, -3.0], [2.0, 3.0, 3.0]], 1.6);
         let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(rect), ..Default::default() }, |ui| {
             let p = ui.painter().clone();
-            draw(&p, &cam, rect, &st.project["item"]);
-            draw(&p, &cam, rect, &json!({}));
+            draw(&p, &cam, rect, &st.project["item"], &Show::default());
+            draw(&p, &cam, rect, &json!({}), &Show::default());
         });
         out.textures_delta.clear();
         // the backhoe has bodies: shape boxes were drawn (lines added to the painter's layer)

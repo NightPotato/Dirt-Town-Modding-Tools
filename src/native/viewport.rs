@@ -62,10 +62,13 @@ impl Camera {
         self.target = add(self.target, add(mul(r, -dx * k), mul(u, dy * k)));
     }
     pub fn zoom(&mut self, scroll: f32) { self.dist = (self.dist * (-scroll * 0.0015).exp()).clamp(0.05, 2000.0); }
-    pub fn frame(&mut self, b: [V3; 2]) {
+    /// Put the whole box in view: the narrower of the two view angles decides how far back the camera stands.
+    pub fn frame(&mut self, b: [V3; 2], aspect: f32) {
         self.target = mul(add(b[0], b[1]), 0.5);
         let r = dot(sub(b[1], b[0]), sub(b[1], b[0])).sqrt() * 0.5;
-        self.dist = (r / (Self::FOV / 2.0).sin()).max(0.5) * 1.05;
+        let half = (Self::FOV / 2.0).tan();
+        let limiting = half.min(half * aspect.max(0.1)).atan();
+        self.dist = (r / limiting.sin()).max(0.5) * 1.05;
     }
     /// A world point on the screen (None behind the camera).
     pub fn project(&self, p: V3, rect: Rect) -> Option<Pos2> {

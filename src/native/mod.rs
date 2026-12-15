@@ -3,6 +3,7 @@
 //! settings and the checker are not rewritten. Layout and tokens mirror web/index.html and web/app.css.
 mod dialogs;
 mod forms;
+mod groups;
 mod overlays;
 mod theme;
 mod ui;
@@ -72,7 +73,9 @@ struct App {
     last_export: String,
     schema: Arc<Value>,
     last_commit: Instant,
-    show_boxes: bool,
+    show: overlays::Show,
+    view_aspect: f32,
+    want_frame: bool,
 }
 
 const DOCK_TABS: [&str; 7] = ["Signals", "Audio", "Paint", "Joints", "Drive", "Controls", "Extras"];
@@ -87,7 +90,7 @@ impl App {
         let st = Arc::new(Mutex::new(crate::new_state()));
         let state = call(&st, Method::Get, "/api/state", &Value::Null).unwrap_or(Value::Null);
         App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: true,
-              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show_boxes: true }
+              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), view_aspect: 1.6, want_frame: false }
     }
 
     // ---- state ----
@@ -116,7 +119,7 @@ impl App {
         let xf = viewport::Xf::from_item(&self.project()["item"]);
         self.scene = Scene::build_xf(&scene, &geom, self.gen, xf);
         self.sel = None;
-        if frame { if let Some(b) = self.scene.bounds { self.cam.frame(b); } }
+        self.want_frame = frame;
     }
 
     fn loaded(&mut self, state: Value) {
@@ -244,7 +247,7 @@ impl eframe::App for App {
 
         // ---- bottom dock ----
         let dock = egui::Panel::bottom("dock");
-        let dock = if self.dock_open { dock.resizable(true).default_size(300.0).size_range(240.0..=640.0) } else { dock.resizable(false).exact_size(30.0) };
+        let dock = if self.dock_open { dock.resizable(true).default_size((root.available_height() * 0.44).clamp(260.0, 640.0)).size_range((root.available_height() * 0.36).clamp(220.0, 420.0)..=(root.available_height() * 0.7).clamp(260.0, 760.0)) } else { dock.resizable(false).exact_size(30.0) };
         dock.frame(panel_frame).show(root, |ui| {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
@@ -313,16 +316,19 @@ impl App {
 
     /// The dock's body: the tab's tables as forms (the tabs not ported yet say so).
     fn dock_body(&mut self, ui: &mut egui::Ui) {
-        let tables: &[&str] = match self.dtab {
-            1 => &["engine_voice", "pump_voice", "track_voice", "klonk", "horn", "bed_voice", "jolt_voice", "drive_voice", "ram_voice"],
-            3 => &["body", "joint", "ram", "pump", "plane", "steer", "roll_spring"],
-            4 => &["seat", "passenger_seat", "engine", "track_pair", "wheels", "axle", "bogie", "hydrostatic_drive", "wheel_drive", "road_drive", "grade_hold", "hitch", "winch", "bracket"],
-            5 => &["control", "filter"],
-            6 => &["coupler", "s_pins", "hose", "hose_look", "hooks", "bucket", "deck", "rings", "container", "tailgate", "recovery", "lamp", "wipers", "exhaust", "warning_light", "tell_tale", "key_fob", "driver", "screen", "light_bar"],
-            _ => &[],
-        };
-        if tables.is_empty() { ui.label(RichText::new(format!("   {}: not ported yet.", DOCK_TABS[self.dtab])).color(DIM)); return; }
-        egui::ScrollArea::vertical().id_salt("dockbody").auto_shrink([false, false]).show(ui, |ui| { egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 0)).show(ui, |ui| { ui.add_space(4.0); self.edit_tables(ui, tables); }); });
+        let groups = groups::tab_groups(self.dtab);
+        if groups.is_empty() { ui.label(RichText::new(format!("   {}: not ported yet.", DOCK_TABS[self.dtab])).color(DIM)); return; }
+        egui::ScrollArea::vertical().id_salt("dockbody").auto_shrink([false, false]).show(ui, |ui| {
+            egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 0)).show(ui, |ui| {
+                for (heading, tables) in groups {
+                    // a bar that would only repeat the one table's own title is left out
+                    let same = tables.len() == 1 && self.schema["tables"][tables[0]]["title"].as_str().map_or(false, |t| t.eq_ignore_ascii_case(heading));
+                    if !same { section_bar(ui, heading); }
+                    self.edit_tables(ui, tables);
+                }
+                ui.add_space(12.0);
+            });
+        });
     }
 
     /// Show tables of the item as forms and commit what the user changed (undo and the checker follow).
@@ -362,43 +368,57 @@ impl App {
     fn header(&mut self, root: &mut egui::Ui, ctx: &egui::Context) {
         let busy = self.job.is_some();
         egui::Panel::top("top").exact_size(32.0).frame(egui::Frame::new().fill(BG2).stroke(Stroke::new(1.0, LINE))).show(root, |ui| {
-            ui.horizontal_centered(|ui| {
+            // The window controls are laid out first, from the right edge, so no width the left side uses can push them off the screen.
+            let full = ui.max_rect();
+            let ctl_w = 28.0 + 3.0 * 40.0;
+            let ctl = egui::Rect::from_min_max(egui::pos2(full.right() - ctl_w, full.top()), full.right_bottom());
+            ui.scope_builder(egui::UiBuilder::new().max_rect(ctl).layout(Layout::left_to_right(Align::Center)), |ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                if icon_button(ui, Icon::Gear, egui::vec2(28.0, 24.0), BG3, true).on_hover_text("Settings").clicked() { self.settings_open = true; }
+                if win_button(ui, Icon::Min, BG3).on_hover_text("Minimise").clicked() { ctx.send_viewport_cmd(ViewportCommand::Minimized(true)); }
+                if win_button(ui, Icon::Max, BG3).on_hover_text("Maximise or restore").clicked() { let m = ctx.input(|i| i.viewport().maximized.unwrap_or(false)); ctx.send_viewport_cmd(ViewportCommand::Maximized(!m)); }
+                if win_button(ui, Icon::Close, hex(0xc42b1c)).on_hover_text("Exit").clicked() { ctx.send_viewport_cmd(ViewportCommand::Close); }
+            });
+            // the rest of the bar: brand, menus, then (if there is room) the quick icons and the status
+            let rest = egui::Rect::from_min_max(full.left_top(), egui::pos2(full.right() - ctl_w, full.bottom()));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(rest).layout(Layout::left_to_right(Align::Center)), |ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
                 ui.add_space(12.0);
                 ui.label(RichText::new("Dirt Town ").color(DIM));
                 ui.label(RichText::new("Mod Suite").strong());
                 ui.add_space(10.0);
                 self.menus(ui, ctx);
-                // the empty stretches drag the window and double-click maximises (like #drag); the quick icons sit in the middle
-                let rest = ui.available_width();
-                let (icons_w, right_w) = (104.0, 190.0 + 28.0 + 120.0);
+                ui.spacing_mut().item_spacing.x = 0.0;
+                let left = ui.available_width();
+                let (icons_w, status_w) = (104.0, 170.0);
                 let drag = |ui: &mut egui::Ui, w: f32| -> egui::Rect {
                     let (r, resp) = ui.allocate_exact_size(egui::vec2(w.max(0.0), 32.0), Sense::click_and_drag());
                     if resp.drag_started() { ctx.send_viewport_cmd(ViewportCommand::StartDrag); }
                     if resp.double_clicked() { let m = ctx.input(|i| i.viewport().maximized.unwrap_or(false)); ctx.send_viewport_cmd(ViewportCommand::Maximized(!m)); }
                     r
                 };
-                drag(ui, (rest - icons_w - right_w) / 2.0);
-                let (r, _) = ui.allocate_exact_size(egui::vec2(icons_w, 32.0), Sense::hover());
-                ui.painter().rect_filled(egui::Rect::from_center_size(r.center(), egui::vec2(icons_w - 8.0, 26.0)), 6.0, BG);
-                let mut act = None;
-                for (k, (icon, tip)) in [(Icon::Save, "Save project (Ctrl+S)"), (Icon::Check, "Run the checks"), (Icon::Export, "Export the mod")].into_iter().enumerate() {
-                    let cell = egui::Rect::from_center_size(egui::pos2(r.left() + 20.0 + k as f32 * 32.0, r.center().y), egui::vec2(28.0, 24.0));
-                    let resp = ui.interact(cell, ui.id().with(("quick", k)), Sense::click()).on_hover_text(tip).on_hover_cursor(CursorIcon::PointingHand);
-                    if resp.hovered() { ui.painter().rect_filled(cell, 5.0, BG3); }
-                    draw_icon(ui.painter(), cell.center(), icon, if resp.hovered() { Color32::WHITE } else { DIM });
-                    if resp.clicked() && !busy { act = Some(k); }
-                }
-                match act { Some(0) => self.save_or_ask(), Some(1) => { self.refresh(); self.ltab = 0; let (e, w) = self.counts(); self.say(if e + w == 0 { "All checks pass.".to_string() } else { format!("{} errors, {} warnings", e, w) }, e > 0); } Some(2) => self.open_dialog(dialogs::Kind::ExportDir), _ => {} }
-                let area = drag(ui, ui.available_width() - 28.0 - 120.0);
+                let room_for_icons = left >= icons_w + 40.0;
+                let area = if room_for_icons {
+                    // icons centred in the space the status does not need
+                    let lead = ((left - icons_w - status_w) / 2.0).max(0.0);
+                    drag(ui, lead);
+                    let (r, _) = ui.allocate_exact_size(egui::vec2(icons_w, 32.0), Sense::hover());
+                    ui.painter().rect_filled(egui::Rect::from_center_size(r.center(), egui::vec2(icons_w - 8.0, 26.0)), 6.0, BG);
+                    let mut act = None;
+                    for (k, (icon, tip)) in [(Icon::Save, "Save project (Ctrl+S)"), (Icon::Check, "Run the checks"), (Icon::Export, "Export the mod")].into_iter().enumerate() {
+                        let cell = egui::Rect::from_center_size(egui::pos2(r.left() + 20.0 + k as f32 * 32.0, r.center().y), egui::vec2(28.0, 24.0));
+                        let resp = ui.interact(cell, ui.id().with(("quick", k)), Sense::click()).on_hover_text(tip).on_hover_cursor(CursorIcon::PointingHand);
+                        if resp.hovered() { ui.painter().rect_filled(cell, 5.0, BG3); }
+                        draw_icon(ui.painter(), cell.center(), icon, if resp.hovered() { Color32::WHITE } else { DIM });
+                        if resp.clicked() && !busy { act = Some(k); }
+                    }
+                    match act { Some(0) => self.save_or_ask(), Some(1) => { self.refresh(); self.ltab = 0; let (e, w) = self.counts(); self.say(if e + w == 0 { "All checks pass.".to_string() } else { format!("{} errors, {} warnings", e, w) }, e > 0); } Some(2) => self.open_dialog(dialogs::Kind::ExportDir), _ => {} }
+                    drag(ui, ui.available_width())
+                } else { drag(ui, ui.available_width()) };
                 let (txt, col) = if let Some(j) = &self.job { (j.label.clone(), ACC) } else if self.dirty || self.path().is_none() { ("not saved".to_string(), DIM) } else { (String::new(), DIM) };
                 let (e, w) = self.counts();
                 let status = if txt.is_empty() && e + w > 0 { format!("{} errors · {} warnings", e, w) } else { txt };
-                ui.painter().text(egui::pos2(area.right() - 8.0, area.center().y), egui::Align2::RIGHT_CENTER, status, egui::FontId::proportional(11.5), if self.job.is_none() && e > 0 && !self.dirty && self.path().is_some() { ERR } else { col });
-                if icon_button(ui, Icon::Gear, egui::vec2(28.0, 24.0), BG3, true).clicked() { self.settings_open = true; }
-                ui.spacing_mut().item_spacing.x = 0.0;
-                if win_button(ui, Icon::Min, BG3).clicked() { ctx.send_viewport_cmd(ViewportCommand::Minimized(true)); }
-                if win_button(ui, Icon::Max, BG3).clicked() { let m = ctx.input(|i| i.viewport().maximized.unwrap_or(false)); ctx.send_viewport_cmd(ViewportCommand::Maximized(!m)); }
-                if win_button(ui, Icon::Close, hex(0xc42b1c)).clicked() { ctx.send_viewport_cmd(ViewportCommand::Close); }
+                if area.width() > 60.0 { ui.painter().with_clip_rect(area).text(egui::pos2(area.right() - 8.0, area.center().y), egui::Align2::RIGHT_CENTER, status, egui::FontId::proportional(11.5), if self.job.is_none() && e > 0 && !self.dirty && self.path().is_some() { ERR } else { col }); }
             });
         });
     }
@@ -427,8 +447,9 @@ impl App {
             if ui.add_enabled(!self.redo.is_empty(), egui::Button::new("Redo").shortcut_text("Ctrl+Shift+Z")).clicked() { ui.close(); self.step(false); }
         });
         ui.menu_button("View", |ui| {
-            if ui.add(egui::Button::new("Frame all").shortcut_text("F")).clicked() { ui.close(); if let Some(b) = self.scene.bounds { self.cam.frame(b); } }
-            ui.checkbox(&mut self.show_boxes, "Boxes, joints and wheels");
+            if ui.add(egui::Button::new("Frame all").shortcut_text("F")).clicked() { ui.close(); if let Some(b) = self.scene.bounds { self.cam.frame(b, self.view_aspect); } }
+            ui.separator();
+            self.view_switches(ui);
         });
         ui.menu_button("Tools", |ui| {
             ui.add_enabled(false, egui::Button::new("Scripts"));
@@ -437,7 +458,7 @@ impl App {
     }
 
     fn left_panel(&mut self, root: &mut egui::Ui, frame: egui::Frame) {
-        egui::Panel::left("left").default_size(250.0).size_range(160.0..=520.0).frame(frame).show(root, |ui| {
+        egui::Panel::left("left").default_size((root.available_width() * 0.2).clamp(190.0, 260.0)).size_range(150.0..=(root.available_width() * 0.28).clamp(150.0, 520.0)).frame(frame).show(root, |ui| {
             let h = ui.available_height();
             ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), h * 0.62), Layout::top_down(Align::Min), |ui| {
                 ui.add_space(6.0);
@@ -499,13 +520,13 @@ impl App {
     }
 
     fn right_panel(&mut self, root: &mut egui::Ui, frame: egui::Frame) {
-        egui::Panel::right("right").default_size(330.0).size_range(240.0..=640.0).frame(frame).show(root, |ui| {
+        egui::Panel::right("right").default_size((root.available_width() * 0.27).clamp(250.0, 340.0)).size_range(220.0..=(root.available_width() * 0.34).clamp(220.0, 640.0)).frame(frame).show(root, |ui| {
             ui.add_space(6.0);
             ui.horizontal(|ui| { ui.add_space(10.0); for (i, t) in RIGHT_TABS.iter().enumerate() { tab(ui, &mut self.rtab, i, t); } });
             ui.separator();
             egui::ScrollArea::vertical().id_salt("props").auto_shrink([false, false]).show(ui, |ui| {
                 if self.rtab == 2 { egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 0)).show(ui, |ui| { ui.add_space(6.0); self.export_tab(ui); }); return; }
-                if self.rtab == 1 { egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 0)).show(ui, |ui| { ui.add_space(6.0); self.edit_tables(ui, &["model", "scripts", "tune"]); }); return; }
+                if self.rtab == 1 { egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 0)).show(ui, |ui| { ui.add_space(6.0); for (h, t) in [("Model", "model"), ("Scripts", "scripts"), ("Tuning", "tune")] { section_bar(ui, h); self.edit_tables(ui, &[t]); } }); return; }
                 ui.add_space(4.0);
                 ui.indent("p", |ui| {
                     match (self.rtab, self.sel.and_then(|i| self.scene.objects.get(i))) {
@@ -578,13 +599,15 @@ impl App {
 
     fn viewport(&mut self, ui: &mut egui::Ui, rect: egui::Rect, resp: &egui::Response) {
         let painter = ui.painter_at(rect);
+        self.view_aspect = rect.width() / rect.height().max(1.0);
+        if self.want_frame { self.want_frame = false; if let Some(b) = self.scene.bounds { self.cam.frame(b, self.view_aspect); } }
         // input
         if resp.dragged_by(egui::PointerButton::Primary) { let d = resp.drag_delta(); self.cam.orbit(d.x, d.y); }
         if resp.dragged_by(egui::PointerButton::Secondary) || resp.dragged_by(egui::PointerButton::Middle) { let d = resp.drag_delta(); self.cam.pan(d.x, d.y, rect.height()); }
         if resp.hovered() {
             let s = ui.input(|i| i.smooth_scroll_delta.y);
             if s != 0.0 { self.cam.zoom(s); }
-            if ui.input(|i| i.key_pressed(egui::Key::F)) { if let Some(b) = self.scene.bounds { self.cam.frame(b); } }
+            if ui.input(|i| i.key_pressed(egui::Key::F)) { if let Some(b) = self.scene.bounds { self.cam.frame(b, self.view_aspect); } }
         }
         if resp.clicked() {
             if let Some(p) = resp.interact_pointer_pos() { let (o, d) = self.cam.ray(p, rect); self.sel = self.scene.pick(o, d); }
@@ -598,6 +621,7 @@ impl App {
         painter.add(viewport::callback(rect, self.gl.clone(), viewport::Draw { vp: self.cam.view_proj(rect.width() / rect.height().max(1.0)), light, hi, upload }));
         // ground grid and the axes through the origin
         let line = |a: viewport::V3, b: viewport::V3, c: Color32, w: f32| if let (Some(p), Some(q)) = (self.cam.project(a, rect), self.cam.project(b, rect)) { painter.line_segment([p, q], Stroke::new(w, c)); };
+        if self.show.grid {
         for k in -10..=10 {
             let c = if k == 0 { hex(0x3a3d48) } else { hex(0x23252d) };
             line([k as f32, 0.0, -10.0], [k as f32, 0.0, 10.0], c, 1.0);
@@ -606,20 +630,53 @@ impl App {
         line([0.0; 3], [1.5, 0.0, 0.0], hex(0xff5555), 2.0);
         line([0.0; 3], [0.0, 1.5, 0.0], hex(0x5599ff), 2.0);
         line([0.0; 3], [0.0, 0.0, 1.5], hex(0x55dd66), 2.0);
-        if self.show_boxes { overlays::draw(&painter, &self.cam, rect, &self.project()["item"]); }
+        }
+        overlays::draw(&painter, &self.cam, rect, &self.project()["item"], &self.show);
         // selection box
         if let Some(o) = self.sel.and_then(|i| self.scene.objects.get(i)) {
             let (a, b) = (o.bbox[0], o.bbox[1]);
             let c = |i: usize| [if i & 1 == 0 { a[0] } else { b[0] }, if i & 2 == 0 { a[1] } else { b[1] }, if i & 4 == 0 { a[2] } else { b[2] }];
             for i in 0..8usize { for bit in [1usize, 2, 4] { if i & bit == 0 { line(c(i), c(i | bit), ACC, 1.0); } } }
         }
-        // the axes legend, top right (as #axleg)
-        let mut x = rect.right() - 12.0;
-        for (t, col) in [("z front", hex(0x55dd66)), ("y up", hex(0x5599ff)), ("x left", hex(0xff5555))] {
+        // HUD, top left: what is loaded and what is picked, then the axes (the old #hud and #axleg)
+        let (parts, tris) = (self.scene.objects.len(), self.scene.soup.len() / 27);
+        if parts > 0 { painter.text(egui::pos2(rect.left() + 12.0, rect.top() + 10.0), egui::Align2::LEFT_TOP, format!("{} parts · {} triangles", parts, tris), egui::FontId::proportional(11.5), DIM); }
+        let mut y = rect.top() + 27.0;
+        if let Some(o) = self.sel.and_then(|i| self.scene.objects.get(i)) { painter.text(egui::pos2(rect.left() + 12.0, y), egui::Align2::LEFT_TOP, &o.name, egui::FontId::proportional(12.5), ACC); y += 17.0; }
+        let mut x = rect.left() + 12.0;
+        for (t, col) in [("x left", hex(0xff5555)), ("y up", hex(0x5599ff)), ("z front", hex(0x55dd66))] {
             let g = painter.layout_no_wrap(t.into(), egui::FontId::proportional(11.5), col);
-            x -= g.size().x;
-            painter.galley(egui::pos2(x, rect.top() + 10.0), g.clone(), col);
-            x -= 10.0;
+            let w = g.size().x;
+            painter.galley(egui::pos2(x, y), g, col);
+            x += w + 10.0;
         }
+        // the view bar, top right: camera presets, Frame, and the View menu with what the view shows
+        let bar = egui::Rect::from_min_size(egui::pos2((rect.right() - 332.0).max(rect.left() + 180.0), rect.top() + 6.0), egui::vec2(324.0, 28.0));
+        if bar.right() <= rect.right() {
+            painter.rect_filled(bar, 6.0, BG2.gamma_multiply(0.86));
+            painter.rect_stroke(bar, 6.0, Stroke::new(1.0, LINE), egui::StrokeKind::Inside);
+            ui.scope_builder(egui::UiBuilder::new().max_rect(bar.shrink2(egui::vec2(4.0, 2.0))).layout(Layout::left_to_right(Align::Center)), |ui| {
+                ui.spacing_mut().item_spacing.x = 3.0;
+                ui.spacing_mut().button_padding = egui::vec2(8.0, 2.0);
+                ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+                for (name, yaw, pitch) in [("Front", 0.0f32, 0.15f32), ("Back", std::f32::consts::PI, 0.15), ("Side", std::f32::consts::FRAC_PI_2, 0.1), ("Top", 0.0, 1.5)] {
+                    if ui.add(egui::Button::new(RichText::new(name).size(11.5))).on_hover_text(format!("{} view", name)).clicked() { self.cam.yaw = yaw; self.cam.pitch = pitch; }
+                }
+                if ui.add(egui::Button::new(RichText::new("Frame").size(11.5))).on_hover_text("Fit the model in view (F)").clicked() { if let Some(b) = self.scene.bounds { self.cam.frame(b, self.view_aspect); } }
+                ui.menu_button(RichText::new("View").size(11.5), |ui| { ui.set_min_width(210.0); self.view_switches(ui); });
+            });
+        }
+    }
+
+    /// What the view shows, grouped as the old View panel did.
+    fn view_switches(&mut self, ui: &mut egui::Ui) {
+        section_label(ui, "Machine");
+        ui.checkbox(&mut self.show.boxes, "Collision shapes").on_hover_text("Each body's shapes and its centre of mass");
+        ui.checkbox(&mut self.show.joints, "Joints").on_hover_text("Pivots and the axis a hinge turns about or a slider runs along");
+        ui.checkbox(&mut self.show.wheels, "Wheels and tracks").on_hover_text("Axle wheels and the track pair's stations");
+        ui.checkbox(&mut self.show.points, "Seat eye and hitch").on_hover_text("The driver's eye point and the hitch pin");
+        ui.add_space(4.0);
+        section_label(ui, "Helpers");
+        ui.checkbox(&mut self.show.grid, "Grid and axes");
     }
 }
