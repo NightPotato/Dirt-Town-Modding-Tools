@@ -500,7 +500,12 @@ function rigPoseMats(base) {
   const look = (name, P, dir, restDir) => { const o = obj(name); if (!o?.origin || dir.lengthSq() < 1e-12) return; const a = aimOf(o); if (restDir && a.dot(restDir) < 0) a.negate(); /* a part modelled with its +z away from the other pin is still laid along the line the way it stood at rest */ const org0 = new THREE.Vector3(...o.origin);
     const R = basis(dir, UP).multiply(basis(a, UP0).invert());
     const M = new THREE.Matrix4().makeTranslation(P.x, P.y, P.z).multiply(R).multiply(new THREE.Matrix4().makeTranslation(-org0.x, -org0.y, -org0.z)); for (const n of underPart(name)) if (n === name) out.set(n, M); };
-  const pair = (A, B) => { const pa = pin(A), pb = pin(B); if (!pa || !pb) return; S.rigPins.set(A, pa); S.rigPins.set(B, pb); const d = pb.clone().sub(pa); const oa = org(A), ob = org(B), r0 = oa && ob ? ob.clone().sub(oa) : null; look(A, pa, d, r0); look(B, pb, d.clone().negate(), r0 && r0.clone().negate()); };
+  const pair = (A, B, across) => { const pa = pin(A), pb = pin(B); if (!pa || !pb) return; S.rigPins.set(A, pa); S.rigPins.set(B, pb); const d = pb.clone().sub(pa); const oa = org(A), ob = org(B), r0 = oa && ob ? ob.clone().sub(oa) : null;
+    if (across && r0) { // with `across`: up is square to the pins' line and to the axis of the barrel's parent the pins turn about, so a ram that swings past upright keeps its roll
+      const T = modelXform(), ai = { x: 0, y: 1, z: 2 }[across] ?? 0, ax0 = new THREE.Vector3(...(T ? T.ax[ai] : [[1, 0, 0], [0, 1, 0], [0, 0, 1]][ai])), body = bindOf(A).body, axW = ax0.clone().transformDirection(body ? bodyMat(body) : new THREE.Matrix4());
+      const u = new THREE.Vector3().crossVectors(d, axW), u0 = new THREE.Vector3().crossVectors(r0, ax0);
+      if (u.lengthSq() > 1e-10 && u0.lengthSq() > 1e-10) { UP = u.normalize(); UP0 = u0.normalize(); }
+    } look(A, pa, d, r0); look(B, pb, d.clone().negate(), r0 && r0.clone().negate()); };
   for (const r of rig.tp_linkage || []) {
     const armBody = bindOf(r.arm).body; if (!armBody) continue;
     const MA = bodyMat(armBody), inv = MA.clone().invert(), lug = pin(r.lug), X = [1, 0, 0];
@@ -522,7 +527,20 @@ function rigPoseMats(base) {
     const w3 = (p) => new THREE.Vector3(0, p[0], p[1]).applyMatrix4(MA), Kn = rot2(K0, C, thc);
     look(r.link, w3(Kn), w3(Dn).sub(w3(Kn))); look(r.guide, w3(G), w3(place(F0, th)).sub(w3(G)));
   }
-  for (const r of rig.pinned_ram || []) { UP = frameUp(r); UP0 = frameUp(r, true); pair(r.barrel, r.rod); if (r.sleeve) { const pa = pin(r.barrel), pb = pin(r.rod); if (pa && pb) look(r.sleeve, pa.clone().add(pb).multiplyScalar(0.5), pb.clone().sub(pa)); } }
+  for (const r of rig.rocker_link || []) { // an excavator's bucket rocker and link: solved in the rocker's parent's y-z plane, turned about that part's own x
+    const ro = obj(r.rocker), pa = ro?.parent, ca = obj(r.carrier), lo = org(r.link), ro0 = org(r.rocker); if (!ro || !pa || !ca || !lo || !ro0 || !Array.isArray(r.lug)) continue;
+    const T = modelXform(), vec = (i) => new THREE.Vector3(...(T ? T.ax[i] : [[1, 0, 0], [0, 1, 0], [0, 0, 1]][i]));
+    const MP = base(pa), MC = base(r.carrier), axW = vec(0).clone().transformDirection(MP);
+    const R0 = ro0.clone().applyMatrix4(MP), F0 = lo.clone().applyMatrix4(MP);
+    const lug0 = org(r.carrier).clone().add(vec(1).clone().multiplyScalar(r.lug[0])).add(vec(2).clone().multiplyScalar(r.lug[1])), L = lug0.clone().applyMatrix4(MC);
+    const at = (th) => F0.clone().sub(R0).applyAxisAngle(axW, th).add(R0), f = (th) => at(th).distanceTo(L) - r.length;
+    let best = null; for (let x = -Math.PI; x < Math.PI; x += 0.01) { const u = f(x), w = f(x + 0.01); if (u === 0 || u * w < 0) { let l = x, h = x + 0.01; for (let k = 0; k < 40; k++) { const m = (l + h) / 2; if (f(l) * f(m) <= 0) h = m; else l = m; } const th = (l + h) / 2; if (best === null || Math.abs(th) < Math.abs(best)) best = th; } }
+    if (best === null) continue;
+    const Mr = rotAbout([axW.x, axW.y, axW.z], (best * 180) / Math.PI, [R0.x, R0.y, R0.z]).multiply(MP);
+    for (const n of underPart(r.rocker)) out.set(n, Mr);
+    const F = at(best); const keep = [UP.clone(), UP0.clone()]; UP = axW.clone(); UP0 = vec(0).clone(); look(r.link, F, L.clone().sub(F), lug0.clone().sub(lo)); UP = keep[0]; UP0 = keep[1];
+  }
+  for (const r of rig.pinned_ram || []) { UP = r.across ? new THREE.Vector3(0, 1, 0) : frameUp(r); UP0 = r.across ? new THREE.Vector3(0, 1, 0) : frameUp(r, true); pair(r.barrel, r.rod, r.across); if (r.sleeve) { const pa = pin(r.barrel), pb = pin(r.rod); if (pa && pb) look(r.sleeve, pa.clone().add(pb).multiplyScalar(0.5), pb.clone().sub(pa)); } }
   for (const r of rig.driveshaft || []) { UP = frameUp(r); UP0 = frameUp(r, true); pair(r.tube, r.slip); }
   UP = new THREE.Vector3(0, 1, 0); UP0 = UP.clone();
   return out;
@@ -631,7 +649,7 @@ function ramTable() {
 S.showSuspension = localStorage.getItem("dt-show-susp") === "1";
 S.showJoints = localStorage.getItem("dt-show-joints") !== "0"; S.showCut = localStorage.getItem("dt-show-cut") !== "0"; S.showFill = localStorage.getItem("dt-show-fill") !== "0"; // joints & rams, the cutting edge and what a machine carries: each its own view and edit mode
 S.showRig = localStorage.getItem("dt-show-rig") === "1"; // rigging preview: a labelled mark where each positioned thing stands
-S.showTow = localStorage.getItem("dt-show-tow") !== "0"; S.showHitch = localStorage.getItem("dt-show-hitch") !== "0"; // tow points and the hitch pin: on unless switched off
+S.showHoses = localStorage.getItem("dt-show-hoses") !== "0"; S.showTow = localStorage.getItem("dt-show-tow") !== "0"; S.showHitch = localStorage.getItem("dt-show-hitch") !== "0"; // tow points and the hitch pin: on unless switched off
 function suspensionFacts() {
   const it = item(), wh = it.wheels || {}, f = { smin: wh.suspension_min ?? 0.05, smax: wh.suspension_max ?? 0.35, R: wh.radius ?? 0.5, rim: wh.rim_radius ?? 0.3, lines: [] };
   const struts = (it.axle || []).filter((a) => (a.mount || "strut") === "strut").length, tyres = (it.axle || []).length - struts;
@@ -767,6 +785,23 @@ function buildOverlays() {
   if (S.showHitch && it.s_pins && Array.isArray(it.s_pins.pins)) { // a coupler tool: the two S pins the S70 coupler takes
     const g = G(bs[0]?.name);
     it.s_pins.pins.forEach((p, i) => { if (Array.isArray(p) && p.length === 3) g.add(mkSphere(p, 0xe8a23d, 0.07, { table: "s_pins", index: 0, adapter: "spin:" + i, field: "v", label: `S pin ${i + 1}${i ? " (the one its wedge locks)" : " (the one the seat end takes)"}` }, isSel("s_pins", 0))); });
+  }
+  if (S.showHoses && (it.hose || []).length) { // item-file hoses: a tube from a fitting on one part to a fitting on another, leaving along its way out and hanging as its length lets it
+    const look = it.hose_look || {}, col = (c, d) => new THREE.Color(...(Array.isArray(c) && c.length === 3 ? c : d));
+    const fit = (name, at, out) => {
+      const o = S.scene?.objects.find((x) => x.name === name); if (!o?.origin || !Array.isArray(at)) return null;
+      const T = modelXform(), lin = (v) => (T ? new THREE.Vector3(v[0] * T.ax[0][0] + v[1] * T.ax[1][0] + v[2] * T.ax[2][0], v[0] * T.ax[0][1] + v[1] * T.ax[1][1] + v[2] * T.ax[2][1], v[0] * T.ax[0][2] + v[1] * T.ax[1][2] + v[2] * T.ax[2][2]) : new THREE.Vector3(...v));
+      const rot = (v) => { const R = o.rot; return Array.isArray(R) && R.length === 9 ? new THREE.Vector3(R[0] * v[0] + R[1] * v[1] + R[2] * v[2], R[3] * v[0] + R[4] * v[1] + R[5] * v[2], R[6] * v[0] + R[7] * v[1] + R[8] * v[2]) : lin(v); };
+      const M = objMeshes.get(name)?.matrix || new THREE.Matrix4();
+      return { p: new THREE.Vector3(...o.origin).add(rot(at)).applyMatrix4(M), d: rot(out || [0, 1, 0]).transformDirection(M).normalize() };
+    };
+    for (const h of it.hose) {
+      const A = fit(h.from, h.at, h.out), B = fit(h.to, h.to_at, h.to_out); if (!A || !B) continue;
+      const dist = A.p.distanceTo(B.p), run = Math.max(0.01, dist * (look.handle ?? 0.4)), slack = Math.max(0, (h.length || dist) - dist), sag = new THREE.Vector3(0, -Math.sqrt(slack * (h.length || dist)) * 0.5, 0);
+      const curve = new THREE.CubicBezierCurve3(A.p, A.p.clone().addScaledVector(A.d, run).add(sag), B.p.clone().addScaledVector(B.d, run).add(sag), B.p);
+      const rad = h.radius || look.radius || 0.022, c = h.guard ? col(h.guard_color, look.guard_color || [0.95, 0.72, 0.08]) : col(look.color, [0.07, 0.07, 0.075]).offsetHSL(0, 0, 0.18);
+      const m = new THREE.Mesh(new THREE.TubeGeometry(curve, 28, rad, 6, false), new THREE.MeshBasicMaterial({ color: c })); m.renderOrder = 4; overlayGroup.add(m);
+    }
   }
   if (S.showJoints) for (const pl of it.plane || []) { // a plane that holds a body: a square standing on the plane's point, square to its normal
     if (!Array.isArray(pl.at) || !Array.isArray(pl.normal) || !pl.parent) continue;
@@ -3577,7 +3612,7 @@ function setJrMode(on) {
     tog("jrMode", null, "select only joints & rams", "Clicks pick only joints and rams (J): the model, boxes and other points are left alone", setJrMode),
     tog("showCut", "dt-show-cut", "cutting edge", "A cutting body's edge line and cut face, a bucket's lip"),
     tog("showFill", "dt-show-fill", "fill", "What the machine carries: a container's room and load point, a bucket's load box and its lip and guard points"),
-    tog("showTow", "dt-show-tow", "tow points", "The recovery points"), tog("showHitch", "dt-show-hitch", "hitch", "The hitch pin"),
+    tog("showHoses", "dt-show-hoses", "hoses", "The item file's [[hose]] rows, bent between their two parts"), tog("showTow", "dt-show-tow", "tow points", "The recovery points"), tog("showHitch", "dt-show-hitch", "hitch", "The hitch pin"),
     sec("Analysis"),
     tog("showSuspension", "dt-show-susp", "suspension", "Each strut's travel, a tyre's give, a bogie's pivot and swing"),
     tog("showRig", "dt-show-rig", "rigging", "Label where the lamps, exhaust, wipers, seat eyes, key fob, a bracket's shaft, an attachment's ears and the rig's cylinder pins stand"),
@@ -5236,8 +5271,10 @@ if (new URLSearchParams(location.search).has("itemtest")) setTimeout(async () =>
 if (new URLSearchParams(location.search).has("uptest")) setTimeout(() => {
   const out = [], I = new THREE.Matrix4();
   try {
-    for (const [tag, pose] of [["rest", {}], ["posed", { lift: 30, curl: -20 }]]) {
+    const given = new URLSearchParams(location.search).get("uptest"), posed = given ? Object.fromEntries(given.split(",").map((x) => x.split(":")).map(([k, v]) => [k, Number(v)])) : { lift: 30, curl: -20 };
+    for (const [tag, pose] of [["rest", {}], ["posed", posed]]) {
       S.pose = pose; S.poseMats = computePose(); S.rockerMats = computeRockers(); const m = rigPoseMats((n) => objMat(n));
+      for (const r of S.rig?.rocker_link || []) { const L = S.scene.objects.find((o) => o.name === r.link), Mr = m.get(r.link), lo = new THREE.Vector3(...L.origin), F = Mr ? lo.clone().applyMatrix4(Mr) : null, ca = S.scene.objects.find((o) => o.name === r.carrier), lug = new THREE.Vector3(...ca.origin).add(new THREE.Vector3(0, r.lug[0], r.lug[1])).applyMatrix4(objMat(r.carrier)); out.push(`${tag} rocker_link ${r.rocker}: link pin to lug ${F ? F.distanceTo(lug).toFixed(4) : "no matrix"} (length ${r.length})`); }
       for (const r of S.rig?.pinned_ram || []) for (const n of [r.barrel, r.rod]) { const M = m.get(n); let d = 0; if (M) M.elements.forEach((v, i) => { d = Math.max(d, Math.abs(v - I.elements[i])); }); out.push(`${tag} ${n}: ${M ? "dev " + d.toFixed(3) : "no matrix"}`); }
     }
   } catch (e) { out.push("FAIL " + (e.stack || e)); }
