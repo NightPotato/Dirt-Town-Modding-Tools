@@ -90,6 +90,8 @@ struct App {
     prop_row: Option<(String, usize)>,
     pending_link: Option<PendingLink>,
     gz: Option<Gz>,
+    jh: Option<overlays::Handle>,
+    hot_handle: Option<usize>,
     view_aspect: f32,
     want_frame: bool,
 }
@@ -106,7 +108,7 @@ impl App {
         let st = Arc::new(Mutex::new(crate::new_state()));
         let state = call(&st, Method::Get, "/api/state", &Value::Null).unwrap_or(Value::Null);
         App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: true,
-              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, gview: graph::View::default(), right_w: 0.0, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
+              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), right_w: 0.0, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
     }
 
     // ---- state ----
@@ -865,6 +867,35 @@ impl App {
         ui.add_space(6.0);
     }
 
+    /// One step of dragging a joint handle: a travel limit follows the pointer (degrees round to 1, 5 with Shift; metres to 1 cm, 5 cm), the axis snaps to +-x/y/z.
+    fn drag_handle(&mut self, h: &overlays::Handle, p: egui::Pos2, rect: egui::Rect, snap: bool) {
+        let mut proj = self.project().clone();
+        let row = &mut proj["item"]["joint"][h.joint];
+        let (Some(at), Some(ax)) = (overlays::v3(&row["at"]), overlays::v3(&row["axis"])) else { return };
+        match h.kind {
+            overlays::HKind::Axis => { let Some(a) = overlays::snap_axis(&self.cam, rect, at, p) else { return }; row["axis"] = json!([a[0] as f64, a[1] as f64, a[2] as f64]); }
+            overlays::HKind::Min | overlays::HKind::Max => {
+                let min = h.kind == overlays::HKind::Min;
+                if row["kind"] == "hinge" {
+                    let Some(ang) = overlays::hinge_angle_at(&self.cam, rect, p, at, ax) else { return };
+                    let step = if snap { 5.0 } else { 1.0 };
+                    let mut v = (((ang / step).round() * step).clamp(-175.0, 175.0)) as f64;
+                    let (lo, hi) = (row["min_deg"].as_f64().unwrap_or(-30.0), row["max_deg"].as_f64().unwrap_or(30.0));
+                    if min { v = v.min(hi - 1.0); row["min_deg"] = json!(v); } else { v = v.max(lo + 1.0); row["max_deg"] = json!(v); }
+                } else {
+                    let (o, d) = self.cam.ray(p, rect);
+                    let Some(t) = overlays::closest_on_axis(o, d, at, viewport::norm(ax)) else { return };
+                    let step = if snap { 0.05f64 } else { 0.01 };
+                    let mut v = (((t as f64) / step).round() * step * 1000.0).round() / 1000.0;
+                    v = v.clamp(-20.0, 20.0);
+                    let (lo, hi) = (row["min"].as_f64().unwrap_or(0.0), row["max"].as_f64().unwrap_or(1.0));
+                    if min { v = v.min(hi - 0.01); row["min"] = json!(v); } else { v = v.max(lo + 0.01); row["max"] = json!(v); }
+                }
+            }
+        }
+        self.commit(proj);
+    }
+
     /// One step of a gizmo drag: the point goes to where the pointer's ray comes nearest the axis (shift snaps to 5 cm), through `commit`.
     fn drag_gizmo(&mut self, g: &Gz, p: egui::Pos2, rect: egui::Rect, snap: bool) {
         let (o, d) = self.cam.ray(p, rect);
@@ -915,17 +946,29 @@ impl App {
         // input
         // the move gizmo: arrows on the selected marker; dragging one moves the point along its axis
         let mks = overlays::markers(&self.project()["item"], &self.show);
-        let sel_marker = hl.as_ref().and_then(|(t, i)| mks.iter().find(|m| m.table == t.as_str() && m.index == *i)).cloned();
+        let sel_ji = hl.as_ref().and_then(|(t, i)| overlays::joint_of(&self.project()["item"], t, *i));
+        let sel_key: Option<(String, usize)> = match (&hl, sel_ji) { (Some((t, _)), Some(j)) if t != "joint" => Some(("joint".to_string(), j)), (Some((t, i)), _) => Some((t.clone(), *i)), _ => None };
+        let sel_marker = sel_key.as_ref().and_then(|(t, i)| mks.iter().find(|m| m.table == t.as_str() && m.index == *i)).cloned();
         let ptr = ui.input(|i| i.pointer.hover_pos());
-        let hover_axis = match (&sel_marker, ptr) { (Some(m), Some(p)) if rect.contains(p) && self.gz.is_none() && self.pick.is_none() => overlays::gizmo_axis_at(&self.cam, rect, m.at, p, 9.0), _ => None };
+        // the selected joint's handles: the two ends of its travel and its axis
+        let handles = if self.show.joints || self.show.rams { sel_ji.map(|ji| overlays::joint_handles(&self.project()["item"], ji)).unwrap_or_default() } else { vec![] };
+        let hover_h = match ptr { Some(p) if rect.contains(p) && self.gz.is_none() && self.jh.is_none() && self.pick.is_none() => overlays::handle_at(&handles, &self.cam, rect, p, 10.0), _ => None };
+        self.hot_handle = self.jh.as_ref().and_then(|h| handles.iter().position(|x| x.kind == h.kind && x.joint == h.joint)).or(hover_h);
+        if hover_h.is_some() { ctx.set_cursor_icon(CursorIcon::Grab); }
+        let hover_axis = match (&sel_marker, ptr) { (Some(m), Some(p)) if rect.contains(p) && self.gz.is_none() && self.pick.is_none() && hover_h.is_none() && self.jh.is_none() => overlays::gizmo_axis_at(&self.cam, rect, m.at, p, 9.0), _ => None };
         if hover_axis.is_some() { ctx.set_cursor_icon(CursorIcon::Grab); }
         if resp.drag_started_by(egui::PointerButton::Primary) && self.pick.is_none() {
-            if let (Some(m), Some(ax), Some(p)) = (&sel_marker, hover_axis, resp.interact_pointer_pos()) {
+            let origin = ui.input(|i| i.pointer.press_origin());
+            if let Some(h) = origin.and_then(|o| overlays::handle_at(&handles, &self.cam, rect, o, 12.0)).map(|i| handles[i].clone()) { self.jh = Some(h); }
+            else if let (Some(m), Some(ax), Some(p)) = (&sel_marker, hover_axis, resp.interact_pointer_pos()) {
                 let (o, d) = self.cam.ray(p, rect);
                 if let Some(t0) = overlays::closest_on_axis(o, d, m.at, overlays::AXES[ax]) { self.gz = Some(Gz { table: m.table, index: m.index, axis: ax, start: m.at, t0 }); }
             }
         }
-        if let Some(g) = self.gz.clone() {
+        if let Some(h) = self.jh.clone() {
+            if resp.dragged_by(egui::PointerButton::Primary) || resp.drag_stopped() { if let Some(p) = ui.input(|i| i.pointer.latest_pos()) { let snap = ui.input(|i| i.modifiers.shift); self.drag_handle(&h, p, rect, snap); } }
+            if resp.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) { self.jh = None; }
+        } else if let Some(g) = self.gz.clone() {
             if resp.dragged_by(egui::PointerButton::Primary) || resp.drag_stopped() { if let Some(p) = ui.input(|i| i.pointer.latest_pos()) { let snap = ui.input(|i| i.modifiers.shift); self.drag_gizmo(&g, p, rect, snap); } }
             if resp.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) { self.gz = None; }
         } else if resp.dragged_by(egui::PointerButton::Primary) { let d = resp.drag_delta(); self.cam.orbit(d.x, d.y); }
@@ -939,6 +982,7 @@ impl App {
             if let Some(p) = resp.interact_pointer_pos() {
                 if let Some(req) = self.pick.take() { self.apply_pick(req, p, rect); }
                 else if let Some(m) = overlays::marker_at(&overlays::markers(&self.project()["item"], &self.show), &self.cam, rect, p, 14.0) { self.select_marker(&ctx, m); }
+                else if let Some(ji) = (if self.show.rams { overlays::arc_hit(&self.project()["item"], &self.cam, rect, p, 8.0) } else { None }) { self.select_marker(&ctx, overlays::Marker { table: "joint", index: ji, at: [0.0; 3] }); }
                 else { let (o, d) = self.cam.ray(p, rect); self.sel = self.scene.pick(o, d); if self.sel.is_some() { self.prop_row = None; } }
             }
         }
@@ -961,7 +1005,7 @@ impl App {
         line([0.0; 3], [0.0, 1.5, 0.0], hex(0x5599ff), 2.0);
         line([0.0; 3], [0.0, 0.0, 1.5], hex(0x55dd66), 2.0);
         }
-        { let cx = overlays::Cx { rig: &self.state["rig"], objs: &self.scene.objects, hl: hl.as_ref().map(|(t, i)| (t.as_str(), *i)) };
+        { let cx = overlays::Cx { rig: &self.state["rig"], objs: &self.scene.objects, hl: hl.as_ref().map(|(t, i)| (t.as_str(), *i)), hot_handle: self.hot_handle };
           overlays::draw(&painter, &self.cam, rect, &self.project()["item"], &self.show, &cx); }
         if let Some(m) = &sel_marker { overlays::draw_gizmo(&painter, &self.cam, rect, m.at, self.gz.as_ref().map(|g| g.axis).or(hover_axis)); }
         if let Some(req) = &self.pick {

@@ -290,3 +290,81 @@ fn markers_say_which_key_they_move() {
     assert_eq!(overlays::marker_key("seat"), "eye");
     for t in ["recovery", "hitch", "joint"] { assert_eq!(overlays::marker_key(t), "at"); }
 }
+
+// ---- ram and joint handles ----
+fn cam_for_joints() -> Camera { let mut c = Camera::new(); c.yaw = 0.8; c.pitch = 0.35; c.dist = 7.0; c.target = [0.0, 1.0, 0.0]; c }
+
+/// The angle read from a screen point is the angle the arc was drawn at: project a point on the arc, read the angle back.
+#[test]
+fn the_pointer_reads_back_the_angle_of_a_hinge() {
+    let cam = cam_for_joints();
+    let r = rect();
+    for (ax, at) in [([1.0f32, 0.0, 0.0], [0.2, 1.0, 0.3]), ([0.0, 1.0, 0.0], [-0.5, 0.8, 0.0]), ([0.0, 0.0, 1.0], [0.0, 1.5, 0.0]), ([0.0, 0.0, -1.0], [0.3, 0.5, 0.1])] {
+        let arc = overlays::hinge_arc(at, ax, -40.0, 70.0, 0.75);
+        for (k, want) in [(0usize, -40.0f32), (arc.len() / 2, -40.0 + 110.0 * (arc.len() / 2) as f32 / (arc.len() - 1) as f32), (arc.len() - 1, 70.0)] {
+            let s = cam.project(arc[k], r).unwrap();
+            let got = overlays::hinge_angle_at(&cam, r, s, at, ax).unwrap();
+            assert!((got - want).abs() < 0.6, "axis {:?}: wanted {} got {}", ax, want, got);
+        }
+    }
+}
+
+#[test]
+fn an_axis_snaps_to_the_direction_the_pointer_points() {
+    let cam = cam_for_joints();
+    let r = rect();
+    let at = [0.0, 1.0, 0.0];
+    let c = cam.project(at, r).unwrap();
+    for dir in [[0.0f32, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, -1.0, 0.0]] {
+        let tip = cam.project(add(at, mul(dir, 1.0)), r).unwrap();
+        let got = overlays::snap_axis(&cam, r, at, c + (tip - c) * 1.7).unwrap();
+        assert_eq!(got, dir, "pointing along {:?}", dir);
+    }
+    assert!(overlays::snap_axis(&cam, r, at, c + egui::vec2(1.0, 1.0)).is_none(), "on the pivot there is no direction");
+}
+
+#[test]
+fn a_ram_means_the_joint_it_moves() {
+    let item = json!({"joint": [{"name": "boom"}, {"name": "hip", "kind": "gimbal"}], "ram": [{"joint": "hip.lift"}, {"joint": "boom"}, {"joint": "ghost"}], "steer": [{"joint": "hip.a"}]});
+    assert_eq!(overlays::joint_of(&item, "joint", 1), Some(1));
+    assert_eq!(overlays::joint_of(&item, "joint", 5), None);
+    assert_eq!(overlays::joint_of(&item, "ram", 0), Some(1), "a gimbal axis's ram is the gimbal");
+    assert_eq!(overlays::joint_of(&item, "ram", 1), Some(0));
+    assert_eq!(overlays::joint_of(&item, "ram", 2), None, "a ram on no joint");
+    assert_eq!(overlays::joint_of(&item, "steer", 0), Some(1));
+    assert_eq!(overlays::joint_of(&item, "seat", 0), None);
+}
+
+#[test]
+fn handles_stand_at_the_ends_of_the_travel_and_on_the_axis() {
+    let hinge = json!({"joint": [{"name": "h", "kind": "hinge", "at": [0, 1, 0], "axis": [1, 0, 0], "min_deg": -20, "max_deg": 60}]});
+    let hs = overlays::joint_handles(&hinge, 0);
+    assert_eq!(hs.len(), 3);
+    let arc = overlays::hinge_arc([0.0, 1.0, 0.0], [1.0, 0.0, 0.0], -20.0, 60.0, 0.75);
+    let find = |k: overlays::HKind| hs.iter().find(|h| h.kind == k).unwrap();
+    assert!((0..3).all(|i| (find(overlays::HKind::Min).pos[i] - arc[0][i]).abs() < 1e-4), "the min handle is the arc's start");
+    assert!((0..3).all(|i| (find(overlays::HKind::Max).pos[i] - arc[arc.len() - 1][i]).abs() < 1e-4), "and the max handle its end");
+    assert_eq!(find(overlays::HKind::Min).label, "min -20°");
+    assert_eq!(find(overlays::HKind::Axis).label, "axis +x");
+    let slider = json!({"joint": [{"name": "s", "kind": "slider", "at": [0, 0, 0], "axis": [0, 0, 1], "min": 0, "max": 1.5}]});
+    let sh = overlays::joint_handles(&slider, 0);
+    assert!((sh.iter().find(|h| h.kind == overlays::HKind::Max).unwrap().pos[2] - 1.5).abs() < 1e-5);
+    // a joint that turns all the way round has no end stops to drag, only its axis
+    let spin = json!({"joint": [{"name": "w", "kind": "hinge", "at": [0, 0, 0], "axis": [0, 1, 0], "turns": true}]});
+    assert_eq!(overlays::joint_handles(&spin, 0).len(), 1);
+}
+
+#[test]
+fn clicking_an_arc_finds_its_joint() {
+    let item = json!({"joint": [
+        {"name": "a", "kind": "hinge", "at": [0, 1, 0], "axis": [1, 0, 0], "min_deg": -30, "max_deg": 60},
+        {"name": "b", "kind": "slider", "at": [1.5, 0.5, 0], "axis": [0, 0, 1], "min": 0, "max": 1}]});
+    let cam = cam_for_joints();
+    let r = rect();
+    let arc = overlays::hinge_arc([0.0, 1.0, 0.0], [1.0, 0.0, 0.0], -30.0, 60.0, 0.75);
+    let on_arc = cam.project(arc[arc.len() / 2], r).unwrap();
+    assert_eq!(overlays::arc_hit(&item, &cam, r, on_arc + egui::vec2(2.0, 1.0), 8.0), Some(0));
+    let on_line = cam.project([1.5, 0.5, 0.5], r).unwrap();
+    assert_eq!(overlays::arc_hit(&item, &cam, r, on_line, 8.0), Some(1));
+    assert_eq!(overlays::arc_hit(&item, &cam, r, Pos2::new(5.0, 5.0), 8.0), None);
+}

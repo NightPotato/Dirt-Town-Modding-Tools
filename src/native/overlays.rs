@@ -11,7 +11,7 @@ const RAM_COLOR: u32 = 0x2fd3a0; // a joint a ram drives
 const FREE_COLOR: u32 = 0xc678dd; // a joint that swings free between its stops
 const TOW_COLOR: u32 = 0xff9f43;
 
-fn v3(x: &Value) -> Option<V3> { let a = x.as_array()?; if a.len() != 3 { return None; } Some([a[0].as_f64()? as f32, a[1].as_f64()? as f32, a[2].as_f64()? as f32]) }
+pub fn v3(x: &Value) -> Option<V3> { let a = x.as_array()?; if a.len() != 3 { return None; } Some([a[0].as_f64()? as f32, a[1].as_f64()? as f32, a[2].as_f64()? as f32]) }
 fn alpha(c: Color32, a: u8) -> Color32 { Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a) }
 
 /// Euler turn in degrees as three.js applies it by default (X, then Y, then Z in the local frame): v' = Rx Ry Rz v.
@@ -49,7 +49,7 @@ impl Default for Show { fn default() -> Self { Show { boxes: true, joints: true,
 
 /// What the drawing needs beside the item: the rig file (cylinders), the scene's parts (their origins are the cylinders' pins) and the row
 /// the user has selected in a form, drawn white.
-pub struct Cx<'a> { pub rig: &'a Value, pub objs: &'a [Obj], pub hl: Option<(&'a str, usize)> }
+pub struct Cx<'a> { pub rig: &'a Value, pub objs: &'a [Obj], pub hl: Option<(&'a str, usize)>, pub hot_handle: Option<usize> }
 impl Cx<'_> { fn is(&self, table: &str, i: usize) -> bool { self.hl == Some((table, i)) } }
 
 /// A point in the view the user can click to select its row.
@@ -124,8 +124,138 @@ pub fn draw_gizmo(p: &egui::Painter, cam: &Camera, rect: Rect, at: V3, hot: Opti
     }
 }
 
+/// The polyline a hinge's travel sweeps (radius `r`, from `lo` to `hi` degrees about `ax` through `at`).
+pub fn hinge_arc(at: V3, ax: V3, lo: f64, hi: f64, r: f32) -> Vec<V3> {
+    let u = perp_to(ax);
+    let n = ((hi - lo).abs() / 4.0).ceil().max(2.0);
+    (0..=n as usize).map(|k| add(at, rot_about(mul(u, r), ax, (lo + (hi - lo) * k as f64 / n) as f32))).collect()
+}
+
+/// The travel a joint shows, as polylines: a hinge's arc, a slider's line, a gimbal axis's arc each.
+pub fn travel_polys(j: &Value) -> Vec<Vec<V3>> {
+    let Some(at) = v3(&j["at"]) else { return vec![] };
+    match j["kind"].as_str().unwrap_or("") {
+        "hinge" => match (v3(&j["axis"]), j["min_deg"].as_f64(), j["max_deg"].as_f64()) { (Some(ax), Some(lo), Some(hi)) => vec![hinge_arc(at, ax, lo, hi, 0.75)], _ => vec![] },
+        "slider" => match (v3(&j["axis"]), j["min"].as_f64(), j["max"].as_f64()) { (Some(ax), Some(lo), Some(hi)) => { let a = norm(ax); vec![vec![add(at, mul(a, lo as f32)), add(at, mul(a, hi as f32))]] } _ => vec![] },
+        "gimbal" | "articulation" => j["axes"].as_array().into_iter().flatten().enumerate().filter(|(_, a)| a["set"] != true).filter_map(|(i, a)| Some(hinge_arc(at, v3(&a["axis"])?, a["min_deg"].as_f64()?, a["max_deg"].as_f64()?, 0.45 + 0.14 * i as f32))).collect(),
+        _ => vec![],
+    }
+}
+
+/// Which joint a form row stands for: a joint is itself; a ram (or a steering row, a roll spring) is the joint it moves.
+pub fn joint_of(item: &Value, table: &str, idx: usize) -> Option<usize> {
+    let name = match table {
+        "joint" => return (idx < item["joint"].as_array().map_or(0, |a| a.len())).then_some(idx),
+        "ram" | "steer" | "roll_spring" => item[table][idx]["joint"].as_str()?.split('.').next()?.to_string(),
+        _ => return None,
+    };
+    item["joint"].as_array()?.iter().position(|j| j["name"] == name.as_str())
+}
+
+/// The joint whose travel is under a screen point, if any.
+pub fn arc_hit(item: &Value, cam: &Camera, rect: Rect, pt: Pos2, reach: f32) -> Option<usize> {
+    item["joint"].as_array()?.iter().enumerate().filter_map(|(ji, j)| {
+        let d = travel_polys(j).iter().filter_map(|pl| {
+            let pts: Vec<Pos2> = pl.iter().filter_map(|p| cam.project(*p, rect)).collect();
+            pts.windows(2).map(|w| { let (a, b) = (w[0], w[1]); let ab = b - a; let t = (((pt - a).x * ab.x + (pt - a).y * ab.y) / ab.length_sq().max(1e-6)).clamp(0.0, 1.0); (a + ab * t).distance(pt) }).reduce(f32::min)
+        }).reduce(f32::min)?;
+        (d <= reach).then_some((d, ji))
+    }).min_by(|a, b| a.0.partial_cmp(&b.0).unwrap()).map(|x| x.1)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum HKind { Min, Max, Axis }
+
+/// A grab point on the selected joint: one end of its travel, or the tip of its axis.
+#[derive(Clone, Debug)]
+pub struct Handle { pub joint: usize, pub kind: HKind, pub pos: V3, pub label: String }
+
+pub fn joint_handles(item: &Value, ji: usize) -> Vec<Handle> {
+    let j = &item["joint"][ji];
+    let (Some(at), Some(ax)) = (v3(&j["at"]), v3(&j["axis"])) else { return vec![] };
+    let a = norm(ax);
+    let mut hs = vec![Handle { joint: ji, kind: HKind::Axis, pos: add(at, mul(a, 0.62)), label: format!("axis {}", axis_name(a)) }];
+    match j["kind"].as_str().unwrap_or("") {
+        "hinge" if j["turns"] != true => if let (Some(lo), Some(hi)) = (j["min_deg"].as_f64(), j["max_deg"].as_f64()) {
+            let u = perp_to(ax);
+            hs.push(Handle { joint: ji, kind: HKind::Min, pos: add(at, rot_about(mul(u, 0.75), ax, lo as f32)), label: format!("min {}°", fmt_num(lo)) });
+            hs.push(Handle { joint: ji, kind: HKind::Max, pos: add(at, rot_about(mul(u, 0.75), ax, hi as f32)), label: format!("max {}°", fmt_num(hi)) });
+        },
+        "slider" => if let (Some(lo), Some(hi)) = (j["min"].as_f64(), j["max"].as_f64()) {
+            hs.push(Handle { joint: ji, kind: HKind::Min, pos: add(at, mul(a, lo as f32)), label: format!("min {} m", fmt_num(lo)) });
+            hs.push(Handle { joint: ji, kind: HKind::Max, pos: add(at, mul(a, hi as f32)), label: format!("max {} m", fmt_num(hi)) });
+        },
+        _ => {}
+    }
+    hs
+}
+
+fn fmt_num(v: f64) -> String { if (v - v.round()).abs() < 1e-9 { format!("{}", v as i64) } else { format!("{:.2}", v) } }
+fn axis_name(a: V3) -> String { let i = (0..3).max_by(|x, y| a[*x].abs().partial_cmp(&a[*y].abs()).unwrap()).unwrap_or(0); format!("{}{}", if a[i] < 0.0 { "-" } else { "+" }, ["x", "y", "z"][i]) }
+
+pub fn handle_at(hs: &[Handle], cam: &Camera, rect: Rect, pt: Pos2, reach: f32) -> Option<usize> {
+    hs.iter().enumerate().filter_map(|(i, h)| { let s = cam.project(h.pos, rect)?; let d = s.distance(pt); (d <= reach).then_some((d, i)) }).min_by(|a, b| a.0.partial_cmp(&b.0).unwrap()).map(|x| x.1)
+}
+
+pub fn draw_handles(p: &egui::Painter, cam: &Camera, rect: Rect, hs: &[Handle], hot: Option<usize>) {
+    for (i, h) in hs.iter().enumerate() {
+        let Some(s) = cam.project(h.pos, rect) else { continue };
+        let c = match h.kind { HKind::Min => hex(0x6fa8ff), HKind::Max => hex(0xff8a4d), HKind::Axis => hex(0xff9a3c) };
+        let r = if hot == Some(i) { 7.0 } else { 5.5 };
+        let sq = Rect::from_center_size(s, egui::vec2(r * 2.0, r * 2.0));
+        p.rect_filled(sq, 2.0, c);
+        p.rect_stroke(sq, 2.0, Stroke::new(1.5, Color32::WHITE), egui::StrokeKind::Outside);
+        let g = p.layout_no_wrap(h.label.clone(), egui::FontId::proportional(11.0), Color32::WHITE);
+        let at = s + egui::vec2(10.0, -7.0 - g.size().y / 2.0);
+        p.rect_filled(Rect::from_min_size(at - egui::vec2(3.0, 1.0), g.size() + egui::vec2(6.0, 2.0)), 3.0, Color32::from_black_alpha(170));
+        p.galley(at, g, Color32::WHITE);
+    }
+}
+
+/// The angle (degrees) the pointer's ray points to in the plane a hinge turns in: 0 is the arc's start direction, positive is right-handed about the axis.
+pub fn hinge_angle_at(cam: &Camera, rect: Rect, pt: Pos2, at: V3, ax: V3) -> Option<f32> {
+    let (o, d) = cam.ray(pt, rect);
+    let n = norm(ax);
+    let den = dot(d, n);
+    if den.abs() < 1e-4 { return None; }
+    let t = dot(sub(at, o), n) / den;
+    let v = sub(add(o, mul(d, t)), at);
+    let u = perp_to(ax);
+    let w = cross(n, u);
+    Some(dot(v, w).atan2(dot(v, u)).to_degrees())
+}
+
+/// Of the six directions +-x, +-y, +-z, the one the pointer points along from the pivot on the screen (a joint's axis must be exactly one of them).
+pub fn snap_axis(cam: &Camera, rect: Rect, at: V3, pt: Pos2) -> Option<V3> {
+    let c = cam.project(at, rect)?;
+    let want = pt - c;
+    if want.length() < 4.0 { return None; }
+    let want = want.normalized();
+    let mut best: Option<(f32, V3)> = None;
+    for a in AXES { for s in [1.0f32, -1.0] {
+        let dir = mul(a, s);
+        let Some(p) = cam.project(add(at, dir), rect) else { continue };
+        let sd = p - c;
+        if sd.length() < 1.0 { continue; } // pointing at or away from the camera: no direction on screen
+        let score = sd.normalized().x * want.x + sd.normalized().y * want.y;
+        if best.map_or(true, |b| score > b.0) { best = Some((score, dir)); }
+    } }
+    best.map(|b| b.1)
+}
+
 pub struct Pen<'a> { p: &'a egui::Painter, cam: &'a Camera, rect: Rect }
 impl Pen<'_> {
+    /// An arrowhead at `to`, pointing from `from` (drawn in screen space, a fixed size).
+    fn arrow(&self, from: V3, to: V3, c: Color32) {
+        let (Some(a), Some(b)) = (self.cam.project(from, self.rect), self.cam.project(to, self.rect)) else { return };
+        let d = (b - a).normalized();
+        if !d.x.is_finite() { return; }
+        let n = egui::vec2(-d.y, d.x);
+        self.p.add(egui::Shape::convex_polygon(vec![b + d * 3.0, b - d * 9.0 + n * 5.0, b - d * 9.0 - n * 5.0], c, Stroke::NONE));
+    }
+    fn label(&self, at: V3, text: &str, c: Color32, off: egui::Vec2) {
+        if let Some(s) = self.cam.project(at, self.rect) { self.p.text(s + off, egui::Align2::LEFT_BOTTOM, text, egui::FontId::proportional(10.5), c); }
+    }
     fn line(&self, a: V3, b: V3, c: Color32, w: f32) { if let (Some(x), Some(y)) = (self.cam.project(a, self.rect), self.cam.project(b, self.rect)) { self.p.line_segment([x, y], Stroke::new(w, c)); } }
     fn poly(&self, pts: &[V3], c: Color32, w: f32) { for k in 0..pts.len().saturating_sub(1) { self.line(pts[k], pts[k + 1], c, w); } }
     /// Pixels a metre covers at the depth of `p`.
@@ -184,15 +314,17 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
         }
         if let Some(c) = v3(&b["center_of_mass"]).filter(|_| show.boxes) { pen.dot(c, 0.12, hex(0xff4fa0)); }
     }
+    let sel_ji = cx.hl.and_then(|(t, i)| joint_of(item, t, i));
     // joints: the pivot, and the line a hinge turns about or a slider runs along
     let rams = item["ram"].as_array().cloned().unwrap_or_default();
     let driven = |key: &str| rams.iter().any(|r| r["joint"] == key);
     for (ji, j) in item["joint"].as_array().into_iter().flatten().enumerate() {
         let Some(at) = v3(&j["at"]) else { continue };
-        let sel = cx.is("joint", ji);
+        let sel = sel_ji == Some(ji);
         let name = j["name"].as_str().unwrap_or("");
         if show.joints {
             pen.dot(at, 0.07, if sel { white } else { hex(0xdddddd) });
+            pen.label(at, name, if sel { white } else { alpha(hex(0xdddddd), 170) }, egui::vec2(8.0, -5.0));
             if let Some(ax) = v3(&j["axis"]) { let a = norm(ax); pen.line(sub(at, mul(a, 0.5)), add(at, mul(a, 0.5)), if sel { white } else { hex(0xff9a3c) }, 2.0); }
         }
         if !show.rams { continue; }
@@ -204,12 +336,15 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
                 let pts: Vec<V3> = (0..=((hi - lo).abs() / 4.0).ceil().max(2.0) as usize).map(|k| { let n = ((hi - lo).abs() / 4.0).ceil().max(2.0); add(at, rot_about(mul(u, 0.75), ax, (lo + (hi - lo) * k as f64 / n as f64) as f32)) }).collect();
                 let c = col(driven(name));
                 pen.poly(&pts, c, 2.0);
+                if pts.len() >= 2 { pen.arrow(pts[pts.len() - 2], pts[pts.len() - 1], c); }
                 if let (Some(a), Some(b)) = (pts.first(), pts.last()) { pen.line(at, *a, alpha(c, 130), 1.0); pen.line(at, *b, alpha(c, 130), 1.0); }
                 pen.line(at, add(at, mul(u, 0.84)), alpha(white, 90), 1.0); // the pose the file draws
             },
             "slider" => if let (Some(ax), Some(lo), Some(hi)) = (v3(&j["axis"]), j["min"].as_f64(), j["max"].as_f64()) {
                 let a = norm(ax);
-                pen.line(add(at, mul(a, lo as f32)), add(at, mul(a, hi as f32)), col(driven(name)), 2.5);
+                let c = col(driven(name));
+                pen.line(add(at, mul(a, lo as f32)), add(at, mul(a, hi as f32)), c, 2.5);
+                pen.arrow(add(at, mul(a, lo as f32)), add(at, mul(a, hi as f32)), c);
             },
             "gimbal" | "articulation" => for (i, a) in j["axes"].as_array().into_iter().flatten().enumerate() {
                 let (Some(ax), Some(lo), Some(hi)) = (v3(&a["axis"]), a["min_deg"].as_f64(), a["max_deg"].as_f64()) else { continue };
@@ -221,7 +356,9 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
                 let steps = ((hi - lo).abs() / 4.0).ceil().max(2.0);
                 let pts: Vec<V3> = (0..=steps as usize).map(|k| add(at, rot_about(mul(u, r), ax, (lo + (hi - lo) * k as f64 / steps) as f32))).collect();
                 let key = format!("{}.{}", name, a["name"].as_str().unwrap_or(""));
-                pen.poly(&pts, if sel { white } else if driven(&key) { hex(RAM_COLOR) } else { hex(axis_col) }, 2.0);
+                let c = if sel { white } else if driven(&key) { hex(RAM_COLOR) } else { hex(axis_col) };
+                pen.poly(&pts, c, 2.0);
+                if pts.len() >= 2 { pen.arrow(pts[pts.len() - 2], pts[pts.len() - 1], c); }
             },
             _ => {}
         }
@@ -234,6 +371,7 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
             pen.line(b, e, hex(0xffe14d), 2.5);
             pen.dot(b, 0.07, hex(0x4dff88));
             pen.dot(e, 0.07, hex(0xff4d4d));
+            if let (Some(bn), Some(en)) = (r["base"].as_str(), r["end"].as_str()) { pen.label(b, bn, alpha(hex(0x4dff88), 200), egui::vec2(8.0, -5.0)); pen.label(e, en, alpha(hex(0xff4d4d), 200), egui::vec2(8.0, -5.0)); }
         }
     }
     // the track pair stands under the root: a row of stations each side, about z = 0
@@ -256,6 +394,7 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
     }
     for (i, s) in item["seat"].as_array().into_iter().flatten().enumerate().filter(|_| show.points) { if let Some(e) = v3(&s["eye"]) { pen.dot(e, 0.16, if cx.is("seat", i) { white } else { hex(0xffe066) }); } }
     for (i, h) in item["hitch"].as_array().into_iter().flatten().enumerate().filter(|_| show.points) { if let Some(e) = v3(&h["at"]) { pen.dot(e, 0.13, if cx.is("hitch", i) { white } else { hex(0x66e0a3) }); } }
+    if let Some(ji) = sel_ji { if show.joints || show.rams { draw_handles(p, cam, rect, &joint_handles(item, ji), cx.hot_handle); } }
     // tow points
     for (i, r) in item["recovery"].as_array().into_iter().flatten().enumerate().filter(|_| show.tow) {
         if let Some(at) = v3(&r["at"]) { pen.eye(at, r["side"].as_str().unwrap_or("front"), v3(&r["through"]).unwrap_or([0.0, 1.0, 0.0]), r["drawn"] != false, if cx.is("recovery", i) { white } else { hex(TOW_COLOR) }); }
@@ -334,12 +473,12 @@ mod tests {
         let mut none = Show::default(); none.boxes = false; none.joints = false; none.rams = false; none.wheels = false; none.points = false; none.tow = false; none.grid = false;
         let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(rect), ..Default::default() }, |ui| {
             let p = ui.painter().clone();
-            let cx = Cx { rig: &st.rig, objs: &sc.objects, hl: Some(("joint", 0)) };
+            let cx = Cx { rig: &st.rig, objs: &sc.objects, hl: Some(("joint", 0)), hot_handle: None };
             draw(&p, &cam, rect, &st.project["item"], &Show::default(), &cx);
             draw(&p, &cam, rect, &st.project["item"], &none, &cx);
-            draw(&p, &cam, rect, &json!({}), &Show::default(), &Cx { rig: &Value::Null, objs: &[], hl: None });
+            draw(&p, &cam, rect, &json!({}), &Show::default(), &Cx { rig: &Value::Null, objs: &[], hl: None, hot_handle: None });
             // odd rows: a joint with no limits, a gimbal axis set by script, a tow point with nothing else
-            draw(&p, &cam, rect, &json!({"joint": [{"kind": "hinge", "at": [0, 1, 0]}, {"kind": "gimbal", "at": [0, 1, 0], "axes": [{"axis": [0, 1, 0], "set": true}, {"axis": [1, 0, 0], "min_deg": -10, "max_deg": 10, "name": "a"}]}], "recovery": [{"at": [0, 1, 0]}]}), &Show::default(), &Cx { rig: &Value::Null, objs: &[], hl: None });
+            draw(&p, &cam, rect, &json!({"joint": [{"kind": "hinge", "at": [0, 1, 0]}, {"kind": "gimbal", "at": [0, 1, 0], "axes": [{"axis": [0, 1, 0], "set": true}, {"axis": [1, 0, 0], "min_deg": -10, "max_deg": 10, "name": "a"}]}], "recovery": [{"at": [0, 1, 0]}]}), &Show::default(), &Cx { rig: &Value::Null, objs: &[], hl: None, hot_handle: None });
         });
         out.textures_delta.clear();
         assert!(st.project["item"]["body"].as_array().map_or(false, |a| !a.is_empty()));
