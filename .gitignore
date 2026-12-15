@@ -1,6 +1,7 @@
 target/
 dist/
 gen/
+changes/
 
 todo.md
 old-readme.md
