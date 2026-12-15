@@ -1087,6 +1087,26 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
             let w = if side == 0 { "the left hand" } else { "the right hand" };
             if let Some(p) = h["part"].as_str() { if let Some(m) = mark_problem(w, p, h["mark"].as_str().unwrap_or("")) { o.err("driver", m); } }
             if let Some(sp) = h["shift"]["part"].as_str() { if let Some(m) = mark_problem("the shift lever", sp, "grip") { o.err("driver", m); } }
+            // the excavator drop: a grip hand may roll a thumb roller on the stick's head and pose its own thumb
+            if h.get("roller").is_some() || h.get("thumb").is_some() {
+                if !newest { o.err("driver", gate.why("a hand's roller and thumb")); }
+                if h["mark"].as_str() != Some("grip") { o.err("driver", format!("{}: roller and thumb belong to a hand on a grip", w)); }
+            }
+            if let Some(r) = h.get("roller") {
+                match r.as_str() {
+                    None => o.err("driver", format!("{}: roller is a part's name", w)),
+                    Some(rp) => if !ctx.parts.is_empty() {
+                        if !part_known(rp) { o.err("driver", format!("{}: roller part '{}' names no part of the model", w, rp)); }
+                        for m in ["grip_thumb", "grip_thumb_roll"] { if let Some(sp) = h["part"].as_str() { if !part_known(&format!("{}_{}", sp, m)) { o.err("driver", format!("{}: the stick needs the mark '{}_{}' the thumb's pad crosses it between", w, sp, m)); } } }
+                    },
+                }
+            }
+            if let Some(t) = h.get("thumb") {
+                let deg = |v: &Value, n: usize| nums(v).len() == n && v.as_array().map(|a| a.len() == n).unwrap_or(false) && nums(v).iter().all(|x| (-180.0..=180.0).contains(x));
+                let ok = t.as_object().map(|m| m.keys().all(|k| ["angles", "twist", "knuckle_turn", "end_turn"].contains(&k.as_str()))).unwrap_or(false)
+                    && deg(&t["angles"], 4) && ["knuckle_turn", "end_turn"].iter().all(|k| t.get(*k).is_none() || deg(&t[*k], 2)) && t.get("twist").map(|v| v.as_f64().map(|x| (-180.0..=180.0).contains(&x)).unwrap_or(false)).unwrap_or(true);
+                if !ok { o.err("driver", format!("{}: thumb is {{ angles = [across, in, knuckle, end] (required), twist, knuckle_turn = [twist, across], end_turn = [twist, across] }}, each figure -180..180 degrees", w)); }
+            }
         }
         for (side, f) in arr(d, "feet").iter().enumerate() {
             let w = if side == 0 { "the left foot" } else { "the right foot" };
@@ -1604,4 +1624,27 @@ mod excavator_tests {
     #[test] fn the_dig_screen_has_no_needle() { assert!(has(&ex(|i| i["screen"][0]["needle"] = json!("dial")), "grade page")); }
     #[test] fn slam_keys_need_a_coupler_or_pinned() { assert!(has(&ex(|i| { i.as_object_mut().unwrap().remove("coupler"); i["grade_hold"] = json!([]); i.as_object_mut().unwrap().remove("screen"); }), "needs pinned = true or a [coupler]")); }
     #[test] fn a_drive_range_is_share_or_speed_not_both() { assert!(has(&ex(|i| i["hydrostatic_drive"][0]["range"]["share"] = json!("travel.value")), "one of the two")); }
+}
+
+#[cfg(test)]
+mod excavator_driver_tests {
+    use super::*;
+    use serde_json::json;
+    fn errs(branch: &str, f: impl Fn(&mut Value)) -> Vec<String> {
+        let dir = Path::new("../../Ref/official/examples_f2/crawler_excavator"); if !dir.is_dir() { return vec!["SKIP".into()]; }
+        let mt: toml::Value = std::fs::read_to_string(dir.join("mod.toml")).unwrap().parse().unwrap(); let mt = serde_json::to_value(&mt).unwrap();
+        let it: toml::Value = std::fs::read_to_string(dir.join(mt["item"][0]["file"].as_str().unwrap())).unwrap().parse().unwrap();
+        let mut item = serde_json::to_value(&it).unwrap(); f(&mut item);
+        let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap(); let files = HashMap::new();
+        let ps = ["cab_stick_l", "cab_stick_l_grip", "cab_stick_l_grip_thumb", "cab_stick_l_grip_thumb_roll", "cab_roller_l", "cab_stick_r", "cab_stick_r_grip", "cab_stick_r_grip_thumb", "cab_stick_r_grip_thumb_roll", "cab_roller_r"].iter().map(|n| PartInfo { name: n.to_string(), parent: None }).collect();
+        let ctx = Ctx { schema: &schema, parts: ps, areas: None, mod_dir: Some(dir), files: &files, branch };
+        check(&item, &mt, "crawler_excavator", &ctx).iter().filter(|x| x["level"] == "error" && x["where"] == "driver").map(|x| x["msg"].as_str().unwrap().to_string()).collect()
+    }
+    fn has(e: &[String], n: &str) -> bool { e == ["SKIP"] || e.iter().any(|x| x.contains(n)) }
+    #[test] fn the_examples_rollers_and_thumbs_pass() { let e = errs("staging2", |_| {}); assert!(e == ["SKIP"] || e.iter().all(|x| !x.contains("roller") && !x.contains("thumb")), "{:?}", e); }
+    #[test] fn a_roller_needs_a_known_part() { assert!(has(&errs("staging2", |i| i["driver"][0]["hands"][0]["roller"] = json!("nope")), "names no part")); }
+    #[test] fn a_roller_needs_a_grip_hand() { assert!(has(&errs("staging2", |i| i["driver"][0]["hands"][0]["mark"] = json!("palm")), "belong to a hand on a grip")); }
+    #[test] fn a_thumb_needs_four_angles() { assert!(has(&errs("staging2", |i| i["driver"][0]["hands"][0]["thumb"]["angles"] = json!([1.0, 2.0])), "angles = [across")); }
+    #[test] fn a_thumb_figure_is_within_180() { assert!(has(&errs("staging2", |i| i["driver"][0]["hands"][1]["thumb"]["twist"] = json!(200.0)), "-180..180")); }
+    #[test] fn the_hands_roller_is_staging2_only() { assert!(has(&errs("stable", |_| {}), "is not in the stable build")); }
 }
