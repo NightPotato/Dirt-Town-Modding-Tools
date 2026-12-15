@@ -6,6 +6,7 @@
     "tune",
     "body",
     "joint",
+    "plane",
     "seat",
     "passenger_seat",
     "engine",
@@ -29,11 +30,15 @@
     "bracket",
     "hooks",
     "bucket",
+    "coupler",
+    "s_pins",
     "container",
     "tailgate",
     "recovery",
     "rings",
     "model",
+    "hose",
+    "hose_look",
     "lamp",
     "wipers",
     "exhaust",
@@ -281,13 +286,32 @@
         },
         {
           "key": "bears",
-          "type": "bool",
-          "help": "a body that rests on the soil without cutting it (a bed, say); not with cut or hull"
+          "type": "any",
+          "help": "true, or { edge = 0.005..0.3 m, under_friction = 0..2 }: bears on the ground without cutting it; not with cut or hull"
         },
         {
           "key": "grains",
           "type": "bool",
           "help": "all of the body's boxes push loose material"
+        },
+        {
+          "key": "meets",
+          "type": "strlist",
+          "items": 64,
+          "help": "bodies written before this one that it collides with; every other pair of the machine's own bodies passes through each other"
+        },
+        {
+          "key": "grip_friction",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.1,
+          "help": "the friction everything this body touches meets it at, as an excavator's thumb tines grip a rock; only as hard as it presses"
+        },
+        {
+          "key": "tool_coat",
+          "type": "bool",
+          "help": "the part and what hangs from it wear the tool's dirt, not the machine's (an excavator's coupler); only on a body with a part, not with cut"
         }
       ],
       "children": {
@@ -368,6 +392,33 @@
               "key": "hopper",
               "type": "any",
               "help": "a bed shape: eleven size figures, all required (floor, rail, knee, chute, lip, lean, thickness)"
+            },
+            {
+              "key": "sharpness",
+              "type": "num",
+              "min": 0.005,
+              "max": 0.3,
+              "step": 0.005,
+              "unit": "m",
+              "help": "on a cutting body: this box's own edge half width where it is not the body's (a tooth's tip)"
+            },
+            {
+              "key": "bevel",
+              "type": "num",
+              "min": 0.01,
+              "max": 1,
+              "step": 0.01,
+              "unit": "m",
+              "help": "on a cutting body, with its own sharpness, on a box the ground meets: the run back from the +z end over which the ground meets it as a chisel; shorter than the box"
+            },
+            {
+              "key": "cut_margin",
+              "type": "num",
+              "min": 0.01,
+              "max": 0.125,
+              "step": 0.005,
+              "unit": "m",
+              "help": "on a cutting body: how far past the box it also cuts a cell while the tool yields"
             }
           ]
         }
@@ -440,27 +491,27 @@
         {
           "key": "min_deg",
           "type": "num",
-          "min": -175,
-          "max": 175,
+          "min": -360,
+          "max": 360,
           "step": 1,
-          "help": "hinge: <= 0, under max_deg"
+          "help": "a hinge's stops (at most 350 apart, measured from the pose the file draws, which they need not hold); not on a hinge that turns"
         },
         {
           "key": "max_deg",
           "type": "num",
-          "min": -175,
-          "max": 175,
+          "min": -360,
+          "max": 360,
           "step": 1,
           "help": "hinge: >= 0"
         },
         {
           "key": "start_deg",
           "type": "num",
-          "min": -175,
-          "max": 175,
+          "min": -360,
+          "max": 360,
           "step": 1,
           "unit": "°",
-          "help": "a hinge's rest angle: where a new or respawned machine starts it (within its stops)"
+          "help": "a hinge's rest angle: within its stops, or -180..180 on a hinge that turns; required where the stops do not hold 0"
         },
         {
           "key": "min",
@@ -488,6 +539,11 @@
           "step": 0.05,
           "unit": "m",
           "help": "a slider's rest position (within its stops)"
+        },
+        {
+          "key": "turns",
+          "type": "bool",
+          "help": "a hinge that turns for ever (an excavator's house on its slew ring): no min_deg or max_deg"
         }
       ],
       "children": {
@@ -872,6 +928,40 @@
           "type": "ref",
           "ref": "engine",
           "req": true
+        },
+        {
+          "key": "drive",
+          "type": "ref",
+          "ref": "hydrostatic_drive",
+          "help": "the rams work the tracks' pumps: while a lever is held the engine stays off idle and the load raises its revs"
+        },
+        {
+          "key": "relief_load",
+          "type": "num",
+          "min": 0,
+          "max": 10,
+          "step": 0.1,
+          "default": 0,
+          "help": "with drive: how much a ram at its relief valve loads the engine"
+        },
+        {
+          "key": "power",
+          "type": "num",
+          "min": 1,
+          "max": 100000000,
+          "step": 1000,
+          "unit": "W",
+          "help": "the power its rams share: past it every sharing ram gets the same smaller share of what its lever asks"
+        },
+        {
+          "key": "swash_s",
+          "type": "num",
+          "min": 0,
+          "max": 5,
+          "step": 0.05,
+          "default": 0,
+          "unit": "s",
+          "help": "with power: how long the pump's share takes to follow what the power allows"
         }
       ]
     },
@@ -1006,6 +1096,40 @@
           "key": "load",
           "type": "any",
           "help": "{ container, reach }: carries a container's load as inertia at the given distance from the hinge"
+        },
+        {
+          "key": "brake",
+          "type": "num",
+          "min": 1,
+          "max": 10000000,
+          "step": 1000,
+          "unit": "N m",
+          "help": "on a hinge: the swing brake of an excavator's house; held at this torque once stopped"
+        },
+        {
+          "key": "own_flow",
+          "type": "bool",
+          "help": "a ram on a circuit of its own beside its pump's power (the swing, the thumb); needs a pump that states power"
+        },
+        {
+          "key": "rise_s",
+          "type": "num",
+          "min": 0,
+          "max": 5,
+          "step": 0.01,
+          "default": 0,
+          "unit": "s",
+          "help": "the spool: how long its lever takes from rest to full and back; needs pump"
+        },
+        {
+          "key": "grip_hold_deg",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.1,
+          "default": 0,
+          "unit": "°",
+          "help": "on a hinge: the grip hold of an excavator's thumb; needs pump; not with brake or a float key"
         }
       ]
     },
@@ -1158,6 +1282,21 @@
           "max": 2,
           "step": 0.05,
           "help": "default 0.6"
+        },
+        {
+          "key": "ground_hold",
+          "type": "num",
+          "min": 0,
+          "max": 3,
+          "step": 0.1,
+          "default": 0,
+          "help": "how hard each station holds onto the ground as it starts to lift (the game's excavator holds 2)"
+        },
+        {
+          "key": "bearing_rows",
+          "type": "bool",
+          "default": false,
+          "help": "whether a standing machine's stations bear in the same solve as its joints"
         }
       ]
     },
@@ -1209,7 +1348,7 @@
         {
           "key": "range",
           "type": "any",
-          "help": "{ share = signal 0.01..1 }, normally a select's value"
+          "help": "{ share = signal 0.01..1 } (caps the lever stroke) or { speed = signal 0.01..1 } (the travel motors' speed), one of the two"
         },
         {
           "key": "rimpull",
@@ -1266,6 +1405,26 @@
           "min": 0,
           "max": 1,
           "step": 0.1
+        },
+        {
+          "key": "mass",
+          "type": "enum",
+          "enum": [
+            "body",
+            "machine"
+          ],
+          "default": "body",
+          "help": "what the belts' push is sized to move: the tracked body, or the whole machine as the game's excavator"
+        },
+        {
+          "key": "auto_idle_s",
+          "type": "num",
+          "min": 0,
+          "max": 10,
+          "step": 0.1,
+          "default": 0,
+          "unit": "s",
+          "help": "how long the governor holds its revs off idle after the last lever is let go"
         }
       ]
     },
@@ -1378,6 +1537,28 @@
               "default": 0,
               "unit": "°",
               "help": "tip given to a rolled-back tool when taking; 0 for none"
+            },
+            {
+              "key": "keeps",
+              "type": "ref",
+              "ref": "ram",
+              "help": "with a [coupler]: the bucket ram, which keeps the pinned tool's attitude (required there)"
+            },
+            {
+              "key": "swing",
+              "type": "ref",
+              "ref": "ram",
+              "help": "the swing, slowed as the arm is; the one servo ram that may turn for ever"
+            },
+            {
+              "key": "press",
+              "type": "num",
+              "min": 0,
+              "max": 2000000,
+              "step": 1000,
+              "default": 0,
+              "unit": "N/m",
+              "help": "hold_press: the most the hold presses the tool onto ground it cannot cut, per metre still to go"
             }
           ]
         }
@@ -1647,6 +1828,21 @@
           "key": "see",
           "type": "bool",
           "help": "glass parts that let the driver show through from outside (needs inside)"
+        },
+        {
+          "key": "rot_deg",
+          "type": "vec3",
+          "min": -360,
+          "max": 360,
+          "step": 1,
+          "unit": "°",
+          "help": "the model turned further about the item's axes after axes"
+        },
+        {
+          "key": "leave_out_named",
+          "type": "strlist",
+          "items": 64,
+          "help": "as leave_out, but each entry is a whole part name"
         }
       ],
       "children": {
@@ -2058,7 +2254,7 @@
           "key": "needle",
           "type": "ref",
           "ref": "part",
-          "req": true
+          "help": "required on the grade page, refused on the dig page"
         },
         {
           "key": "from_needle",
@@ -2066,12 +2262,12 @@
           "min": -0.3,
           "max": 0.3,
           "step": 0.001,
-          "req": true
+          "help": "required on the grade page, refused on the dig page"
         },
         {
           "key": "half",
           "type": "any",
-          "req": true
+          "help": "required on the grade page, refused on the dig page"
         },
         {
           "key": "hold",
@@ -2101,6 +2297,22 @@
           "max": 5,
           "step": 0.01,
           "req": true
+        },
+        {
+          "key": "page",
+          "type": "enum",
+          "enum": [
+            "grade",
+            "dig"
+          ],
+          "default": "grade",
+          "help": "the dozer's grade page, or the excavator's dig page"
+        },
+        {
+          "key": "marks",
+          "type": "strlist",
+          "items": 3,
+          "help": "the dig page's middle and the ends of its half width and height (three part names); required on the dig page"
         }
       ]
     },
@@ -2833,6 +3045,30 @@
           "step": 0.1,
           "default": 1.5,
           "unit": "m/s"
+        },
+        {
+          "key": "slam_soft_gain",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.1,
+          "default": 1,
+          "help": "only with a coupler: a bucket's slam level on soft ground"
+        },
+        {
+          "key": "slam_soft_hz",
+          "type": "num",
+          "min": 20,
+          "max": 20000,
+          "step": 10,
+          "default": 20000,
+          "unit": "Hz",
+          "help": "only with a coupler: the low pass that dulls the slam on soft ground; 20000 is none"
+        },
+        {
+          "key": "bangs",
+          "type": "any",
+          "help": "a klonk that rings on another machine's bang without being the pinned bucket's"
         }
       ]
     },
@@ -4994,6 +5230,284 @@
           "help": "level at a full lever's rate"
         }
       ]
+    },
+    "plane": {
+      "title": "Planes",
+      "array": true,
+      "max": 4,
+      "help": "holds a child body in its parent's plane straight from it (an excavator's boom, stick and bucket)",
+      "fields": [
+        {
+          "key": "name",
+          "type": "id",
+          "req": true
+        },
+        {
+          "key": "parent",
+          "type": "ref",
+          "ref": "body",
+          "req": true
+        },
+        {
+          "key": "child",
+          "type": "ref",
+          "ref": "body",
+          "req": true
+        },
+        {
+          "key": "at",
+          "type": "vec3",
+          "min": -20,
+          "max": 20,
+          "step": 0.05,
+          "req": true,
+          "default": [
+            0,
+            1,
+            0
+          ],
+          "unit": "m",
+          "help": "a point the plane passes through, a pin on the child"
+        },
+        {
+          "key": "normal",
+          "type": "vec3",
+          "min": -1000,
+          "max": 1000,
+          "step": 0.05,
+          "req": true,
+          "default": [
+            1,
+            0,
+            0
+          ],
+          "help": "the direction the plane stands square to, either way round; not zero"
+        }
+      ]
+    },
+    "coupler": {
+      "title": "Quick coupler (S70)",
+      "array": false,
+      "help": "an excavator's S70 quick coupler: pins the game's buckets and every item with [s_pins]; one a machine, needs a seat, not beside [bracket] or [[hitch]]",
+      "fields": [
+        {
+          "key": "body",
+          "type": "ref",
+          "ref": "body",
+          "req": true,
+          "help": "the coupler: the child of one hinge, with no shape"
+        },
+        {
+          "key": "ram",
+          "type": "ref",
+          "ref": "ram",
+          "req": true,
+          "help": "the ram that curls the coupler, on its hinge"
+        },
+        {
+          "key": "lock",
+          "type": "signal",
+          "req": true,
+          "help": "its rise past 0.5 is the lock switch's press"
+        },
+        {
+          "key": "meets",
+          "type": "strlist",
+          "items": 2,
+          "help": "the bodies a pinned tool meets as steel once it stands clear of each"
+        },
+        {
+          "key": "start",
+          "type": "enum",
+          "enum": [
+            "excavator_bucket",
+            "planing_bucket",
+            "rock_bucket"
+          ],
+          "help": "the tool a site that names none starts the item with pinned"
+        },
+        {
+          "key": "wedge",
+          "type": "ref",
+          "ref": "part",
+          "help": "the model's part drawn as the lock's wedge"
+        }
+      ]
+    },
+    "s_pins": {
+      "title": "S pins (tool of the S70 standard)",
+      "array": false,
+      "help": "makes this item a tool for an S70 quick coupler, as [hooks] does for a loader's bracket; beside it only name, one body, model, bucket and recovery points",
+      "fields": [
+        {
+          "key": "pins",
+          "type": "any",
+          "req": true,
+          "help": "two points [x, y, z], each x = 0, 0.678 m apart within 5 mm: the one the coupler's seat end takes, then the one its wedge locks"
+        }
+      ]
+    },
+    "hose": {
+      "title": "Hoses",
+      "array": true,
+      "max": 64,
+      "help": "drawn-only hydraulic hoses between two parts of the model; their lengths together at most 64 m; needs [model]",
+      "fields": [
+        {
+          "key": "from",
+          "type": "ref",
+          "ref": "part",
+          "req": true,
+          "help": "the part the first fitting is on"
+        },
+        {
+          "key": "at",
+          "type": "vec3",
+          "min": -20,
+          "max": 20,
+          "step": 0.001,
+          "req": true,
+          "default": [
+            0,
+            0,
+            0
+          ],
+          "unit": "m",
+          "help": "the first fitting's end, in that part's frame"
+        },
+        {
+          "key": "out",
+          "type": "vec3",
+          "min": -1000,
+          "max": 1000,
+          "step": 0.05,
+          "req": true,
+          "default": [
+            0,
+            1,
+            0
+          ],
+          "help": "the way the hose leaves the first fitting; not zero"
+        },
+        {
+          "key": "to",
+          "type": "ref",
+          "ref": "part",
+          "req": true,
+          "help": "the part the second fitting is on"
+        },
+        {
+          "key": "to_at",
+          "type": "vec3",
+          "min": -20,
+          "max": 20,
+          "step": 0.001,
+          "req": true,
+          "default": [
+            0,
+            0,
+            0
+          ],
+          "unit": "m"
+        },
+        {
+          "key": "to_out",
+          "type": "vec3",
+          "min": -1000,
+          "max": 1000,
+          "step": 0.05,
+          "req": true,
+          "default": [
+            0,
+            1,
+            0
+          ]
+        },
+        {
+          "key": "length",
+          "type": "num",
+          "min": 0.05,
+          "max": 4,
+          "step": 0.01,
+          "req": true,
+          "default": 1,
+          "unit": "m",
+          "help": "longer than the fittings stand apart it hangs; shorter, it is drawn stretched"
+        },
+        {
+          "key": "radius",
+          "type": "num",
+          "min": 0,
+          "max": 0.1,
+          "step": 0.001,
+          "default": 0,
+          "unit": "m",
+          "help": "0, or 0.005 to 0.1; 0 takes [hose_look]'s"
+        },
+        {
+          "key": "guard",
+          "type": "bool",
+          "default": false,
+          "help": "wound in a spiral guard"
+        },
+        {
+          "key": "guard_color",
+          "type": "any",
+          "help": "[r, g, b], each 0 to 1; only with guard = true"
+        }
+      ]
+    },
+    "hose_look": {
+      "title": "Hose look",
+      "array": false,
+      "help": "the look every hose shares; needs [model]",
+      "fields": [
+        {
+          "key": "radius",
+          "type": "num",
+          "min": 0.005,
+          "max": 0.1,
+          "step": 0.001,
+          "default": 0.022,
+          "unit": "m"
+        },
+        {
+          "key": "pitch",
+          "type": "num",
+          "min": 0,
+          "max": 0.5,
+          "step": 0.005,
+          "default": 0.045,
+          "unit": "m",
+          "help": "one turn of a guard's spiral; 0 draws every hose bare, otherwise 0.02 to 0.5"
+        },
+        {
+          "key": "gap",
+          "type": "num",
+          "min": 0,
+          "max": 0.9,
+          "step": 0.01,
+          "default": 0.25
+        },
+        {
+          "key": "handle",
+          "type": "num",
+          "min": 0.05,
+          "max": 1,
+          "step": 0.05,
+          "default": 0.4
+        },
+        {
+          "key": "color",
+          "type": "any",
+          "help": "[r, g, b], each 0 to 1; near black by default"
+        },
+        {
+          "key": "guard_color",
+          "type": "any",
+          "help": "[r, g, b]; yellow by default"
+        }
+      ]
     }
   },
   "branches": {
@@ -5002,15 +5516,109 @@
     "staging2": {
       "label": "staging2",
       "build": "27314317",
-      "help": "The newest build: everything the developers' latest README describes (the public build reads the same now)."
+      "help": "The newest build: everything the developers' latest README (the excavator drop) describes."
     },
     "stable": {
       "label": "stable",
       "build": "27290801",
-      "help": "The public build. Since 2026-12-14 it reads everything staging2 did, so the two profiles are the same.",
-      "missingTables": [],
-      "missingKeys": {},
-      "maxRows": {}
+      "help": "The public build. It lacks what the newest (excavator) README added: planes, the S70 coupler and its tools, hoses, hinges that turn, the pump's shared power and the rest.",
+      "missingTables": [
+        "plane",
+        "coupler",
+        "s_pins",
+        "hose",
+        "hose_look"
+      ],
+      "missingKeys": {
+        "body": [
+          "meets",
+          "grip_friction",
+          "tool_coat"
+        ],
+        "body.shape": [
+          "bevel",
+          "cut_margin",
+          "sharpness"
+        ],
+        "joint": [
+          "turns"
+        ],
+        "pump": [
+          "drive",
+          "relief_load",
+          "power",
+          "swash_s"
+        ],
+        "ram": [
+          "brake",
+          "own_flow",
+          "rise_s",
+          "grip_hold_deg"
+        ],
+        "track_pair": [
+          "ground_hold",
+          "bearing_rows"
+        ],
+        "hydrostatic_drive": [
+          "mass",
+          "auto_idle_s"
+        ],
+        "grade_hold.servo": [
+          "keeps",
+          "swing",
+          "press"
+        ],
+        "model": [
+          "rot_deg",
+          "leave_out_named"
+        ],
+        "screen": [
+          "page",
+          "marks"
+        ],
+        "klonk": [
+          "slam_soft_gain",
+          "slam_soft_hz",
+          "bangs"
+        ]
+      },
+      "maxRows": {},
+      "evidence": {
+        "plane": "readme",
+        "coupler": "readme",
+        "s_pins": "readme",
+        "hose_look": "readme",
+        "body.meets": "readme",
+        "body.grip_friction": "readme",
+        "body.tool_coat": "readme",
+        "body.shape.bevel": "readme",
+        "body.shape.cut_margin": "readme",
+        "joint.turns": "readme",
+        "pump.drive": "readme",
+        "pump.relief_load": "readme",
+        "pump.power": "readme",
+        "pump.swash_s": "readme",
+        "ram.brake": "readme",
+        "ram.own_flow": "readme",
+        "ram.rise_s": "readme",
+        "ram.grip_hold_deg": "readme",
+        "track_pair.ground_hold": "readme",
+        "track_pair.bearing_rows": "readme",
+        "hydrostatic_drive.mass": "readme",
+        "hydrostatic_drive.auto_idle_s": "readme",
+        "grade_hold.servo.keeps": "readme",
+        "grade_hold.servo.swing": "readme",
+        "grade_hold.servo.press": "readme",
+        "model.rot_deg": "readme",
+        "model.leave_out_named": "readme",
+        "screen.page": "readme",
+        "screen.marks": "readme",
+        "klonk.slam_soft_gain": "readme",
+        "klonk.slam_soft_hz": "readme",
+        "klonk.bangs": "readme",
+        "hose": "readme",
+        "body.shape.sharpness": "readme"
+      }
     }
   }
 }
