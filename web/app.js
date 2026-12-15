@@ -601,7 +601,7 @@ function ramTable() {
   const rows = [];
   joints().forEach((j, ji) => {
     const axes = (j.kind === "gimbal" || j.kind === "articulation") ? (j.axes || []).map((a) => ({ key: `${j.name}.${a.name}`, lo: a.min_deg, hi: a.max_deg, unit: "°", set: a.set, reads: a.reads }))
-      : [{ key: j.name, lo: j.kind === "hinge" ? j.min_deg : j.min, hi: j.kind === "hinge" ? j.max_deg : j.max, unit: j.kind === "hinge" ? "°" : " m" }];
+      : [{ key: j.name, lo: j.kind === "hinge" ? (j.turns ? -180 : j.min_deg) : j.min, hi: j.kind === "hinge" ? (j.turns ? 180 : j.max_deg) : j.max, unit: j.kind === "hinge" ? "°" : " m" }];
     for (const a of axes) {
       let r = a.set ? null : rams.find((r) => r.joint === a.key);
       if (j.kind === "articulation") { const st = (it.steer || []).find((x) => x.joint === a.key), sp = (it.roll_spring || []).find((x) => x.joint === a.key); r = st ? { name: `${st.name} (steer)`, ask: st.ask, rate_deg: st.rate_deg, relief: st.torque } : sp ? { name: `${sp.name} (roll spring)` } : null; }
@@ -764,6 +764,17 @@ function buildOverlays() {
     g.add(mkSphere(hk.bar, 0x4dd6c8, 0.1, { table: "hooks", index: 0, field: "bar", label: "hook shaft (where the loader's coupler shaft sits when this hangs)" }, sel));
     for (const sx of [1, -1]) g.add(mkSphere([hk.bar[0] + sx * (hk.ear_x || 0), hk.bar[1], hk.bar[2]], 0x4dd6c8, Math.max(0.03, hk.seat_radius || 0.05), { table: "hooks", index: 0, field: "bar", label: "hook seat" }, false));
   }
+  if (S.showHitch && it.s_pins && Array.isArray(it.s_pins.pins)) { // a coupler tool: the two S pins the S70 coupler takes
+    const g = G(bs[0]?.name);
+    it.s_pins.pins.forEach((p, i) => { if (Array.isArray(p) && p.length === 3) g.add(mkSphere(p, 0xe8a23d, 0.07, { table: "s_pins", index: 0, adapter: "spin:" + i, field: "v", label: `S pin ${i + 1}${i ? " (the one its wedge locks)" : " (the one the seat end takes)"}` }, isSel("s_pins", 0))); });
+  }
+  if (S.showJoints) for (const pl of it.plane || []) { // a plane that holds a body: a square standing on the plane's point, square to its normal
+    if (!Array.isArray(pl.at) || !Array.isArray(pl.normal) || !pl.parent) continue;
+    const n = new THREE.Vector3(...pl.normal); if (n.lengthSq() < 1e-9) continue;
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(3, 3), new THREE.MeshBasicMaterial({ color: 0x6fb0ff, transparent: true, opacity: 0.1, side: THREE.DoubleSide, depthWrite: false }));
+    m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n.normalize()); m.position.set(...pl.at); m.renderOrder = 3;
+    m.add(new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry), matLine(0x6fb0ff))); G(pl.parent).add(m);
+  }
   (S.showTow ? it.recovery || [] : []).forEach((r, i) => { if (r.at) G(r.body).add(mkEye(r.at, r.side, r.through, r.drawn, { table: "recovery", index: i, field: "at", label: `tow point ${i + 1} (${r.side}) on ${r.body}` }, isSel("recovery", i))); });
   if (S.showJoints) for (const r of S.rig?.pinned_ram || []) {
     if (!rigMine(r.barrel, r.rod)) continue;
@@ -794,6 +805,7 @@ const rowAt = (table, index) => { const v = item()[table]; return Array.isArray(
 function adapterOf(key) {
   const it = item(), [kind, name] = key.split(":");
   if (kind === "bucket") { const b = it.bucket; if (!b) return null; return { get: () => { const v = b[name]; return Array.isArray(v) ? [0, v[1], v[0]] : [0, 0, 0]; }, put: (v) => { b[name] = [r3(v[2]), r3(v[1])]; } }; }
+  if (kind === "spin") { const p = it.s_pins?.pins?.[Number(name)]; if (!Array.isArray(p)) return null; return { get: () => [...p], put: (v) => { it.s_pins.pins[Number(name)] = [0, r3(v[1]), r3(v[2])]; } }; }
   if (kind === "pin") { // a ram pin is the origin of a model part: moved, the part's pivot moves and its geometry stays (written into the mesh on export)
     const o = S.scene?.objects.find((x) => x.name === name); if (!o?.origin) return null;
     return { free: true, get: () => [...o.origin], put: (v) => { o.origin = [r3(v[0]), r3(v[1]), r3(v[2])]; const T = modelXform(), d = T ? [v[0] - T.off[0], v[1] - T.off[1], v[2] - T.off[2]] : v; (S.project.pins ||= {})[name] = T ? [0, 1, 2].map((i) => r3(d[0] * T.ax[i][0] + d[1] * T.ax[i][1] + d[2] * T.ax[i][2])) : d.map(r3); S.pinsDirty = true; } };
@@ -2233,7 +2245,7 @@ function renderDock(keepScroll) {
   ({ signals: panelSignals, audio: panelAudio, paint: panelPaint, joints: panelJoints, drive: panelDrive, controls: panelControls, extras: panelExtras })[S.dock](p);
   if (keepScroll) p.scrollTop = top;
 }
-const WHERE_TAB = { bracket: "drive", hooks: "extras", bucket: "extras", ram_voice: "audio", sound: "audio", engine_voice: "audio", pump_voice: "audio", track_voice: "audio", klonk: "audio", horn: "audio", bed_voice: "audio", jolt_voice: "audio", drive_voice: "audio", body: "bodies", wheels: "drive", axle: "drive", bogie: "drive", wheel_drive: "drive", road_drive: "drive", passenger_seat: "drive", winch: "drive", deck: "extras", rings: "extras", steer: "joints", roll_spring: "joints", container: "extras", tailgate: "extras", parts: "props", joint: "joints", ram: "joints", pump: "joints", seat: "drive", engine: "drive", track_pair: "drive", hydrostatic_drive: "drive", hitch: "drive", grade_hold: "drive", control: "controls", filter: "controls", mod: "mod", item: "mod", model: "mod", recovery: "extras" };
+const WHERE_TAB = { bracket: "drive", plane: "joints", coupler: "extras", s_pins: "extras", hose: "extras", hose_look: "extras", hooks: "extras", bucket: "extras", ram_voice: "audio", sound: "audio", engine_voice: "audio", pump_voice: "audio", track_voice: "audio", klonk: "audio", horn: "audio", bed_voice: "audio", jolt_voice: "audio", drive_voice: "audio", body: "bodies", wheels: "drive", axle: "drive", bogie: "drive", wheel_drive: "drive", road_drive: "drive", passenger_seat: "drive", winch: "drive", deck: "extras", rings: "extras", steer: "joints", roll_spring: "joints", container: "extras", tailgate: "extras", parts: "props", joint: "joints", ram: "joints", pump: "joints", seat: "drive", engine: "drive", track_pair: "drive", hydrostatic_drive: "drive", hitch: "drive", grade_hold: "drive", control: "controls", filter: "controls", mod: "mod", item: "mod", model: "mod", recovery: "extras" };
 const tabOfWhere = (w) => WHERE_TAB[(w || "").split(/[\[. ]/)[0]] || "extras";
 let panelScroll = 0;
 // the right-hand tab strip follows S.rtab (a selection switches it back to Properties)
@@ -3142,7 +3154,7 @@ function jointTools(j) {
     box.append(el("div", { class: "row" }, el("label", { title: "the direction the joint turns about, or slides along" }, "axis"), ...dirs.map(([l, d]) => el("button", { class: "small" + (cur(d) ? " primary" : ""), onclick: () => { j.axis = clone(d); changed(); buildOverlays(); renderPanel(true); } }, l)),
       el("button", { class: "small", title: "Turn the joint the other way", onclick: () => { j.axis = j.axis.map((v) => (v === 0 ? 0 : -v)); changed(); buildOverlays(); renderPanel(true); } }, "flip")));
   }
-  const lo = j.kind === "hinge" ? j.min_deg : j.min, hi = j.kind === "hinge" ? j.max_deg : j.max;
+  const lo = j.kind === "hinge" ? (j.turns ? -180 : j.min_deg) : j.min, hi = j.kind === "hinge" ? (j.turns ? 180 : j.max_deg) : j.max;
   if ((j.kind === "hinge" || j.kind === "slider") && lo != null && hi != null) box.append(el("h3", {}, "Try it"), poseRow(j.name, lo, hi, j.kind === "hinge" ? "°" : " m", () => renderChecks()), el("div", { class: "help" }, "Moves the joint in the viewport so you can see where it bends; the Pose tab (bottom left) has all of them."));
   return box;
 }
@@ -3182,7 +3194,7 @@ function poseControls() {
   const rows = [];
   for (const j of joints()) {
     if (j.kind === "gimbal" || j.kind === "articulation") { for (const a of j.axes || []) if (!a.set && a.min_deg != null && a.max_deg > a.min_deg) rows.push([`${j.name}.${a.name}`, a.min_deg, a.max_deg, "°"]); }
-    else if (j.kind === "hinge") { if (j.min_deg != null) rows.push([j.name, j.min_deg, j.max_deg, "°"]); }
+    else if (j.kind === "hinge") { if (j.turns) rows.push([j.name, -180, 180, "°"]); else if (j.min_deg != null) rows.push([j.name, j.min_deg, j.max_deg, "°"]); }
     else if (j.min != null) rows.push([j.name, j.min, j.max, " m"]);
   }
   const struts = strutAxles().map((a) => ({ a, t: axleTravel(a) }));
@@ -3203,7 +3215,7 @@ function poseControls() {
 const panelJoints = (p) => {
   p.append(el("h3", {}, "Joints and rams"), ramTable());
   p.append(el("div", { class: "help" }, "A joint lets a child body move relative to its parent: a hinge, a slider, a gimbal (up to four axes at one point) or an articulation. List a joint after the one its parent hangs from. A ram moves a joint axis, and the engine's pump supplies the rams."));
-  p.append(arraySection("joint", { titleOf: (j) => `${j.name || "joint"} (${j.kind}): ${j.parent} → ${j.child}` }), arraySection("pump"), arraySection("ram", { titleOf: (r) => `${r.name || "ram"} on ${r.joint || "?"}` }), arraySection("steer", { extra: articulationNote("steer") }), arraySection("roll_spring", { extra: articulationNote("roll_spring") }));
+  p.append(arraySection("joint", { titleOf: (j) => `${j.name || "joint"} (${j.kind}): ${j.parent} → ${j.child}` }), arraySection("pump"), arraySection("ram", { titleOf: (r) => `${r.name || "ram"} on ${r.joint || "?"}` }), arraySection("steer", { extra: articulationNote("steer") }), arraySection("roll_spring", { extra: articulationNote("roll_spring") }), arraySection("plane", { titleOf: (r) => `${r.name || "plane"}: ${r.child || "?"} in ${r.parent || "?"}'s plane` }));
 };
 // Steers and roll springs belong to an articulation (a hauler's hitch), and are easy to mistake for ordinary steering
 function articulationNote(table) {
@@ -3218,7 +3230,7 @@ const panelControls = (p) => {
   p.append(arraySection("control", { titleOf: (c) => `${c.name || "control"} (${c.kind || "axis"})` }), arraySection("filter"));
 };
 function panelExtras(p) {
-  p.append(arraySection("recovery", { titleOf: (r, i) => `tow point ${i + 1} (${r.side})` }), singleSection("rings"), singleSection("deck"), singleSection("hooks"), singleSection("bucket"));
+  p.append(arraySection("recovery", { titleOf: (r, i) => `tow point ${i + 1} (${r.side})` }), singleSection("rings"), singleSection("deck"), singleSection("hooks"), singleSection("s_pins"), singleSection("bucket"), singleSection("coupler"), arraySection("hose", { titleOf: (r, i) => `hose ${i + 1}: ${r.from || "?"} → ${r.to || "?"}` }), singleSection("hose_look"));
   p.append(singleSection("scripts"), el("div", { class: "row" }, el("button", { class: "small", onclick: () => openScripts() }, "Open the script editor…")), singleSection("tune"));
   p.append(el("div", { class: "row" }, el("button", { class: "small", onclick: () => pickFile("Pick a .luau, .wav, .toml (rig/walk) or .coarse file to include", [".luau", ".wav", ".toml", ".coarse", ".jpg"], async (path) => {
     const name = path.split(/[\\/]/).pop();
@@ -4850,7 +4862,7 @@ function drawCutFill(it, G) {
       g.add(mkSphere(f.at, 0xffd34d, 0.1, { table: "body", index: bi, sub: "cutface", field: "at", label: `${b.name} cut face centre` }, isSel("body", bi, "cutface")));
     }
   });
-  if (S.showCut && it.bucket && it.hooks) { const b = it.bucket, g = G(bs[0]?.name), hw = b.half_width ?? 1, sl = Array.isArray(b.strike_lip) ? b.strike_lip : null;
+  if (S.showCut && it.bucket && (it.hooks || it.s_pins)) { const b = it.bucket, g = G(bs[0]?.name), hw = b.half_width ?? 1, sl = Array.isArray(b.strike_lip) ? b.strike_lip : null;
     if (sl) line(g, [[-hw, sl[1], sl[0]], [hw, sl[1], sl[0]]], 0xffd34d); }
   if (S.showFill) {
     (it.container || []).forEach((c, ci) => {
@@ -4859,7 +4871,7 @@ function drawCutFill(it, G) {
       wire(g, [h.x - hw, h.rail_y, h.lip_z], [h.x + hw, h.rail_y, h.front_z], 0x7ad76a, 0.35);                         // the rails
       g.add(mkSphere([h.x, h.rail_y + (c.load_rise ?? 0), (h.front_z + h.lip_z) / 2], 0x7ad76a, 0.12, { table: "container", index: ci, adapter: `load:${ci}`, field: "v", label: `${c.name} load point (where the load's weight and knocks act)` }, !!S.selOverlay && S.selOverlay.adapter === `load:${ci}`));
     });
-    if (it.bucket && it.hooks) { const b = it.bucket, g = G(bs[0]?.name), hw = b.half_width ?? 1, fy = b.floor_y ?? 0, bz = b.back_z ?? 0, lz = b.lip_z ?? bz + (b.depth ?? 1);
+    if (it.bucket && (it.hooks || it.s_pins)) { const b = it.bucket, g = G(bs[0]?.name), hw = b.half_width ?? 1, fy = b.floor_y ?? 0, bz = b.back_z ?? 0, lz = b.lip_z ?? bz + (b.depth ?? 1);
       wire(g, [-hw, fy, bz], [hw, fy + (b.wall_height ?? 0.5) + (b.heap ?? 0), lz], 0x7ad76a, 0.75);                  // the load's box: the cut's width, the floor to the walls plus the heap
       for (const k of ["guard_back", "guard_front", "strike_lip"]) if (Array.isArray(b[k])) g.add(mkSphere([0, b[k][1], b[k][0]], k === "strike_lip" ? 0xffd34d : 0x7ad76a, 0.07, { table: "bucket", index: 0, adapter: `bucket:${k}`, field: "v", label: `bucket ${k.replace("_", " ")}` }, !!S.selOverlay && S.selOverlay.adapter === `bucket:${k}`)); }
   }
@@ -5267,4 +5279,10 @@ if (new URLSearchParams(location.search).has("pintest") || new URLSearchParams(l
     }
   } catch (e) { out.push("FAIL " + (e.stack || e)); }
   const pre = document.createElement("pre"); pre.id = "pintest"; pre.textContent = out.join("\n"); document.body.append(pre);
+}, 3000);
+// test hook: ?savetest=<path> saves the open project there (to export it with the command line and check the round trip)
+if (new URLSearchParams(location.search).has("savetest")) setTimeout(async () => {
+  const pre = document.createElement("pre"); pre.id = "savetest";
+  try { await pushProjectNow(); await api("save", { path: new URLSearchParams(location.search).get("savetest") }); pre.textContent = "saved; findings " + JSON.stringify((S.findings || []).filter((f) => f.level === "error").map((f) => f.msg).slice(0, 5)); } catch (e) { pre.textContent = "FAIL " + e; }
+  document.body.append(pre);
 }, 3000);

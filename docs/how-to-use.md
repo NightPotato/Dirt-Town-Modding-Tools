@@ -54,7 +54,10 @@ The start screen is the project library: **New vehicle** (from a Blender file), 
 
 ## 3. Open your Blender file
 
-**New vehicle** (start screen, or File → New vehicle from .blend…) asks for the Blender file. (It used to ask which game build the vehicle is for. The public build now reads everything the newest README describes, so the choice only appears again if the builds differ.)
+**New vehicle** (start screen, or File → New vehicle from .blend…) first asks which **game build** the vehicle is for, then which Blender file:
+
+* **staging2**: the newest build. Everything the developers' latest README describes, the excavator drop included: `[[plane]]`, the S70 `[coupler]` and its `[s_pins]` tools, `[[hose]]`s, hinges that `turns`, the pump's shared `power`.
+* **stable**: the public build. It lacks what only the newest README added, so the editor refuses those keys and tables and does not offer them.
 
 ### A mod written for format 1, or a mod loader's package
 
@@ -69,7 +72,7 @@ A mod written for format 1 is opened like that too. The program **converts it to
 
 The dialog also says whether the checker finds problems with the result. Of the developers' seven format 1 examples, the skid pallet, skid steer, tip and flat trailers, backhoe and snow blower convert into mods the format 2 checker accepts and that export. Passing the checker is not the same as keeping what the machine was: a trailer's *mounts* cannot be converted (format 2 has none), so what is left is a machine that no longer attaches to anything, and the report says so. The helicopter does not pass and needs rebuilding by hand (a seat with no tracks or wheels is not a format 2 machine). A conversion is a starting point: whether the machine *behaves* as it did is only known in the game.
 
-If the builds ever differ again, **Mod Info → Game build** changes the choice for the whole mod, and `dt-studio check <mod> --branch stable` checks for the public build.
+You can change your mind about the game build any time under **Mod Info → Game build**; every item of the mod follows. The choice is saved with the project and shows beside the name at the top ("Flatbed truck · stable"). `dt-studio check <mod> --branch stable` checks a mod for the public build.
 
 **To follow along without a Blender file**, use **Open a built mod** and pick one of the developers' examples (for example `examples/flatbed_truck`): its model, rig, scripts and sounds come with it, and every form in this guide is filled in.
 

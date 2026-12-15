@@ -136,4 +136,4 @@ A loader's **bracket** (`[bracket]`, **Drive** tab) names the bracket body, the 
 
 ## Which game build
 
-The game's public build (stable) reads everything the developers' latest README describes, so there is one set of rules and no build to choose. (If a later build adds keys the public one lacks, the editor's build choice, in `schema.json` under `branches`, comes back.)
+New projects ask which game build they are for. **stable** is the public build; **staging2** is the newest and also has planes, the S70 quick coupler and its tools, hoses, hinges that turn and the pump's shared power (the developers' excavator drop, example `crawler_excavator`). Mod Info → Game build changes the choice at any time.
