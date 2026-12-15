@@ -10,6 +10,8 @@ license-file = "LICENSE"
 default = ["gui"]
 # the desktop window (Tauri); without it the binary is the CLI plus `--serve` (browser mode)
 gui = ["dep:tauri", "dep:tauri-build", "dep:tauri-runtime"]
+# the all-Rust window (egui, OpenGL): the port that replaces the Tauri webview; build with --no-default-features --features native
+native = ["dep:eframe"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
@@ -19,6 +21,7 @@ tiny_http = "0.12"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 tauri = { version = "2", optional = true }
 tauri-runtime = { version = "2", optional = true }
+eframe = { version = "0.38.0", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"], optional = true }
 
 [build-dependencies]
 tauri-build = { version = "2", optional = true }

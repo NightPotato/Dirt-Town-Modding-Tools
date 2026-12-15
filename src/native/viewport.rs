@@ -1,0 +1,266 @@
+//! The 3D view: a game-frame scene (x = left, y = up, z = forward, metres) drawn with OpenGL inside an egui panel.
+//! The backend's `State.scene` + `State.geom` are turned into a flat triangle soup (position, normal, colour) with one draw range per part.
+use eframe::egui::{self, Pos2, Rect};
+use eframe::glow::{self, HasContext};
+use serde_json::Value;
+use std::sync::{Arc, Mutex};
+
+pub type V3 = [f32; 3];
+
+// ---- small vector / matrix helpers (column-major 4x4, like OpenGL) ----
+pub fn sub(a: V3, b: V3) -> V3 { [a[0] - b[0], a[1] - b[1], a[2] - b[2]] }
+pub fn add(a: V3, b: V3) -> V3 { [a[0] + b[0], a[1] + b[1], a[2] + b[2]] }
+pub fn mul(a: V3, k: f32) -> V3 { [a[0] * k, a[1] * k, a[2] * k] }
+pub fn dot(a: V3, b: V3) -> f32 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
+pub fn cross(a: V3, b: V3) -> V3 { [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]] }
+pub fn norm(a: V3) -> V3 { let l = dot(a, a).sqrt().max(1e-12); mul(a, 1.0 / l) }
+fn mat_mul(a: &[f32; 16], b: &[f32; 16]) -> [f32; 16] {
+    let mut r = [0.0; 16];
+    for c in 0..4 { for rw in 0..4 { for k in 0..4 { r[c * 4 + rw] += a[k * 4 + rw] * b[c * 4 + k]; } } }
+    r
+}
+fn perspective(fovy: f32, aspect: f32, n: f32, f: f32) -> [f32; 16] {
+    let t = 1.0 / (fovy / 2.0).tan();
+    let mut m = [0.0; 16];
+    m[0] = t / aspect; m[5] = t; m[10] = (f + n) / (n - f); m[11] = -1.0; m[14] = 2.0 * f * n / (n - f);
+    m
+}
+fn look_at(eye: V3, at: V3, up: V3) -> [f32; 16] {
+    let f = norm(sub(at, eye));
+    let s = norm(cross(f, up));
+    let u = cross(s, f);
+    [s[0], u[0], -f[0], 0.0, s[1], u[1], -f[1], 0.0, s[2], u[2], -f[2], 0.0, -dot(s, eye), -dot(u, eye), dot(f, eye), 1.0]
+}
+
+/// An orbit camera around `target`.
+#[derive(Clone)]
+pub struct Camera { pub target: V3, pub yaw: f32, pub pitch: f32, pub dist: f32 }
+impl Camera {
+    pub fn new() -> Self { Camera { target: [0.0, 1.0, 0.0], yaw: 0.6, pitch: 0.35, dist: 9.0 } }
+    pub fn eye(&self) -> V3 {
+        let (cp, sp) = (self.pitch.cos(), self.pitch.sin());
+        add(self.target, mul([cp * self.yaw.sin(), sp, cp * self.yaw.cos()], self.dist))
+    }
+    const FOV: f32 = 0.7854; // 45 degrees
+    pub fn view_proj(&self, aspect: f32) -> [f32; 16] {
+        let near = (self.dist * 0.02).max(0.02);
+        mat_mul(&perspective(Self::FOV, aspect, near, self.dist * 50.0 + 200.0), &look_at(self.eye(), self.target, [0.0, 1.0, 0.0]))
+    }
+    /// The unit vectors the camera looks along, and its right / up.
+    pub fn basis(&self) -> (V3, V3, V3) {
+        let f = norm(sub(self.target, self.eye()));
+        let r = norm(cross(f, [0.0, 1.0, 0.0]));
+        (f, r, cross(r, f))
+    }
+    pub fn orbit(&mut self, dx: f32, dy: f32) {
+        self.yaw -= dx * 0.008;
+        self.pitch = (self.pitch + dy * 0.008).clamp(-1.5, 1.5);
+    }
+    pub fn pan(&mut self, dx: f32, dy: f32, height_px: f32) {
+        let (_, r, u) = self.basis();
+        let k = 2.0 * self.dist * (Self::FOV / 2.0).tan() / height_px;
+        self.target = add(self.target, add(mul(r, -dx * k), mul(u, dy * k)));
+    }
+    pub fn zoom(&mut self, scroll: f32) { self.dist = (self.dist * (-scroll * 0.0015).exp()).clamp(0.05, 2000.0); }
+    pub fn frame(&mut self, b: [V3; 2]) {
+        self.target = mul(add(b[0], b[1]), 0.5);
+        let r = dot(sub(b[1], b[0]), sub(b[1], b[0])).sqrt() * 0.5;
+        self.dist = (r / (Self::FOV / 2.0).sin()).max(0.5) * 1.05;
+    }
+    /// A world point on the screen (None behind the camera).
+    pub fn project(&self, p: V3, rect: Rect) -> Option<Pos2> {
+        let m = self.view_proj(rect.width() / rect.height().max(1.0));
+        let c = [0, 1, 2, 3].map(|r| m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r]);
+        if c[3] <= 1e-4 { return None; }
+        Some(Pos2::new(rect.left() + (c[0] / c[3] * 0.5 + 0.5) * rect.width(), rect.top() + (0.5 - c[1] / c[3] * 0.5) * rect.height()))
+    }
+    /// The ray under a screen point: (origin, unit direction).
+    pub fn ray(&self, pt: Pos2, rect: Rect) -> (V3, V3) {
+        let (f, r, u) = self.basis();
+        let t = (Self::FOV / 2.0).tan();
+        let nx = (pt.x - rect.center().x) / (rect.height() * 0.5);
+        let ny = (rect.center().y - pt.y) / (rect.height() * 0.5);
+        (self.eye(), norm(add(f, add(mul(r, nx * t), mul(u, ny * t)))))
+    }
+}
+
+pub struct Obj { pub name: String, pub parent: Option<String>, pub first: usize, pub count: usize, pub bbox: [V3; 2] }
+
+/// The scene as a flat triangle soup: 9 floats a vertex (position, face normal, colour), `Obj` marks each part's range.
+#[derive(Default)]
+pub struct Scene { pub objects: Vec<Obj>, pub soup: Vec<f32>, pub bounds: Option<[V3; 2]>, pub generation: u64 }
+
+fn f32s(b: &[u8], off: usize, n: usize) -> Vec<f32> { (0..n).map(|i| f32::from_le_bytes(b[off + i * 4..off + i * 4 + 4].try_into().unwrap())).collect() }
+fn u32s(b: &[u8], off: usize, n: usize) -> Vec<u32> { (0..n).map(|i| u32::from_le_bytes(b[off + i * 4..off + i * 4 + 4].try_into().unwrap())).collect() }
+
+impl Scene {
+    pub fn build(scene: &Value, geom: &[u8], generation: u64) -> Scene {
+        let mut out = Scene { generation, ..Default::default() };
+        let mats: Vec<V3> = scene["materials"].as_array().map(|a| a.iter().map(|m| {
+            let c = &m["color"]; [c[0].as_f64().unwrap_or(0.6) as f32, c[1].as_f64().unwrap_or(0.6) as f32, c[2].as_f64().unwrap_or(0.6) as f32]
+        }).collect()).unwrap_or_default();
+        let (mut lo, mut hi) = ([1e9f32; 3], [-1e9f32; 3]);
+        for o in scene["objects"].as_array().map(|a| a.as_slice()).unwrap_or(&[]) {
+            let (vo, vn) = (o["v"][0].as_u64().unwrap_or(0) as usize, o["v"][1].as_u64().unwrap_or(0) as usize);
+            let (io, inn) = (o["i"][0].as_u64().unwrap_or(0) as usize, o["i"][1].as_u64().unwrap_or(0) as usize);
+            if vo + vn * 12 > geom.len() || io + inn * 4 > geom.len() { continue; }
+            let pos = f32s(geom, vo, vn * 3);
+            let idx = u32s(geom, io, inn);
+            let groups: Vec<(usize, usize, usize)> = match o["groups"].as_array() {
+                Some(g) if !g.is_empty() => g.iter().map(|x| (x[0].as_u64().unwrap_or(0) as usize, x[1].as_u64().unwrap_or(0) as usize, x[2].as_i64().unwrap_or(-1).max(0) as usize)).collect(),
+                _ => vec![(0, inn, usize::MAX)],
+            };
+            let first = out.soup.len() / 9;
+            for (start, n, m) in groups {
+                let col = mats.get(m).copied().unwrap_or([0.6, 0.6, 0.62]);
+                let end = (start + n).min(idx.len());
+                let mut k = start;
+                while k + 2 < end + 0 && k + 3 <= end {
+                    let p: Vec<V3> = (0..3).map(|j| { let i = idx[k + j] as usize * 3; if i + 2 < pos.len() { [pos[i], pos[i + 1], pos[i + 2]] } else { [0.0; 3] } }).collect();
+                    let nrm = norm(cross(sub(p[1], p[0]), sub(p[2], p[0])));
+                    for v in &p { out.soup.extend_from_slice(v); out.soup.extend_from_slice(&nrm); out.soup.extend_from_slice(&col); }
+                    k += 3;
+                }
+            }
+            let count = out.soup.len() / 9 - first;
+            let b = &o["bbox"];
+            let bb = [[0, 1, 2].map(|a| b[0][a].as_f64().unwrap_or(0.0) as f32), [0, 1, 2].map(|a| b[1][a].as_f64().unwrap_or(0.0) as f32)];
+            if count > 0 { for a in 0..3 { lo[a] = lo[a].min(bb[0][a]); hi[a] = hi[a].max(bb[1][a]); } }
+            out.objects.push(Obj { name: o["name"].as_str().unwrap_or("").to_string(), parent: o["parent"].as_str().map(|s| s.to_string()), first, count, bbox: bb });
+        }
+        if lo[0] < hi[0] { out.bounds = Some([lo, hi]); }
+        out
+    }
+
+    /// The nearest part under a ray (Moller-Trumbore over each part's triangles, its box first).
+    pub fn pick(&self, o: V3, d: V3) -> Option<usize> { self.pick_t(o, d).map(|h| h.0) }
+
+    /// The nearest part under a ray and how far along the ray it is hit.
+    pub fn pick_t(&self, o: V3, d: V3) -> Option<(usize, f32)> {
+        let mut best: Option<(f32, usize)> = None;
+        for (oi, ob) in self.objects.iter().enumerate() {
+            if ob.count == 0 || !ray_box(o, d, ob.bbox) { continue; }
+            for t in 0..ob.count / 3 {
+                let at = |j: usize| { let s = (ob.first + t * 3 + j) * 9; [self.soup[s], self.soup[s + 1], self.soup[s + 2]] };
+                if let Some(h) = ray_tri(o, d, at(0), at(1), at(2)) { if best.map_or(true, |b| h < b.0) { best = Some((h, oi)); } }
+            }
+        }
+        best.map(|b| (b.1, b.0))
+    }
+}
+
+fn ray_box(o: V3, d: V3, b: [V3; 2]) -> bool {
+    let (mut t0, mut t1) = (0.0f32, f32::MAX);
+    for a in 0..3 {
+        if d[a].abs() < 1e-9 { if o[a] < b[0][a] || o[a] > b[1][a] { return false; } continue; }
+        let (mut u, mut v) = ((b[0][a] - o[a]) / d[a], (b[1][a] - o[a]) / d[a]);
+        if u > v { std::mem::swap(&mut u, &mut v); }
+        t0 = t0.max(u); t1 = t1.min(v);
+        if t0 > t1 { return false; }
+    }
+    true
+}
+fn ray_tri(o: V3, d: V3, a: V3, b: V3, c: V3) -> Option<f32> {
+    let (e1, e2) = (sub(b, a), sub(c, a));
+    let p = cross(d, e2);
+    let det = dot(e1, p);
+    if det.abs() < 1e-12 { return None; }
+    let inv = 1.0 / det;
+    let s = sub(o, a);
+    let u = dot(s, p) * inv;
+    if !(0.0..=1.0).contains(&u) { return None; }
+    let q = cross(s, e1);
+    let v = dot(d, q) * inv;
+    if v < 0.0 || u + v > 1.0 { return None; }
+    let t = dot(e2, q) * inv;
+    if t > 1e-5 { Some(t) } else { None }
+}
+
+// ---- the GL side ----
+const VS: &str = "#version 140
+in vec3 aPos; in vec3 aNrm; in vec3 aCol;
+uniform mat4 uVP;
+out vec3 vNrm; out vec3 vCol;
+void main(){ vNrm = aNrm; vCol = aCol; gl_Position = uVP * vec4(aPos, 1.0); }";
+const FS: &str = "#version 140
+in vec3 vNrm; in vec3 vCol;
+uniform vec3 uLight; uniform vec3 uTint; uniform float uMix;
+out vec4 o;
+void main(){
+  vec3 n = normalize(vNrm);
+  float k = max(dot(n, normalize(uLight)), 0.0) * 0.62 + (n.y * 0.5 + 0.5) * 0.30 + 0.12;
+  vec3 c = vCol * k;
+  o = vec4(mix(c, uTint, uMix), 1.0);
+}";
+
+pub struct Gl { gl: Arc<glow::Context>, prog: glow::Program, vao: glow::VertexArray, vbo: glow::Buffer, nverts: i32 }
+pub struct Draw { pub vp: [f32; 16], pub light: V3, pub hi: Option<(usize, usize)>, pub upload: Option<Vec<f32>> }
+
+impl Gl {
+    pub fn new(gl: Arc<glow::Context>) -> Result<Gl, String> {
+        unsafe {
+            let prog = gl.create_program()?;
+            for (ty, src) in [(glow::VERTEX_SHADER, VS), (glow::FRAGMENT_SHADER, FS)] {
+                let s = gl.create_shader(ty)?;
+                gl.shader_source(s, src);
+                gl.compile_shader(s);
+                if !gl.get_shader_compile_status(s) { return Err(format!("shader: {}", gl.get_shader_info_log(s))); }
+                gl.attach_shader(prog, s);
+            }
+            gl.link_program(prog);
+            if !gl.get_program_link_status(prog) { return Err(format!("link: {}", gl.get_program_info_log(prog))); }
+            let vao = gl.create_vertex_array()?;
+            let vbo = gl.create_buffer()?;
+            gl.bind_vertex_array(Some(vao));
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(vbo));
+            for (i, name) in ["aPos", "aNrm", "aCol"].iter().enumerate() {
+                if let Some(loc) = gl.get_attrib_location(prog, name) {
+                    gl.enable_vertex_attrib_array(loc);
+                    gl.vertex_attrib_pointer_f32(loc, 3, glow::FLOAT, false, 36, (i * 12) as i32);
+                }
+            }
+            gl.bind_vertex_array(None);
+            Ok(Gl { gl, prog, vao, vbo, nverts: 0 })
+        }
+    }
+
+    pub fn paint(&mut self, d: &Draw) {
+        let gl = &self.gl;
+        unsafe {
+            if let Some(v) = &d.upload {
+                gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.vbo));
+                gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, std::slice::from_raw_parts(v.as_ptr() as *const u8, v.len() * 4), glow::STATIC_DRAW);
+                self.nverts = (v.len() / 9) as i32;
+            }
+            if self.nverts == 0 { return; }
+            gl.enable(glow::DEPTH_TEST);
+            gl.depth_func(glow::LEQUAL);
+            gl.clear(glow::DEPTH_BUFFER_BIT);
+            gl.disable(glow::CULL_FACE);
+            gl.use_program(Some(self.prog));
+            gl.uniform_matrix_4_f32_slice(gl.get_uniform_location(self.prog, "uVP").as_ref(), false, &d.vp);
+            gl.uniform_3_f32(gl.get_uniform_location(self.prog, "uLight").as_ref(), d.light[0], d.light[1], d.light[2]);
+            gl.uniform_3_f32(gl.get_uniform_location(self.prog, "uTint").as_ref(), 0.18, 0.83, 0.63);
+            gl.bind_vertex_array(Some(self.vao));
+            gl.uniform_1_f32(gl.get_uniform_location(self.prog, "uMix").as_ref(), 0.0);
+            gl.draw_arrays(glow::TRIANGLES, 0, self.nverts);
+            if let Some((first, count)) = d.hi {
+                gl.uniform_1_f32(gl.get_uniform_location(self.prog, "uMix").as_ref(), 0.55);
+                gl.draw_arrays(glow::TRIANGLES, first as i32, count as i32);
+            }
+            gl.bind_vertex_array(None);
+            gl.use_program(None);
+            gl.disable(glow::DEPTH_TEST);
+        }
+    }
+}
+
+pub type SharedGl = Arc<Mutex<Option<Gl>>>;
+
+/// Put the 3D view into `rect`: a paint callback that draws the scene and leaves egui's own state alone.
+pub fn callback(rect: Rect, gl: SharedGl, d: Draw) -> egui::PaintCallback {
+    let d = Mutex::new(Some(d));
+    egui::PaintCallback { rect, callback: Arc::new(eframe::egui_glow::CallbackFn::new(move |_info, _painter| {
+        if let (Some(d), Some(g)) = (d.lock().unwrap().take(), gl.lock().unwrap().as_mut()) { g.paint(&d); }
+    })) }
+}

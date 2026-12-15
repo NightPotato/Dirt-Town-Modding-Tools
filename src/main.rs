@@ -1,6 +1,8 @@
 //! Dirt Town Mod Suite: turn a Blender model into a Dirt Town vehicle mod and edit it in a viewport.
 #[cfg(feature = "gui")]
 mod gui;
+#[cfg(feature = "native")]
+mod native;
 mod update; mod audio; mod mcp;
 mod convert; mod auto; mod blender; mod check; mod official; mod mesh; mod project; mod server; mod settings; mod tomlw;
 
@@ -79,6 +81,7 @@ fn main() {
     let serve_mode = args.iter().any(|a| a == "--serve") || !cfg!(feature = "gui");
     let mut port = 0u16;
     let mut browser = true;
+    let mut native_mode = false;
     let mut file: Option<String> = None;
     let mut i = 0;
     while i < args.len() {
@@ -86,6 +89,7 @@ fn main() {
             "--port" => { i += 1; port = args.get(i).and_then(|s| s.parse().ok()).unwrap_or(0); }
             "--no-browser" => browser = false,
             "--serve" => {}
+            "--native" => native_mode = true,
             a if !a.starts_with('-') => file = Some(a.to_string()),
             _ => return usage(),
         }
@@ -96,6 +100,13 @@ fn main() {
         use std::hash::{BuildHasher, Hasher};
         (0..4).map(|_| { let mut h = RandomState::new().build_hasher(); h.write_u64(std::process::id() as u64); format!("{:016x}", h.finish()) }).collect()
     };
+    #[cfg(feature = "native")]
+    if native_mode || !cfg!(feature = "gui") && !args.iter().any(|a| a == "--serve") {
+        if let Err(e) = native::run(file) { eprintln!("{}", e); std::process::exit(1); }
+        return;
+    }
+    #[cfg(not(feature = "native"))]
+    let _ = native_mode;
     #[cfg(feature = "gui")]
     if !serve_mode { return gui::run(file); }
     let mut st = new_state();
