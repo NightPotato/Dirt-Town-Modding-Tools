@@ -11,6 +11,7 @@ pub fn templates() -> Value {
         {"id": "static", "title": "Static object", "desc": "One body and the model: no seat, tracks or drive. A deck, a pallet, scenery you can tow."},
         {"id": "tracked", "title": "Tracked machine", "desc": "A hull on a pair of tracks with engine, seat, controls and a hydrostatic drive. Tracks are sized from objects named track, tread or crawler."},
         {"id": "tracked_loader", "title": "Tracked loader", "desc": "A tracked machine plus lift arms and a bucket on hinges, with rams, a pump and their controls. Parts are told by name or bone: arm, boom or lift for the arms; bucket or bkt for the bucket."},
+        {"id": "tracked_excavator", "title": "Tracked excavator", "desc": "A tracked undercarriage, a house that turns for ever on a slew ring, and a boom, stick and bucket on hinges held in the house's plane, with a ram each and a swing ram, a pump and their controls (staging2). Parts are told by name or bone: boom; stick, dipper or arm; bucket or bkt; the tracks, shoes and carriage stay the undercarriage and everything else is the house."},
         {"id": "wheeled", "title": "Wheeled machine (rigid)", "desc": "One body on two axle lines (single axles or a bogie of two), a wheel drive with gears and brakes, an engine, a seat and controls. Format 2 wheels do not steer: it drives straight. Wheels are found by objects named tire or tyre (rims and hubs join them); only wheels on the ground count."},
         {"id": "wheeled_articulated", "title": "Wheeled machine, articulated", "desc": "A tractor and a trailer frame on a hitch articulation that steers (a steer row) and rolls (a roll spring), wheels on two axle lines, a wheel drive. The hauler's layout; the model is split at the hitch."}
     ])
@@ -37,6 +38,9 @@ const ARM_WORDS: [&str; 5] = ["arm", "arms", "boom", "liftarm", "lift"];
 const BUCKET_WORDS: [&str; 4] = ["bucket", "bkt", "scoop", "shovel"];
 const TRACK_WORDS: [&str; 5] = ["track", "tracks", "tread", "treads", "crawler"];
 
+const BOOM_WORDS: [&str; 1] = ["boom"];
+const STICK_WORDS: [&str; 3] = ["stick", "dipper", "arm"];
+const CARRIAGE_WORDS: [&str; 12] = ["track", "tracks", "tread", "treads", "crawler", "shoe", "shoes", "roller", "sprocket", "idler", "carriage", "undercarriage"];
 fn has_word(name: &str, words: &[&str]) -> bool { tokens(name).iter().any(|t| words.contains(&t.as_str())) }
 
 /// Which part an object belongs to: the first of its own name, its bone and the objects it hangs from (nearest first) that names one.
@@ -47,6 +51,17 @@ fn part_of(o: &Obj, loader: bool) -> &'static str {
         if has_word(src, &ARM_WORDS) { return "arm"; }
     }
     "chassis"
+}
+
+/// An excavator's part: the bucket, the stick (or dipper or arm), the boom, the undercarriage (tracks, shoes, rollers, carriage, base, chassis) or else the house.
+fn part_of_exc(o: &Obj) -> &'static str {
+    for src in std::iter::once(&o.name).chain(o.chain.iter()) {
+        if has_word(src, &BUCKET_WORDS) { return "bucket"; }
+        if has_word(src, &STICK_WORDS) { return "stick"; }
+        if has_word(src, &BOOM_WORDS) { return "boom"; }
+    }
+    for src in std::iter::once(&o.name).chain(o.chain.iter()) { if has_word(src, &CARRIAGE_WORDS) || has_word(src, &["base", "chassis", "frame"]) { return "chassis"; } }
+    "house"
 }
 
 fn bbox(objs: &[&Obj]) -> Option<([f64; 3], [f64; 3])> {
@@ -74,7 +89,8 @@ pub fn suggest(scene: &Value, base: &Value) -> &'static str {
         let hinted = vis.iter().any(|o| has_word(&o.name, &["articulated", "hitch", "trailer"]));
         return if hinted { "wheeled_articulated" } else { "wheeled" };
     }
-    if tracks && arm && bucket { "tracked_loader" } else if tracks { "tracked" } else { "static" }
+    let excavator = vis.iter().any(|o| part_of_exc(o) == "boom") && vis.iter().any(|o| part_of_exc(o) == "stick") && vis.iter().any(|o| part_of_exc(o) == "bucket");
+    if tracks && excavator { "tracked_excavator" } else if tracks && arm && bucket { "tracked_loader" } else if tracks { "tracked" } else { "static" }
 }
 
 /// The horizontal Blender axis the machine drives along: tracks (or, failing that, the loader's arms) are long along it.
@@ -135,13 +151,17 @@ pub fn auto_setup(scene: &Value, base: &Value, template: &str) -> (Value, Vec<St
     let loader = template == "tracked_loader";
     let mut assign = Map::new();
     let mut by_part: HashMap<&str, Vec<&Obj>> = HashMap::new();
-    for o in &vis { let part = part_of(o, loader); assign.insert(o.name.clone(), json!({"part": part})); by_part.entry(part).or_default().push(o); }
+    let exc = template == "tracked_excavator";
+    for o in &vis { let part = if exc { part_of_exc(o) } else { part_of(o, loader) }; assign.insert(o.name.clone(), json!({"part": part})); by_part.entry(part).or_default().push(o); }
     for o in &all { if o.hidden { assign.insert(o.name.clone(), json!({"exclude": true})); } }
     p["assign"] = Value::Object(assign);
     let chassis_objs: Vec<&Obj> = by_part.get("chassis").cloned().unwrap_or_default();
     let arm_box = bbox(by_part.get("arm").map(|v| v.as_slice()).unwrap_or(&[]));
     let bucket_box = bbox(by_part.get("bucket").map(|v| v.as_slice()).unwrap_or(&[]));
     let loader = loader && arm_box.is_some() && bucket_box.is_some();
+    let exc_boxes = if exc { [("house", bbox(by_part.get("house").map(|v| v.as_slice()).unwrap_or(&[]))), ("boom", bbox(by_part.get("boom").map(|v| v.as_slice()).unwrap_or(&[]))), ("stick", bbox(by_part.get("stick").map(|v| v.as_slice()).unwrap_or(&[]))), ("bucket", bbox(by_part.get("bucket").map(|v| v.as_slice()).unwrap_or(&[])))] } else { [("house", None), ("boom", None), ("stick", None), ("bucket", None)] };
+    let exc_ok = exc && exc_boxes.iter().all(|(_, b)| b.is_some());
+    if exc && !exc_ok { notes.push("the excavator needs objects for the house, a boom, a stick (or dipper, or arm) and a bucket: built a plain tracked machine (name them, or add the joints by hand)".into()); }
     if template == "tracked_loader" && !loader { notes.push("no arm and bucket objects were recognised: built a plain tracked machine (name them arm/boom/lift and bucket/bkt, or add the joints by hand)".into()); }
 
     // ---- the hull and the tracks
@@ -180,6 +200,43 @@ pub fn auto_setup(scene: &Value, base: &Value, template: &str) -> (Value, Vec<St
     let mut joints: Vec<Value> = vec![];
     let mut rams: Vec<Value> = vec![];
     let mut extra_controls: Vec<Value> = vec![];
+    if exc_ok {
+        let bx = |n: &str| exc_boxes.iter().find(|(k, _)| *k == n).and_then(|(_, b)| *b).unwrap();
+        let ((hlo, hhi), (olo, ohi), (klo, khi), (ulo, uhi)) = (bx("house"), bx("boom"), bx("stick"), bx("bucket"));
+        let mid = |lo: [f64; 3], hi: [f64; 3]| [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0];
+        let abox = |lo: [f64; 3], hi: [f64; 3]| json!({"box": vec3([((hi[0] - lo[0]) / 2.0).max(0.02), ((hi[1] - lo[1]) / 2.0).max(0.02), ((hi[2] - lo[2]) / 2.0).max(0.02)]), "at": vec3(mid(lo, hi))});
+        // pivots: the slew under the house's middle; the boom's foot at its rear, low; the stick's pin and the bucket's at each one's rear, mid height
+        let slew = [(hlo[0] + hhi[0]) / 2.0, hlo[1].max(floor), (hlo[2] + hhi[2]) / 2.0];
+        let cx = (olo[0] + ohi[0]) / 2.0;
+        let foot = [cx, olo[1] + 0.3 * (ohi[1] - olo[1]), olo[2] + 0.05 * (ohi[2] - olo[2])];
+        let spin = [cx, klo[1] + 0.5 * (khi[1] - klo[1]), klo[2] + 0.05 * (khi[2] - klo[2])];
+        let bpin = [cx, ulo[1] + 0.5 * (uhi[1] - ulo[1]), ulo[2] + 0.1 * (uhi[2] - ulo[2])];
+        for (n, par) in [("house", "chassis"), ("boom", "house"), ("stick", "boom"), ("bucket", "stick")] { parts.push(json!({"name": n, "parent": par, "origin": vec3(match n { "house" => slew, "boom" => foot, "stick" => spin, _ => bpin })})); }
+        let hm = (hull_mass * 0.6).round().max(200.0); let (om, km, um) = ((hull_mass * 0.12).round().max(50.0), (hull_mass * 0.07).round().max(50.0), (hull_mass * 0.06).round().max(50.0));
+        total_mass += hm + om + km + um;
+        bodies.push(json!({"name": "house", "part": "house", "mass": hm, "center_of_mass": vec3(mid(hlo, hhi)), "shape": [abox(hlo, hhi)]}));
+        bodies.push(json!({"name": "boom", "part": "boom", "mass": om, "center_of_mass": vec3(mid(olo, ohi)), "shape": [abox(olo, ohi)]}));
+        bodies.push(json!({"name": "stick", "part": "stick", "mass": km, "center_of_mass": vec3(mid(klo, khi)), "shape": [abox(klo, khi)]}));
+        let (blen, bh) = (uhi[2] - ulo[2], uhi[1] - ulo[1]);
+        bodies.push(json!({"name": "bucket", "part": "bucket", "mass": um, "center_of_mass": vec3(mid(ulo, uhi)),
+            "cut": {"sharpness": 0.02, "face": {"width": r3((uhi[0] - ulo[0]).clamp(0.02, 40.0)), "height": r3((0.8 * bh).clamp(0.02, 20.0)), "thickness": 0.1, "at": vec3([cx, ulo[1] + 0.4 * bh, uhi[2] - 0.05 * blen])}},
+            "shape": [abox(ulo, uhi)]}));
+        joints.push(json!({"name": "slew", "kind": "hinge", "parent": "hull", "child": "house", "at": vec3(slew), "axis": [0, -1, 0], "turns": true}));
+        joints.push(json!({"name": "boom", "kind": "hinge", "parent": "house", "child": "boom", "at": vec3(foot), "axis": [-1, 0, 0], "min_deg": -40, "max_deg": 50}));
+        joints.push(json!({"name": "stick", "kind": "hinge", "parent": "boom", "child": "stick", "at": vec3(spin), "axis": [1, 0, 0], "min_deg": -80, "max_deg": 60}));
+        joints.push(json!({"name": "bucket", "kind": "hinge", "parent": "stick", "child": "bucket", "at": vec3(bpin), "axis": [1, 0, 0], "min_deg": -90, "max_deg": 60}));
+        // the arm lies in the house's plane: the game holds the stick and the bucket there straight from the house
+        item.insert("plane".into(), json!([{"name": "stick_plane", "parent": "house", "child": "stick", "at": vec3(spin), "normal": [1, 0, 0]}, {"name": "bucket_plane", "parent": "house", "child": "bucket", "at": vec3(bpin), "normal": [1, 0, 0]}]));
+        rams.push(json!({"name": "swing_ram", "joint": "slew", "pump": "pump", "ask": "swing.value", "rate_deg": 30, "relief": 4000000, "brake": 300000}));
+        rams.push(json!({"name": "boom_ram", "joint": "boom", "pump": "pump", "ask": "boom.value", "rate_deg": 12, "relief": 9000000}));
+        rams.push(json!({"name": "stick_ram", "joint": "stick", "pump": "pump", "ask": "stick.value", "rate_deg": 20, "relief": 7000000}));
+        rams.push(json!({"name": "bucket_ram", "joint": "bucket", "pump": "pump", "ask": "bucket.value", "rate_deg": 30, "relief": 5000000}));
+        extra_controls.push(json!({"name": "swing", "label": "Swing", "kind": "axis", "ends": ["Left", "Right"], "key": "Z / C", "pad": "-LS x"}));
+        extra_controls.push(json!({"name": "boom", "label": "Boom", "kind": "axis", "ends": ["Lower", "Raise"], "key": "Up / Down", "pad": "-RS y"}));
+        extra_controls.push(json!({"name": "stick", "label": "Stick", "kind": "axis", "ends": ["Out", "In"], "key": "R / F", "pad": "-LS y"}));
+        extra_controls.push(json!({"name": "bucket", "label": "Bucket", "kind": "axis", "ends": ["Dump", "Curl"], "key": "E / Q", "pad": "RS x"}));
+        notes.push("the house, boom, stick and bucket pivots, masses, limits and ram figures are guesses from the parts' boxes: use the Pose tab to check them. The arm's planes and a swing brake are set; the quick coupler, thumb, hoses and the dig screen are not".into());
+    }
     if loader {
         let ((alo, ahi), (blo, bhi)) = (arm_box.unwrap(), bucket_box.unwrap());
         let (alen, ah) = (ahi[2] - alo[2], ahi[1] - alo[1]);
@@ -213,7 +270,7 @@ pub fn auto_setup(scene: &Value, base: &Value, template: &str) -> (Value, Vec<St
             (n, (span / (n - 1) as f64).clamp(0.05, 3.0))
         };
         item.insert("track_pair".into(), json!([{"name": "tracks", "x": r3(tx.clamp(0.1, 5.0)), "axle_y": r3(tbot + r), "stations": stations, "spacing": r3(spacing), "radius": r3(r), "width": r3(tw.clamp(0.05, 2.0))}]));
-        item.insert("seat".into(), json!([{"name": "seat", "body": "hull", "eye": vec3([hx.min(0.6) * 0.3, floor + hy * 1.15, at[2] - hz * 0.2])}]));
+        item.insert("seat".into(), json!([{"name": "seat", "body": if exc_ok { "house" } else { "hull" }, "eye": vec3([hx.min(0.6) * 0.3, floor + hy * 1.15, at[2] - hz * 0.2])}]));
         item.insert("engine".into(), json!([{"name": "engine", "seat": "seat", "power": (total_mass * 9.0).clamp(1000.0, 2e6).round(), "idle_rpm": 800, "rated_rpm": 2200}]));
         let mut controls = vec![
             json!({"name": "throttle", "label": "Throttle", "kind": "axis", "key": "W / S", "pad": "-LS y", "stick": "-left y"}),
@@ -320,6 +377,45 @@ mod tests {
         assert_eq!(p["assign"]["LiftArm_L"]["part"], "arm");
         assert_eq!(p["assign"]["Bucket"]["part"], "bucket");
         assert_eq!(p["assign"]["Cab"]["part"], "chassis");
+    }
+
+    // an excavator in Blender's frame (front along -X, up +Z): tracks, a house with a cab, boom, stick and bucket
+    fn excavator() -> Value {
+        let ob = |name: &str, lo: [f64; 3], hi: [f64; 3], chain: Vec<&str>| json!({"name": name, "type": "MESH", "hidden": false, "chain": chain, "bbox": [lo, hi], "v": [0, 0], "i": [0, 0], "groups": [], "origin": [0, 0, 0]});
+        json!({"frame": "blender", "materials": [{"name": "Body_Yellow", "color": [0.9, 0.7, 0.1], "area": ""}], "empties": [], "objects": [
+            ob("Track_L", [-2.0, 0.9, 0.0], [2.0, 1.4, 1.0], vec![]), ob("Track_R", [-2.0, -1.4, 0.0], [2.0, -0.9, 1.0], vec![]),
+            ob("Carriage", [-1.6, -0.9, 0.5], [1.6, 0.9, 1.2], vec![]),
+            ob("Body_Upper", [-0.5, -1.2, 1.2], [2.0, 1.2, 2.6], vec![]), ob("Cab", [-1.2, -0.7, 1.2], [-0.4, 0.7, 3.0], vec![]),
+            ob("Boom", [-5.0, -0.2, 1.4], [-1.0, 0.2, 2.6], vec!["Boom"]), ob("Stick", [-8.0, -0.15, 1.5], [-5.0, 0.15, 2.4], vec!["Stick"]),
+            ob("Bucket", [-9.2, -0.6, 0.8], [-7.9, 0.6, 2.0], vec!["Bucket"])]})
+    }
+
+    #[test]
+    fn suggests_an_excavator_and_builds_a_valid_one() {
+        let (s, b) = (excavator(), base());
+        assert_eq!(suggest(&s, &b), "tracked_excavator");
+        let (p, notes) = auto_setup(&s, &b, "");
+        let item = &p["item"];
+        assert_eq!(item["body"].as_array().unwrap().len(), 5, "{:?}", notes);
+        assert_eq!(item["joint"].as_array().unwrap().len(), 4);
+        assert_eq!(item["joint"][0]["turns"], true);
+        assert_eq!(item["plane"].as_array().unwrap().len(), 2);
+        assert_eq!(item["ram"].as_array().unwrap().len(), 4);
+        assert!(item["ram"][0]["brake"].is_number());
+        assert_eq!(p["assign"]["Boom"]["part"], "boom");
+        assert_eq!(p["assign"]["Stick"]["part"], "stick");
+        assert_eq!(p["assign"]["Bucket"]["part"], "bucket");
+        assert_eq!(p["assign"]["Cab"]["part"], "house");
+        assert_eq!(p["assign"]["Carriage"]["part"], "chassis");
+        let e = findings(&p);
+        assert!(e.is_empty(), "{:?}", e);
+    }
+
+    #[test]
+    fn an_excavator_without_a_bucket_falls_back_to_tracks() {
+        let mut s = excavator(); s["objects"].as_array_mut().unwrap().retain(|o| o["name"] != "Bucket");
+        let (p, notes) = auto_setup(&s, &base(), "tracked_excavator");
+        assert!(p["item"]["plane"].is_null() && notes.iter().any(|n| n.contains("needs objects for the house")), "{:?}", notes);
     }
 
     #[test]
