@@ -151,7 +151,7 @@ pub fn layout(g: &Graph, graph_pos: &Value) -> HashMap<String, Pos2> {
 
 /// What the canvas asks the app to do.
 #[derive(Debug)]
-pub enum Act { Select(String), Move(String, Pos2), PutBack(String), Disconnect { to: String, field: String }, AutoLayout, Link { from: String, to: String, at: Pos2 }, AddNode(String, Pos2) }
+pub enum Act { Select(String), Move(String, Pos2), PutBack(String), Disconnect { to: String, field: String }, AutoLayout, Link { from: String, to: String, at: Pos2 }, AddNode(String, Pos2), Delete(String) }
 
 /// The canvas's own state: pan, zoom, the selected node, and a node being dragged.
 pub struct View { pub pan: Vec2, pub zoom: f32, pub sel: Option<String>, drag: Option<(String, Vec2)>, pub fitted: bool, link: Option<(String, bool)>, ctx_pos: Pos2 }
@@ -277,6 +277,7 @@ pub fn show(ui: &mut egui::Ui, rect: Rect, g: &Graph, pos: &HashMap<String, Pos2
     if resp.clicked() {
         match &hover_node { Some(h) => { v.sel = Some(h.clone()); acts.push(Act::Select(h.clone())); } None => { v.sel = None; } }
     }
+    if let Some(s) = v.sel.clone() { if resp.hovered() && !ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_pressed(egui::Key::Delete)) { acts.push(Act::Delete(s)); v.sel = None; } }
     // right-click: an edge can be disconnected, a moved node put back
     resp.context_menu(|ui| {
         if let Some(i) = hover_edge {
@@ -286,6 +287,8 @@ pub fn show(ui: &mut egui::Ui, rect: Rect, g: &Graph, pos: &HashMap<String, Pos2
         } else if let Some(h) = &hover_node {
             if ui.button("Select").clicked() { v.sel = Some(h.clone()); acts.push(Act::Select(h.clone())); ui.close(); }
             if ui.button("Put back where it was").clicked() { acts.push(Act::PutBack(h.clone())); ui.close(); }
+            ui.separator();
+            if ui.add(egui::Button::new(egui::RichText::new("Delete this unit").color(ERR))).clicked() { acts.push(Act::Delete(h.clone())); v.sel = None; ui.close(); }
         } else {
             for (head, tables) in ADD {
                 let ok: Vec<&&str> = tables.iter().filter(|t| addable.iter().any(|a| a == **t)).collect();
@@ -356,6 +359,9 @@ pub const ADD: &[(&str, &[&str])] = &[
     ("Other", &["screen", "light_bar", "driver"]),
 ];
 
+/// A graph table name as the static string the rest of the app uses.
+pub fn static_table(t: &str) -> Option<&'static str> { COLS.iter().find(|(x, _)| *x == t).map(|c| c.0) }
+
 /// The row a node stands for: its table (as the static name the rest of the app uses) and index. An unnamed row is shown as `table`, `table2` ...
 pub fn row_of(item: &Value, key: &str) -> Option<(&'static str, usize)> {
     let (table, name) = key.split_once(':')?;
@@ -365,6 +371,33 @@ pub fn row_of(item: &Value, key: &str) -> Option<(&'static str, usize)> {
         let stem = name.strip_prefix(t)?;
         if stem.is_empty() { Some(0) } else { stem.parse::<usize>().ok().and_then(|n| n.checked_sub(1)) }
     }).filter(|i| *i < rows.len()).map(|i| (t, i))
+}
+
+/// Remove a row of the item. Removing a joint also removes the rams that move it (a ram without its joint is a broken row); the row's moved
+/// position in the graph goes too. Returns what was removed, for the notice. Other rows that pointed at it are left: the checker flags them.
+pub fn delete_at(project: &mut Value, table: &str, idx: usize) -> Option<String> {
+    let name = project["item"][table][idx]["name"].as_str().filter(|s| !s.is_empty()).map(String::from).unwrap_or_else(|| format!("{} {}", table.replace('_', " "), idx + 1));
+    let key = {
+        let rows = project["item"][table].as_array()?;
+        if idx >= rows.len() { return None; }
+        match rows[idx]["name"].as_str().filter(|s| !s.is_empty()) { Some(n) => format!("{}:{}", table, n), None => format!("{}:{}{}", table, table, if idx > 0 { (idx + 1).to_string() } else { String::new() }) }
+    };
+    let rows = project["item"][table].as_array_mut()?;
+    rows.remove(idx);
+    if rows.is_empty() { project["item"].as_object_mut()?.remove(table); }
+    if let Some(o) = project["graphPos"].as_object_mut() { o.remove(&key); }
+    let mut extra = String::new();
+    if table == "joint" {
+        let mut gone = 0;
+        if let Some(rams) = project["item"]["ram"].as_array_mut() {
+            let before = rams.len();
+            rams.retain(|r| { let j = r["joint"].as_str().unwrap_or(""); !(j == name || j.starts_with(&format!("{}.", name))) });
+            gone = before - rams.len();
+            if rams.is_empty() { project["item"].as_object_mut()?.remove("ram"); }
+        }
+        if gone > 0 { extra = format!(" and {} ram{}", gone, if gone == 1 { "" } else { "s" }); }
+    }
+    Some(format!("{}{}", name, extra))
 }
 
 /// Clear the key an edge came from on its target row (`governor.range` reaches into a sub-table).
@@ -508,3 +541,38 @@ mod tests {
     }
 }
 
+
+#[cfg(test)]
+mod delete_tests {
+    use super::*;
+
+    #[test]
+    fn deleting_a_row_removes_it_and_its_graph_position() {
+        let mut p = json!({"item": {"control": [{"name": "a"}, {"name": "b"}, {"name": "c"}]}, "graphPos": {"control:b": {"x": 1, "y": 2}, "control:a": {"x": 3, "y": 4}}});
+        assert_eq!(delete_at(&mut p, "control", 1).as_deref(), Some("b"));
+        let names: Vec<&str> = p["item"]["control"].as_array().unwrap().iter().filter_map(|r| r["name"].as_str()).collect();
+        assert_eq!(names, vec!["a", "c"]);
+        assert!(p["graphPos"].get("control:b").is_none() && p["graphPos"].get("control:a").is_some());
+        // the last row takes the whole table key with it (an empty list is not a valid value)
+        delete_at(&mut p, "control", 0); delete_at(&mut p, "control", 0);
+        assert!(p["item"].get("control").is_none());
+        assert!(delete_at(&mut p, "control", 0).is_none(), "nothing left to delete");
+    }
+
+    #[test]
+    fn deleting_a_joint_takes_the_rams_that_move_it() {
+        let mut p = json!({"item": {"joint": [{"name": "boom"}, {"name": "hip", "axes": [{"name": "lift"}]}],
+            "ram": [{"name": "boom_ram", "joint": "boom"}, {"name": "lift_ram", "joint": "hip.lift"}, {"name": "other", "joint": "hip.swing"}]}});
+        assert_eq!(delete_at(&mut p, "joint", 0).as_deref(), Some("boom and 1 ram"));
+        assert_eq!(p["item"]["ram"].as_array().unwrap().len(), 2);
+        assert_eq!(delete_at(&mut p, "joint", 0).as_deref(), Some("hip and 2 rams"), "its axes' rams go too");
+        assert!(p["item"].get("ram").is_none());
+    }
+
+    #[test]
+    fn an_unnamed_row_is_named_for_the_notice() {
+        let mut p = json!({"item": {"horn": [{}, {"sound": 1}]}, "graphPos": {"horn:horn2": {"x": 0, "y": 0}}});
+        assert_eq!(delete_at(&mut p, "horn", 1).as_deref(), Some("horn 2"));
+        assert!(p["graphPos"].get("horn:horn2").is_none(), "an unnamed second row is `horn2` in the graph");
+    }
+}

@@ -86,6 +86,8 @@ struct App {
     show: overlays::Show,
     pick: Option<forms::PickReq>,
     gview: graph::View,
+    right_w: f32,
+    prop_row: Option<(String, usize)>,
     pending_link: Option<PendingLink>,
     gz: Option<Gz>,
     view_aspect: f32,
@@ -104,7 +106,7 @@ impl App {
         let st = Arc::new(Mutex::new(crate::new_state()));
         let state = call(&st, Method::Get, "/api/state", &Value::Null).unwrap_or(Value::Null);
         App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: true,
-              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, gview: graph::View::default(), pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
+              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, gview: graph::View::default(), right_w: 0.0, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
     }
 
     // ---- state ----
@@ -133,6 +135,7 @@ impl App {
         let xf = viewport::Xf::from_item(&self.project()["item"]);
         self.scene = Scene::build_xf(&scene, &geom, self.gen, xf);
         self.sel = None;
+        self.prop_row = None;
         self.want_frame = frame;
     }
 
@@ -495,6 +498,7 @@ impl App {
 
     fn left_panel(&mut self, root: &mut egui::Ui, frame: egui::Frame) {
         egui::Panel::left("left").default_size((root.available_width() * 0.2).clamp(190.0, 260.0)).size_range(150.0..=(root.available_width() * 0.28).clamp(150.0, 520.0)).frame(frame).show(root, |ui| {
+            ui.set_min_width(ui.available_width());
             let h = ui.available_height();
             ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), h * 0.62), Layout::top_down(Align::Min), |ui| {
                 ui.add_space(6.0);
@@ -525,7 +529,7 @@ impl App {
                         }
                     }
                     rows(self, ui, None, 0, &f, &mut click);
-                    if click.is_some() { self.sel = click; }
+                    if click.is_some() { self.sel = click; self.prop_row = None; }
                 });
             });
             ui.separator();
@@ -556,12 +560,21 @@ impl App {
     }
 
     fn right_panel(&mut self, root: &mut egui::Ui, frame: egui::Frame) {
-        egui::Panel::right("right").default_size((root.available_width() * 0.27).clamp(250.0, 340.0)).size_range(220.0..=(root.available_width() * 0.34).clamp(220.0, 640.0)).frame(frame).show(root, |ui| {
+        if self.right_w < 1.0 { self.right_w = (root.available_width() * 0.27).clamp(250.0, 340.0); }
+        self.right_w = self.right_w.clamp(220.0, (root.available_width() * 0.5).max(220.0));
+        egui::Panel::right("right").exact_size(self.right_w).frame(frame).show(root, |ui| {
+            // the panel is as wide as `right_w` says (egui's own auto-sizing let it shrink under its content); its left edge drags
+            let edge = egui::Rect::from_min_size(ui.max_rect().left_top(), egui::vec2(6.0, ui.max_rect().height()));
+            let er = ui.interact(edge, egui::Id::new("right-split"), Sense::drag());
+            if er.hovered() || er.dragged() { ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal); }
+            if er.dragged() { self.right_w -= er.drag_delta().x; }
+            ui.set_min_width(ui.available_width()); // a side panel otherwise shrinks to its content until dragged
             ui.add_space(6.0);
             ui.horizontal(|ui| { ui.add_space(10.0); for (i, t) in RIGHT_TABS.iter().enumerate() { tab(ui, &mut self.rtab, i, t); } });
             ui.separator();
             egui::ScrollArea::vertical().id_salt("props").auto_shrink([false, false]).show(ui, |ui| {
                 if self.rtab == 2 { egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 0)).show(ui, |ui| { ui.add_space(6.0); self.export_tab(ui); }); return; }
+                if self.rtab == 0 && self.prop_row.is_some() { egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 4)).show(ui, |ui| { self.prop_row_panel(ui); ui.add_space(12.0); }); return; }
                 if self.rtab == 1 { egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 0)).show(ui, |ui| { ui.add_space(6.0); for (h, t) in [("Model", "model"), ("Scripts", "scripts"), ("Tuning", "tune")] { section_bar(ui, h); self.edit_tables(ui, &[t]); } }); return; }
                 ui.add_space(4.0);
                 ui.indent("p", |ui| {
@@ -646,6 +659,62 @@ impl App {
         if changed { self.commit(proj); }
     }
 
+    /// Delete a row (a control, a ram, a joint with its rams ...): one undo step brings it back.
+    fn delete_unit(&mut self, table: &str, idx: usize) {
+        let mut proj = self.project().clone();
+        let Some(what) = graph::delete_at(&mut proj, table, idx) else { return };
+        self.commit(proj);
+        self.prop_row = None;
+        self.gview.sel = None;
+        self.say(format!("Deleted {}. Ctrl+Z brings it back.", what), false);
+    }
+
+    /// The Properties panel for a unit picked in the graph: what it is, buttons, and its fields (the same forms as the dock, in one column).
+    fn prop_row_panel(&mut self, ui: &mut egui::Ui) {
+        let Some((table, idx)) = self.prop_row.clone() else { return };
+        let item = self.project()["item"].clone();
+        let Some(row) = item[table.as_str()].get(idx) else { self.prop_row = None; return };
+        let name = row["name"].as_str().filter(|s| !s.is_empty()).map(String::from).unwrap_or_else(|| format!("{} {}", table.replace('_', " "), idx + 1));
+        let title = self.schema["tables"][table.as_str()]["title"].as_str().unwrap_or(&table).to_string();
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(egui::vec2(6.0, 22.0), Sense::hover());
+            ui.painter().rect_filled(r, 2.0, hex(graph::table_color(&table)));
+            ui.vertical(|ui| { ui.label(RichText::new(&name).strong().size(14.0)); ui.label(RichText::new(title).size(11.0).color(DIM)); });
+        });
+        ui.add_space(4.0);
+        let mut advanced = false;
+        let mut delete = false;
+        let mut dup = false;
+        ui.horizontal(|ui| {
+            if ui.button("Advanced").on_hover_text("Open this row in the bottom panel, with everything around it").clicked() { advanced = true; }
+            if ui.button("Duplicate").clicked() { dup = true; }
+            if ui.add(egui::Button::new(RichText::new("Delete").color(ERR))).on_hover_text("Delete this row (Ctrl+Z brings it back)").clicked() { delete = true; }
+        });
+        ui.add_space(4.0);
+        ui.separator();
+        let mut proj = self.project().clone();
+        let parts: Vec<String> = self.scene.objects.iter().map(|o| o.name.clone()).collect();
+        let refs = forms::Refs::new(&proj["item"], &self.schema, parts);
+        let schema = self.schema.clone();
+        let build = if proj["branch"] == "stable" { "stable" } else { "staging2" };
+        let br = forms::Branch { profile: &schema["branches"][build] };
+        let changed = forms::row(ui, &table, idx, &mut proj["item"], &schema, &refs, &br, "prop");
+        if changed { self.commit(proj); }
+        let ctx = ui.ctx().clone();
+        if advanced { if let Some(t) = graph::static_table(&table) { self.select_marker(&ctx, overlays::Marker { table: t, index: idx, at: [0.0; 3] }); } }
+        if dup {
+            let mut proj = self.project().clone();
+            let mut c = proj["item"][table.as_str()][idx].clone();
+            let taken: Vec<String> = proj["item"][table.as_str()].as_array().into_iter().flatten().filter_map(|r| r["name"].as_str().map(String::from)).collect();
+            if let Some(nm) = c["name"].as_str().map(String::from) { c["name"] = json!(forms::unique(&nm, &taken)); }
+            if let Some(a) = proj["item"][table.as_str()].as_array_mut() { a.insert(idx + 1, c); }
+            self.commit(proj);
+            self.prop_row = Some((table.clone(), idx + 1));
+        }
+        if delete { self.delete_unit(&table, idx); }
+    }
+
     /// The Signals tab: which unit feeds which, as a graph you can pan, zoom and rearrange; a click opens the row, a right-click on a line disconnects it.
     fn signals_tab(&mut self, ui: &mut egui::Ui) {
         if self.project()["item"].is_null() { ui.label(RichText::new("  Open or start a vehicle first.").color(DIM)); return; }
@@ -720,7 +789,18 @@ impl App {
         let mut proj = self.project().clone();
         match a {
             graph::Act::Select(key) => {
-                if let Some((table, index)) = graph::row_of(&proj["item"], &key) { self.select_marker(ctx, overlays::Marker { table, index, at: [0.0; 3] }); }
+                // the unit shows in the Properties panel; the Advanced button there goes on to its row in the dock
+                if let Some((table, index)) = graph::row_of(&proj["item"], &key) {
+                    self.prop_row = Some((table.to_string(), index));
+                    self.sel = None;
+                    self.rtab = 0;
+                    ctx.data_mut(|d| d.insert_temp(forms::hl_id(), (table.to_string(), index)));
+                }
+                return;
+            }
+            graph::Act::Delete(key) => {
+                let Some((table, index)) = graph::row_of(&proj["item"], &key) else { return };
+                self.delete_unit(table, index);
                 return;
             }
             graph::Act::Move(key, p) => graph::set_pos(&mut proj, &key, p),
@@ -859,7 +939,7 @@ impl App {
             if let Some(p) = resp.interact_pointer_pos() {
                 if let Some(req) = self.pick.take() { self.apply_pick(req, p, rect); }
                 else if let Some(m) = overlays::marker_at(&overlays::markers(&self.project()["item"], &self.show), &self.cam, rect, p, 14.0) { self.select_marker(&ctx, m); }
-                else { let (o, d) = self.cam.ray(p, rect); self.sel = self.scene.pick(o, d); }
+                else { let (o, d) = self.cam.ray(p, rect); self.sel = self.scene.pick(o, d); if self.sel.is_some() { self.prop_row = None; } }
             }
         }
         // the scene

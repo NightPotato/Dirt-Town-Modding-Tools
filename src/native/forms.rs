@@ -132,6 +132,7 @@ pub fn fields(ui: &mut egui::Ui, spec: &Value, obj: &mut Value, refs: &Refs, br:
     let groups = super::groups::groups_of(path, &keys);
     let is_shown = |obj: &Value, f: &Value| f["req"] == true || obj.get(f["key"].as_str().unwrap_or("")).is_some();
     let several = groups.len() > 1;
+    let indent = if ui.available_width() < 430.0 { 0.0 } else { 150.0 };
     for (gname, gkeys) in &groups {
         let gshown: Vec<Value> = gkeys.iter().filter_map(|k| list.iter().find(|f| f["key"] == k.as_str())).filter(|f| is_shown(obj, f)).cloned().collect();
         if gshown.is_empty() { continue; }
@@ -141,7 +142,7 @@ pub fn fields(ui: &mut egui::Ui, spec: &Value, obj: &mut Value, refs: &Refs, br:
             let map = obj.as_object_mut().unwrap();
             let res = ui.push_id((salt, key), |ui| field_row(ui, f, map, refs, rowp)).inner;
             match res { Row::Changed => changed = true, Row::Remove => { map.remove(key); changed = true; } Row::Same => {} }
-            if f["req"] == true { if let Some(h) = f["help"].as_str() { ui.horizontal(|ui| { ui.add_space(150.0); ui.label(RichText::new(h).size(10.5).color(DIM)); }); } }
+            if f["req"] == true { if let Some(h) = f["help"].as_str() { ui.horizontal_top(|ui| { ui.add_space(indent); ui.add(egui::Label::new(RichText::new(h).size(10.5).color(DIM)).wrap()); }); } }
         }
     }
     // the keys not set yet, listed under their group
@@ -149,8 +150,8 @@ pub fn fields(ui: &mut egui::Ui, spec: &Value, obj: &mut Value, refs: &Refs, br:
     if !rest.is_empty() {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.add_space(150.0);
-            egui::ComboBox::from_id_salt((salt, "addkey")).selected_text("+ Add a setting").width(210.0).show_ui(ui, |ui| {
+            ui.add_space(indent);
+            egui::ComboBox::from_id_salt((salt, "addkey")).selected_text("+ Add a setting").width((ui.available_width() - 8.0).clamp(120.0, 210.0)).show_ui(ui, |ui| {
                 for (gname, gkeys) in &groups {
                     let items: Vec<&&Value> = gkeys.iter().filter_map(|k| rest.iter().find(|f| f["key"] == k.as_str())).collect();
                     if items.is_empty() { continue; }
@@ -197,14 +198,22 @@ fn field_row(ui: &mut egui::Ui, f: &Value, obj: &mut Map<String, Value>, refs: &
     let req = f["req"] == true;
     let mut out = Row::Same;
     let set = |obj: &mut Map<String, Value>, v: Option<Value>, out: &mut Row| { match v { Some(v) => { obj.insert(key.clone(), v); } None => { obj.remove(&key); } } *out = Row::Changed; };
+    // in a narrow place (the Properties panel) the label sits above its input instead of beside it
+    let narrow = ui.available_width() < 430.0;
+    let (lab_text, lab_unit) = super::groups::label(&key);
+    let hover = format!("{}{}", key, f["help"].as_str().map(|h| format!("\n\n{}", h)).unwrap_or_default());
+    if narrow { ui.label(RichText::new(&lab_text).size(11.5).color(if req { FG } else { hex(0xb4b8c2) })).on_hover_text(hover.clone()); }
     ui.horizontal(|ui| {
-        let (lab_text, lab_unit) = super::groups::label(&key);
         let unit = f["unit"].as_str().or(lab_unit).map(String::from);
         let sfx = unit.as_ref().map(|u| format!(" {}", u));
-        let (lr, lab) = ui.allocate_exact_size(egui::vec2(142.0, 22.0), egui::Sense::hover());
-        ui.painter().with_clip_rect(lr).text(egui::pos2(lr.left(), lr.center().y), egui::Align2::LEFT_CENTER, &lab_text, egui::FontId::proportional(12.5), if req { FG } else { hex(0xb4b8c2) });
-        lab.on_hover_text(format!("{}{}", key, f["help"].as_str().map(|h| format!("\n\n{}", h)).unwrap_or_default()));
+        if !narrow {
+            let (lr, lab) = ui.allocate_exact_size(egui::vec2(142.0, 22.0), egui::Sense::hover());
+            ui.painter().with_clip_rect(lr).text(egui::pos2(lr.left(), lr.center().y), egui::Align2::LEFT_CENTER, &lab_text, egui::FontId::proportional(12.5), if req { FG } else { hex(0xb4b8c2) });
+            lab.on_hover_text(hover.clone());
+        }
         input_style(ui);
+        // inputs take the room there is, up to their usual size
+        let wt = (ui.available_width() - 30.0).clamp(90.0, 230.0);
         let cur = obj.get(&key).cloned();
         match f["type"].as_str().unwrap_or("str") {
             ty @ ("num" | "int") => {
@@ -216,7 +225,7 @@ fn field_row(ui: &mut egui::Ui, f: &Value, obj: &mut Map<String, Value>, refs: &
                 let r = if bounded {
                     // a bounded value gets a slider with its number box
                     ui.scope(|ui| {
-                        ui.spacing_mut().slider_width = 118.0;
+                        ui.spacing_mut().slider_width = (wt - 52.0).clamp(50.0, 118.0);
                         ui.visuals_mut().widgets.inactive.bg_fill = hex(0x3a3d48);
                         let mut s = egui::Slider::new(&mut v, lo.unwrap()..=hi.unwrap()).clamping(egui::SliderClamping::Never).max_decimals(if is_int { 0 } else { 4 });
                         if is_int { s = s.step_by(1.0); }
@@ -228,7 +237,7 @@ fn field_row(ui: &mut egui::Ui, f: &Value, obj: &mut Map<String, Value>, refs: &
                     let mut dv = egui::DragValue::new(&mut v).speed(step.max(span)).max_decimals(5);
                     if is_int { dv = dv.fixed_decimals(0); }
                     if let Some(sf) = &sfx { dv = dv.suffix(sf.clone()); }
-                    ui.add_sized([118.0, 22.0], dv)
+                    ui.add_sized([wt.min(118.0), 22.0], dv)
                 };
                 if r.lost_focus() { r.surrender_focus(); }
                 if cur.is_some() && !in_range(f, v) { mark_bad(ui, &r); }
@@ -243,7 +252,7 @@ fn field_row(ui: &mut egui::Ui, f: &Value, obj: &mut Map<String, Value>, refs: &
                 for i in 0..3 {
                     let mut dv = egui::DragValue::new(&mut a[i]).speed(step).max_decimals(4);
                     if i == 2 { if let Some(sf) = &sfx { dv = dv.suffix(sf.clone()); } }
-                    let r = ui.add_sized([68.0, 22.0], dv);
+                    let r = ui.add_sized([((wt - 8.0) / 3.0).clamp(44.0, 68.0), 22.0], dv);
                     // a thin bar in the axis colour marks which of x, y, z this is (x left, y up, z front)
                     ui.painter().rect_filled(egui::Rect::from_min_size(r.rect.left_top() + egui::vec2(0.0, 3.0), egui::vec2(2.0, r.rect.height() - 6.0)), 1.0, axis_color(i));
                     if r.lost_focus() { r.surrender_focus(); }
@@ -264,7 +273,7 @@ fn field_row(ui: &mut egui::Ui, f: &Value, obj: &mut Map<String, Value>, refs: &
             "enum" => {
                 let opts: Vec<String> = f["enum"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect();
                 let now = cur.as_ref().and_then(|c| c.as_str()).map(String::from);
-                egui::ComboBox::from_id_salt("e").selected_text(now.clone().unwrap_or_else(|| if req { String::new() } else { "(default)".into() })).width(140.0).show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt("e").selected_text(now.clone().unwrap_or_else(|| if req { String::new() } else { "(default)".into() })).width(wt.min(140.0)).show_ui(ui, |ui| {
                     if !req && ui.selectable_label(now.is_none(), "(default)").clicked() { set(obj, None, &mut out); }
                     for o in &opts { if ui.selectable_label(now.as_deref() == Some(o), o).clicked() { set(obj, Some(json!(o)), &mut out); } }
                 });
@@ -273,7 +282,7 @@ fn field_row(ui: &mut egui::Ui, f: &Value, obj: &mut Map<String, Value>, refs: &
                 let opts = refs.options(f["ref"].as_str().unwrap_or(""));
                 let now = cur.as_ref().and_then(|c| c.as_str()).map(String::from).unwrap_or_default();
                 let missing = !now.is_empty() && !opts.contains(&now);
-                let r = egui::ComboBox::from_id_salt("r").selected_text(if now.is_empty() { if req { "—" } else { "(none)" } } else { now.as_str() }).width(180.0).show_ui(ui, |ui| {
+                let r = egui::ComboBox::from_id_salt("r").selected_text(if now.is_empty() { if req { "—" } else { "(none)" } } else { now.as_str() }).width(wt.min(180.0)).show_ui(ui, |ui| {
                     if !req && ui.selectable_label(now.is_empty(), "(none)").clicked() { set(obj, None, &mut out); }
                     if missing { ui.selectable_label(true, &now); }
                     for o in &opts { if ui.selectable_label(&now == o, o).clicked() { set(obj, Some(json!(o)), &mut out); } }
@@ -282,7 +291,7 @@ fn field_row(ui: &mut egui::Ui, f: &Value, obj: &mut Map<String, Value>, refs: &
             }
             "signal" => {
                 let mut t = match &cur { Some(Value::String(s)) => s.clone(), Some(Value::Number(n)) => n.to_string(), _ => String::new() };
-                let r = ui.add(egui::TextEdit::singleline(&mut t).desired_width(170.0).hint_text("unit.output or a number"));
+                let r = ui.add(egui::TextEdit::singleline(&mut t).desired_width(wt.min(170.0)).hint_text("unit.output or a number"));
                 let is_name = t.trim().parse::<f64>().is_err() && !t.trim().is_empty();
                 if is_name && !refs.signals.contains(&t.trim().to_string()) { mark_bad(ui, &r); }
                 let mut picked: Option<String> = None;
@@ -305,7 +314,7 @@ fn field_row(ui: &mut egui::Ui, f: &Value, obj: &mut Map<String, Value>, refs: &
                 let a = cur.as_ref().and_then(|c| c.as_array()).cloned().unwrap_or_else(|| vec![json!(""), json!("")]);
                 let mut s: Vec<String> = (0..2).map(|i| a.get(i).and_then(|x| x.as_str()).unwrap_or("").to_string()).collect();
                 let mut ch = false;
-                for t in s.iter_mut() { ch |= ui.add(egui::TextEdit::singleline(t).desired_width(100.0)).changed(); }
+                for t in s.iter_mut() { ch |= ui.add(egui::TextEdit::singleline(t).desired_width(((wt - 6.0) / 2.0).max(40.0))).changed(); }
                 if ch { set(obj, if s[0].is_empty() && s[1].is_empty() { None } else { Some(json!(s)) }, &mut out); }
             }
             "strlist" => {
@@ -317,7 +326,7 @@ fn field_row(ui: &mut egui::Ui, f: &Value, obj: &mut Map<String, Value>, refs: &
                     let (mut ch, mut del, mut swap): (bool, Option<usize>, Option<usize>) = (false, None, None);
                     for i in 0..list.len() {
                         ui.horizontal(|ui| {
-                            let r = ui.add(egui::TextEdit::singleline(&mut list[i]).desired_width(150.0).hint_text(if f["ref"].is_string() { "name" } else { "part name or the start of one" }));
+                            let r = ui.add(egui::TextEdit::singleline(&mut list[i]).desired_width(wt.min(150.0)).hint_text(if f["ref"].is_string() { "name" } else { "part name or the start of one" }));
                             if checked && !list[i].is_empty() && !opts.contains(&list[i]) { mark_bad(ui, &r); }
                             ch |= r.changed();
                             if i > 0 && ui.small_button("↑").clicked() { swap = Some(i - 1); }
@@ -339,7 +348,7 @@ fn field_row(ui: &mut egui::Ui, f: &Value, obj: &mut Map<String, Value>, refs: &
                 let id = ui.id().with("json");
                 let mut text: String = ui.data_mut(|d| d.get_temp::<String>(id)).unwrap_or_else(|| cur.as_ref().map(|c| serde_json::to_string(c).unwrap_or_default()).unwrap_or_default());
                 let bad = !text.trim().is_empty() && serde_json::from_str::<Value>(&text).is_err();
-                let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(260.0).font(egui::TextStyle::Monospace));
+                let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(wt).font(egui::TextStyle::Monospace));
                 if bad { mark_bad(ui, &r); }
                 if r.changed() {
                     if text.trim().is_empty() { set(obj, None, &mut out); } else if let Ok(v) = serde_json::from_str::<Value>(&text) { set(obj, Some(v), &mut out); }
@@ -348,7 +357,7 @@ fn field_row(ui: &mut egui::Ui, f: &Value, obj: &mut Map<String, Value>, refs: &
             }
             _ => { // str, id
                 let mut t = cur.as_ref().and_then(|c| c.as_str()).unwrap_or("").to_string();
-                let r = ui.add(egui::TextEdit::singleline(&mut t).desired_width(230.0));
+                let r = ui.add(egui::TextEdit::singleline(&mut t).desired_width(wt));
                 if r.changed() { set(obj, if t.is_empty() && !req { None } else { Some(json!(t)) }, &mut out); }
             }
         }
@@ -500,3 +509,15 @@ pub fn row_mut<'a>(item: &'a mut Value, path: &str) -> Option<&'a mut Value> {
 
 #[cfg(test)]
 pub fn human_row_for_tests(p: &str) -> String { human_row(p) }
+
+/// One row of a table on its own (the Properties panel): its fields in groups, then its nested tables. `salt` keeps its widget ids apart from the
+/// same row's form in the dock. True when anything changed.
+pub fn row(ui: &mut egui::Ui, table: &str, idx: usize, item: &mut Value, schema: &Value, refs: &Refs, br: &Branch, salt: &str) -> bool {
+    let spec = &schema["tables"][table];
+    if spec.is_null() || item[table][idx].is_null() { return false; }
+    let rowp = format!("{}/{}", table, idx);
+    let r = &mut item[table][idx];
+    let mut changed = fields(ui, spec, r, refs, br, table, &format!("{}{}{}", salt, table, idx), &rowp);
+    changed |= children(ui, table, spec, r, refs, br, &format!("{}{}{}", salt, table, idx), &rowp);
+    changed
+}
