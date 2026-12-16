@@ -29,15 +29,43 @@ pub fn raw_button_number(code: u32) -> u32 { let n = code & 0xffff; if (0x120..0
 
 pub struct Pads {
     g: Option<Gilrs>,
+    /// What every named input reads now (`LS x`, `A`, `left y`…), for driving the machine in Simulate: sticks -1..1 as the game counts them, buttons 0 or 1.
+    live: HashMap<String, f32>,
+    /// The unmapped devices in the order they spoke: the first is `left`, then `right`, `wheel`…
+    raw_order: Vec<usize>,
     /// Where each raw axis rested when the capture began (or when it first spoke).
     rest: HashMap<(usize, u32), f32>,
 }
 
 impl Pads {
-    pub fn new() -> Pads { Pads { g: Gilrs::new().ok(), rest: HashMap::new() } }
+    pub fn new() -> Pads { Pads { g: Gilrs::new().ok(), live: HashMap::new(), raw_order: vec![], rest: HashMap::new() } }
 
     /// How many devices are connected.
     pub fn count(&self) -> usize { self.g.as_ref().map_or(0, |g| g.gamepads().count()) }
+
+    /// Read the devices' events since the last call and return what every input reads now.
+    pub fn live(&mut self) -> &HashMap<String, f32> {
+        let Some(g) = self.g.as_mut() else { return &self.live };
+        while let Some(ev) = g.next_event() {
+            let id = usize::from(ev.id);
+            let mapped = g.connected_gamepad(ev.id).map_or(false, |p| p.mapping_source() == MappingSource::SdlMappings);
+            match ev.event {
+                EventType::AxisChanged(a, v, code) => {
+                    if mapped { if let Some((n, flip)) = pad_axis_name(a) { self.live.insert(n.into(), if flip { -v } else { v }); } }
+                    else {
+                        if !self.raw_order.contains(&id) { self.raw_order.push(id); }
+                        let dev = ["left", "right", "wheel", "pedals", "shifter", "handbrake"][self.raw_order.iter().position(|x| *x == id).unwrap_or(0).min(5)];
+                        self.live.insert(format!("{} {}", dev, raw_axis_name(code.into_u32())), v);
+                    }
+                }
+                EventType::ButtonChanged(b, v, _) if mapped => { if let Some(n) = pad_button_name(b) { self.live.insert(n.into(), v); } }
+                EventType::ButtonPressed(b, _) if mapped => { if let Some(n) = pad_button_name(b) { self.live.insert(n.into(), 1.0); } }
+                EventType::ButtonReleased(b, _) if mapped => { if let Some(n) = pad_button_name(b) { self.live.insert(n.into(), 0.0); } }
+                _ => {}
+            }
+        }
+        &self.live
+    }
 
     /// A capture begins: forget old events and remember where every axis rests.
     pub fn begin(&mut self) {

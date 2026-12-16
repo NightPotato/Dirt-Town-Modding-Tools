@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 /// A control's value from the keys held (names as `controls::key_name` writes them): an axis reads `positive / negative` (or a single key as its positive end),
 /// a hold is 1 while its key is down. Controls with no keyboard binding, a toggle, a press and a select are 0 here.
-pub fn control_value(ctrl: &Value, down: &HashSet<String>) -> f32 {
+pub fn control_value(ctrl: &Value, down: &HashSet<String>, analog: &HashMap<String, f32>) -> f32 {
     let held = |t: &str| down.contains(&t.trim().to_uppercase());
     let list = controls::binding_list(ctrl, "key");
     let mut v = 0.0f32;
@@ -21,19 +21,30 @@ pub fn control_value(ctrl: &Value, down: &HashSet<String>) -> f32 {
             _ => {}
         }
     }
+    // a gamepad, joystick or wheel: `-LS y` (turned round), `RT / LT` (positive / negative), a lone name for the positive end
+    let read = |t: &str| -> f32 { let t = t.trim(); let (neg, n) = match t.strip_prefix('-') { Some(r) => (true, r), None => (false, t) }; let v = analog.get(n).copied().unwrap_or(0.0); let v = if v.abs() < 0.12 { 0.0 } else { v }; if neg { -v } else { v } };
+    for dev in ["pad", "stick"] {
+        for b in controls::binding_list(ctrl, dev) {
+            match ctrl["kind"].as_str().unwrap_or("axis") {
+                "axis" => { let mut it = b.split('/'); let (pos, neg) = (it.next().unwrap_or(""), it.next()); match neg { Some(n) => v += read(pos).max(0.0) - read(n).max(0.0), None => v += read(pos) } }
+                "hold" => { if read(&b) > 0.5 { v = 1.0; } }
+                _ => {}
+            }
+        }
+    }
     v.clamp(-1.0, 1.0)
 }
 
 /// One step of `dt` seconds: each ram that asks for `<control>.value` moves its joint's pose by value x rate x dt, kept inside the joint's travel.
 /// Returns true when anything moved.
-pub fn step(item: &Value, pose: &mut HashMap<String, f64>, down: &HashSet<String>, dt: f64) -> bool {
+pub fn step(item: &Value, pose: &mut HashMap<String, f64>, down: &HashSet<String>, analog: &HashMap<String, f32>, dt: f64) -> bool {
     let axes = pose::pose_axes(item);
     let mut moved = false;
     for r in item["ram"].as_array().into_iter().flatten() {
         let (Some(ask), Some(joint)) = (r["ask"].as_str(), r["joint"].as_str()) else { continue };
         let cname = ask.split('.').next().unwrap_or("");
         let Some(c) = item["control"].as_array().and_then(|a| a.iter().find(|c| c["name"] == cname)) else { continue };
-        let v = control_value(c, down) as f64;
+        let v = control_value(c, down, analog) as f64;
         if v == 0.0 { continue; }
         let Some(ax) = axes.iter().find(|a| a.key == joint) else { continue };
         let rate = if ax.unit == " m" { r["rate"].as_f64().unwrap_or(0.3) } else { r["rate_deg"].as_f64().unwrap_or(30.0) };
@@ -66,24 +77,24 @@ mod tests {
     #[test]
     fn an_axis_reads_its_positive_and_negative_keys() {
         let c = &item()["control"][0];
-        assert_eq!(control_value(c, &held(&["W"])), 1.0);
-        assert_eq!(control_value(c, &held(&["S"])), -1.0);
-        assert_eq!(control_value(c, &held(&["W", "S"])), 0.0);
-        assert_eq!(control_value(c, &held(&[])), 0.0);
+        assert_eq!(control_value(c, &held(&["W"]), &HashMap::new()), 1.0);
+        assert_eq!(control_value(c, &held(&["S"]), &HashMap::new()), -1.0);
+        assert_eq!(control_value(c, &held(&["W", "S"]), &HashMap::new()), 0.0);
+        assert_eq!(control_value(c, &held(&[]), &HashMap::new()), 0.0);
     }
 
     #[test]
     fn a_held_key_moves_the_joint_at_the_rams_rate_and_stops_at_its_stop() {
         let it = item();
         let mut pose = HashMap::new();
-        assert!(step(&it, &mut pose, &held(&["W"]), 0.5));
+        assert!(step(&it, &mut pose, &held(&["W"]), &HashMap::new(), 0.5));
         assert!((pose["boom"] - 10.0).abs() < 1e-9);
-        for _ in 0..10 { step(&it, &mut pose, &held(&["W"]), 0.5); }
+        for _ in 0..10 { step(&it, &mut pose, &held(&["W"]), &HashMap::new(), 0.5); }
         assert_eq!(pose["boom"], 40.0);
-        assert!(!step(&it, &mut pose, &held(&["W"]), 0.5), "at the stop nothing moves");
-        step(&it, &mut pose, &held(&["S"]), 1.0);
+        assert!(!step(&it, &mut pose, &held(&["W"]), &HashMap::new(), 0.5), "at the stop nothing moves");
+        step(&it, &mut pose, &held(&["S"]), &HashMap::new(), 1.0);
         assert!((pose["boom"] - 20.0).abs() < 1e-9);
-        assert!(!step(&it, &mut pose, &held(&[]), 1.0));
+        assert!(!step(&it, &mut pose, &held(&[]), &HashMap::new(), 1.0));
     }
 }
 
@@ -98,10 +109,32 @@ mod slew_tests {
             "ram": [{"name": "slew", "joint": "slew", "ask": "swing.value", "rate_deg": 90}]});
         let mut pose = HashMap::new();
         let down: HashSet<String> = ["D".to_string()].into_iter().collect();
-        for _ in 0..6 { step(&it, &mut pose, &down, 1.0); }
+        for _ in 0..6 { step(&it, &mut pose, &down, &HashMap::new(), 1.0); }
         // six seconds at 90 degrees a second is 540: a turn and a half, so it stands at 180 (or -180), not stuck at the end of a range
         assert!((pose["slew"].abs() - 180.0).abs() < 1e-6, "{}", pose["slew"]);
-        step(&it, &mut pose, &down, 0.5);
+        step(&it, &mut pose, &down, &HashMap::new(), 0.5);
         assert!(pose["slew"] > -180.0 && pose["slew"] < -130.0, "{}", pose["slew"]);
+    }
+}
+
+#[cfg(test)]
+mod pad_tests {
+    use super::*;
+
+    #[test]
+    fn a_stick_or_trigger_drives_an_axis_with_a_dead_zone() {
+        let stick = json!({"name": "boom", "kind": "axis", "pad": "-LS y"});
+        let a = |k: &str, v: f32| -> HashMap<String, f32> { [(k.to_string(), v)].into_iter().collect() };
+        let none = HashSet::new();
+        assert_eq!(control_value(&stick, &none, &a("LS y", 0.5)), -0.5, "a leading minus turns it round");
+        assert_eq!(control_value(&stick, &none, &a("LS y", 0.05)), 0.0, "inside the dead zone");
+        let trig = json!({"name": "drive", "kind": "axis", "pad": "RT / LT"});
+        let both: HashMap<String, f32> = [("RT".to_string(), 0.75), ("LT".to_string(), 0.25)].into_iter().collect();
+        assert_eq!(control_value(&trig, &none, &both), 0.5);
+        let hold = json!({"name": "brake", "kind": "hold", "pad": "A"});
+        assert_eq!(control_value(&hold, &none, &a("A", 1.0)), 1.0);
+        assert_eq!(control_value(&hold, &none, &a("A", 0.0)), 0.0);
+        let wheel = json!({"name": "steer", "kind": "axis", "stick": "wheel x"});
+        assert_eq!(control_value(&wheel, &none, &a("wheel x", -0.8)), -0.8);
     }
 }

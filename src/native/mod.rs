@@ -415,7 +415,13 @@ impl eframe::App for App {
         self.keys(ctx);
         if self.sim_on && !ctx.egui_wants_keyboard_input() {
             let down = sim::keys_down(ctx);
-            if !down.is_empty() { let dt = ctx.input(|i| i.stable_dt).min(0.1) as f64; let item = self.project()["item"].clone(); if sim::step(&item, &mut self.pose, &down, dt) { ctx.request_repaint(); } }
+            let analog = self.pads.live().clone();
+            if !down.is_empty() || analog.values().any(|v| v.abs() > 0.12) {
+                let dt = ctx.input(|i| i.stable_dt).min(0.1) as f64;
+                let item = self.project()["item"].clone();
+                if sim::step(&item, &mut self.pose, &down, &analog, dt) { ctx.request_repaint(); }
+            }
+            if self.pads.count() > 0 { ctx.request_repaint_after(std::time::Duration::from_millis(33)); }
         }
         self.window_edges(ctx);
         self.header(root, ctx);
