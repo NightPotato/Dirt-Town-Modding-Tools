@@ -178,7 +178,8 @@ impl App {
                 for (n, v) in pins { ui.horizontal(|ui| { ui.label(n); ui.label(RichText::new(v.to_string()).size(10.5).color(DIM)); if ui.small_button("reset").on_hover_text("Put the pin back where the model has it").clicked() { acts.push(Do::ResetPin(n.clone())); } }); }
                 ui.label(RichText::new("A pin is the origin of a model part. Moving it moves the part's pivot and leaves its shape where it is.").size(10.5).color(DIM));
             }
-            for (h, t) in [("Scripts", "scripts"), ("Tuning", "tune")] { ui.add_space(8.0); section_bar(ui, h); self.edit_tables(ui, &[t]); }
+            ui.add_space(8.0); section_bar(ui, "Scripts"); self.edit_tables(ui, &["scripts"]);
+            ui.add_space(8.0); section_bar(ui, "Tuning"); self.tune_editor(ui);
             ui.add_space(12.0);
         });
         if changed { self.commit(proj); }

@@ -21,6 +21,7 @@ mod pose;
 mod rams;
 mod scripts;
 mod stats;
+mod tune;
 mod theme;
 mod ui;
 mod viewport;
