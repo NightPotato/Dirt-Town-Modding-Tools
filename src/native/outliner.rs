@@ -524,7 +524,7 @@ impl App {
             egui::Frame::new().fill(BG).corner_radius(4).inner_margin(egui::Margin::same(6)).show(ui, |ui| {
                 for &i in sel.iter().take(40) {
                     let b = pose::bind_of_project(&proj, &objs, i);
-                    ui.horizontal(|ui| { ui.label(RichText::new(&objs[i].name).size(11.5)); button_row(ui, |ui| { ui.label(RichText::new(b.as_deref().unwrap_or("left out")).size(11.0).color(DIM)); }); });
+                    ui.horizontal(|ui| { ui.label(RichText::new(&objs[i].name).size(11.5)); ui.label(RichText::new(b.as_deref().unwrap_or("left out")).size(11.0).color(DIM)); });
                 }
                 if sel.len() > 40 { ui.label(RichText::new(format!("{} more", sel.len() - 40)).size(11.0).color(DIM)); }
             });

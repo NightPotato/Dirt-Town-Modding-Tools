@@ -280,7 +280,7 @@ void main(){
 
 pub struct Gl { gl: Arc<glow::Context>, prog: glow::Program, vao: glow::VertexArray, vbo: glow::Buffer, nverts: i32 }
 /// One frame of the 3D view. `models` (one matrix per part, in `ranges` order) poses the parts; None draws the model as modelled.
-pub struct Draw { pub vp: [f32; 16], pub light: V3, pub hi: Option<(usize, usize)>, pub hi_model: [f32; 16], pub upload: Option<Vec<f32>>, pub models: Option<Vec<[f32; 16]>>, pub ranges: Vec<(usize, usize)> }
+pub struct Draw { pub vp: [f32; 16], pub light: V3, pub hi: Vec<(usize, usize, [f32; 16])>, pub upload: Option<Vec<f32>>, pub models: Option<Vec<[f32; 16]>>, pub ranges: Vec<(usize, usize)> }
 
 impl Gl {
     pub fn new(gl: Arc<glow::Context>) -> Result<Gl, String> {
@@ -339,10 +339,10 @@ impl Gl {
                 },
                 None => { gl.uniform_matrix_4_f32_slice(um.as_ref(), false, &ident); gl.draw_arrays(glow::TRIANGLES, 0, self.nverts); }
             }
-            if let Some((first, count)) = d.hi {
-                gl.uniform_matrix_4_f32_slice(um.as_ref(), false, &d.hi_model);
+            for (first, count, model) in &d.hi {
+                gl.uniform_matrix_4_f32_slice(um.as_ref(), false, model);
                 gl.uniform_1_f32(gl.get_uniform_location(self.prog, "uMix").as_ref(), 0.55);
-                gl.draw_arrays(glow::TRIANGLES, first as i32, count as i32);
+                gl.draw_arrays(glow::TRIANGLES, *first as i32, *count as i32);
             }
             gl.bind_vertex_array(None);
             gl.use_program(None);

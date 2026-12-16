@@ -84,6 +84,7 @@ struct App {
     shape_sel: Option<(usize, usize)>,
     shape_mode: usize,
     shape_drag: Option<shapes::Drag>,
+    marquee: Option<(egui::Pos2, egui::Pos2)>,
     driver_open: bool,
     driver_notes: Vec<String>,
     upd: updates::State,
@@ -158,7 +159,7 @@ impl App {
         }
         let st = Arc::new(Mutex::new(crate::new_state()));
         let state = call(&st, Method::Get, "/api/state", &Value::Null).unwrap_or(Value::Null);
-        App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, msel: Default::default(), notes: vec![], shape_sel: None, shape_mode: 0, shape_drag: None, driver_open: false, driver_notes: vec![], upd: updates::State::default(), pending_version: String::new(), show_left: true, show_right: true, show_left_out: false, auto_dlg: None, conv_open: false, new_item: None, confirm: None, open_mode: dialogs::OpenMode::Normal, doc_dirty: HashMap::new(), new_vehicle: None, library_open: false, out_open: HashSet::new(), out_closed: HashSet::new(), out_init: String::new(), out_reveal: None, new_body: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: true,
+        App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, msel: Default::default(), notes: vec![], shape_sel: None, shape_mode: 0, shape_drag: None, marquee: None, driver_open: false, driver_notes: vec![], upd: updates::State::default(), pending_version: String::new(), show_left: true, show_right: true, show_left_out: false, auto_dlg: None, conv_open: false, new_item: None, confirm: None, open_mode: dialogs::OpenMode::Normal, doc_dirty: HashMap::new(), new_vehicle: None, library_open: false, out_open: HashSet::new(), out_closed: HashSet::new(), out_init: String::new(), out_reveal: None, new_body: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: true,
               dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), aud: audio::State::new(), ctl_open: false, ctl_cap: None, ctl_auto: true, scripts_open: false, script_cur: None, script_disk: HashMap::new(), stat_closed: Default::default(), sound_cache: None, posed_mats: vec![], right_w: 0.0, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
     }
 
@@ -1314,6 +1315,8 @@ impl App {
                 let (o, d) = self.cam.ray(p, rect);
                 if let Some(t0) = overlays::closest_on_axis(o, d, m.at, overlays::AXES[ax]) { self.gz = Some(Gz { table: m.table, index: m.index, axis: ax, start: m.at, t0 }); }
             }
+            // Shift-drag on empty space draws a selection rectangle
+            if self.shape_drag.is_none() && self.jh.is_none() && self.gz.is_none() && ui.input(|i| i.modifiers.shift) { self.marquee = origin.map(|o| (o, o)); }
         }
         if let Some(d) = self.shape_drag.clone() {
             if resp.dragged_by(egui::PointerButton::Primary) || resp.drag_stopped() {
@@ -1329,6 +1332,24 @@ impl App {
         } else if let Some(g) = self.gz.clone() {
             if resp.dragged_by(egui::PointerButton::Primary) || resp.drag_stopped() { if let Some(p) = ui.input(|i| i.pointer.latest_pos()) { let snap = ui.input(|i| i.modifiers.shift); self.drag_gizmo(&g, p, rect, snap); } }
             if resp.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) { self.gz = None; }
+        } else if let Some((a, _)) = self.marquee {
+            if let Some(p) = ui.input(|i| i.pointer.latest_pos()) { self.marquee = Some((a, p)); }
+            if resp.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) {
+                let (a, b) = self.marquee.take().unwrap_or((a, a));
+                let r = egui::Rect::from_two_pos(a, b);
+                if r.width() > 4.0 || r.height() > 4.0 {
+                    let inside: Vec<usize> = (0..self.scene.objects.len()).filter(|i| !self.scene.hidden.contains(i) && !self.scene.excluded.contains(i) && self.scene.objects[*i].count > 0).filter(|&i| {
+                        let o = &self.scene.objects[i];
+                        let c = [0, 1, 2].map(|k| (o.bbox[0][k] + o.bbox[1][k]) / 2.0);
+                        let c = obj_m.get(i).map_or(c, |m| pose::point(m, c));
+                        self.cam.project(c, rect).map_or(false, |p| r.contains(p))
+                    }).collect();
+                    if ui.input(|i| i.modifiers.command || i.modifiers.ctrl) { let mut all = self.selection(); for i in inside { if !all.contains(&i) { all.push(i); } } self.msel = all.iter().copied().collect(); self.sel = all.last().copied(); }
+                    else { self.msel = inside.iter().copied().collect(); self.sel = inside.last().copied(); }
+                    self.prop_row = None; self.shape_sel = None;
+                    self.say(format!("{} part{} selected.", self.msel.len(), if self.msel.len() == 1 { "" } else { "s" }), false);
+                }
+            }
         } else if resp.dragged_by(egui::PointerButton::Primary) { let d = resp.drag_delta(); self.cam.orbit(d.x, d.y); }
         if resp.dragged_by(egui::PointerButton::Secondary) || resp.dragged_by(egui::PointerButton::Middle) { let d = resp.drag_delta(); self.cam.pan(d.x, d.y, rect.height()); }
         if resp.hovered() {
@@ -1360,8 +1381,8 @@ impl App {
         let (f, r, u) = self.cam.basis();
         let light = viewport::add(viewport::sub(viewport::mul(r, 0.5), f), viewport::mul(u, 0.9));
         let upload = if self.uploaded != self.scene.generation { self.uploaded = self.scene.generation; Some(self.scene.soup.clone()) } else { None };
-        let hi = self.sel.and_then(|i| self.scene.objects.get(i)).map(|o| (o.first, o.count));
-        painter.add(viewport::callback(rect, self.gl.clone(), viewport::Draw { vp: self.cam.view_proj(rect.width() / rect.height().max(1.0)), light, hi, hi_model: self.sel.and_then(|i| obj_m.get(i).copied()).unwrap_or(pose::IDENT), upload, models: if lay { Some(obj_m.clone()) } else if !self.scene.hidden.is_empty() || !self.scene.excluded.is_empty() { Some(vec![pose::IDENT; self.scene.objects.len()]) } else { None }, ranges: self.scene.objects.iter().enumerate().map(|(i, o)| (o.first, if self.scene.hidden.contains(&i) || self.scene.excluded.contains(&i) { 0 } else { o.count })).collect() }));
+        let hi: Vec<(usize, usize, [f32; 16])> = self.selection().iter().filter_map(|&i| self.scene.objects.get(i).map(|o| (o.first, o.count, obj_m.get(i).copied().unwrap_or(pose::IDENT)))).collect();
+        painter.add(viewport::callback(rect, self.gl.clone(), viewport::Draw { vp: self.cam.view_proj(rect.width() / rect.height().max(1.0)), light, hi, upload, models: if lay { Some(obj_m.clone()) } else if !self.scene.hidden.is_empty() || !self.scene.excluded.is_empty() { Some(vec![pose::IDENT; self.scene.objects.len()]) } else { None }, ranges: self.scene.objects.iter().enumerate().map(|(i, o)| (o.first, if self.scene.hidden.contains(&i) || self.scene.excluded.contains(&i) { 0 } else { o.count })).collect() }));
         // ground grid and the axes through the origin
         let line = |a: viewport::V3, b: viewport::V3, c: Color32, w: f32| if let (Some(p), Some(q)) = (self.cam.project(a, rect), self.cam.project(b, rect)) { painter.line_segment([p, q], Stroke::new(w, c)); };
         if self.show.grid {
@@ -1376,6 +1397,7 @@ impl App {
         }
         { let cx = overlays::Cx { rig: &self.state["rig"], objs: if lay { &posed_objs } else { &self.scene.objects }, bodies: &body_m, posed, hl: hl.as_ref().map(|(t, i)| (t.as_str(), *i)), hot_handle: self.hot_handle };
           overlays::draw(&painter, &self.cam, rect, &self.project()["item"], &self.show, &cx); }
+        if let Some((a, b)) = self.marquee { let r = egui::Rect::from_two_pos(a, b); painter.rect_filled(r, 0.0, egui::Color32::from_rgba_unmultiplied(90, 167, 255, 36)); painter.rect_stroke(r, 0.0, Stroke::new(1.0, ACC), egui::StrokeKind::Inside); }
         if let Some(s) = &sel_shape {
             let hot = self.shape_drag.as_ref().map(|d| d.handle).or(hover_sh);
             shapes::draw(&painter, &self.cam, rect, s, self.shape_mode, hot);
