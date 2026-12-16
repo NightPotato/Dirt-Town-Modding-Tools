@@ -1,6 +1,5 @@
 //! The studio project: a JSON document (.dtproj) holding the source, the mod info, the part layout, the paint areas and the item itself.
 use serde_json::{json, Map, Value};
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::{blender, mesh, official, tomlw};

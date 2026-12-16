@@ -134,7 +134,6 @@ pub fn cleanup() { if let Ok(t) = target() { let _ = std::fs::remove_file(t.with
 /// Start the (new) program again with the same arguments and let this one go.
 pub fn restart() -> Result<(), String> {
     let exe = target()?; let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.iter().any(|a| a == "--serve") { return Err("this copy runs in a browser tab: start it again yourself".into()); }
     Command::new(&exe).args(&args).spawn().map_err(|e| format!("could not start {}: {}", exe.display(), e))?;
     std::thread::spawn(|| { std::thread::sleep(std::time::Duration::from_millis(400)); std::process::exit(0); });
     Ok(())
@@ -153,5 +152,85 @@ mod tests {
         assert_eq!(sha256(b""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
         assert_eq!(sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
         assert_eq!(sha256(&vec![b'a'; 1000]), "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3");
+    }
+}
+
+/// The whole update flow against a stand-in for GitHub on a local port: a newer release with a good checksum installs; a wrong checksum, a release with no
+/// checksum and one with no download for this computer are refused and leave the program as it was. (Replaces the old shell test; needs `curl`.)
+#[cfg(test)]
+mod flow_tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::Mutex;
+
+    static ENV: Mutex<()> = Mutex::new(());
+
+    /// Serve `/latest` (a release answer) and `/dl/<asset>` (the bytes) until the process ends; returns the port.
+    fn mock(tag: &str, mode: &'static str, bytes: Vec<u8>) -> u16 {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let (tag, asset) = (tag.to_string(), want_asset());
+        let hex = sha256(&bytes);
+        std::thread::spawn(move || {
+            for s in l.incoming().flatten() {
+                let (mut s, bytes, tag, asset, hex) = (s, bytes.clone(), tag.clone(), asset.clone(), hex.clone());
+                std::thread::spawn(move || {
+                    let mut buf = [0u8; 2048];
+                    let n = s.read(&mut buf).unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let path = req.split_whitespace().nth(1).unwrap_or("").to_string();
+                    let base = format!("http://127.0.0.1:{}", port);
+                    let (code, ctype, body): (u16, &str, Vec<u8>) = if path == "/latest" {
+                        let mut a = serde_json::json!({"name": asset, "browser_download_url": format!("{}/dl/{}", base, asset), "size": bytes.len()});
+                        if mode == "digest" { a["digest"] = serde_json::json!(format!("sha256:{}", hex)); }
+                        if mode == "baddigest" { a["digest"] = serde_json::json!(format!("sha256:{}", "0".repeat(64))); }
+                        let assets = if mode == "noasset" { serde_json::json!([]) } else { serde_json::json!([a]) };
+                        (200, "application/json", serde_json::to_vec(&serde_json::json!({"tag_name": tag, "body": "## What's new\n- test", "html_url": format!("{}/release", base), "assets": assets})).unwrap())
+                    } else if path == format!("/dl/{}", asset) { (200, "application/octet-stream", bytes) } else { (404, "text/plain", b"no".to_vec()) };
+                    let _ = write!(s, "HTTP/1.1 {} X\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", code, ctype, body.len());
+                    let _ = s.write_all(&body);
+                });
+            }
+        });
+        port
+    }
+
+    /// Run the flow: (what a check saw, the install's answer, the target file's content afterwards).
+    fn run(mode: &'static str, tag: &str) -> (Option<Release>, Result<String, String>, Vec<u8>) {
+        let dir = std::env::temp_dir().join(format!("dt-update-test-{}-{}", std::process::id(), mode));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("program");
+        std::fs::write(&target, b"the old program").unwrap();
+        let mut new = b"#!/bin/sh\necho updated\n".to_vec(); new.extend((0..4096u32).map(|i| (i % 251) as u8));
+        let port = mock(tag, mode, new);
+        std::env::set_var("DT_UPDATE_URL", format!("http://127.0.0.1:{}/latest", port));
+        std::env::set_var("DT_UPDATE_TARGET", &target);
+        let rel = fetch().unwrap();
+        with(|i| i.release = rel.clone());
+        let r = install();
+        (rel, r, std::fs::read(&target).unwrap())
+    }
+
+    #[test]
+    fn a_newer_release_installs_only_with_a_matching_checksum() {
+        if Command::new("curl").arg("--version").output().is_err() { eprintln!("no curl: skipped"); return; }
+        let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let (rel, r, after) = run("digest", "v99.0.0");
+        assert_eq!(rel.as_ref().map(|r| r.version.as_str()), Some("99.0.0"));
+        assert_eq!(rel.unwrap().notes.lines().next(), Some("## What's new"));
+        assert_eq!(r.as_deref(), Ok("99.0.0"));
+        assert!(after.starts_with(b"#!/bin/sh"), "the program was replaced");
+        let (_, r, after) = run("baddigest", "v99.0.0");
+        assert!(r.unwrap_err().contains("checksum does not match"), "a wrong checksum is refused");
+        assert_eq!(after, b"the old program", "and nothing was installed");
+        let (_, r, after) = run("nochecksum", "v99.0.0");
+        assert!(r.unwrap_err().contains("no SHA-256 checksum"), "no published checksum, no install");
+        assert_eq!(after, b"the old program");
+        let (rel, r, _) = run("noasset", "v99.0.0");
+        assert!(rel.is_some());
+        assert!(r.unwrap_err().contains("has no"), "a release without this computer's download is only announced");
+        let (rel, _, _) = run("digest", "v0.0.1");
+        assert!(rel.is_none(), "a release that is not newer is not offered");
     }
 }

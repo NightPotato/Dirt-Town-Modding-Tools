@@ -3,14 +3,12 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use tiny_http::{Header, Method, Request, Response, Server};
+/// How the program calls its own JSON API (`handle`): a read or a write.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Method { Get, Post }
 
-use crate::{update, audio, auto, blender, check, mesh, official, project, settings};
+use crate::{update, audio, auto, blender, check, official, project, settings};
 
-const INDEX: &str = include_str!("../web/index.html");
-const APP_JS: &str = include_str!("../web/app.js");
-const APP_CSS: &str = include_str!("../web/app.css");
-const THREE: &str = include_str!("../web/vendor/three.module.min.js");
 const SCHEMA: &str = include_str!("../schema.json");
 
 pub struct State {
@@ -528,49 +526,6 @@ fn pct(s: &str) -> String {
         }
     }
     String::from_utf8_lossy(&o).to_string()
-}
-
-fn ctype(t: &str) -> Header { Header::from_bytes("Content-Type", t).unwrap() }
-
-pub fn serve(state: State, port: u16, token: String, on_ready: impl FnOnce(String)) -> Result<(), String> {
-    let server = Server::http(format!("127.0.0.1:{}", port)).map_err(|e| format!("could not listen on port {}: {}", port, e))?;
-    let addr = server.server_addr().to_ip().map(|a| a.port()).unwrap_or(port);
-    on_ready(format!("http://127.0.0.1:{}/", addr));
-    let st = Mutex::new(state);
-    let st = std::sync::Arc::new(st);
-    for req in server.incoming_requests() {
-        let st = st.clone();
-        let token = token.clone();
-        std::thread::spawn(move || respond(&st, &token, req, addr));
-    }
-    Ok(())
-}
-
-fn respond(st: &Mutex<State>, token: &str, mut req: Request, port: u16) {
-    let host_ok = req.headers().iter().find(|h| h.field.equiv("Host")).map(|h| { let v = h.value.as_str(); v == format!("127.0.0.1:{}", port) || v == format!("localhost:{}", port) }).unwrap_or(false);
-    let url = req.url().to_string();
-    let path = url.split('?').next().unwrap_or("").to_string();
-    let reply: Reply = if !host_ok { (403, "text/plain", b"bad host".to_vec()) }
-    else if path.starts_with("/api/") {
-        let tok_ok = req.headers().iter().find(|h| h.field.equiv("X-DT-Token")).map(|h| h.value.as_str() == token).unwrap_or(false);
-        if !tok_ok { (403, "text/plain", b"bad token".to_vec()) } else {
-            let mut body = vec![];
-            let _ = req.as_reader().read_to_end(&mut body);
-            let m = req.method().clone();
-            handle(st, &m, &url, &body)
-        }
-    } else {
-        match path.as_str() {
-            "/" | "/index.html" => (200, "text/html; charset=utf-8", INDEX.replace("__DT_TOKEN__", token).into_bytes()),
-            "/app.js" => (200, "text/javascript; charset=utf-8", APP_JS.as_bytes().to_vec()),
-            "/app.css" => (200, "text/css; charset=utf-8", APP_CSS.as_bytes().to_vec()),
-            "/vendor/three.module.min.js" => (200, "text/javascript; charset=utf-8", THREE.as_bytes().to_vec()),
-            _ => (404, "text/plain", b"not found".to_vec()),
-        }
-    };
-    let _ = mesh::MAX_BYTES;
-    let resp = Response::from_data(reply.2).with_status_code(reply.0).with_header(ctype(reply.1)).with_header(Header::from_bytes("Cache-Control", "no-store").unwrap());
-    let _ = req.respond(resp);
 }
 
 pub fn open_initial(st: &mut State, f: &str) -> Result<(), String> { open_path(st, f, None, "staging2").map(|_| ()) }

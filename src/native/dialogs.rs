@@ -5,7 +5,7 @@ use super::ui::*;
 use super::{call, App, JobKind};
 use eframe::egui::{self, Align, Layout, RichText, Sense};
 use serde_json::{json, Value};
-use tiny_http::Method;
+use crate::server::Method;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind { Open, SaveAs, ExportDir, Wav }

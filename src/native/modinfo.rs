@@ -5,7 +5,7 @@ use super::ui::*;
 use super::{outliner, App, JobKind};
 use eframe::egui::{self, RichText, Sense};
 use serde_json::{json, Value};
-use tiny_http::Method;
+use crate::server::Method;
 
 pub struct AutoDlg { pub templates: Vec<(String, String, String)>, pub suggested: String, pub pick: String }
 pub struct NewItem { pub name: String, pub leave_out: bool, pub attachment: bool, pub names: Vec<String> }

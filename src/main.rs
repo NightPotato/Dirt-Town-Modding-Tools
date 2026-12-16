@@ -8,14 +8,7 @@ use serde_json::Value;
 use std::path::PathBuf;
 
 fn usage() {
-    println!("Dirt Town Mod Suite {}\n\nusage:\n  dt-studio [FILE]                               open the desktop editor (FILE: .blend, .dtproj or a mod folder)\n  dt-studio --serve [FILE] [--port N] [--no-browser]   same editor in your browser instead of a window\n  dt-studio check <mod folder>                   check an installed/exported mod against the game's rules\n  dt-studio export <project.dtproj> <out folder> write the mod folder without the editor\n  dt-studio blender                              show the Blender that will be used\n  dt-studio mcp                                  serve the checker and schema to AI agents over MCP (stdio)", env!("CARGO_PKG_VERSION"));
-}
-
-fn open_browser(url: &str) {
-    let r = if cfg!(windows) { std::process::Command::new("cmd").args(["/C", "start", "", url]).spawn() }
-        else if cfg!(target_os = "macos") { std::process::Command::new("open").arg(url).spawn() }
-        else { std::process::Command::new("xdg-open").arg(url).spawn() };
-    if r.is_err() { println!("Open {} in your browser.", url); }
+    println!("Dirt Town Mod Suite {}\n\nusage:\n  dt-studio [FILE]                               open the desktop editor (FILE: .blend, .dtproj or a mod folder)\n  dt-studio check <mod folder>                   check an installed/exported mod against the game's rules\n  dt-studio export <project.dtproj> <out folder> write the mod folder without the editor\n  dt-studio blender                              show the Blender that will be used\n  dt-studio mcp                                  serve the checker and schema to AI agents over MCP (stdio)", env!("CARGO_PKG_VERSION"));
 }
 
 pub fn new_state() -> server::State {
@@ -76,45 +69,29 @@ fn main() {
         }
         _ => {}
     }
-    let mut port = 0u16;
-    let mut browser = true;
     let mut file: Option<String> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
-            "--port" => { i += 1; port = args.get(i).and_then(|s| s.parse().ok()).unwrap_or(0); }
-            "--no-browser" => browser = false,
-            "--serve" => {}
             "--native" => {} // the window is the default; the flag is kept so old launchers still work
             a if !a.starts_with('-') => file = Some(a.to_string()),
             _ => return usage(),
         }
         i += 1;
     }
-    let token: String = {
-        use std::collections::hash_map::RandomState;
-        use std::hash::{BuildHasher, Hasher};
-        (0..4).map(|_| { let mut h = RandomState::new().build_hasher(); h.write_u64(std::process::id() as u64); format!("{:016x}", h.finish()) }).collect()
-    };
-    // the window (egui) unless the browser mode was asked for; a build without the window is the command line plus `--serve`
+    // the window (egui); a build without it (--no-default-features) is the command line only
     #[cfg(feature = "native")]
-    if !args.iter().any(|a| a == "--serve") {
+    {
         if let Err(e) = native::run(file) { eprintln!("{}", e); std::process::exit(1); }
         return;
     }
-    let mut st = new_state();
-    if let Some(f) = file {
-        // opened lazily by the first state request would hide errors; do it now and say what happened
-        match server_open(&mut st, &f) { Ok(()) => {}, Err(e) => eprintln!("{}", e) }
+    #[cfg(not(feature = "native"))]
+    {
+        let _ = file;
+        eprintln!("this build has no window: it runs the commands below.\n");
+        usage();
+        std::process::exit(2);
     }
-    let url_token = token.clone();
-    let r = server::serve(st, port, token, move |url| {
-        let full = format!("{}", url);
-        println!("Dirt Town Mod Suite is running at {}\nPress Ctrl+C to stop.", full);
-        let _ = &url_token;
-        if browser { open_browser(&full); }
-    });
-    if let Err(e) = r { eprintln!("{}", e); std::process::exit(1); }
 }
 
 /// Write the mod folder for a saved project: (passed, the export log). Prints nothing (the MCP server shares it).
@@ -129,4 +106,3 @@ pub fn cli_export(pf: &str, out: &str) -> Result<(bool, Vec<String>), String> {
     Ok((ok, log))
 }
 
-fn server_open(st: &mut server::State, f: &str) -> Result<(), String> { server::open_initial(st, f) }

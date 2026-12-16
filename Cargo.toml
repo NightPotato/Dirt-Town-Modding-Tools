@@ -15,7 +15,6 @@ native = ["dep:eframe", "dep:gilrs"]
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 toml = { version = "0.8", features = ["preserve_order"] }
-tiny_http = "0.12"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 eframe = { version = "0.38.0", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"], optional = true }
 # gamepads, joysticks and wheels for the Controls window (reads the devices; on Linux it needs libudev to build)

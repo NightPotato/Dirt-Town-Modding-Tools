@@ -33,7 +33,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 use theme::*;
-use tiny_http::Method;
+use crate::server::Method;
 use ui::*;
 use viewport::{Camera, Scene, SharedGl};
 
@@ -1026,12 +1026,15 @@ impl App {
                 if !self.script_find.is_empty() { let n = scripts::count_matches(&text, &self.script_find); ui.label(RichText::new(if n == 0 { "no match".to_string() } else { format!("{} match{}", n, if n == 1 { "" } else { "es" }) }).size(11.0).color(if n == 0 { ERR } else { DIM })); }
             });
             ui.add_space(2.0);
+            // the editor fills the window: as many rows as fit below the find bar
+            let row_h = ui.fonts_mut(|f| f.row_height(&egui::FontId::monospace(12.5)));
+            let rows = ((ui.available_height() - 8.0) / row_h).floor().max(12.0) as usize;
             egui::ScrollArea::both().id_salt("scriptbody").auto_shrink([false, false]).show(ui, |ui| {
                 ui.horizontal_top(|ui| {
-                    // the line numbers: one per line, in the editor's own font so they stay level with it
+                    // the line numbers: one per line, in the editor's own font, starting as low as its first line (its frame is 3 px thick)
                     let lines = text.split('\n').count().max(1);
                     let nums: String = (1..=lines).map(|n| n.to_string()).collect::<Vec<_>>().join("\n");
-                    ui.allocate_ui_with_layout(egui::vec2(34.0, 0.0), Layout::top_down(Align::Max), |ui| { ui.add(egui::Label::new(RichText::new(nums).font(egui::FontId::monospace(12.5)).color(DIM)).wrap_mode(egui::TextWrapMode::Extend)); });
+                    ui.allocate_ui_with_layout(egui::vec2(34.0, 0.0), Layout::top_down(Align::Max), |ui| { ui.add_space(3.0); ui.add(egui::Label::new(RichText::new(nums).font(egui::FontId::monospace(12.5)).color(DIM)).wrap_mode(egui::TextWrapMode::Extend)); });
                     let mut lay = |ui: &egui::Ui, t: &dyn egui::TextBuffer, _w: f32| luau::layouter(ui, t, f32::INFINITY);
                     // Enter keeps the line's indent, and goes one level in after a block opens: taken before the editor sees the key, so it works however fast it is typed
                     if ui.ctx().memory(|m| m.has_focus(edit_id)) {
@@ -1051,7 +1054,7 @@ impl App {
                             }
                         }
                     }
-                    let out = egui::TextEdit::multiline(&mut text).id(edit_id).code_editor().desired_width(f32::INFINITY).desired_rows(26).layouter(&mut lay).show(ui);
+                    let out = egui::TextEdit::multiline(&mut text).id(edit_id).code_editor().desired_width(f32::INFINITY).desired_rows(rows.max(lines)).layouter(&mut lay).show(ui);
                     if out.response.changed() { changed_text = true; }
                     if let Some(fwd) = find_go.take() {
                         // from the last match, else from where the cursor is

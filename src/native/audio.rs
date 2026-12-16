@@ -212,7 +212,7 @@ use eframe::egui::{self, RichText};
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
-use tiny_http::Method;
+use crate::server::Method;
 
 /// What a picked WAV is for.
 #[derive(Clone, Debug)]

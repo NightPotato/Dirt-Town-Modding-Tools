@@ -6,7 +6,7 @@ use super::{App, JobKind};
 use eframe::egui::{self, RichText};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
-use tiny_http::Method;
+use crate::server::Method;
 
 #[derive(Default)]
 pub enum Stage {
