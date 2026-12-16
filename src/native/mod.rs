@@ -870,11 +870,23 @@ impl App {
     /// The Pose tab: a slider per joint axis. Nothing here is saved; it only shows how the machine moves.
     fn pose_tab(&mut self, ui: &mut egui::Ui) {
         let item = self.project()["item"].clone();
-        let axes = pose::pose_axes(&item);
+        let mut axes = pose::pose_axes(&item);
+        // "Picked only": with parts picked, just the joints that move the bodies those parts ride
+        let only_id = egui::Id::new("pose-picked-only");
+        let picked_only: bool = ui.data(|d| d.get_temp(only_id)).unwrap_or(false);
+        let sel = self.selection();
+        if picked_only && !sel.is_empty() {
+            let (proj, objs) = (self.project().clone(), self.scene.objects.clone());
+            let rm = pose::rig_map(&proj, &self.state["rig"], &objs);
+            let bodies: std::collections::HashSet<String> = sel.iter().filter_map(|&i| pose::bind_of_project(&proj, &rm, &objs, i)).collect();
+            let joints: std::collections::HashSet<String> = item["joint"].as_array().into_iter().flatten().filter(|j| j["child"].as_str().map_or(false, |c| bodies.contains(c))).filter_map(|j| j["name"].as_str().map(String::from)).collect();
+            axes.retain(|a| a.key.starts_with("susp.") || joints.contains(&a.joint));
+        }
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             ui.add_space(8.0);
             ui.checkbox(&mut self.sim_on, "Simulate").on_hover_text("Drive the machine from the keyboard with its controls' keys: each ram moves its joint at its own rate (no physics, no scripts). Experimental.");
+            { let mut on = picked_only; if ui.checkbox(&mut on, "Picked only").on_hover_text("With parts picked, show only the joints that move the bodies they ride").changed() { ui.data_mut(|d| d.insert_temp(only_id, on)); } }
             if ui.add_enabled(pose::is_posed(&self.pose), egui::Button::new("Rest pose").small()).on_hover_text("Put every joint back to 0").clicked() { self.pose.clear(); }
             ui.label(RichText::new(if axes.is_empty() { "no joints yet" } else { "drag a slider to swing a joint" }).size(11.0).color(DIM));
         });
