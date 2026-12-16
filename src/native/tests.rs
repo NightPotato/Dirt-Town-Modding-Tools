@@ -636,3 +636,15 @@ fn rescene_after_the_pins_go_back_puts_the_part_back() {
     super::call(&st, super::Method::Post, "/api/rescene", &json!({})).unwrap();
     assert!((origin_of(&st)[0] - before[0]).abs() < 1e-3, "back where it was");
 }
+
+#[test]
+fn a_pick_mode_takes_only_its_own_kind_of_marker() {
+    let m = super::mode_takes_marker_for_tests;
+    assert!(m(0, "hose") && m(0, "joint") && m(0, "seat"));
+    assert!(m(5, "hose") && m(5, "hose_to") && !m(5, "joint"));
+    assert!(m(3, "joint") && !m(3, "plane"));
+    assert!(m(6, "plane") && !m(6, "hose"));
+    assert!(m(4, "pin") && !m(4, "joint"));
+    assert!(m(7, "seat") && m(7, "recovery") && !m(7, "joint") && !m(7, "hose"));
+    assert!(!m(1, "joint") && !m(2, "hose"), "parts and shapes modes take no markers");
+}

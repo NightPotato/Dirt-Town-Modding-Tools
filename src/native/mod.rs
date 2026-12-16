@@ -93,6 +93,8 @@ struct App {
     last_color_mode: usize,
     shape_sel: Option<(usize, usize)>,
     shape_mode: usize,
+    /// Index into `PICK_MODES`.
+    pick_mode: usize,
     shape_drag: Option<shapes::Drag>,
     /// Shapes picked (Ctrl+click) along with the main one, and where each stood when a drag began.
     shape_extra: Vec<(usize, usize)>,
@@ -172,6 +174,22 @@ fn stay_open_menu(ui: &mut egui::Ui, label: egui::WidgetText, content: impl FnOn
     egui::containers::menu::MenuButton::new(label).config(cfg).ui(ui, content);
 }
 
+/// What a click in the view may pick: everything (the default), or one kind of thing, so a hose, a joint or a plane can be grabbed without the model or a shape in the way.
+const PICK_MODES: [&str; 8] = ["Everything", "Parts", "Shapes", "Joints", "Rams", "Hoses", "Planes", "Points"];
+
+/// Whether pick mode `mode` takes a marker of that table.
+fn mode_takes_marker(mode: usize, table: &str) -> bool {
+    match mode {
+        0 => true,
+        3 => table == "joint",
+        4 => table == "pin",
+        5 => table == "hose" || table == "hose_to",
+        6 => table == "plane",
+        7 => !matches!(table, "joint" | "pin" | "hose" | "hose_to" | "plane"),
+        _ => false,
+    }
+}
+
 const RIGHT_TABS: [&str; 3] = ["Properties", "Mod Info", "Export"];
 
 impl App {
@@ -183,7 +201,7 @@ impl App {
         let st = Arc::new(Mutex::new(crate::new_state()));
         let state = call(&st, Method::Get, "/api/state", &Value::Null).unwrap_or(Value::Null);
         let lay = crate::settings::Layout::load();
-        App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, msel: Default::default(), notes: vec![], pads: pads::Pads::new(), pads_key: None, script_find: String::new(), script_hit: None, color_mode: 0, last_color_mode: 0, shape_sel: None, shape_mode: 0, shape_drag: None, shape_extra: vec![], shape_extra0: vec![], marquee: None, driver_open: false, driver_notes: vec![], upd: updates::State::default(), pending_version: String::new(), show_left: lay.left, show_right: lay.right, show_left_out: false, auto_dlg: None, conv_open: false, new_item: None, confirm: None, open_mode: dialogs::OpenMode::Normal, doc_dirty: HashMap::new(), new_vehicle: None, library_open: false, out_open: HashSet::new(), out_closed: HashSet::new(), out_init: String::new(), out_reveal: None, new_body: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: lay.dock,
+        App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, msel: Default::default(), notes: vec![], pads: pads::Pads::new(), pads_key: None, script_find: String::new(), script_hit: None, color_mode: 0, last_color_mode: 0, shape_sel: None, shape_mode: 0, shape_drag: None, pick_mode: 0, shape_extra: vec![], shape_extra0: vec![], marquee: None, driver_open: false, driver_notes: vec![], upd: updates::State::default(), pending_version: String::new(), show_left: lay.left, show_right: lay.right, show_left_out: false, auto_dlg: None, conv_open: false, new_item: None, confirm: None, open_mode: dialogs::OpenMode::Normal, doc_dirty: HashMap::new(), new_vehicle: None, library_open: false, out_open: HashSet::new(), out_closed: HashSet::new(), out_init: String::new(), out_reveal: None, new_body: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: lay.dock,
               dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), sim_on: false, aud: audio::State::new(), ctl_open: false, ctl_cap: None, ctl_auto: true, scripts_open: false, script_cur: None, script_disk: HashMap::new(), stat_closed: Default::default(), sound_cache: None, posed_mats: vec![], right_w: lay.right_w, left_w: lay.left_w, dock_h: lay.dock_h, layout_saved: lay, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
     }
 
@@ -1764,12 +1782,13 @@ impl App {
         if resp.clicked() {
             if let Some(p) = resp.interact_pointer_pos() {
                 if let Some(req) = self.pick.take() { self.apply_pick(req, p, rect); }
-                else if let Some((b, si)) = (if posed || !self.show.boxes { None } else { self.prop_row.as_ref().filter(|(t, _)| t == "body").map(|(_, b)| *b).and_then(|b| shapes::shape_at(&self.project()["item"], b, &self.cam, rect, p, 7.0)) }) { self.shape_sel = Some((b, si)); }
-                else if let Some(m) = overlays::marker_at(&self.marker_list().into_iter().filter(|m| !posed || m.table.starts_with("hose")).collect::<Vec<_>>(), &self.cam, rect, p, 14.0)  { self.select_marker(&ctx, m); }
-                else if let Some(ji) = (if self.show.rams && !posed { overlays::arc_hit(&self.project()["item"], &self.cam, rect, p, 8.0) } else { None }) { self.select_marker(&ctx, overlays::Marker { table: "joint", index: ji, at: [0.0; 3] }); }
-                else if let Some((b, si)) = (if posed || !self.show.boxes || ui.input(|i| i.modifiers.alt) { None } else { shapes::shape_at(&self.project()["item"], usize::MAX, &self.cam, rect, p, 7.0) }) { if ui.input(|i| i.modifiers.command) && self.shape_sel.is_some() && self.shape_sel != Some((b, si)) {
+                else if let Some((b, si)) = (if posed || !self.show.boxes || !matches!(self.pick_mode, 0 | 2) { None } else { self.prop_row.as_ref().filter(|(t, _)| t == "body").map(|(_, b)| *b).and_then(|b| shapes::shape_at(&self.project()["item"], b, &self.cam, rect, p, 7.0)) }) { self.shape_sel = Some((b, si)); }
+                else if let Some(m) = overlays::marker_at(&self.marker_list().into_iter().filter(|m| (!posed || m.table.starts_with("hose")) && mode_takes_marker(self.pick_mode, m.table)).collect::<Vec<_>>(), &self.cam, rect, p, 14.0)  { self.select_marker(&ctx, m); }
+                else if let Some(ji) = (if self.show.rams && !posed && matches!(self.pick_mode, 0 | 3 | 4) { overlays::arc_hit(&self.project()["item"], &self.cam, rect, p, 8.0) } else { None }) { self.select_marker(&ctx, overlays::Marker { table: "joint", index: ji, at: [0.0; 3] }); }
+                else if let Some((b, si)) = (if posed || !self.show.boxes || !matches!(self.pick_mode, 0 | 2) || ui.input(|i| i.modifiers.alt) { None } else { shapes::shape_at(&self.project()["item"], usize::MAX, &self.cam, rect, p, 7.0) }) { if ui.input(|i| i.modifiers.command) && self.shape_sel.is_some() && self.shape_sel != Some((b, si)) {
                     if let Some(k) = self.shape_extra.iter().position(|e| *e == (b, si)) { self.shape_extra.remove(k); } else { self.shape_extra.push((b, si)); }
                 } else { self.shape_extra.clear(); self.sel = None; self.msel.clear(); self.prop_row = Some(("body".into(), b)); self.shape_sel = Some((b, si)); } }
+                else if !matches!(self.pick_mode, 0 | 1) { if !ui.input(|i| i.modifiers.command) { self.select_only(None); self.shape_sel = None; } }
                 else {
                     let (o, d) = self.cam.ray(p, rect);
                     let mut hit = self.scene.pick_hit_posed(o, d, if lay { Some(&obj_m) } else { None }).map(|h| h.obj);
@@ -1861,7 +1880,7 @@ impl App {
         }
         // the view bar, top right: camera presets, Frame, and the View menu with what the view shows
         // as wide as its buttons: each is its text plus 8 px of padding a side, 3 px apart, inside a 4 px margin
-        let bar_w = ["Front", "Back", "Side", "Top", "Cab", "Frame", "View"].iter().map(|t| painter.layout_no_wrap(t.to_string(), egui::FontId::proportional(11.5), FG).size().x + 16.0).sum::<f32>() + 3.0 * 6.0 + 8.0 + 6.0;
+        let bar_w = ["Front", "Back", "Side", "Top", "Cab", "Frame", "View"].iter().map(|t| painter.layout_no_wrap(t.to_string(), egui::FontId::proportional(11.5), FG).size().x + 16.0).sum::<f32>() + 3.0 * 6.0 + 8.0 + 6.0 + 108.0;
         let bar = egui::Rect::from_min_size(egui::pos2((rect.right() - bar_w - 8.0).max(rect.left() + 180.0), rect.top() + 6.0), egui::vec2(bar_w, 28.0));
         if bar.right() <= rect.right() {
             painter.rect_filled(bar, 6.0, BG2.gamma_multiply(0.86));
@@ -1870,6 +1889,9 @@ impl App {
                 ui.spacing_mut().item_spacing.x = 3.0;
                 ui.spacing_mut().button_padding = egui::vec2(8.0, 2.0);
                 ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+                egui::ComboBox::from_id_salt("pickmode").selected_text(RichText::new(format!("Pick: {}", PICK_MODES[self.pick_mode])).size(11.5)).width(100.0).show_ui(ui, |ui| {
+                    for (i, m) in PICK_MODES.iter().enumerate() { if ui.selectable_label(self.pick_mode == i, *m).clicked() { self.pick_mode = i; } }
+                }).response.on_hover_text("What a click in the view picks: everything, or only parts, shapes, joints, rams, hoses, planes or points");
                 for (name, yaw, pitch) in [("Front", 0.0f32, 0.15f32), ("Back", std::f32::consts::PI, 0.15), ("Side", std::f32::consts::FRAC_PI_2, 0.1), ("Top", 0.0, 1.5)] {
                     if ui.add(egui::Button::new(RichText::new(name).size(11.5))).on_hover_text(format!("{} view", name)).clicked() { self.cam.yaw = yaw; self.cam.pitch = pitch; if let Some(b) = self.scene.bounds { self.cam.frame(b, self.view_aspect); } }
                 }
@@ -1902,3 +1924,6 @@ impl App {
         ui.radio_value(&mut self.color_mode, 2, "By body").on_hover_text("Each part in the colour of the body it rides");
     }
 }
+
+#[cfg(test)]
+pub(crate) fn mode_takes_marker_for_tests(mode: usize, table: &str) -> bool { mode_takes_marker(mode, table) }
