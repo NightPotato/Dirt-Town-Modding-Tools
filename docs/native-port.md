@@ -51,9 +51,7 @@ Look: `src/native/theme.rs` holds the tokens of `web/app.css`; Inter is embedded
 - Form rows and overlays are linked: opening a row draws its overlay white, clicking an overlay opens its row (scrolled into view).
 
 ## Not done
-Graph editing (new connections, add a unit), Audio analysis/playback, Scripts and Controls windows, Export tab (right), per-body overlays (boxes, joints,
-rams, eyes), gizmos, marquee select, hide/isolate, pose preview and the rig/cylinder logic (still only in `web/app.js`), outliner bodies
-and drag-drop, templates (auto-setup), conversion report dialog, updater UI, release packaging (CI, AppImage), Windows run.
+See the "Native Porting" section of `todo.md` for the current list (new vehicle from .blend and part assignment, bodies and items in the outliner, Driver rigging, project library and tabs, updater UI, rotate and size gizmos, marquee select, release packaging).
 
 ## Notes
 - Edits to files in this checkout from a background session need `.claude/settings.json` `worktree.bgIsolation = none`.
