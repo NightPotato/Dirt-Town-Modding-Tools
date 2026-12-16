@@ -88,3 +88,25 @@ mod tests {
         assert!(id_of(&"a".repeat(100)).len() <= 48);
     }
 }
+
+/// A template as text again: its header lines, then its body (what `parse` reads back).
+pub fn to_text(t: &Template) -> String {
+    let mut s = format!("-- template: {}\n-- slot: {}\n", t.name, t.slot);
+    if !t.describe.is_empty() { s += &format!("-- describe: {}\n", t.describe); }
+    if !t.author.is_empty() { s += &format!("-- author: {}\n", t.author); }
+    for (n, d, h) in &t.params { s += &format!("-- param: {} = {}{}\n", n, d, if h.is_empty() { String::new() } else { format!(" | {}", h) }); }
+    for (n, [v, lo, hi], h) in &t.tune { s += &format!("-- tune: {} = {} {} {}{}\n", n, v, lo, hi, if h.is_empty() { String::new() } else { format!(" | {}", h) }); }
+    s + &t.body
+}
+
+#[cfg(test)]
+mod round_trip_tests {
+    use super::*;
+
+    #[test]
+    fn a_template_survives_being_written_out_and_read_back() {
+        let t = parse("-- template: Spin\n-- slot: step\n-- describe: d\n-- author: Sam\n-- param: a = x | the a\n-- param: b =  | \n-- tune: f = 1.5 0 2 | a figure\nlocal a = \"{{a}}\"\n", false).unwrap();
+        let back = parse(&to_text(&t), false).unwrap();
+        assert_eq!(back, t);
+    }
+}

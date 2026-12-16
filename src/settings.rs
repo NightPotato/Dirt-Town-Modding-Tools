@@ -17,6 +17,9 @@ pub struct Settings {
     #[serde(default)] pub undo_steps: Option<u32>,
     /// Panning the 3D view moves slower the closer the camera is to its target (on unless turned off); off pans at one steady speed.
     #[serde(default)] pub pan_by_distance: Option<bool>,
+    /// The template repository's address (`http://127.0.0.1:8787` when not set) and the token that lets this user upload to it.
+    #[serde(default)] pub repo_url: Option<String>,
+    #[serde(default)] pub repo_token: Option<String>,
 }
 
 /// Where your own script templates live: beside the settings.

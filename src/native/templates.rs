@@ -102,19 +102,59 @@ mod tests {
 
 /// The Script template window's state: which template, what was typed for each parameter, and the name for saving the open script.
 #[derive(Default)]
-pub struct Tpl { pub sel: usize, pub values: Vec<String>, pub save_name: String, pub list: Vec<Template> }
+pub struct Tpl { pub sel: usize, pub values: Vec<String>, pub save_name: String, pub list: Vec<Template>, pub online: Vec<crate::repo::Entry>, pub status: String, pub pending: Option<Pending> }
+
+/// A repository request running on its own thread; its answer lands here and the window picks it up.
+pub type Pending = std::sync::Arc<std::sync::Mutex<Option<Reply>>>;
+pub enum Reply { List(Result<Vec<crate::repo::Entry>, String>), Fetched(Result<String, String>), Uploaded(Result<String, String>) }
+
+fn ask(f: impl FnOnce() -> Reply + Send + 'static) -> Pending {
+    let p: Pending = Default::default();
+    let q = p.clone();
+    std::thread::spawn(move || { let r = f(); *q.lock().unwrap() = Some(r); });
+    p
+}
 
 impl super::App {
     pub(super) fn template_window(&mut self, ctx: &egui::Context) {
         let Some(mut st) = self.tpl.take() else { return };
+        let repo_url = self.state["settings"]["repoUrl"].as_str().unwrap_or("http://127.0.0.1:8787").to_string();
+        let repo_token = self.state["settings"]["repoToken"].as_str().unwrap_or("").to_string();
         let mut open = true;
         let (mut apply, mut save) = (false, false);
+        let (mut refresh, mut share, mut get): (bool, bool, Option<String>) = (false, false, None);
+        // an answer from the repository
+        let done = st.pending.as_ref().and_then(|p| p.lock().unwrap().take());
+        if let Some(r) = done {
+            st.pending = None;
+            match r {
+                Reply::List(Ok(l)) => { st.status = format!("{} template{} on {}", l.len(), if l.len() == 1 { "" } else { "s" }, repo_url); st.online = l; }
+                Reply::List(Err(e)) => { st.status = e; st.online.clear(); }
+                Reply::Fetched(Ok(text)) => match save_user(&text) { Ok(_) => { st.list = all(); st.status = "Added to your templates.".into(); } Err(e) => st.status = e },
+                Reply::Fetched(Err(e)) | Reply::Uploaded(Err(e)) => st.status = e,
+                Reply::Uploaded(Ok(id)) => st.status = format!("Shared as {}.", id),
+            }
+        }
+        if st.pending.is_some() { ctx.request_repaint_after(std::time::Duration::from_millis(100)); }
         egui::Window::new("Script templates").id(egui::Id::new("script-templates")).open(&mut open).collapsible(false).resizable(true).default_size([560.0, 420.0]).default_pos([430.0, 110.0]).show(ctx, |ui| {
             egui::ScrollArea::vertical().max_height(300.0).auto_shrink([false, true]).show(ui, |ui| ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {
                     ui.set_width(170.0);
                     for (i, t) in st.list.iter().enumerate() {
                         if ui.selectable_label(st.sel == i, format!("{}  ({}){}", t.name, t.slot, if t.builtin { "" } else { "  ·  yours" })).clicked() && st.sel != i { st.sel = i; st.values.clear(); }
+                    }
+                    ui.add_space(8.0);
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Online").strong());
+                        if ui.add_enabled(st.pending.is_none(), egui::Button::new("Refresh").small()).on_hover_text(format!("Ask {} for its templates", repo_url)).clicked() { refresh = true; }
+                    });
+                    if !st.status.is_empty() { ui.label(RichText::new(&st.status).size(10.5).color(DIM)); }
+                    for e in &st.online {
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.add_enabled(st.pending.is_none(), egui::Button::new("Add").small()).on_hover_text("Download it into your templates").clicked() { get = Some(e.id.clone()); }
+                            ui.label(RichText::new(format!("{} ({}){}", e.name, e.slot, if e.author.is_empty() { String::new() } else { format!(" by {}", e.author) })).size(11.5)).on_hover_text(&e.describe);
+                        });
                     }
                 });
                 ui.separator();
@@ -135,6 +175,7 @@ impl super::App {
                     }
                     ui.add_space(8.0);
                     if primary(ui, &format!("Use in the {} script", t.slot)).on_hover_text("Replaces that script's text (Ctrl+Z brings it back)").clicked() { apply = true; }
+                    if ui.add_enabled(st.pending.is_none() && !t.builtin, egui::Button::new("Share it online")).on_hover_text(if t.builtin { "The built-in templates are already everywhere" } else { "Upload it to the repository in Settings" }).clicked() { share = true; }
                 });
             }));
             ui.separator();
@@ -144,6 +185,11 @@ impl super::App {
             });
             ui.label(RichText::new(format!("Your templates are the .luau files in {} (the format is described in src/native/templates.rs).", crate::settings::templates_dir().display())).size(10.5).color(DIM));
         });
+        if refresh { let u = repo_url.clone(); st.status = "Asking…".into(); st.pending = Some(ask(move || Reply::List(crate::repo::list(&u)))); }
+        if let Some(id) = get { let u = repo_url.clone(); st.pending = Some(ask(move || Reply::Fetched(crate::repo::fetch(&u, &id)))); st.status = "Downloading…".into(); }
+        if share {
+            if let Some(t) = st.list.get(st.sel).cloned() { let (u, tok, text) = (repo_url.clone(), repo_token.clone(), crate::snippets::to_text(&t)); st.pending = Some(ask(move || Reply::Uploaded(crate::repo::upload(&u, Some(&tok), &text)))); st.status = "Uploading…".into(); }
+        }
         if apply {
             if let Some(t) = st.list.get(st.sel).cloned() {
                 let vals: Vec<(String, String)> = t.params.iter().zip(st.values.iter()).map(|((n, _, _), v)| (n.clone(), v.clone())).collect();

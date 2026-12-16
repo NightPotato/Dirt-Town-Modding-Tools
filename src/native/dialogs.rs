@@ -155,6 +155,8 @@ impl App {
         let id = egui::Id::new("settings-fields");
         let mut blender: String = ctx.data_mut(|d| d.get_temp::<String>(id.with("b"))).unwrap_or_else(|| s["blender"].as_str().unwrap_or("").to_string());
         let mut tools: String = ctx.data_mut(|d| d.get_temp::<String>(id.with("t"))).unwrap_or_else(|| s["officialTools"].as_str().unwrap_or("").to_string());
+        let mut repo_url: String = ctx.data_mut(|d| d.get_temp::<String>(id.with("ru"))).unwrap_or_else(|| s["repoUrl"].as_str().unwrap_or("").to_string());
+        let mut repo_token: String = ctx.data_mut(|d| d.get_temp::<String>(id.with("rt"))).unwrap_or_else(|| s["repoToken"].as_str().unwrap_or("").to_string());
         egui::Window::new("Settings").open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
             ui.set_width(430.0);
             section_label(ui, "Programs");
@@ -163,6 +165,12 @@ impl App {
             ui.label(RichText::new("The developers' mod tools folder (blank: look for it)").size(11.5).color(DIM));
             ui.add(egui::TextEdit::singleline(&mut tools).desired_width(f32::INFINITY));
             ui.add_space(8.0);
+            section_label(ui, "Template repository");
+            ui.label(RichText::new("Address (run your own with: dt-studio repo)").size(11.5).color(DIM));
+            ui.add(egui::TextEdit::singleline(&mut repo_url).desired_width(f32::INFINITY));
+            ui.label(RichText::new("Token for uploading (blank when the server has none)").size(11.5).color(DIM));
+            ui.add(egui::TextEdit::singleline(&mut repo_token).password(true).desired_width(f32::INFINITY));
+            ui.add_space(8.0);
             section_label(ui, "Behaviour");
             ui.checkbox(&mut check, "Look for a newer release when the program starts");
             ui.checkbox(&mut hide, "Leave \"Left out of the model\" out of the outliner");
@@ -170,15 +178,15 @@ impl App {
             ui.checkbox(&mut pan_by_dist, "Panning slows down as the camera gets closer").on_hover_text("Off: the view pans at one steady speed whatever the zoom");
             ui.add_space(8.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if primary(ui, "Save").clicked() { apply = Some(json!({"blender": blender.clone(), "officialTools": tools.clone(), "checkUpdates": check, "hideLeftOut": hide, "undoSteps": steps, "panByDistance": pan_by_dist})); }
+                if primary(ui, "Save").clicked() { apply = Some(json!({"blender": blender.clone(), "officialTools": tools.clone(), "checkUpdates": check, "hideLeftOut": hide, "undoSteps": steps, "panByDistance": pan_by_dist, "repoUrl": repo_url.clone(), "repoToken": repo_token.clone()})); }
             });
         });
-        ctx.data_mut(|d| { d.insert_temp(id.with("b"), blender); d.insert_temp(id.with("t"), tools); });
+        ctx.data_mut(|d| { d.insert_temp(id.with("b"), blender); d.insert_temp(id.with("t"), tools); d.insert_temp(id.with("ru"), repo_url); d.insert_temp(id.with("rt"), repo_token); });
         if let Some(b) = apply {
             match call(&self.st, Method::Post, "/api/settings", &b) { Ok(v) => { self.state = v; self.say("Settings saved.", false); } Err(e) => self.say(e, true) }
             open = false;
         }
-        if !open { self.settings_open = false; ctx.data_mut(|d| { d.remove_temp::<String>(id.with("b")); d.remove_temp::<String>(id.with("t")); }); }
+        if !open { self.settings_open = false; ctx.data_mut(|d| { d.remove_temp::<String>(id.with("b")); d.remove_temp::<String>(id.with("t")); d.remove_temp::<String>(id.with("ru")); d.remove_temp::<String>(id.with("rt")); }); }
     }
 
     fn export_window(&mut self, ctx: &egui::Context) {
