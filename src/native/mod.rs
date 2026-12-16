@@ -1055,7 +1055,9 @@ impl App {
         let (mut pick, mut add, mut revert, mut remove): (Option<String>, Option<&str>, bool, bool) = (None, None, false, false);
         let mut changed_text = false;
         let mut find_go: Option<bool> = None;
-        egui::Window::new("Scripts").id(egui::Id::new("scripts-win")).open(&mut open).default_size([760.0, 520.0]).show(ctx, |ui| {
+        let win_key = egui::Id::new("scripts-win-bottom");
+        let last_bottom: Option<f32> = ctx.data(|d| d.get_temp(win_key));
+        let win = egui::Window::new("Scripts").id(egui::Id::new("scripts-win")).open(&mut open).default_size([760.0, 520.0]).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 for (k, f) in &slots { if ui.selectable_label(cur.as_deref() == Some(k.as_str()), format!("{}  ·  {}", k, f)).clicked() { pick = Some(k.clone()); } }
                 for k in scripts::KEYS.iter().filter(|k| !slots.iter().any(|s| s.0 == **k)) { if ui.add(egui::Button::new(format!("+ {}", k)).small()).on_hover_text("Start a script for this with a template").clicked() { add = Some(*k); } }
@@ -1085,7 +1087,9 @@ impl App {
             ui.add_space(2.0);
             // the editor fills the window: as many rows as fit below the find bar
             let row_h = ui.fonts_mut(|f| f.row_height(&egui::FontId::monospace(12.5)));
-            let rows = ((ui.available_height() - 8.0) / row_h).floor().max(12.0) as usize;
+            // the height comes from where the window ended last frame (its own size), not from what the window offers, which lags a resize
+            let room = last_bottom.map_or(ui.available_height(), |b| b - ui.cursor().top() - 8.0);
+            let rows = ((room - 6.0) / row_h).floor().max(12.0) as usize;
             egui::ScrollArea::both().id_salt("scriptbody").auto_shrink([false, false]).show(ui, |ui| {
                 ui.horizontal_top(|ui| {
                     // the line numbers: one per line, in the editor's own font, starting as low as its first line (its frame is 3 px thick)
@@ -1135,6 +1139,7 @@ impl App {
                 });
             });
         });
+        if let Some(w) = &win { ctx.data_mut(|d| d.insert_temp(win_key, w.response.rect.bottom())); }
         if !open { self.scripts_open = false; }
         if let Some(k) = pick { self.script_cur = Some(k); }
         if let Some(k) = add { let mut p = self.project().clone(); scripts::add(&mut p, k); self.script_cur = Some(k.to_string()); self.commit(p); }
