@@ -16,7 +16,41 @@ pub const MODES: [&str; 3] = ["Move", "Size", "Rotate"];
 
 /// A box shape's centre, half extents and Euler turn (degrees).
 pub fn geom(shape: &Value) -> Option<(V3, V3, V3)> {
-    Some((v3(&shape["at"]).unwrap_or([0.0; 3]), v3(&shape["box"])?, v3(&shape["rot_deg"]).unwrap_or([0.0; 3])))
+    if let Some(b) = v3(&shape["box"]) { return Some((v3(&shape["at"]).unwrap_or([0.0; 3]), b, v3(&shape["rot_deg"]).unwrap_or([0.0; 3]))); }
+    profile_box(shape).map(|(at, half)| (at, half, [0.0; 3]))
+}
+
+/// A profile (a curved plate: [height, depth] points about `at`, `width` across) as the box that holds it: its centre and half extents.
+pub fn profile_box(shape: &Value) -> Option<(V3, V3)> {
+    let pts = profile_points(shape)?;
+    let at = v3(&shape["at"]).unwrap_or([0.0; 3]);
+    let (hmin, hmax) = pts.iter().fold((f32::MAX, f32::MIN), |a, p| (a.0.min(p.0), a.1.max(p.0)));
+    let (dmin, dmax) = pts.iter().fold((f32::MAX, f32::MIN), |a, p| (a.0.min(p.1), a.1.max(p.1)));
+    let w = shape["width"].as_f64().unwrap_or(1.0) as f32 / 2.0;
+    Some(([at[0], at[1] + (hmin + hmax) / 2.0, at[2] + (dmin + dmax) / 2.0], [w.max(0.01), ((hmax - hmin) / 2.0).max(0.01), ((dmax - dmin) / 2.0).max(0.01)]))
+}
+
+fn profile_points(shape: &Value) -> Option<Vec<(f32, f32)>> {
+    let a = shape["profile"].as_array().filter(|a| a.len() >= 2)?;
+    a.iter().map(|q| Some((q[0].as_f64()? as f32, q[1].as_f64()? as f32))).collect()
+}
+
+/// Put a box edit (the `box` and `at` a drag left on a copy of the shape) back into a profile: the width follows the box, the points are scaled about their
+/// middle and moved to the box's centre. A box shape comes back as it is.
+pub fn write_back(orig: &Value, edited: &Value) -> Value {
+    let (Some(pts), Some((c0, h0))) = (profile_points(orig), profile_box(orig)) else { return edited.clone() };
+    let Some(at1) = v3(&edited["at"]) else { return orig.clone() };
+    let h1 = v3(&edited["box"]).unwrap_or(h0);
+    let (sh, sd) = (h1[1] / h0[1], h1[2] / h0[2]);
+    let at0 = v3(&orig["at"]).unwrap_or([0.0; 3]);
+    let mid0 = (c0[1] - at0[1], c0[2] - at0[2]);
+    let mid1 = (at1[1] - at0[1], at1[2] - at0[2]);
+    let r = |x: f32| (x as f64 * 1000.0).round() / 1000.0;
+    let mut s = orig.clone();
+    s["profile"] = json!(pts.iter().map(|p| [r(mid1.0 + (p.0 - mid0.0) * sh), r(mid1.1 + (p.1 - mid0.1) * sd)]).collect::<Vec<_>>());
+    s["width"] = json!(r(h1[0] * 2.0));
+    s["at"] = json!([r(at1[0]), r(at0[1]), r(at0[2])]);
+    s
 }
 
 /// The shape's own axes in the body's frame (what its x, y and z point along).
@@ -168,6 +202,7 @@ pub fn apply(d: &Drag, cam: &Camera, rect: Rect, p: Pos2, snap: bool) -> Option<
             s["rot_deg"] = json!([q(r[0], 5.0), q(r[1], 5.0), q(r[2], 5.0)]);
         }
     }
+    if d.shape0.get("box").is_none() { return Some(write_back(&d.shape0, &s)); }
     Some(s)
 }
 
@@ -200,5 +235,38 @@ mod tests {
         assert!(geom(&json!({"profile": [[0, 0]], "width": 1})).is_none());
         let (at, h, rot) = geom(&json!({"box": [1, 2, 3], "at": [4, 5, 6]})).unwrap();
         assert_eq!((at, h, rot), ([4.0, 5.0, 6.0], [1.0, 2.0, 3.0], [0.0; 3]));
+    }
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+
+    fn plate() -> Value { json!({"profile": [[0.0, 0.0], [0.5, 0.2], [1.0, 0.6]], "width": 2.0, "at": [0.0, 1.0, 2.0]}) }
+
+    #[test]
+    fn a_profile_has_the_box_that_holds_it() {
+        let (c, h) = profile_box(&plate()).unwrap();
+        assert_eq!(c, [0.0, 1.5, 2.3]);
+        assert!((h[0] - 1.0).abs() < 1e-6 && (h[1] - 0.5).abs() < 1e-6 && (h[2] - 0.3).abs() < 1e-6);
+        assert!(geom(&plate()).is_some());
+    }
+
+    #[test]
+    fn moving_and_sizing_the_box_moves_and_scales_the_profile() {
+        let p = plate();
+        // move the box's centre 0.5 up: every point rises by 0.5, the shape's own point stays
+        let moved = write_back(&p, &json!({"at": [0.0, 2.0, 2.3]}));
+        assert_eq!(moved["profile"][0], json!([0.5, 0.0]));
+        assert_eq!(moved["profile"][2], json!([1.5, 0.6]));
+        assert_eq!(moved["at"], json!([0.0, 1.0, 2.0]));
+        // double its height and width: the points spread about the middle, the width doubles
+        let big = write_back(&p, &json!({"at": [0.0, 1.5, 2.3], "box": [2.0, 1.0, 0.3]}));
+        assert_eq!(big["width"], json!(4.0));
+        assert_eq!(big["profile"][0], json!([-0.5, 0.0]));
+        assert_eq!(big["profile"][2], json!([1.5, 0.6]));
+        // a box shape comes back as it is
+        let b = json!({"box": [1.0, 1.0, 1.0], "at": [0.0, 1.0, 0.0]});
+        assert_eq!(write_back(&b, &b), b);
     }
 }
