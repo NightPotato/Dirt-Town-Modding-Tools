@@ -311,7 +311,16 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
         if let Some(ib) = b.get("inertia_box") {
             let single = nums(ib).len() == 3 && ib.is_array() && nums(ib).iter().all(|x| (0.01..=20.0).contains(x));
             let list = ib.as_array().map(|a| !a.is_empty() && a.len() <= 32 && a.iter().all(|x| x.is_object() && nums(&x["box"]).len() == 3 && nums(&x["box"]).iter().all(|c| (0.01..=20.0).contains(c)) && nums(&x["at"]).len() == 3)).unwrap_or(false);
-            if !single && !list { o.err(&w, "inertia_box takes three half sizes (0.01..20), or a list of 1 to 32 { box, at } entries".into()); }
+            if !single && !list { o.err(&w, "inertia_box takes three half sizes (0.01..20), or a list of 1 to 32 { box, at, rot_deg } entries".into()); }
+            if list {
+                for x in ib.as_array().into_iter().flatten() {
+                    for k in x.as_object().into_iter().flat_map(|m| m.keys()) { if !["box", "at", "rot_deg"].contains(&k.as_str()) { o.err(&w, format!("an inertia_box entry has box, at and rot_deg, not {}", k)); } }
+                    if let Some(r) = x.get("rot_deg") {
+                        if !newest { o.err(&w, gate.why("an inertia_box entry's rot_deg")); }
+                        if nums(r).len() != 3 || nums(r).iter().any(|v| !(-360.0..=360.0).contains(v)) { o.err(&w, "an inertia_box entry's rot_deg is three angles, each -360 to 360".into()); }
+                    }
+                }
+            }
         }
         let bears_tbl = b["bears"].is_object();
         if bears_tbl { let m = b["bears"].as_object().unwrap(); for (k, v) in m { let ok = match k.as_str() { "edge" => v.as_f64().map(|x| (0.005..=0.3).contains(&x)).unwrap_or(false), "under_friction" => v.as_f64().map(|x| (0.0..=2.0).contains(&x)).unwrap_or(false), _ => false }; if !ok { o.err(&w, format!("bears.{} is not valid: bears is true, or {{ edge = 0.005..0.3, under_friction = 0..2 }}", k)); } } }
@@ -1679,6 +1688,11 @@ mod excavator_tests {
         for what in ["[[plane]]", "[coupler]", "[[hose]]", "turns", "rise_s", "grip_friction", "tool_coat", "keeps"] { assert!(has(&e, what), "{} not refused on stable: {:?}", what, e); }
         let b = errs(1, "stable", |_| {}); assert!(has(&b, "[s_pins]") && has(&b, "bevel"), "{:?}", b);
     }
+    // inertia_box entries
+    #[test] fn an_inertia_box_entry_may_turn() { let e = ex(|i| { i["body"][2]["inertia_box"] = json!([{"box": [1.0, 1.0, 1.0], "at": [0.0, 1.0, 0.0], "rot_deg": [10.0, 0.0, 0.0]}]); i["body"][2].as_object_mut().unwrap().remove("inertia"); }); assert!(e == ["SKIP"] || !e.iter().any(|x| x.contains("rot_deg") || x.contains("inertia_box takes")), "{:?}", e); }
+    #[test] fn an_inertia_box_turn_is_three_angles() { assert!(has(&ex(|i| { i["body"][2]["inertia_box"] = json!([{"box": [1.0, 1.0, 1.0], "at": [0.0, 1.0, 0.0], "rot_deg": [10.0, 0.0]}]); i["body"][2].as_object_mut().unwrap().remove("inertia"); }), "three angles")); }
+    #[test] fn an_inertia_box_entry_has_three_keys() { assert!(has(&ex(|i| { i["body"][2]["inertia_box"] = json!([{"box": [1.0, 1.0, 1.0], "at": [0.0, 1.0, 0.0], "spin": 1}]); i["body"][2].as_object_mut().unwrap().remove("inertia"); }), "not spin")); }
+    #[test] fn an_inertia_box_turn_is_staging_only() { assert!(has(&errs(0, "stable", |i| { i["body"][2]["inertia_box"] = json!([{"box": [1.0, 1.0, 1.0], "at": [0.0, 1.0, 0.0], "rot_deg": [10.0, 0.0, 0.0]}]); i["body"][2].as_object_mut().unwrap().remove("inertia"); }), "rot_deg")); }
     // the seat's chase focus
     #[test] fn the_chase_focus_looks_toward_a_point() { let e = ex(|_| {}); assert!(e == ["SKIP"] || e.is_empty(), "{:?}", e); }
     #[test] fn toward_needs_its_three_keys() { assert!(has(&ex(|i| { i["seat"][0]["chase_focus"]["toward"].as_object_mut().unwrap().remove("share"); }), "all three required")); }
