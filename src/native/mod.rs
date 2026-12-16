@@ -519,6 +519,7 @@ impl App {
         if groups.is_empty() { ui.label(RichText::new(format!("   {}: not ported yet.", DOCK_TABS[self.dtab])).color(DIM)); return; }
         egui::ScrollArea::vertical().id_salt("dockbody").auto_shrink([false, false]).show(ui, |ui| {
             egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 0)).show(ui, |ui| {
+                if self.dtab == 4 { self.drive_wiring(ui); }
                 for (heading, tables) in groups {
                     // a bar that would only repeat the one table's own title is left out
                     let same = tables.len() == 1 && self.schema["tables"][tables[0]]["title"].as_str().map_or(false, |t| t.eq_ignore_ascii_case(heading));
@@ -1220,6 +1221,36 @@ impl App {
             self.prop_row = Some((table.clone(), idx + 1));
         }
         if delete { self.delete_unit(&table, idx); }
+    }
+
+    /// The Drive tab's wiring view: every unit that is connected, with what it reads and what reads it, as links to the units.
+    fn drive_wiring(&mut self, ui: &mut egui::Ui) {
+        let item = self.project()["item"].clone();
+        if item.is_null() { return; }
+        let g = graph::graph_model(&item, &self.schema);
+        let ctx = ui.ctx().clone();
+        let mut go: Option<String> = None;
+        let label = |k: &str| g.node(k).map_or(k.to_string(), |n| n.label.clone());
+        egui::CollapsingHeader::new(RichText::new("How the drive is wired").strong()).default_open(true).show(ui, |ui| {
+            let mut any = false;
+            for n in g.nodes.iter().filter(|n| n.table != "joint") {
+                let reads: Vec<&graph::Edge> = g.edges.iter().filter(|e| e.to == n.key).collect();
+                let read_by: Vec<&graph::Edge> = g.edges.iter().filter(|e| e.from == n.key).collect();
+                if reads.is_empty() && read_by.is_empty() { continue; }
+                any = true;
+                ui.horizontal_wrapped(|ui| {
+                    let (r, _) = ui.allocate_exact_size(egui::vec2(5.0, 14.0), Sense::hover());
+                    ui.painter().rect_filled(r, 2.0, hex(graph::table_color(&n.table)));
+                    if ui.link(RichText::new(&n.label).strong()).clicked() { go = Some(n.key.clone()); }
+                    if !reads.is_empty() { ui.label(RichText::new("reads").size(10.5).color(DIM)); for e in &reads { if ui.link(label(&e.from)).on_hover_text(&e.label).clicked() { go = Some(e.from.clone()); } } }
+                    if !read_by.is_empty() { ui.label(RichText::new("read by").size(10.5).color(DIM)); for e in &read_by { if ui.link(label(&e.to)).on_hover_text(&e.label).clicked() { go = Some(e.to.clone()); } } }
+                });
+            }
+            if !any { ui.label(RichText::new("Nothing is connected yet.").size(11.0).color(DIM)); }
+        });
+        ui.add_space(6.0);
+        ui.separator();
+        if let Some(k) = go { self.graph_act(&ctx, graph::Act::Select(k)); }
     }
 
     /// What this row reads from and what reads it, from the signal graph; a click opens that unit.

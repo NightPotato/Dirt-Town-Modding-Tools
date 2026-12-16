@@ -409,7 +409,7 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
             let w = norm(cross(n, u));
             pen.xf.set(bm(pl["parent"].as_str().unwrap_or("")));
             let col = if cx.is("plane", pi) { white } else { hex(0x4fd1c5) };
-            let h = 1.6;
+            let h = 0.9;
             let c = |a: f32, b: f32| add(at, add(mul(u, a), mul(w, b)));
             pen.poly(&[c(-h, -h), c(h, -h), c(h, h), c(-h, h), c(-h, -h)], alpha(col, 200), 1.5);
             pen.line(c(-h, 0.0), c(h, 0.0), alpha(col, 70), 1.0);
