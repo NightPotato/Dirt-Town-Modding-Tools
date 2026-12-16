@@ -149,7 +149,25 @@ fn unit_rows(item: &Value, schema: &Value) -> Vec<(String, usize, String)> {
     out
 }
 
-pub struct NewBody { pub name: String, pub parent: String, pub kind: usize, pub from_sel: bool }
+pub struct NewBody { pub name: String, pub parent: String, pub kind: usize, pub from_sel: bool, /// Also make a control and a ram on the first pump, wired to the new joint.
+    pub wired: bool }
+
+/// The rest of a moving body: an axis control and a ram that drives `joint` from it (on the first pump when there is one). Returns the control's name.
+pub fn wire_ram(proj: &mut Value, joint: &str, kind: &str) -> String {
+    let cname = free_name(joint, &names(&proj["item"], "control"));
+    let rname = free_name(joint, &names(&proj["item"], "ram"));
+    let pump = names(&proj["item"], "pump").into_iter().next();
+    let mut ctl = json!({"name": cname, "kind": "axis", "label": joint, "ends": ["down", "up"]});
+    if kind == "slider" { ctl["ends"] = json!(["in", "out"]); }
+    let mut ram = json!({"name": rname, "joint": joint});
+    if kind == "slider" { ram["rate"] = json!(0.3); } else { ram["rate_deg"] = json!(30); }
+    if let Some(p) = pump { ram["pump"] = json!(p); ram["ask"] = json!(format!("{}.value", cname)); }
+    for (t, row) in [("control", ctl), ("ram", ram)] {
+        if !proj["item"][t].is_array() { proj["item"][t] = json!([]); }
+        proj["item"][t].as_array_mut().unwrap().push(row);
+    }
+    cname
+}
 
 enum Act {
     Pick { obj: usize, add: bool },
@@ -401,7 +419,7 @@ impl App {
                 Act::Hide(list) => { for i in list { self.scene.hidden.insert(i); } self.say("Hidden (View > Show all parts brings them back).", false); }
                 Act::NewBody { parent } => {
                     let first = bodies.first().cloned().unwrap_or_default();
-                    self.new_body = Some(NewBody { name: "body".into(), parent: parent.unwrap_or(if bodies.is_empty() { String::new() } else { first }), kind: 0, from_sel: !self.selection().is_empty() });
+                    self.new_body = Some(NewBody { name: "body".into(), parent: parent.unwrap_or(if bodies.is_empty() { String::new() } else { first }), kind: 0, from_sel: !self.selection().is_empty(), wired: false });
                 }
                 Act::DeleteBody(i) => {
                     let mut p = self.project().clone();
@@ -433,6 +451,8 @@ impl App {
                     ui.label("Motion");
                     egui::ComboBox::from_id_salt("nbkind").selected_text(["hinge (swings)", "slider (slides)"][nb.kind]).width(220.0).show_ui(ui, |ui| { ui.selectable_value(&mut nb.kind, 0, "hinge (swings)"); ui.selectable_value(&mut nb.kind, 1, "slider (slides)"); });
                     ui.end_row();
+                    ui.label(""); ui.checkbox(&mut nb.wired, "Also add a control and a ram for it"); ui.end_row();
+                    ui.label(""); ui.checkbox(&mut nb.wired, "Also add a control and a ram for it"); ui.end_row();
                 }
             });
             ui.add_space(8.0);
@@ -446,7 +466,7 @@ impl App {
             let objs = self.scene.objects.clone();
             let parent = if bodies.is_empty() { None } else { Some(nb.parent.as_str()) };
             match new_body(&mut p, &objs, &sel, &nb.name, parent, ["hinge", "slider"][nb.kind]) {
-                Ok(name) => { let idx = names(&p["item"], "body").iter().position(|b| *b == name).unwrap_or(0); self.commit(p); self.sel = None; self.msel.clear(); self.prop_row = Some(("body".into(), idx)); self.say(format!("Added {}.", name), false); }
+                Ok(name) => { if nb.wired && parent.is_some() { let k = ["hinge", "slider"][nb.kind]; let jn = p["item"]["joint"].as_array().and_then(|a| a.iter().rev().find(|j| j["child"] == name.as_str())).and_then(|j| j["name"].as_str()).unwrap_or("").to_string(); if !jn.is_empty() { wire_ram(&mut p, &jn, k); } } let idx = names(&p["item"], "body").iter().position(|b| *b == name).unwrap_or(0); self.commit(p); self.sel = None; self.msel.clear(); self.prop_row = Some(("body".into(), idx)); self.say(format!("Added {}.", name), false); }
                 Err(e) => { self.say(e, true); self.new_body = Some(nb); }
             }
             return;
@@ -514,6 +534,21 @@ mod tests {
         assert_eq!(new_body(&mut q, &objs, &[0], "hull", None, "hinge").unwrap(), "hull");
         assert_eq!(q["item"]["body"][0]["part"], "a");
         assert!(new_body(&mut q, &objs, &[], "x", Some("nobody"), "hinge").is_err());
+    }
+
+    #[test]
+    fn a_moving_body_gets_a_control_and_a_ram_on_the_pump() {
+        let mut p = json!({"source": {"kind": "mesh"}, "item": {"body": [{"name": "base"}], "pump": [{"name": "main"}]}});
+        new_body(&mut p, &[], &[], "boom", Some("base"), "hinge").unwrap();
+        let c = wire_ram(&mut p, "boom", "hinge");
+        assert_eq!(c, "boom");
+        assert_eq!(p["item"]["control"][0]["kind"], "axis");
+        assert_eq!(p["item"]["ram"][0]["joint"], "boom");
+        assert_eq!(p["item"]["ram"][0]["pump"], "main");
+        assert_eq!(p["item"]["ram"][0]["ask"], "boom.value");
+        assert!(p["item"]["ram"][0]["rate_deg"].is_number());
+        let c2 = wire_ram(&mut p, "boom", "hinge");
+        assert_eq!(c2, "boom2", "a second control gets a free name");
     }
 
     #[test]
@@ -607,7 +642,7 @@ impl App {
             match a {
                 PAct::Bind(b) => { let n: Vec<String> = sel.iter().map(|&i| objs[i].name.clone()).collect(); let mut p = proj.clone(); match bind_to_body(&mut p, &n, &b) { Ok(m) => { self.commit(p); self.say(m, false); } Err(e) => self.say(e, true) } }
                 PAct::Part(part) => { let n: Vec<String> = sel.iter().map(|&i| objs[i].name.clone()).collect(); let mut p = proj.clone(); assign_part(&mut p, &n, part.as_deref()); self.commit(p); }
-                PAct::NewBody => { let first = bodies.first().cloned().unwrap_or_default(); self.new_body = Some(NewBody { name: "body".into(), parent: first, kind: 0, from_sel: true }); }
+                PAct::NewBody => { let first = bodies.first().cloned().unwrap_or_default(); self.new_body = Some(NewBody { name: "body".into(), parent: first, kind: 0, from_sel: true, wired: false }); }
                 PAct::Frame => { if let Some(b) = union_box(&objs, &sel) { self.cam.frame(b, self.view_aspect); } }
             }
         }
@@ -622,7 +657,7 @@ impl App {
         ui.add_space(6.0);
         ui.label(RichText::new(format!("{} bodies · {} joints · {} rams · {} controls · {} engines", n("body"), n("joint"), n("ram"), n("control"), n("engine"))).size(11.5));
         ui.add_space(6.0);
-        if ui.button("New body…").clicked() { let first = names(&it, "body").first().cloned().unwrap_or_default(); self.new_body = Some(NewBody { name: "body".into(), parent: first, kind: 0, from_sel: false }); }
+        if ui.button("New body…").clicked() { let first = names(&it, "body").first().cloned().unwrap_or_default(); self.new_body = Some(NewBody { name: "body".into(), parent: first, kind: 0, from_sel: false, wired: false }); }
     }
 }
 
