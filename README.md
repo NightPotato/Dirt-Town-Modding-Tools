@@ -96,7 +96,7 @@ Layout: `src/` (`native/` is the window, the rest is the API, the checker, the T
 
 ## Branches
 
-`main` is the egui program. The earlier Tauri (webview) program is kept as the branch `legacy-tauri` and the tags `v0.2.1` and `option-a-tauri`, for reference only: it is not developed or built any more.
+`main` is the egui program. The earlier Tauri (webview) program is kept as the branch `legacy-tauri` and the tags `v0.2.1` and `option-a-tauri`, for reference only: it is not developed or built any more. Its latest staging support is for the staging build `2d4db417ddf2`; `main` follows staging build `a6b08be93651`.
 
 ## Licence
 
