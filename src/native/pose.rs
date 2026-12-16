@@ -69,11 +69,12 @@ pub fn body_mats(item: &Value, pose: &HashMap<String, f64>) -> HashMap<String, M
 
 /// Which body a model part rides: a manual choice (`bind`), a body drawing the part (or an ancestor of it), a gimbal axis naming the part (its joint's
 /// child), else the first body.
-pub fn bind_of(item: &Value, bind: &Value, objs: &[Obj], idx: usize) -> Option<String> {
+pub fn bind_of(item: &Value, bind: &Value, rig: &HashMap<String, String>, objs: &[Obj], idx: usize) -> Option<String> {
     let bodies = item["body"].as_array()?;
     let mut part = objs.get(idx)?.name.clone();
     for _ in 0..100 {
         if let Some(m) = bind[part.as_str()].as_str() { if bodies.iter().any(|b| b["name"] == m) { return Some(m.to_string()); } }
+        if let Some(b) = rig.get(&part) { return Some(b.clone()); }
         if let Some(b) = bodies.iter().find(|b| b["part"] == part.as_str()) { return b["name"].as_str().map(String::from); }
         for j in item["joint"].as_array().into_iter().flatten() { for a in j["axes"].as_array().into_iter().flatten() { if a["part"] == part.as_str() { return j["child"].as_str().map(String::from); } } }
         match objs.iter().find(|o| o.name == part).and_then(|o| o.parent.clone()) { Some(p) => part = p, None => break }
@@ -83,15 +84,16 @@ pub fn bind_of(item: &Value, bind: &Value, objs: &[Obj], idx: usize) -> Option<S
 
 /// Which body a model object rides in a project: a mod's mesh parts as `bind_of` reads them; a `.blend`'s objects through the model part they are
 /// assigned to (`assign`) and that part's parents (`parts`). An object left out of the model rides nothing.
-pub fn bind_of_project(proj: &Value, objs: &[Obj], idx: usize) -> Option<String> {
+pub fn bind_of_project(proj: &Value, rig: &HashMap<String, String>, objs: &[Obj], idx: usize) -> Option<String> {
     let item = &proj["item"];
-    if proj["source"]["kind"] != "blend" { return bind_of(item, &proj["bind"], objs, idx); }
+    if proj["source"]["kind"] != "blend" { return bind_of(item, &proj["bind"], rig, objs, idx); }
     let bodies = item["body"].as_array()?;
     let a = &proj["assign"][objs.get(idx)?.name.as_str()];
     if a["exclude"] == true { return None; }
     let mut part = a["part"].as_str()?.to_string();
     for _ in 0..100 {
         if let Some(m) = proj["bind"][part.as_str()].as_str() { if bodies.iter().any(|b| b["name"] == m) { return Some(m.to_string()); } }
+        if let Some(b) = rig.get(&part) { return Some(b.clone()); }
         if let Some(b) = bodies.iter().find(|b| b["part"] == part.as_str()) { return b["name"].as_str().map(String::from); }
         for j in item["joint"].as_array().into_iter().flatten() { for ax in j["axes"].as_array().into_iter().flatten() { if ax["part"] == part.as_str() { return j["child"].as_str().map(String::from); } } }
         match proj["parts"].as_array().and_then(|ps| ps.iter().find(|p| p["name"] == part.as_str())).and_then(|p| p["parent"].as_str()) { Some(p) => part = p.to_string(), None => break }
@@ -99,9 +101,47 @@ pub fn bind_of_project(proj: &Value, objs: &[Obj], idx: usize) -> Option<String>
     bodies.first().and_then(|b| b["name"].as_str()).map(String::from)
 }
 
+/// Which body each part of the rig file rides: its `posed`, `rigid_axle`, `beam` and `chain` rows name a frame of `[model] frames` (a body, or a tailgate's container body),
+/// the `road_wheel` rows a wheel hub, the `cylinder` rows the bodies their ends ride. A mod's own file decides this for the parts it lays out, whatever the item's bodies name.
+pub fn rig_map(proj: &Value, rig: &Value, objs: &[Obj]) -> HashMap<String, String> {
+    let item = &proj["item"];
+    let mut map: HashMap<String, String> = HashMap::new();
+    let Some(frames) = item["model"]["frames"].as_array() else { return map };
+    let frame_body = |k: usize| -> Option<String> {
+        let f = frames.get(k)?;
+        if let Some(b) = f["body"].as_str() { return Some(b.to_string()); }
+        let t = f["tailgate"].as_str()?;
+        let g = item["tailgate"].as_array()?.iter().find(|x| x["name"] == t)?;
+        item["container"].as_array()?.iter().find(|c| c["name"] == g["container"])?["body"].as_str().map(String::from)
+    };
+    for t in ["posed", "rigid_axle", "beam", "chain"] {
+        for r in rig[t].as_array().into_iter().flatten() {
+            if let (Some(p), Some(b)) = (r["part"].as_str(), r["frame"].as_u64().and_then(|k| frame_body(k as usize))) { map.insert(p.to_string(), b); }
+        }
+    }
+    // the hubs: a track pair's stations (no body), then two wheels for each axle, the axles grouped by their body in the order the bodies first appear
+    let mut hubs: Vec<Option<String>> = vec![];
+    for t in item["track_pair"].as_array().into_iter().flatten() { for _ in 0..2 * t["stations"].as_u64().unwrap_or(0) { hubs.push(None); } }
+    let axles = item["axle"].as_array().cloned().unwrap_or_default();
+    let mut order: Vec<String> = vec![];
+    for a in &axles { if let Some(b) = a["body"].as_str() { if !order.iter().any(|o| o == b) { order.push(b.to_string()); } } }
+    for b in &order { for a in axles.iter().filter(|x| x["body"] == b.as_str()) { let _ = a; hubs.push(Some(b.clone())); hubs.push(Some(b.clone())); } }
+    for r in rig["road_wheel"].as_array().into_iter().flatten() {
+        if let (Some(p), Some(Some(b))) = (r["part"].as_str(), r["wheel"].as_u64().and_then(|w| hubs.get(w as usize))) { map.insert(p.to_string(), b.clone()); }
+    }
+    for r in rig["cylinder"].as_array().into_iter().flatten() {
+        let at = |n: Option<&str>| n.and_then(|n| objs.iter().position(|o| o.name == n)).and_then(|i| bind_of_project(proj, &map, objs, i));
+        let (b, s) = (at(r["base"].as_str()), at(r["end"].as_str()));
+        if let (Some(p), Some(b)) = (r["barrel"].as_str(), b) { map.insert(p.to_string(), b); }
+        if let (Some(p), Some(s)) = (r["shaft"].as_str(), s) { map.insert(p.to_string(), s); }
+    }
+    map
+}
+
 /// One matrix per model part (identity for a part that rides the root, or when nothing is posed).
-pub fn object_mats(proj: &Value, objs: &[Obj], bodies: &HashMap<String, Mat>) -> Vec<Mat> {
-    (0..objs.len()).map(|i| bind_of_project(proj, objs, i).and_then(|b| bodies.get(&b).copied()).unwrap_or(IDENT)).collect()
+pub fn object_mats(proj: &Value, rig: &Value, objs: &[Obj], bodies: &HashMap<String, Mat>) -> Vec<Mat> {
+    let rm = rig_map(proj, rig, objs);
+    (0..objs.len()).map(|i| bind_of_project(proj, &rm, objs, i).and_then(|b| bodies.get(&b).copied()).unwrap_or(IDENT)).collect()
 }
 
 /// One slider of the Pose tab.
@@ -193,14 +233,14 @@ mod tests {
     fn a_part_rides_the_body_that_draws_it_or_an_ancestor_or_a_manual_bind() {
         let item = json!({"body": [{"name": "base", "part": "chassis"}, {"name": "arm", "part": "arm_part"}], "joint": [{"name": "w", "kind": "gimbal", "parent": "base", "child": "arm", "at": [0, 0, 0], "axes": [{"name": "a", "axis": [1, 0, 0], "min_deg": -1, "max_deg": 1, "part": "wiper"}]}]});
         let objs = vec![obj("chassis", None), obj("arm_part", Some("chassis")), obj("bolt", Some("arm_part")), obj("wiper", Some("chassis")), obj("orphan", None), obj("hand", Some("orphan"))];
-        let b = |i| bind_of(&item, &Value::Null, &objs, i);
+        let b = |i| bind_of(&item, &Value::Null, &HashMap::new(), &objs, i);
         assert_eq!(b(0).as_deref(), Some("base"));
         assert_eq!(b(1).as_deref(), Some("arm"));
         assert_eq!(b(2).as_deref(), Some("arm"), "a part under the arm's part rides the arm");
         assert_eq!(b(3).as_deref(), Some("arm"), "a gimbal axis's part rides the joint's child");
         assert_eq!(b(5).as_deref(), Some("base"), "else the first body");
-        assert_eq!(bind_of(&item, &json!({"bolt": "base"}), &objs, 2).as_deref(), Some("base"), "a manual choice wins");
-        assert_eq!(bind_of(&item, &json!({"bolt": "nowhere"}), &objs, 2).as_deref(), Some("arm"), "a bind to a body that is not there is ignored");
+        assert_eq!(bind_of(&item, &json!({"bolt": "base"}), &HashMap::new(), &objs, 2).as_deref(), Some("base"), "a manual choice wins");
+        assert_eq!(bind_of(&item, &json!({"bolt": "nowhere"}), &HashMap::new(), &objs, 2).as_deref(), Some("arm"), "a bind to a body that is not there is ignored");
     }
 
     #[test]
@@ -278,7 +318,8 @@ pub fn rig_mats(proj: &Value, rig: &Value, objs: &[Obj], bodies: &HashMap<String
         }).collect()
     };
     let up_y = [0.0, 1.0, 0.0];
-    let body_of = |i: usize| bind_of_project(proj, objs, i);
+    let rm = rig_map(proj, rig, objs);
+    let body_of = |i: usize| bind_of_project(proj, &rm, objs, i);
     let body_mat = |i: usize| body_of(i).and_then(|b| bodies.get(&b).copied()).unwrap_or(IDENT);
     let mut done_rockers: std::collections::HashSet<usize> = std::collections::HashSet::new();
     // ---- a cylinder between two bodies holds its rest length: the intermediate part (a rocker) turns about the hinge of the body the cylinder ends on
@@ -452,6 +493,25 @@ mod rig_tests {
         let bodies0: HashMap<String, Mat> = [("a".to_string(), IDENT), ("b".to_string(), IDENT)].into();
         rig_mats(&json!({"item": item}), &rig, &objs, &bodies0, &mut rest, [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
         assert!(rest.iter().all(|x| x.iter().zip(IDENT.iter()).all(|(a, b)| (a - b).abs() < 1e-4)), "{:?}", rest);
+    }
+
+    #[test]
+    fn the_rig_file_decides_which_body_its_parts_ride() {
+        // a converted mod: the bodies name no part, the rig's frames say the bed rides the bed body and the tailgate the container's body
+        let item = json!({"body": [{"name": "chassis"}, {"name": "bed"}], "tailgate": [{"name": "gate", "container": "box"}], "container": [{"name": "box", "body": "bed"}],
+                          "axle": [{"name": "a1", "body": "chassis"}], "model": {"frames": [{"body": "chassis"}, {"body": "bed"}, {"tailgate": "gate"}]}});
+        let rig = json!({"posed": [{"part": "body", "frame": 0}, {"part": "bed", "frame": 1}, {"part": "tailgate", "frame": 2}], "road_wheel": [{"part": "wheel_a", "wheel": 0}, {"part": "wheel_b", "wheel": 1}]});
+        let objs = vec![obj("body", None, [0.0; 3], [0.0, 0.0, 1.0]), obj("bed", None, [0.0; 3], [0.0, 0.0, 1.0]), obj("tailgate", Some("bed"), [0.0; 3], [0.0, 0.0, 1.0]), obj("wheel_a", None, [0.0; 3], [0.0, 0.0, 1.0])];
+        let proj = json!({"source": {"kind": "mesh"}, "item": item});
+        let rm = rig_map(&proj, &rig, &objs);
+        assert_eq!(rm.get("bed").map(String::as_str), Some("bed"));
+        assert_eq!(rm.get("tailgate").map(String::as_str), Some("bed"), "through the container the tailgate shuts");
+        assert_eq!(rm.get("wheel_b").map(String::as_str), Some("chassis"), "the second hub of the first axle");
+        assert_eq!(bind_of_project(&proj, &rm, &objs, 1).as_deref(), Some("bed"));
+        assert_eq!(bind_of_project(&proj, &HashMap::new(), &objs, 1).as_deref(), Some("chassis"), "without the rig file everything falls to the first body: the bug this fixes");
+        // a part's own manual choice still wins
+        let manual = json!({"source": {"kind": "mesh"}, "bind": {"bed": "chassis"}, "item": proj["item"].clone()});
+        assert_eq!(bind_of_project(&manual, &rm, &objs, 1).as_deref(), Some("chassis"));
     }
 
     #[test]

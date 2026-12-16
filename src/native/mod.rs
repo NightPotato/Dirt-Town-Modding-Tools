@@ -1370,7 +1370,7 @@ impl App {
         let (body_m, obj_m, posed_objs): (HashMap<String, pose::Mat>, Vec<pose::Mat>, Vec<viewport::Obj>) = if lay {
             let item = &self.project()["item"];
             let b = pose::body_mats(item, &self.pose);
-            let mut om = pose::object_mats(self.project(), &self.scene.objects, &b);
+            let mut om = pose::object_mats(self.project(), &self.state["rig"], &self.scene.objects, &b);
             let axes = viewport::Xf::from_item(item).map_or([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], |t| t.axes());
             pose::rig_mats(self.project(), &self.state["rig"], &self.scene.objects, &b, &mut om, axes);
             let po = self.scene.objects.iter().enumerate().map(|(i, o)| viewport::Obj { origin: pose::point(&om[i], o.origin), aim: pose::dir(&om[i], o.aim), ..o.clone() }).collect();
@@ -1382,7 +1382,8 @@ impl App {
             if self.color_mode == 2 {
                 // by body: every part takes the colour of the body it rides
                 let nb = self.project()["item"]["body"].as_array().map_or(0, |a| a.len());
-                let binds: Vec<Option<usize>> = (0..self.scene.objects.len()).map(|i| pose::bind_of_project(self.project(), &self.scene.objects, i).and_then(|b| self.project()["item"]["body"].as_array().and_then(|a| a.iter().position(|x| x["name"] == b.as_str())))).collect();
+                let rm = pose::rig_map(self.project(), &self.state["rig"], &self.scene.objects);
+                let binds: Vec<Option<usize>> = (0..self.scene.objects.len()).map(|i| pose::bind_of_project(self.project(), &rm, &self.scene.objects, i).and_then(|b| self.project()["item"]["body"].as_array().and_then(|a| a.iter().position(|x| x["name"] == b.as_str())))).collect();
                 let sig = binds.iter().fold(1469598103934665603u64 ^ nb as u64, |h, b| (h ^ b.map_or(0xffff, |x| x as u64)).wrapping_mul(1099511628211)) | 1;
                 let cols: Vec<Option<viewport::V3>> = binds.iter().map(|b| Some(match b { Some(bi) => { let c = overlays::BODY_COLORS[*bi % overlays::BODY_COLORS.len()]; [(c >> 16) as f32 / 255.0, ((c >> 8) & 255) as f32 / 255.0, (c & 255) as f32 / 255.0] } None => [0.4, 0.4, 0.42] })).collect();
                 self.scene.recolor_objects(&cols, sig);
@@ -1518,9 +1519,12 @@ impl App {
             painter.rect_filled(r, 6.0, ACC_D); painter.galley(r.min + egui::vec2(12.0, 6.0), g, Color32::WHITE);
         }
         // selection box
-        if let Some(o) = self.sel.and_then(|i| self.scene.objects.get(i)) {
+        // (each picked part's box goes with the part when the model is posed)
+        for si in self.selection().into_iter().take(60) {
+            let Some(o) = self.scene.objects.get(si) else { continue };
             let (a, b) = (o.bbox[0], o.bbox[1]);
-            let c = |i: usize| [if i & 1 == 0 { a[0] } else { b[0] }, if i & 2 == 0 { a[1] } else { b[1] }, if i & 4 == 0 { a[2] } else { b[2] }];
+            let m = obj_m.get(si).copied().filter(|_| lay);
+            let c = |i: usize| { let p = [if i & 1 == 0 { a[0] } else { b[0] }, if i & 2 == 0 { a[1] } else { b[1] }, if i & 4 == 0 { a[2] } else { b[2] }]; m.map_or(p, |m| pose::point(&m, p)) };
             for i in 0..8usize { for bit in [1usize, 2, 4] { if i & bit == 0 { line(c(i), c(i | bit), ACC, 1.0); } } }
         }
         // HUD, top left: what is loaded and what is picked, then the axes (the old #hud and #axleg)
@@ -1538,7 +1542,9 @@ impl App {
             x += w + 10.0;
         }
         // the view bar, top right: camera presets, Frame, and the View menu with what the view shows
-        let bar = egui::Rect::from_min_size(egui::pos2((rect.right() - 332.0).max(rect.left() + 180.0), rect.top() + 6.0), egui::vec2(324.0, 28.0));
+        // as wide as its buttons: each is its text plus 8 px of padding a side, 3 px apart, inside a 4 px margin
+        let bar_w = ["Front", "Back", "Side", "Top", "Frame", "View"].iter().map(|t| painter.layout_no_wrap(t.to_string(), egui::FontId::proportional(11.5), FG).size().x + 16.0).sum::<f32>() + 3.0 * 5.0 + 8.0 + 6.0;
+        let bar = egui::Rect::from_min_size(egui::pos2((rect.right() - bar_w - 8.0).max(rect.left() + 180.0), rect.top() + 6.0), egui::vec2(bar_w, 28.0));
         if bar.right() <= rect.right() {
             painter.rect_filled(bar, 6.0, BG2.gamma_multiply(0.86));
             painter.rect_stroke(bar, 6.0, Stroke::new(1.0, LINE), egui::StrokeKind::Inside);

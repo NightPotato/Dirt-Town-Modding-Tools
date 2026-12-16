@@ -189,10 +189,11 @@ impl App {
         let objs = self.scene.objects.clone();
         let f = self.filter.to_lowercase();
         let blend = proj["source"]["kind"] == "blend";
+        let rm = pose::rig_map(&proj, &self.state["rig"], &objs);
         let bodies = names(&proj["item"], "body");
         let sel: HashSet<usize> = self.selection().into_iter().collect();
         // which body each object rides, then the rows
-        let bind: Vec<Option<usize>> = (0..objs.len()).map(|i| pose::bind_of_project(&proj, &objs, i).and_then(|b| bodies.iter().position(|x| *x == b))).collect();
+        let bind: Vec<Option<usize>> = (0..objs.len()).map(|i| pose::bind_of_project(&proj, &rm, &objs, i).and_then(|b| bodies.iter().position(|x| *x == b))).collect();
         let key = format!("{}|{}", proj["itemId"].as_str().unwrap_or(""), proj["source"]["path"].as_str().unwrap_or(""));
         if self.out_init != key { self.out_init = key; self.out_open = bodies.first().map(|b| format!("b:{}", b)).into_iter().collect(); }
         for &i in &sel { if self.out_reveal != Some(i) { } }
@@ -430,9 +431,9 @@ mod tests {
     fn a_blend_object_rides_the_body_through_its_part_and_one_left_out_rides_nothing() {
         let mut p = blend();
         let objs = vec![obj("a", [0.0; 3], [1.0; 3]), obj("b", [0.0; 3], [1.0; 3]), obj("c", [0.0; 3], [1.0; 3])];
-        assert_eq!(pose::bind_of_project(&p, &objs, 0).as_deref(), Some("hull"));
-        assert_eq!(pose::bind_of_project(&p, &objs, 1), None, "left out");
-        assert_eq!(pose::bind_of_project(&p, &objs, 2), None, "never assigned");
+        assert_eq!(pose::bind_of_project(&p, &Default::default(), &objs, 0).as_deref(), Some("hull"));
+        assert_eq!(pose::bind_of_project(&p, &Default::default(), &objs, 1), None, "left out");
+        assert_eq!(pose::bind_of_project(&p, &Default::default(), &objs, 2), None, "never assigned");
         assert_eq!(assign_of(&p, "a"), (Some("root"), false));
         assert_eq!(assign_of(&p, "c"), (None, true));
         // a second body gets its own model part when the first object moves onto it
@@ -441,10 +442,10 @@ mod tests {
         bind_to_body(&mut p, &["c".into(), "a".into()], "arm").unwrap();
         assert_eq!(p["item"]["body"][1]["part"], "arm");
         assert_eq!(p["parts"][1], json!({"name": "arm", "parent": "root", "origin": [0, 2, 0], "keep": false}), "the new part hangs from the parent body's part, at the joint");
-        assert_eq!(pose::bind_of_project(&p, &objs, 0).as_deref(), Some("arm"));
-        assert_eq!(pose::bind_of_project(&p, &objs, 2).as_deref(), Some("arm"));
+        assert_eq!(pose::bind_of_project(&p, &Default::default(), &objs, 0).as_deref(), Some("arm"));
+        assert_eq!(pose::bind_of_project(&p, &Default::default(), &objs, 2).as_deref(), Some("arm"));
         leave_out(&mut p, &["a".into()]);
-        assert_eq!(pose::bind_of_project(&p, &objs, 0), None);
+        assert_eq!(pose::bind_of_project(&p, &Default::default(), &objs, 0), None);
     }
 
     #[test]
@@ -509,6 +510,7 @@ impl App {
         let objs = self.scene.objects.clone();
         let proj = self.project().clone();
         let blend = proj["source"]["kind"] == "blend";
+        let rm = pose::rig_map(&proj, &self.state["rig"], &objs);
         let bodies = names(&proj["item"], "body");
         let mut acts: Vec<PAct> = vec![];
         if sel.len() == 1 {
@@ -523,7 +525,7 @@ impl App {
             section_label(ui, &format!("{} parts selected", sel.len()));
             egui::Frame::new().fill(BG).corner_radius(4).inner_margin(egui::Margin::same(6)).show(ui, |ui| {
                 for &i in sel.iter().take(40) {
-                    let b = pose::bind_of_project(&proj, &objs, i);
+                    let b = pose::bind_of_project(&proj, &rm, &objs, i);
                     ui.horizontal(|ui| { ui.label(RichText::new(&objs[i].name).size(11.5)); ui.label(RichText::new(b.as_deref().unwrap_or("left out")).size(11.0).color(DIM)); });
                 }
                 if sel.len() > 40 { ui.label(RichText::new(format!("{} more", sel.len() - 40)).size(11.0).color(DIM)); }
@@ -533,7 +535,7 @@ impl App {
             ui.add_space(8.0);
             section_label(ui, "Ride a body");
             let id = egui::Id::new("ride-pick");
-            let mut pick: String = ui.data_mut(|d| d.get_temp::<String>(id)).filter(|p| bodies.contains(p)).unwrap_or_else(|| pose::bind_of_project(&proj, &objs, sel[0]).unwrap_or_else(|| bodies[0].clone()));
+            let mut pick: String = ui.data_mut(|d| d.get_temp::<String>(id)).filter(|p| bodies.contains(p)).unwrap_or_else(|| pose::bind_of_project(&proj, &rm, &objs, sel[0]).unwrap_or_else(|| bodies[0].clone()));
             ui.horizontal_wrapped(|ui| {
                 egui::ComboBox::from_id_salt("ridebody").selected_text(&pick).width(110.0).show_ui(ui, |ui| for b in &bodies { ui.selectable_value(&mut pick, b.clone(), b); });
                 if ui.button("Bind selected").on_hover_text("The selected parts move with this body").clicked() { acts.push(PAct::Bind(pick.clone())); }

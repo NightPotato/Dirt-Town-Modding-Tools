@@ -456,7 +456,7 @@ fn a_posed_backhoe_moves_the_parts_on_the_swung_body() {
     let a = axes.iter().find(|a| a.key == "boom").or(axes.first()).unwrap();
     let pose_map = std::collections::HashMap::from([(a.key.clone(), a.hi * 0.7)]);
     let bodies = pose::body_mats(item, &pose_map);
-    let mats = pose::object_mats(&proj, &sc.objects, &bodies);
+    let mats = pose::object_mats(&proj, &json!({}), &sc.objects, &bodies);
     let moved = mats.iter().filter(|m| !pose::is_identity(m)).count();
     assert!(moved > 0 && moved < mats.len(), "some parts move ({}), the chassis's do not ({} parts)", moved, mats.len());
     let root = item["body"][0]["name"].as_str().unwrap();
