@@ -34,9 +34,10 @@ fn look_at(eye: V3, at: V3, up: V3) -> [f32; 16] {
 
 /// An orbit camera around `target`.
 #[derive(Clone)]
-pub struct Camera { pub target: V3, pub yaw: f32, pub pitch: f32, pub dist: f32 }
+pub struct Camera { pub target: V3, pub yaw: f32, pub pitch: f32, pub dist: f32, /// Set in the cab view: the eye stays here while orbit and zoom turn the head.
+    pub head: Option<V3> }
 impl Camera {
-    pub fn new() -> Self { Camera { target: [0.0, 1.0, 0.0], yaw: 0.6, pitch: 0.35, dist: 9.0 } }
+    pub fn new() -> Self { Camera { target: [0.0, 1.0, 0.0], yaw: 0.6, pitch: 0.35, dist: 9.0, head: None } }
     pub fn eye(&self) -> V3 {
         let (cp, sp) = (self.pitch.cos(), self.pitch.sin());
         add(self.target, mul([cp * self.yaw.sin(), sp, cp * self.yaw.cos()], self.dist))
@@ -52,21 +53,27 @@ impl Camera {
         let r = norm(cross(f, [0.0, 1.0, 0.0]));
         (f, r, cross(r, f))
     }
+    /// Sit the camera at `eye` looking along +z (the machine's front); orbiting then turns the head, not the model.
+    pub fn cab(&mut self, eye: V3) { self.dist = 0.5; self.yaw = std::f32::consts::PI; self.pitch = 0.0; self.head = Some(eye); self.keep_head(); }
+    fn keep_head(&mut self) { if let Some(h) = self.head { let (cp, sp) = (self.pitch.cos(), self.pitch.sin()); self.target = sub(h, mul([cp * self.yaw.sin(), sp, cp * self.yaw.cos()], self.dist)); } }
     pub fn orbit(&mut self, dx: f32, dy: f32) {
         self.yaw -= dx * 0.008;
         self.pitch = (self.pitch + dy * 0.008).clamp(-1.5, 1.5);
+        self.keep_head();
     }
     /// Panning: by default the step grows with the distance to the target (a close camera pans slowly); `by_distance = false` pans as if the camera stood `PAN_STEADY_DIST` away.
     pub const PAN_STEADY_DIST: f32 = 10.0;
     pub fn pan(&mut self, dx: f32, dy: f32, height_px: f32, by_distance: bool) {
+        self.head = None;
         let (_, r, u) = self.basis();
         let reach = if by_distance { self.dist } else { Self::PAN_STEADY_DIST };
         let k = 2.0 * reach * (Self::FOV / 2.0).tan() / height_px;
         self.target = add(self.target, add(mul(r, -dx * k), mul(u, dy * k)));
     }
-    pub fn zoom(&mut self, scroll: f32) { self.dist = (self.dist * (-scroll * 0.0015).exp()).clamp(0.05, 2000.0); }
+    pub fn zoom(&mut self, scroll: f32) { self.dist = (self.dist * (-scroll * 0.0015).exp()).clamp(0.05, 2000.0);  self.keep_head(); }
     /// Put the whole box in view: the narrower of the two view angles decides how far back the camera stands.
     pub fn frame(&mut self, b: [V3; 2], aspect: f32) {
+        self.head = None;
         self.target = mul(add(b[0], b[1]), 0.5);
         let r = dot(sub(b[1], b[0]), sub(b[1], b[0])).sqrt() * 0.5;
         let half = (Self::FOV / 2.0).tan();

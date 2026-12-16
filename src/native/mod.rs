@@ -1644,7 +1644,7 @@ impl App {
         }
         // the view bar, top right: camera presets, Frame, and the View menu with what the view shows
         // as wide as its buttons: each is its text plus 8 px of padding a side, 3 px apart, inside a 4 px margin
-        let bar_w = ["Front", "Back", "Side", "Top", "Frame", "View"].iter().map(|t| painter.layout_no_wrap(t.to_string(), egui::FontId::proportional(11.5), FG).size().x + 16.0).sum::<f32>() + 3.0 * 5.0 + 8.0 + 6.0;
+        let bar_w = ["Front", "Back", "Side", "Top", "Cab", "Frame", "View"].iter().map(|t| painter.layout_no_wrap(t.to_string(), egui::FontId::proportional(11.5), FG).size().x + 16.0).sum::<f32>() + 3.0 * 6.0 + 8.0 + 6.0;
         let bar = egui::Rect::from_min_size(egui::pos2((rect.right() - bar_w - 8.0).max(rect.left() + 180.0), rect.top() + 6.0), egui::vec2(bar_w, 28.0));
         if bar.right() <= rect.right() {
             painter.rect_filled(bar, 6.0, BG2.gamma_multiply(0.86));
@@ -1656,6 +1656,8 @@ impl App {
                 for (name, yaw, pitch) in [("Front", 0.0f32, 0.15f32), ("Back", std::f32::consts::PI, 0.15), ("Side", std::f32::consts::FRAC_PI_2, 0.1), ("Top", 0.0, 1.5)] {
                     if ui.add(egui::Button::new(RichText::new(name).size(11.5))).on_hover_text(format!("{} view", name)).clicked() { self.cam.yaw = yaw; self.cam.pitch = pitch; if let Some(b) = self.scene.bounds { self.cam.frame(b, self.view_aspect); } }
                 }
+                let eye = self.project()["item"]["seat"].as_array().and_then(|a| a.iter().find_map(|s| overlays::v3(&s["eye"])));
+                if ui.add_enabled(eye.is_some(), egui::Button::new(RichText::new("Cab").size(11.5))).on_hover_text("Look out from the driver's eye (the seat's eye point); drag to turn your head").on_disabled_hover_text("The item has no seat with an eye point").clicked() { if let Some(e) = eye { self.cam.cab(e); } }
                 if ui.add(egui::Button::new(RichText::new("Frame").size(11.5))).on_hover_text("Fit the model in view (F)").clicked() { if let Some(b) = self.scene.bounds { self.cam.frame(b, self.view_aspect); } }
                 ui.menu_button(RichText::new("View").size(11.5), |ui| { ui.set_min_width(210.0); self.view_switches(ui); });
             });

@@ -486,3 +486,18 @@ fn panning_by_distance_is_a_setting() {
     let (a, b) = (moved(2.0, false), moved(20.0, false));
     assert!((a - b).abs() < 1e-4 && a > near, "off, the same drag moves the same at any zoom: {} {}", a, b);
 }
+
+#[test]
+fn the_cab_view_keeps_the_eye_where_it_is_while_the_head_turns() {
+    let mut c = Camera::new();
+    let eye = [0.4, 2.1, 0.9];
+    c.cab(eye);
+    let close = |a: [f32; 3], b: [f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-4);
+    assert!(close(c.eye(), eye));
+    c.orbit(40.0, -15.0);
+    assert!(close(c.eye(), eye), "orbit turns the head");
+    c.zoom(120.0);
+    assert!(close(c.eye(), eye), "zoom keeps the eye");
+    c.pan(10.0, 5.0, 800.0, true);
+    assert!(c.head.is_none(), "panning leaves the cab");
+}
