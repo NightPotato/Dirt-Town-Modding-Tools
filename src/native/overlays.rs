@@ -564,6 +564,18 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
         pen.xf.set(if lift != 0.0 { crate::native::pose::mat_mul(&bm(a["body"].as_str().unwrap_or("")), &crate::native::pose::translation([0.0, -lift, 0.0])) } else { bm(a["body"].as_str().unwrap_or("")) });
         let tr = a["track"].as_f64().unwrap_or(2.0) as f32 / 2.0;
         for sx in [1.0f32, -1.0] { pen.wheel([sx * tr, a["y"].as_f64().unwrap_or(0.5) as f32, a["z"].as_f64().unwrap_or(0.0) as f32], wr, ww, hex(0x4fb89a)); }
+        // a strut: the wheel's two ends of travel as ghosts, with the line the strut slides along
+        if a["mount"].as_str().unwrap_or("strut") == "strut" {
+            let (lo, hi, drop) = crate::native::pose::strut_travel(item, a);
+            let (ay, az) = (a["y"].as_f64().unwrap_or(0.5) as f32, a["z"].as_f64().unwrap_or(0.0) as f32);
+            let base = bm(a["body"].as_str().unwrap_or(""));
+            for (k, end) in [lo - drop, hi - drop].into_iter().enumerate() {
+                pen.xf.set(crate::native::pose::mat_mul(&base, &crate::native::pose::translation([0.0, -(end as f32), 0.0])));
+                for sx in [1.0f32, -1.0] { pen.wheel([sx * tr, ay, az], wr, ww, alpha(hex(if k == 0 { 0x9ad24f } else { 0x4f8fd2 }), 90)); }
+            }
+            pen.xf.set(base);
+            for sx in [1.0f32, -1.0] { pen.line([sx * tr, ay - (hi - drop) as f32, az], [sx * tr, ay - (lo - drop) as f32, az], alpha(hex(0x4fb89a), 150), 1.5); }
+        }
     }
     pen.xf.set(IDENT);
     for (i, s) in item["seat"].as_array().into_iter().flatten().enumerate().filter(|_| show.points) { pen.xf.set(bm(s["body"].as_str().unwrap_or(""))); if let Some(e) = v3(&s["eye"]) { pen.dot(e, 0.16, if cx.is("seat", i) { white } else { hex(0xffe066) }); } }
@@ -674,6 +686,8 @@ mod tests {
         assert!(count(planed, Show::default()) > count(json!({"body": [{"name": "house"}]}), Show::default()) + 5, "a plane draws its square");
         let cutter = json!({"body": [{"name": "bucket", "cut": {"sharpness": 0.02, "face": {"width": 2.0, "height": 1.0, "thickness": 0.1, "at": [0, 0, 1]}}}]});
         assert!(count(cutter, Show::default()) > count(json!({"body": [{"name": "bucket"}]}), Show::default()) + 10, "a cut face draws");
+        let axle = |mount: &str| json!({"body": [{"name": "x"}], "wheels": {"radius": 0.5, "width": 0.3, "suspension_min": 0.05, "suspension_max": 0.35}, "axle": [{"name": "f", "body": "x", "track": 2.0, "y": 0.5, "z": 1.0, "mount": mount}]});
+        assert!(count(axle("strut"), Show::default()) > count(axle("fixed"), Show::default()) + 20, "a strut axle draws the ghosts at both ends of its travel");
         let mk = |n: &str, o: V3| Obj { name: n.into(), parent: None, first: 0, count: 0, bbox: [o, o], origin: o, aim: [0.0, 0.0, 1.0], len: 0.0 };
         let objs = [mk("a", [0.0, 1.0, 0.0]), mk("b", [1.0, 2.0, 0.0])];
         let hosed = json!({"body": [{"name": "x"}], "hose": [{"from": "a", "at": [0, 0, 0], "out": [0, 1, 0], "to": "b", "to_at": [0, 0, 0], "to_out": [0, 1, 0]}]});
