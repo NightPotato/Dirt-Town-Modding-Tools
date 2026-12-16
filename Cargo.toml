@@ -7,11 +7,9 @@ publish = false
 license-file = "LICENSE"
 
 [features]
-default = ["gui"]
-# the desktop window (Tauri); without it the binary is the CLI plus `--serve` (browser mode)
-gui = ["dep:tauri", "dep:tauri-build", "dep:tauri-runtime"]
-# the all-Rust window (egui, OpenGL): the port that replaces the Tauri webview; build with --no-default-features --features native
-native = ["dep:eframe"]
+default = ["native"]
+# the desktop window (egui, OpenGL). Without it (--no-default-features) the binary is the command line plus `--serve`, the browser mode that serves the old web UI in web/
+native = ["dep:eframe", "dep:gilrs"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
@@ -19,12 +17,9 @@ serde_json = { version = "1", features = ["preserve_order"] }
 toml = { version = "0.8", features = ["preserve_order"] }
 tiny_http = "0.12"
 zip = { version = "2", default-features = false, features = ["deflate"] }
-tauri = { version = "2", optional = true }
-tauri-runtime = { version = "2", optional = true }
 eframe = { version = "0.38.0", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"], optional = true }
-
-[build-dependencies]
-tauri-build = { version = "2", optional = true }
+# gamepads, joysticks and wheels for the Controls window (reads the devices; on Linux it needs libudev to build)
+gilrs = { version = "0.11", optional = true }
 
 [profile.release]
 opt-level = 3

@@ -1,28 +1,29 @@
-# Builds the programs for Linux and Windows when a version tag is pushed (git tag v0.3.0 && git push origin v0.3.0), checks them, and publishes them as a
-# GitHub release with SHA256SUMS: the names are the ones the in-program updater looks for (src/update.rs).
+# Builds and publishes a release, but only when a commit is merged into main with [ci-build] in its message. Every other push and pull request builds nothing.
+# The version is Cargo.toml's; the release is tagged vX.Y.Z (a later [ci-build] with the same version replaces that release's files).
+# The names of the files are the ones the in-program updater looks for (src/update.rs); SHA256SUMS lets it verify a download.
 name: release
 on:
   push:
-    tags: ["v*"]
-  workflow_dispatch:
+    branches: [main]
 permissions:
   contents: write
 env:
   CARGO_TERM_COLOR: always
 jobs:
   linux:
+    if: contains(github.event.head_commit.message, '[ci-build]')
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: system libraries for the window
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libxcb1-dev libgl1-mesa-dev libegl1-mesa-dev
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libxcb1-dev libgl1-mesa-dev libegl1-mesa-dev libudev-dev
       - name: tests
-        run: cargo test --release --no-default-features --features native
+        run: cargo test --release
       - name: build the desktop program and the command-line one
         run: |
-          cargo build --release --no-default-features --features native
+          cargo build --release
           mkdir -p out
           cp target/release/dt-studio out/dt-studio-linux-x86_64
           cargo build --release --no-default-features
@@ -36,17 +37,18 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: linux, path: out/* }
   windows:
+    if: contains(github.event.head_commit.message, '[ci-build]')
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: tests
-        run: cargo test --release --no-default-features --features native
+        run: cargo test --release
       - name: build the desktop program and the command-line one
         shell: bash
         run: |
-          cargo build --release --no-default-features --features native
+          cargo build --release
           mkdir -p out
           cp target/release/dt-studio.exe out/dt-studio-windows-x86_64.exe
           cargo build --release --no-default-features
@@ -64,14 +66,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          ver=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          tag="v$ver"
           cd out
           chmod +x dt-studio-linux-x86_64* dt-studio-cli-linux-x86_64 || true
           sha256sum dt-studio-* > SHA256SUMS
           cat SHA256SUMS
           cd ..
-          tag="${GITHUB_REF_NAME}"
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" out/* --clobber
           else
-            gh release create "$tag" out/* --title "Dirt Town Mod Suite ${tag#v}" --generate-notes
+            gh release create "$tag" out/* --target "$GITHUB_SHA" --title "Dirt Town Mod Suite $ver" --generate-notes
           fi

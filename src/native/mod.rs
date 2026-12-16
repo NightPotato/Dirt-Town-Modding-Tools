@@ -4,6 +4,7 @@
 mod dialogs;
 mod audio;
 mod controls;
+mod pads;
 mod shapes;
 mod driver;
 mod updates;
@@ -81,6 +82,8 @@ struct App {
     sel: Option<usize>,
     msel: std::collections::BTreeSet<usize>,
     notes: Vec<String>,
+    pads: pads::Pads,
+    pads_key: Option<(usize, usize, usize, u8)>,
     script_find: String,
     script_hit: Option<(usize, usize)>,
     color_mode: usize,
@@ -163,7 +166,7 @@ impl App {
         }
         let st = Arc::new(Mutex::new(crate::new_state()));
         let state = call(&st, Method::Get, "/api/state", &Value::Null).unwrap_or(Value::Null);
-        App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, msel: Default::default(), notes: vec![], script_find: String::new(), script_hit: None, color_mode: 0, last_color_mode: 0, shape_sel: None, shape_mode: 0, shape_drag: None, marquee: None, driver_open: false, driver_notes: vec![], upd: updates::State::default(), pending_version: String::new(), show_left: true, show_right: true, show_left_out: false, auto_dlg: None, conv_open: false, new_item: None, confirm: None, open_mode: dialogs::OpenMode::Normal, doc_dirty: HashMap::new(), new_vehicle: None, library_open: false, out_open: HashSet::new(), out_closed: HashSet::new(), out_init: String::new(), out_reveal: None, new_body: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: true,
+        App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, msel: Default::default(), notes: vec![], pads: pads::Pads::new(), pads_key: None, script_find: String::new(), script_hit: None, color_mode: 0, last_color_mode: 0, shape_sel: None, shape_mode: 0, shape_drag: None, marquee: None, driver_open: false, driver_notes: vec![], upd: updates::State::default(), pending_version: String::new(), show_left: true, show_right: true, show_left_out: false, auto_dlg: None, conv_open: false, new_item: None, confirm: None, open_mode: dialogs::OpenMode::Normal, doc_dirty: HashMap::new(), new_vehicle: None, library_open: false, out_open: HashSet::new(), out_closed: HashSet::new(), out_init: String::new(), out_reveal: None, new_body: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: true,
               dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), aud: audio::State::new(), ctl_open: false, ctl_cap: None, ctl_auto: true, scripts_open: false, script_cur: None, script_disk: HashMap::new(), stat_closed: Default::default(), sound_cache: None, posed_mats: vec![], right_w: 0.0, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
     }
 
@@ -795,6 +798,16 @@ impl App {
         });
         egui::ScrollArea::vertical().id_salt("posebody").auto_shrink([false, false]).show(ui, |ui| {
             egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 4)).show(ui, |ui| {
+                let struts: Vec<(String, f64, f64)> = axes.iter().filter(|a| a.key.starts_with("susp.")).map(|a| (a.key.clone(), a.lo, a.hi)).collect();
+                if !struts.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new("Suspension").size(11.5).color(DIM));
+                        if ui.small_button("Full bump").on_hover_text("Every strut at its shortest: the wheels as close to the body as they can get").clicked() { for (k, lo, _) in &struts { self.pose.insert(k.clone(), *lo); } }
+                        if ui.small_button("Mid-travel").on_hover_text("As the model stands the wheel").clicked() { for (k, _, _) in &struts { self.pose.remove(k); } }
+                        if ui.small_button("Full droop").on_hover_text("Every strut at its longest: the wheels as far from the body as they can get").clicked() { for (k, _, hi) in &struts { self.pose.insert(k.clone(), *hi); } }
+                    });
+                    ui.add_space(4.0);
+                }
                 for a in &axes {
                     let mut v = self.pose.get(&a.key).copied().unwrap_or(0.0);
                     ui.label(RichText::new(&a.label).size(11.5).color(if v.abs() > 1e-9 { ACC } else { FG })).on_hover_text(format!("{} to {}{}", a.lo, a.hi, a.unit));
@@ -830,12 +843,25 @@ impl App {
         let mut start: Option<(usize, usize, usize)> = None;
         let (mut mv, mut del, mut add): (Option<(usize, i32)>, Option<usize>, Option<&str>) = (None, None, None);
         let prompt = self.ctl_cap.as_ref().map(|c| self.cap_prompt(c, &proj["item"]));
+        let n_pads = self.pads.count();
         // a live key or mouse capture reads this frame's events
         if let Some(c) = &self.ctl_cap { if c.dev == 0 {
             let wants = ctx.egui_wants_keyboard_input();
             let events: Vec<egui::Event> = ctx.input(|i| i.events.clone());
             for e in &events { if let egui::Event::Key { key, pressed: true, repeat: false, .. } = e { if *key == egui::Key::Escape { cancel = true; } else if got.is_none() && !wants { got = Some(controls::Got::Key(controls::key_name(*key))); } } }
         } }
+        // a gamepad, joystick or wheel input is read from the device itself
+        match &self.ctl_cap {
+            Some(c) if c.dev != 0 => {
+                let key = (c.index, c.dev, c.slot, c.stage);
+                if self.pads_key != Some(key) { self.pads_key = Some(key); self.pads.begin(); }
+                let sd = controls::STICK_DEVICES[c.stick_dev];
+                let dev = c.dev;
+                if got.is_none() { got = self.pads.poll(dev, sd); }
+                ctx.request_repaint_after(std::time::Duration::from_millis(30));
+            }
+            _ => self.pads_key = None,
+        }
         egui::Window::new("Controls").id(egui::Id::new("controls-win")).open(&mut open).default_size([900.0, 520.0]).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.menu_button("+ New control", |ui| { for (k, l) in controls::KINDS { if ui.button(l).clicked() { add = Some(k); ui.close(); } } });
@@ -845,6 +871,7 @@ impl App {
             if let (Some(c), Some(text)) = (&mut self.ctl_cap, &prompt) {
                 egui::Frame::new().fill(BG).stroke(Stroke::new(1.0, ACC)).corner_radius(6).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
                     ui.label(RichText::new(text).color(ACC));
+                    if c.dev != 0 { ui.label(RichText::new(if n_pads == 0 { "No gamepad, joystick or wheel seen yet: connect one and press a button on it. You can also pick the input from the list or type it.".to_string() } else { format!("Move or press it on the device ({} connected), or pick it from the list.", n_pads) }).size(11.0).color(if n_pads == 0 { WARN } else { DIM })); }
                     ui.horizontal_wrapped(|ui| {
                         if c.dev == 0 {
                             ui.label(RichText::new("press a key, or").size(11.0).color(DIM));
@@ -1373,6 +1400,7 @@ impl App {
             let mut om = pose::object_mats(self.project(), &self.state["rig"], &self.scene.objects, &b);
             let axes = viewport::Xf::from_item(item).map_or([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], |t| t.axes());
             pose::rig_mats(self.project(), &self.state["rig"], &self.scene.objects, &b, &mut om, axes);
+            pose::susp_mats(self.project(), &self.state["rig"], &self.pose, &self.scene.objects, &b, &mut om);
             let po = self.scene.objects.iter().enumerate().map(|(i, o)| viewport::Obj { origin: pose::point(&om[i], o.origin), aim: pose::dir(&om[i], o.aim), ..o.clone() }).collect();
             (b, om, po)
         } else { (HashMap::new(), vec![], vec![]) };
@@ -1503,7 +1531,7 @@ impl App {
         line([0.0; 3], [0.0, 1.5, 0.0], hex(0x5599ff), 2.0);
         line([0.0; 3], [0.0, 0.0, 1.5], hex(0x55dd66), 2.0);
         }
-        { let cx = overlays::Cx { rig: &self.state["rig"], objs: if lay { &posed_objs } else { &self.scene.objects }, bodies: &body_m, posed, hl: hl.as_ref().map(|(t, i)| (t.as_str(), *i)), hot_handle: self.hot_handle };
+        { let cx = overlays::Cx { susp: &self.pose, rig: &self.state["rig"], objs: if lay { &posed_objs } else { &self.scene.objects }, bodies: &body_m, posed, hl: hl.as_ref().map(|(t, i)| (t.as_str(), *i)), hot_handle: self.hot_handle };
           overlays::draw(&painter, &self.cam, rect, &self.project()["item"], &self.show, &cx); }
         if let Some((a, b)) = self.marquee { let r = egui::Rect::from_two_pos(a, b); painter.rect_filled(r, 0.0, egui::Color32::from_rgba_unmultiplied(90, 167, 255, 36)); painter.rect_stroke(r, 0.0, Stroke::new(1.0, ACC), egui::StrokeKind::Inside); }
         if let Some(s) = &sel_shape {

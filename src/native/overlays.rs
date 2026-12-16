@@ -51,7 +51,7 @@ impl Default for Show { fn default() -> Self { Show { boxes: true, joints: true,
 
 /// What the drawing needs beside the item: the rig file (cylinders), the scene's parts (their origins are the cylinders' pins) and the row
 /// the user has selected in a form, drawn white.
-pub struct Cx<'a> { pub rig: &'a Value, pub objs: &'a [Obj], pub hl: Option<(&'a str, usize)>, pub hot_handle: Option<usize>, pub bodies: &'a HashMap<String, Mat>, pub posed: bool }
+pub struct Cx<'a> { pub susp: &'a HashMap<String, f64>, pub rig: &'a Value, pub objs: &'a [Obj], pub hl: Option<(&'a str, usize)>, pub hot_handle: Option<usize>, pub bodies: &'a HashMap<String, Mat>, pub posed: bool }
 impl Cx<'_> { fn is(&self, table: &str, i: usize) -> bool { self.hl == Some((table, i)) } }
 
 /// A point in the view the user can click to select its row.
@@ -452,7 +452,9 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
     let wh = &item["wheels"];
     let (wr, ww) = (wh["radius"].as_f64().unwrap_or(0.5) as f32, wh["width"].as_f64().unwrap_or(0.3) as f32);
     for a in item["axle"].as_array().into_iter().flatten().filter(|_| show.wheels) {
-        pen.xf.set(bm(a["body"].as_str().unwrap_or("")));
+        // a strut axle's wheels slide with the suspension pose (a longer strut puts them lower)
+        let lift = if a["mount"].as_str().unwrap_or("strut") == "strut" { cx.susp.get(&format!("susp.{}", a["name"].as_str().unwrap_or(""))).copied().unwrap_or(0.0) as f32 } else { 0.0 };
+        pen.xf.set(if lift != 0.0 { crate::native::pose::mat_mul(&bm(a["body"].as_str().unwrap_or("")), &crate::native::pose::translation([0.0, -lift, 0.0])) } else { bm(a["body"].as_str().unwrap_or("")) });
         let tr = a["track"].as_f64().unwrap_or(2.0) as f32 / 2.0;
         for sx in [1.0f32, -1.0] { pen.wheel([sx * tr, a["y"].as_f64().unwrap_or(0.5) as f32, a["z"].as_f64().unwrap_or(0.0) as f32], wr, ww, hex(0x4fb89a)); }
     }
@@ -540,12 +542,12 @@ mod tests {
         let mut none = Show::default(); none.boxes = false; none.joints = false; none.rams = false; none.wheels = false; none.points = false; none.tow = false; none.grid = false;
         let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(rect), ..Default::default() }, |ui| {
             let p = ui.painter().clone();
-            let cx = Cx { rig: &st.rig, objs: &sc.objects, hl: Some(("joint", 0)), hot_handle: None, bodies: &HashMap::new(), posed: false };
+            let cx = Cx { susp: &HashMap::new(), rig: &st.rig, objs: &sc.objects, hl: Some(("joint", 0)), hot_handle: None, bodies: &HashMap::new(), posed: false };
             draw(&p, &cam, rect, &st.project["item"], &Show::default(), &cx);
             draw(&p, &cam, rect, &st.project["item"], &none, &cx);
-            draw(&p, &cam, rect, &json!({}), &Show::default(), &Cx { rig: &Value::Null, objs: &[], hl: None, hot_handle: None, bodies: &HashMap::new(), posed: false });
+            draw(&p, &cam, rect, &json!({}), &Show::default(), &Cx { susp: &HashMap::new(), rig: &Value::Null, objs: &[], hl: None, hot_handle: None, bodies: &HashMap::new(), posed: false });
             // odd rows: a joint with no limits, a gimbal axis set by script, a tow point with nothing else
-            draw(&p, &cam, rect, &json!({"joint": [{"kind": "hinge", "at": [0, 1, 0]}, {"kind": "gimbal", "at": [0, 1, 0], "axes": [{"axis": [0, 1, 0], "set": true}, {"axis": [1, 0, 0], "min_deg": -10, "max_deg": 10, "name": "a"}]}], "recovery": [{"at": [0, 1, 0]}]}), &Show::default(), &Cx { rig: &Value::Null, objs: &[], hl: None, hot_handle: None, bodies: &HashMap::new(), posed: false });
+            draw(&p, &cam, rect, &json!({"joint": [{"kind": "hinge", "at": [0, 1, 0]}, {"kind": "gimbal", "at": [0, 1, 0], "axes": [{"axis": [0, 1, 0], "set": true}, {"axis": [1, 0, 0], "min_deg": -10, "max_deg": 10, "name": "a"}]}], "recovery": [{"at": [0, 1, 0]}]}), &Show::default(), &Cx { susp: &HashMap::new(), rig: &Value::Null, objs: &[], hl: None, hot_handle: None, bodies: &HashMap::new(), posed: false });
         });
         out.textures_delta.clear();
         assert!(st.project["item"]["body"].as_array().map_or(false, |a| !a.is_empty()));

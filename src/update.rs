@@ -23,7 +23,7 @@ pub fn want_asset() -> String {
     // run from an AppImage the program is that one file: it updates from the AppImage asset
     if !cfg!(windows) && std::env::var_os("APPIMAGE").is_some() { return "dt-studio-linux-x86_64.AppImage".into(); }
     let os = if cfg!(windows) { "windows" } else { "linux" };
-    format!("dt-studio-{}{}-x86_64{}", if cfg!(any(feature = "gui", feature = "native")) { "" } else { "cli-" }, os, if cfg!(windows) { ".exe" } else { "" })
+    format!("dt-studio-{}{}-x86_64{}", if cfg!(feature = "native") { "" } else { "cli-" }, os, if cfg!(windows) { ".exe" } else { "" })
 }
 /// Is `a` a newer version than `b`? Dotted numbers, a leading v ignored; anything after a - (a pre-release) counts as older than the plain version.
 pub fn newer(a: &str, b: &str) -> bool {

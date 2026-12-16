@@ -101,6 +101,47 @@ pub fn bind_of_project(proj: &Value, rig: &HashMap<String, String>, objs: &[Obj]
     bodies.first().and_then(|b| b["name"].as_str()).map(String::from)
 }
 
+/// The wheel hubs in the order the rig file counts them: a track pair's stations first (no body), then two wheels for each axle, the axles grouped by their body in the
+/// order the bodies first appear. Each is (body, axle).
+pub fn hubs(item: &Value) -> Vec<(Option<String>, Option<String>)> {
+    let mut out: Vec<(Option<String>, Option<String>)> = vec![];
+    for t in item["track_pair"].as_array().into_iter().flatten() { for _ in 0..2 * t["stations"].as_u64().unwrap_or(0) { out.push((None, None)); } }
+    let axles = item["axle"].as_array().cloned().unwrap_or_default();
+    let mut order: Vec<String> = vec![];
+    for a in &axles { if let Some(b) = a["body"].as_str() { if !order.iter().any(|o| o == b) { order.push(b.to_string()); } } }
+    for b in &order { for a in axles.iter().filter(|x| x["body"] == b.as_str()) { for _ in 0..2 { out.push((Some(b.clone()), a["name"].as_str().map(String::from))); } } }
+    out
+}
+
+/// A strut axle's travel in metres: (shortest, longest, where the model stands its wheel). The file does not say where the model stands the wheel: mid-travel is assumed.
+pub fn strut_travel(item: &Value, axle: &Value) -> (f64, f64, f64) {
+    let wh = &item["wheels"];
+    let lo = axle["suspension_min"].as_f64().or(wh["suspension_min"].as_f64()).unwrap_or(0.05);
+    let hi = axle["suspension_max"].as_f64().or(wh["suspension_max"].as_f64()).unwrap_or(0.35);
+    (lo, hi, (lo + hi) / 2.0)
+}
+
+/// Move each strut axle's wheel parts through the pose's `susp.<axle>` travel (a longer strut puts the wheel lower), inside the axle's body.
+pub fn susp_mats(proj: &Value, rig: &Value, pose: &HashMap<String, f64>, objs: &[Obj], bodies: &HashMap<String, Mat>, m: &mut [Mat]) {
+    let item = &proj["item"];
+    let hubs = hubs(item);
+    for r in rig["road_wheel"].as_array().into_iter().flatten() {
+        let Some((Some(body), Some(axle))) = r["wheel"].as_u64().and_then(|w| hubs.get(w as usize)).cloned() else { continue };
+        let strut = item["axle"].as_array().and_then(|a| a.iter().find(|x| x["name"] == axle.as_str())).map_or(false, |a| a["mount"].as_str().unwrap_or("strut") == "strut");
+        let off = pose.get(&format!("susp.{}", axle)).copied().unwrap_or(0.0) as f32;
+        if !strut || off == 0.0 { continue; }
+        let b = bodies.get(&body).copied().unwrap_or(IDENT);
+        let shift = mat_mul(&b, &mat_mul(&translation([0.0, -off, 0.0]), &inverse_rigid(&b)));
+        let Some(part) = r["part"].as_str() else { continue };
+        for i in 0..objs.len() {
+            let mut cur = Some(objs[i].name.as_str());
+            let mut under = false;
+            for _ in 0..64 { match cur { Some(x) if x == part => { under = true; break; } Some(x) => cur = objs.iter().find(|q| q.name == x).and_then(|q| q.parent.as_deref()), None => break } }
+            if under { m[i] = mat_mul(&shift, &m[i]); }
+        }
+    }
+}
+
 /// Which body each part of the rig file rides: its `posed`, `rigid_axle`, `beam` and `chain` rows name a frame of `[model] frames` (a body, or a tailgate's container body),
 /// the `road_wheel` rows a wheel hub, the `cylinder` rows the bodies their ends ride. A mod's own file decides this for the parts it lays out, whatever the item's bodies name.
 pub fn rig_map(proj: &Value, rig: &Value, objs: &[Obj]) -> HashMap<String, String> {
@@ -119,15 +160,9 @@ pub fn rig_map(proj: &Value, rig: &Value, objs: &[Obj]) -> HashMap<String, Strin
             if let (Some(p), Some(b)) = (r["part"].as_str(), r["frame"].as_u64().and_then(|k| frame_body(k as usize))) { map.insert(p.to_string(), b); }
         }
     }
-    // the hubs: a track pair's stations (no body), then two wheels for each axle, the axles grouped by their body in the order the bodies first appear
-    let mut hubs: Vec<Option<String>> = vec![];
-    for t in item["track_pair"].as_array().into_iter().flatten() { for _ in 0..2 * t["stations"].as_u64().unwrap_or(0) { hubs.push(None); } }
-    let axles = item["axle"].as_array().cloned().unwrap_or_default();
-    let mut order: Vec<String> = vec![];
-    for a in &axles { if let Some(b) = a["body"].as_str() { if !order.iter().any(|o| o == b) { order.push(b.to_string()); } } }
-    for b in &order { for a in axles.iter().filter(|x| x["body"] == b.as_str()) { let _ = a; hubs.push(Some(b.clone())); hubs.push(Some(b.clone())); } }
+    let hubs = hubs(item);
     for r in rig["road_wheel"].as_array().into_iter().flatten() {
-        if let (Some(p), Some(Some(b))) = (r["part"].as_str(), r["wheel"].as_u64().and_then(|w| hubs.get(w as usize))) { map.insert(p.to_string(), b.clone()); }
+        if let (Some(p), Some((Some(b), _))) = (r["part"].as_str(), r["wheel"].as_u64().and_then(|w| hubs.get(w as usize))) { map.insert(p.to_string(), b.clone()); }
     }
     for r in rig["cylinder"].as_array().into_iter().flatten() {
         let at = |n: Option<&str>| n.and_then(|n| objs.iter().position(|o| o.name == n)).and_then(|i| bind_of_project(proj, &map, objs, i));
@@ -167,6 +202,12 @@ pub fn pose_axes(item: &Value) -> Vec<PoseAxis> {
             },
             _ => {}
         }
+    }
+    // the struts: each axle that hangs on a spring slides its wheels through the travel the game allows
+    for a in item["axle"].as_array().into_iter().flatten().filter(|a| a["mount"].as_str().unwrap_or("strut") == "strut") {
+        let name = a["name"].as_str().unwrap_or("").to_string();
+        let (lo, hi, drop) = strut_travel(item, a);
+        out.push(PoseAxis { key: format!("susp.{}", name), joint: name.clone(), label: format!("{} suspension", name), lo: ((lo - drop) * 1000.0).round() / 1000.0, hi: ((hi - drop) * 1000.0).round() / 1000.0, unit: " m" });
     }
     out
 }
@@ -512,6 +553,27 @@ mod rig_tests {
         // a part's own manual choice still wins
         let manual = json!({"source": {"kind": "mesh"}, "bind": {"bed": "chassis"}, "item": proj["item"].clone()});
         assert_eq!(bind_of_project(&manual, &rm, &objs, 1).as_deref(), Some("chassis"));
+    }
+
+    #[test]
+    fn a_longer_strut_puts_its_axles_wheels_lower_and_only_those() {
+        let item = json!({"body": [{"name": "ch"}], "axle": [{"name": "a1", "body": "ch"}, {"name": "a2", "body": "ch", "mount": "fixed"}], "wheels": {"suspension_min": 0.1, "suspension_max": 0.3}});
+        let rig = json!({"road_wheel": [{"part": "w1", "wheel": 0}, {"part": "w1b", "wheel": 1}, {"part": "w2", "wheel": 2}]});
+        let objs = vec![obj("w1", None, [0.0; 3], [0.0, 0.0, 1.0]), obj("w1b", None, [0.0; 3], [0.0, 0.0, 1.0]), obj("w2", None, [0.0; 3], [0.0, 0.0, 1.0]), obj("hub", Some("w1"), [0.0; 3], [0.0, 0.0, 1.0])];
+        let hubs = hubs(&item);
+        assert_eq!(hubs.iter().map(|h| h.1.as_deref()).collect::<Vec<_>>(), [Some("a1"), Some("a1"), Some("a2"), Some("a2")], "two wheels an axle, in order");
+        assert_eq!(strut_travel(&item, &item["axle"][0]), (0.1, 0.3, 0.2));
+        let ax = pose_axes(&item);
+        let s = ax.iter().find(|a| a.key == "susp.a1").expect("a strut axle has a slider");
+        assert!((s.lo + 0.1).abs() < 1e-9 && (s.hi - 0.1).abs() < 1e-9, "travel about the mid-travel stance: {:?}", s);
+        assert!(ax.iter().all(|a| a.key != "susp.a2"), "a fixed axle has no suspension");
+        let bodies: HashMap<String, Mat> = [("ch".to_string(), IDENT)].into();
+        let mut m = vec![IDENT; 4];
+        let pose: HashMap<String, f64> = [("susp.a1".to_string(), 0.1)].into();
+        susp_mats(&json!({"item": item}), &rig, &pose, &objs, &bodies, &mut m);
+        assert!((m[0][13] + 0.1).abs() < 1e-6 && (m[1][13] + 0.1).abs() < 1e-6, "both wheels of the axle drop by the offset");
+        assert!((m[3][13] + 0.1).abs() < 1e-6, "a part under the wheel goes with it");
+        assert!(m[2][13].abs() < 1e-6, "the fixed axle stays");
     }
 
     #[test]
