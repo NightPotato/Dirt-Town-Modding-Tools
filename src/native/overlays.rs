@@ -170,22 +170,35 @@ pub enum HKind { Min, Max, Axis }
 
 /// A grab point on the selected joint: one end of its travel, or the tip of its axis.
 #[derive(Clone, Debug)]
-pub struct Handle { pub joint: usize, pub kind: HKind, pub pos: V3, pub label: String }
+pub struct Handle { pub joint: usize, pub kind: HKind, pub pos: V3, pub label: String, pub ax: Option<usize> }
 
 pub fn joint_handles(item: &Value, ji: usize) -> Vec<Handle> {
     let j = &item["joint"][ji];
+    // a gimbal or articulation turns about several axes: each unscripted one with stops has its two ends
+    if matches!(j["kind"].as_str(), Some("gimbal") | Some("articulation")) {
+        let Some(at) = v3(&j["at"]) else { return vec![] };
+        let mut hs = vec![];
+        for (ai, a) in j["axes"].as_array().into_iter().flatten().enumerate() {
+            let (Some(ax), Some(lo), Some(hi)) = (v3(&a["axis"]), a["min_deg"].as_f64(), a["max_deg"].as_f64()) else { continue };
+            if a["set"] == true || (lo == 0.0 && hi == 0.0) { continue; }
+            let (u, nm) = (perp_to(ax), a["name"].as_str().unwrap_or(""));
+            hs.push(Handle { joint: ji, kind: HKind::Min, pos: add(at, rot_about(mul(u, 0.75), ax, lo as f32)), label: format!("{} min {}°", nm, fmt_num(lo)), ax: Some(ai) });
+            hs.push(Handle { joint: ji, kind: HKind::Max, pos: add(at, rot_about(mul(u, 0.75), ax, hi as f32)), label: format!("{} max {}°", nm, fmt_num(hi)), ax: Some(ai) });
+        }
+        return hs;
+    }
     let (Some(at), Some(ax)) = (v3(&j["at"]), v3(&j["axis"])) else { return vec![] };
     let a = norm(ax);
-    let mut hs = vec![Handle { joint: ji, kind: HKind::Axis, pos: add(at, mul(a, 0.62)), label: format!("axis {}", axis_name(a)) }];
+    let mut hs = vec![Handle { joint: ji, kind: HKind::Axis, pos: add(at, mul(a, 0.62)), label: format!("axis {}", axis_name(a)), ax: None }];
     match j["kind"].as_str().unwrap_or("") {
         "hinge" if j["turns"] != true => if let (Some(lo), Some(hi)) = (j["min_deg"].as_f64(), j["max_deg"].as_f64()) {
             let u = perp_to(ax);
-            hs.push(Handle { joint: ji, kind: HKind::Min, pos: add(at, rot_about(mul(u, 0.75), ax, lo as f32)), label: format!("min {}°", fmt_num(lo)) });
-            hs.push(Handle { joint: ji, kind: HKind::Max, pos: add(at, rot_about(mul(u, 0.75), ax, hi as f32)), label: format!("max {}°", fmt_num(hi)) });
+            hs.push(Handle { joint: ji, kind: HKind::Min, pos: add(at, rot_about(mul(u, 0.75), ax, lo as f32)), label: format!("min {}°", fmt_num(lo)), ax: None });
+            hs.push(Handle { joint: ji, kind: HKind::Max, pos: add(at, rot_about(mul(u, 0.75), ax, hi as f32)), label: format!("max {}°", fmt_num(hi)), ax: None });
         },
         "slider" => if let (Some(lo), Some(hi)) = (j["min"].as_f64(), j["max"].as_f64()) {
-            hs.push(Handle { joint: ji, kind: HKind::Min, pos: add(at, mul(a, lo as f32)), label: format!("min {} m", fmt_num(lo)) });
-            hs.push(Handle { joint: ji, kind: HKind::Max, pos: add(at, mul(a, hi as f32)), label: format!("max {} m", fmt_num(hi)) });
+            hs.push(Handle { joint: ji, kind: HKind::Min, pos: add(at, mul(a, lo as f32)), label: format!("min {} m", fmt_num(lo)), ax: None });
+            hs.push(Handle { joint: ji, kind: HKind::Max, pos: add(at, mul(a, hi as f32)), label: format!("max {} m", fmt_num(hi)), ax: None });
         },
         _ => {}
     }
@@ -564,5 +577,29 @@ mod blender_frame_tests {
         // [model] offset comes after the frame step
         let proj = json!({"source": {"forward": "POS_X"}, "item": {"model": {"offset": [0.0, 1.0, 0.0]}}});
         assert_eq!(Xf::for_scene(&json!({"frame": "blender"}), &proj).unwrap().point([4.0, 0.0, 0.0]), [0.0, 1.0, 4.0]);
+    }
+}
+
+#[cfg(test)]
+mod gimbal_handle_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn each_free_axis_of_a_gimbal_has_the_two_ends_of_its_travel() {
+        let item = json!({"joint": [{"name": "g", "kind": "gimbal", "parent": "a", "child": "b", "at": [0, 1, 0], "axes": [
+            {"name": "pitch", "axis": [1, 0, 0], "min_deg": -20, "max_deg": 40},
+            {"name": "set", "axis": [0, 1, 0], "min_deg": -10, "max_deg": 10, "set": true},
+            {"name": "locked", "axis": [0, 0, 1], "min_deg": 0, "max_deg": 0}]}]});
+        let hs = joint_handles(&item, 0);
+        assert_eq!(hs.len(), 2, "a scripted axis and one with no travel have none");
+        assert!(hs.iter().all(|h| h.ax == Some(0)));
+        assert_eq!((hs[0].kind, hs[1].kind), (HKind::Min, HKind::Max));
+        assert_eq!(hs[0].label, "pitch min -20°");
+        // a plain hinge still has its axis handle and two ends, none of them an axis of a gimbal
+        let hinge = json!({"joint": [{"name": "h", "kind": "hinge", "at": [0, 0, 0], "axis": [1, 0, 0], "min_deg": -5, "max_deg": 5}]});
+        let hs = joint_handles(&hinge, 0);
+        assert_eq!(hs.len(), 3);
+        assert!(hs.iter().all(|h| h.ax.is_none()));
     }
 }
