@@ -81,9 +81,27 @@ pub fn bind_of(item: &Value, bind: &Value, objs: &[Obj], idx: usize) -> Option<S
     bodies.first().and_then(|b| b["name"].as_str()).map(String::from)
 }
 
+/// Which body a model object rides in a project: a mod's mesh parts as `bind_of` reads them; a `.blend`'s objects through the model part they are
+/// assigned to (`assign`) and that part's parents (`parts`). An object left out of the model rides nothing.
+pub fn bind_of_project(proj: &Value, objs: &[Obj], idx: usize) -> Option<String> {
+    let item = &proj["item"];
+    if proj["source"]["kind"] != "blend" { return bind_of(item, &proj["bind"], objs, idx); }
+    let bodies = item["body"].as_array()?;
+    let a = &proj["assign"][objs.get(idx)?.name.as_str()];
+    if a["exclude"] == true { return None; }
+    let mut part = a["part"].as_str()?.to_string();
+    for _ in 0..100 {
+        if let Some(m) = proj["bind"][part.as_str()].as_str() { if bodies.iter().any(|b| b["name"] == m) { return Some(m.to_string()); } }
+        if let Some(b) = bodies.iter().find(|b| b["part"] == part.as_str()) { return b["name"].as_str().map(String::from); }
+        for j in item["joint"].as_array().into_iter().flatten() { for ax in j["axes"].as_array().into_iter().flatten() { if ax["part"] == part.as_str() { return j["child"].as_str().map(String::from); } } }
+        match proj["parts"].as_array().and_then(|ps| ps.iter().find(|p| p["name"] == part.as_str())).and_then(|p| p["parent"].as_str()) { Some(p) => part = p.to_string(), None => break }
+    }
+    bodies.first().and_then(|b| b["name"].as_str()).map(String::from)
+}
+
 /// One matrix per model part (identity for a part that rides the root, or when nothing is posed).
-pub fn object_mats(item: &Value, bind: &Value, objs: &[Obj], bodies: &HashMap<String, Mat>) -> Vec<Mat> {
-    (0..objs.len()).map(|i| bind_of(item, bind, objs, i).and_then(|b| bodies.get(&b).copied()).unwrap_or(IDENT)).collect()
+pub fn object_mats(proj: &Value, objs: &[Obj], bodies: &HashMap<String, Mat>) -> Vec<Mat> {
+    (0..objs.len()).map(|i| bind_of_project(proj, objs, i).and_then(|b| bodies.get(&b).copied()).unwrap_or(IDENT)).collect()
 }
 
 /// One slider of the Pose tab.
@@ -230,7 +248,8 @@ fn look(objs: &[Obj], m: &mut [Mat], i: usize, p: V3, dir_: V3, rest_dir: Option
 /// The parts of the rig that follow the bodies, laid from the pose: an excavator's bucket rocker turns until its link keeps its length (`rocker_link`),
 /// and every `pinned_ram` has its barrel at one pin and its rod at the other, both looking at the other's pin. `m` holds each part's matrix from its body
 /// on the way in and the finished matrices on the way out. `axes` are the model's own x, y, z in the item's frame.
-pub fn rig_mats(item: &Value, rig: &Value, bind: &Value, objs: &[Obj], bodies: &HashMap<String, Mat>, m: &mut Vec<Mat>, axes: [V3; 3]) {
+pub fn rig_mats(proj: &Value, rig: &Value, objs: &[Obj], bodies: &HashMap<String, Mat>, m: &mut Vec<Mat>, axes: [V3; 3]) {
+    let item = &proj["item"];
     let idx = |n: &str| objs.iter().position(|o| o.name == n);
     let under = |name: &str| -> Vec<usize> {
         (0..objs.len()).filter(|&i| {
@@ -240,7 +259,7 @@ pub fn rig_mats(item: &Value, rig: &Value, bind: &Value, objs: &[Obj], bodies: &
         }).collect()
     };
     let up_y = [0.0, 1.0, 0.0];
-    let body_mat = |i: usize| bind_of(item, bind, objs, i).and_then(|b| bodies.get(&b).copied()).unwrap_or(IDENT);
+    let body_mat = |i: usize| bind_of_project(proj, objs, i).and_then(|b| bodies.get(&b).copied()).unwrap_or(IDENT);
     for r in rig["rocker_link"].as_array().into_iter().flatten() {
         let (Some(ri), Some(ci), Some(li)) = (r["rocker"].as_str().and_then(&idx), r["carrier"].as_str().and_then(&idx), r["link"].as_str().and_then(&idx)) else { continue };
         let (Some(pi), Some(lug), Some(len)) = (objs[ri].parent.as_deref().and_then(&idx), v3(&r["lug"].as_array().map(|a| { let mut v = a.clone(); v.push(Value::from(0.0)); Value::Array(v) }).unwrap_or(Value::Null)), r["length"].as_f64()) else { continue };
@@ -312,7 +331,7 @@ mod rig_tests {
         bodies.insert("b".to_string(), translation([0.0, 1.0, 0.0]));
         let base: Vec<Mat> = vec![IDENT, translation([0.0, 1.0, 0.0]), IDENT, translation([0.0, 1.0, 0.0])];
         let mut m = base.clone();
-        rig_mats(&item, &rig, &json!({}), &objs, &bodies, &mut m, [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
+        rig_mats(&json!({"item": item}), &rig, &objs, &bodies, &mut m, [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
         // the barrel stays at its pin and now looks at the rod's pin, which has moved up
         let p = point(&m[2], [0.0; 3]);
         assert!(p.iter().all(|v| v.abs() < 1e-5), "{:?}", p);
@@ -326,7 +345,7 @@ mod rig_tests {
         // at rest it changes nothing
         let mut rest = vec![IDENT; 4];
         let bodies0: HashMap<String, Mat> = [("a".to_string(), IDENT), ("b".to_string(), IDENT)].into();
-        rig_mats(&item, &rig, &json!({}), &objs, &bodies0, &mut rest, [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
+        rig_mats(&json!({"item": item}), &rig, &objs, &bodies0, &mut rest, [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
         assert!(rest.iter().all(|x| x.iter().zip(IDENT.iter()).all(|(a, b)| (a - b).abs() < 1e-4)), "{:?}", rest);
     }
 
@@ -338,7 +357,7 @@ mod rig_tests {
         let objs = vec![obj("root", None, [0.0; 3], [0.0, 0.0, 1.0]), obj("car", None, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0]), obj("rocker", Some("root"), [0.0, 0.0, 0.0], [0.0, 0.0, 1.0]), obj("link", Some("rocker"), [0.0, 1.0, 0.0], [0.0, 0.0, 1.0])];
         let bodies: HashMap<String, Mat> = [("a".to_string(), IDENT), ("b".to_string(), IDENT)].into();
         let mut m = vec![IDENT; 4];
-        rig_mats(&item, &rig, &json!({}), &objs, &bodies, &mut m, [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
+        rig_mats(&json!({"item": item}), &rig, &objs, &bodies, &mut m, [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
         // the link's pin at rest (0,1,0) is already 1.414 from the lug (0,0,1); length 1.0 needs a turn: the pin must end 1 m from the lug
         let f = point(&m[2], [0.0, 1.0, 0.0]);
         let d = ((f[0]).powi(2) + (f[1]).powi(2) + (f[2] - 1.0).powi(2)).sqrt();

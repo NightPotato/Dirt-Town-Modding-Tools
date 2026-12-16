@@ -4,6 +4,7 @@
 mod dialogs;
 mod audio;
 mod controls;
+mod outliner;
 mod forms;
 mod graph;
 mod luau;
@@ -23,7 +24,7 @@ mod tests;
 use crate::server;
 use eframe::egui::{self, Align, Color32, CursorIcon, Layout, RichText, Sense, Stroke, ViewportCommand};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 use theme::*;
@@ -74,6 +75,12 @@ struct App {
     scene: Scene,
     cam: Camera,
     sel: Option<usize>,
+    msel: std::collections::BTreeSet<usize>,
+    out_open: HashSet<String>,
+    out_closed: HashSet<String>,
+    out_init: String,
+    out_reveal: Option<usize>,
+    new_body: Option<outliner::NewBody>,
     filter: String,
     ltab: usize,
     dtab: usize,
@@ -128,7 +135,7 @@ impl App {
         }
         let st = Arc::new(Mutex::new(crate::new_state()));
         let state = call(&st, Method::Get, "/api/state", &Value::Null).unwrap_or(Value::Null);
-        App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: true,
+        App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, msel: Default::default(), out_open: HashSet::new(), out_closed: HashSet::new(), out_init: String::new(), out_reveal: None, new_body: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: true,
               dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), aud: audio::State::new(), ctl_open: false, ctl_cap: None, ctl_auto: true, scripts_open: false, script_cur: None, script_disk: HashMap::new(), stat_closed: Default::default(), sound_cache: None, posed_mats: vec![], right_w: 0.0, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
     }
 
@@ -326,6 +333,7 @@ impl eframe::App for App {
         self.link_window(ctx);
         self.scripts_window(ctx);
         self.controls_window(ctx);
+        self.new_body_window(ctx);
         self.toast(ctx);
     }
 }
@@ -543,26 +551,7 @@ impl App {
                     });
                 });
                 ui.add_space(2.0);
-                egui::ScrollArea::vertical().id_salt("outl").auto_shrink([false, false]).show(ui, |ui| {
-                    let f = self.filter.to_lowercase();
-                    let mut click = None;
-                    fn rows(app: &App, ui: &mut egui::Ui, parent: Option<&str>, depth: usize, f: &str, click: &mut Option<usize>) {
-                        for (i, o) in app.scene.objects.iter().enumerate() {
-                            if o.parent.as_deref() != parent { continue; }
-                            if f.is_empty() || o.name.to_lowercase().contains(f) {
-                                let on = app.sel == Some(i);
-                                let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 21.0), Sense::click());
-                                if on { ui.painter().rect_filled(r, 0.0, BG4); ui.painter().rect_filled(egui::Rect::from_min_size(r.min, egui::vec2(2.0, r.height())), 0.0, ACC); }
-                                else if resp.hovered() { ui.painter().rect_filled(r, 0.0, BG3); }
-                                ui.painter().text(egui::pos2(r.left() + 12.0 + depth as f32 * 14.0, r.center().y), egui::Align2::LEFT_CENTER, &o.name, egui::FontId::proportional(12.5), if on { Color32::WHITE } else if app.scene.hidden.contains(&i) { DIM.gamma_multiply(0.6) } else { FG });
-                                if resp.clicked() { *click = Some(i); }
-                            }
-                            rows(app, ui, Some(&o.name), depth + 1, f, click);
-                        }
-                    }
-                    rows(self, ui, None, 0, &f, &mut click);
-                    if click.is_some() { self.sel = click; self.prop_row = None; }
-                });
+                self.outliner(ui);
             });
             ui.separator();
             ui.horizontal(|ui| { ui.add_space(8.0); for (i, t) in ["Checks", "Pose", "Stats"].iter().enumerate() { tab(ui, &mut self.ltab, i, t); } });
@@ -1235,9 +1224,9 @@ impl App {
         let (body_m, obj_m, posed_objs): (HashMap<String, pose::Mat>, Vec<pose::Mat>, Vec<viewport::Obj>) = if lay {
             let item = &self.project()["item"];
             let b = pose::body_mats(item, &self.pose);
-            let mut om = pose::object_mats(item, &self.project()["bind"], &self.scene.objects, &b);
+            let mut om = pose::object_mats(self.project(), &self.scene.objects, &b);
             let axes = viewport::Xf::from_item(item).map_or([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], |t| t.axes());
-            pose::rig_mats(item, &self.state["rig"], &self.project()["bind"], &self.scene.objects, &b, &mut om, axes);
+            pose::rig_mats(self.project(), &self.state["rig"], &self.scene.objects, &b, &mut om, axes);
             let po = self.scene.objects.iter().enumerate().map(|(i, o)| viewport::Obj { origin: pose::point(&om[i], o.origin), aim: pose::dir(&om[i], o.aim), ..o.clone() }).collect();
             (b, om, po)
         } else { (HashMap::new(), vec![], vec![]) };
@@ -1293,7 +1282,12 @@ impl App {
                 if let Some(req) = self.pick.take() { self.apply_pick(req, p, rect); }
                 else if let Some(m) = (if posed { None } else { overlays::marker_at(&overlays::markers(&self.project()["item"], &self.show), &self.cam, rect, p, 14.0) })  { self.select_marker(&ctx, m); }
                 else if let Some(ji) = (if self.show.rams && !posed { overlays::arc_hit(&self.project()["item"], &self.cam, rect, p, 8.0) } else { None }) { self.select_marker(&ctx, overlays::Marker { table: "joint", index: ji, at: [0.0; 3] }); }
-                else { let (o, d) = self.cam.ray(p, rect); self.sel = self.scene.pick_hit_posed(o, d, if lay { Some(&obj_m) } else { None }).map(|h| h.obj); if self.sel.is_some() { self.prop_row = None; } }
+                else {
+                    let (o, d) = self.cam.ray(p, rect);
+                    let hit = self.scene.pick_hit_posed(o, d, if lay { Some(&obj_m) } else { None }).map(|h| h.obj);
+                    let add = ui.input(|i| i.modifiers.command || i.modifiers.ctrl);
+                    match (hit, add) { (Some(h), true) => self.select_toggle(h), (h, _) => self.select_only(h) }
+                }
             }
         }
         // the scene

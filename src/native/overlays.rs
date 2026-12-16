@@ -8,7 +8,7 @@ use super::pose::{self, Mat, IDENT};
 use serde_json::Value;
 use std::collections::HashMap;
 
-const BODY_COLORS: [u32; 11] = [0x6fcf8f, 0x5aa7ff, 0xf2a33a, 0xc678dd, 0xff6b6b, 0x56d4dd, 0xd0d05a, 0xff8fb1, 0xaaaaaa, 0x88ddaa, 0xddaa88];
+pub const BODY_COLORS: [u32; 11] = [0x6fcf8f, 0x5aa7ff, 0xf2a33a, 0xc678dd, 0xff6b6b, 0x56d4dd, 0xd0d05a, 0xff8fb1, 0xaaaaaa, 0x88ddaa, 0xddaa88];
 const RAM_COLOR: u32 = 0x2fd3a0; // a joint a ram drives
 const FREE_COLOR: u32 = 0xc678dd; // a joint that swings free between its stops
 const TOW_COLOR: u32 = 0xff9f43;
