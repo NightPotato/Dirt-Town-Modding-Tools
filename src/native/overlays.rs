@@ -656,6 +656,22 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
             for sx in [1.0f32, -1.0] { pen.line([sx * tr, ay - (hi - drop) as f32, az], [sx * tr, ay - (lo - drop) as f32, az], alpha(hex(0x4fb89a), 150), 1.5); }
         }
     }
+    // a bogie: the beam that joins its two axles on each side, pivoting at its middle
+    for (bi, bg) in item["bogie"].as_array().into_iter().flatten().enumerate().filter(|_| show.wheels) {
+        let find = |n: &str| item["axle"].as_array().and_then(|a| a.iter().find(|x| x["name"] == n));
+        let names: Vec<&str> = bg["axles"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).collect();
+        let (Some(a), Some(b)) = (names.get(0).and_then(|n| find(n)), names.get(1).and_then(|n| find(n))) else { continue };
+        let f = |x: &Value, k: &str, d: f64| x[k].as_f64().unwrap_or(d) as f32;
+        pen.xf.set(bm(a["body"].as_str().unwrap_or("")));
+        let col = if cx.is("bogie", bi) { white } else { hex(0xe0a84f) };
+        let tr = f(a, "track", 2.0) / 2.0;
+        for sx in [-1.0f32, 1.0] {
+            let (pa, pb) = ([sx * tr, f(a, "y", 0.5), f(a, "z", 0.0)], [sx * tr, f(b, "y", 0.5), f(b, "z", 0.0)]);
+            pen.line(pa, pb, col, 3.0);
+            pen.dot([pa[0], (pa[1] + pb[1]) / 2.0, (pa[2] + pb[2]) / 2.0], 0.05, col);
+        }
+        pen.label([tr, f(a, "y", 0.5), (f(a, "z", 0.0) + f(b, "z", 0.0)) / 2.0], &format!("bogie ±{}°", bg["pitch_max_deg"].as_f64().unwrap_or(0.0)), col, egui::vec2(6.0, -4.0));
+    }
     pen.xf.set(IDENT);
     for (i, s) in item["seat"].as_array().into_iter().flatten().enumerate().filter(|_| show.points) { pen.xf.set(bm(s["body"].as_str().unwrap_or(""))); if let Some(e) = v3(&s["eye"]) { pen.dot(e, 0.16, if cx.is("seat", i) { white } else { hex(0xffe066) }); } }
     for (i, h) in item["hitch"].as_array().into_iter().flatten().enumerate().filter(|_| show.hitch) { pen.xf.set(bm(h["body"].as_str().unwrap_or(""))); if let Some(e) = v3(&h["at"]) { pen.dot(e, 0.13, if cx.is("hitch", i) { white } else { hex(0x66e0a3) }); } }
@@ -772,6 +788,8 @@ mod tests {
         assert!(count(scoop, Show::default()) > count(json!({"body": [{"name": "b"}]}), Show::default()) + 40, "a bucket draws its fill, edge and hook ears");
         let hop = json!({"body": [{"name": "bed", "shape": [{"hopper": {"floor_half_width": 0.8, "rail_half_width": 1.2, "floor_y": 1.0, "knee_y": 1.4, "rail_y": 2.0, "front_z": 2.0, "chute_z": -1.0, "lip_z": -2.0, "lip_rise": 0.5, "front_lean_deg": 10.0, "thickness": 0.1}}]}], "container": [{"name": "load", "body": "bed", "crown": 1.0, "load_rise": 0.5}]});
         assert!(count(hop, Show::default()) > count(json!({"body": [{"name": "bed"}]}), Show::default()) + 25, "a hopper and its heap draw");
+        let bog = json!({"body": [{"name": "x"}], "axle": [{"name": "m", "body": "x", "track": 2.0, "y": 0.5, "z": 0.0}, {"name": "r", "body": "x", "track": 2.0, "y": 0.5, "z": -1.4}], "bogie": [{"name": "t", "axles": ["m", "r"], "pitch_max_deg": 20}]});
+        assert!(count(bog.clone(), Show::default()) > count(json!({"body": [{"name": "x"}], "axle": bog["axle"].clone()}), Show::default()) + 3, "a bogie draws its beams");
         let mk = |n: &str, o: V3| Obj { name: n.into(), parent: None, first: 0, count: 0, bbox: [o, o], origin: o, aim: [0.0, 0.0, 1.0], len: 0.0 };
         let objs = [mk("a", [0.0, 1.0, 0.0]), mk("b", [1.0, 2.0, 0.0])];
         let hosed = json!({"body": [{"name": "x"}], "hose": [{"from": "a", "at": [0, 0, 0], "out": [0, 1, 0], "to": "b", "to_at": [0, 0, 0], "to_out": [0, 1, 0]}]});
