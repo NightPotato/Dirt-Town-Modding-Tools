@@ -498,6 +498,28 @@ pub fn rig_mats(proj: &Value, rig: &Value, objs: &[Obj], bodies: &HashMap<String
         look(objs, m, b, pb, mul(d, -1.0), Some(mul(r0, -1.0)), up, up0);
         if let Some(s) = r["sleeve"].as_str().and_then(&idx) { look(objs, m, s, mul(add(pa, pb), 0.5), d, None, up_y, up_y); }
     }
+    // ---- a telescopic ram: its stages, base first, spread along the line between two of the model's frames. The first stands at `from`, the last ends at `to`
+    // (each `stage_len` long, so the spread is what the drawn-out ram leaves past one stage), and each looks at `to` with `from`'s y for up.
+    let frames = item["model"]["frames"].as_array();
+    for r in rig["telescope"].as_array().into_iter().flatten() {
+        let frame = |k: &str| -> Option<(V3, V3)> {
+            let f = frames?.get(r[k].as_u64()? as usize)?;
+            let body = bodies.get(f["body"].as_str()?)?;
+            Some((point(body, v3(&f["at"])?), norm(dir(body, up_y))))
+        };
+        let (Some((from, up)), Some((to, _))) = (frame("from"), frame("to")) else { continue };
+        let stage_len = r["stage_len"].as_f64().unwrap_or(0.0) as f32;
+        let parts: Vec<usize> = r["parts"].as_array().into_iter().flatten().filter_map(|n| n.as_str().and_then(&idx)).collect();
+        let span = sub(to, from);
+        let dist = dot(span, span).sqrt();
+        if parts.is_empty() || dist < 1e-6 { continue; }
+        let way = mul(span, 1.0 / dist);
+        let reach = (dist - stage_len).max(0.0);
+        for (k, &p) in parts.iter().enumerate() {
+            let share = if parts.len() > 1 { k as f32 / (parts.len() - 1) as f32 } else { 0.0 };
+            look(objs, m, p, add(from, mul(way, reach * share)), span, None, up, up_y);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -534,6 +556,30 @@ mod rig_tests {
         let bodies0: HashMap<String, Mat> = [("a".to_string(), IDENT), ("b".to_string(), IDENT)].into();
         rig_mats(&json!({"item": item}), &rig, &objs, &bodies0, &mut rest, [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
         assert!(rest.iter().all(|x| x.iter().zip(IDENT.iter()).all(|(a, b)| (a - b).abs() < 1e-4)), "{:?}", rest);
+    }
+
+    #[test]
+    fn a_telescopes_stages_spread_between_its_two_frames() {
+        // three stages one metre long between a frame on body a and one on body b, which stands 4 m off: the first at `from`, the last ending at `to`
+        let item = json!({"body": [{"name": "a"}, {"name": "b"}], "model": {"frames": [{"body": "a", "at": [0.0, 0.0, 0.0]}, {"body": "b", "at": [0.0, 0.0, 0.0]}]}});
+        let rig = json!({"telescope": [{"parts": ["s0", "s1", "s2"], "from": 0, "to": 1, "stage_len": 1.0}]});
+        let objs: Vec<Obj> = ["s0", "s1", "s2"].iter().map(|n| obj(n, None, [0.0; 3], [0.0, 0.0, 1.0])).collect();
+        let bodies: HashMap<String, Mat> = [("a".to_string(), IDENT), ("b".to_string(), translation([0.0, 0.0, 4.0]))].into();
+        let mut m = vec![IDENT; 3];
+        rig_mats(&json!({"item": item}), &rig, &objs, &bodies, &mut m, [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
+        for (k, want) in [0.0f32, 1.5, 3.0].iter().enumerate() {
+            let p = point(&m[k], [0.0; 3]);
+            assert!(p[0].abs() < 1e-5 && p[1].abs() < 1e-5 && (p[2] - want).abs() < 1e-4, "stage {} starts at {:?}, wanted z {}", k, p, want);
+            let d = dir(&m[k], [0.0, 0.0, 1.0]);
+            assert!((d[2] - 1.0).abs() < 1e-4, "stage {} looks at `to`: {:?}", k, d);
+        }
+        // the last stage ends at `to`: its start plus its length
+        assert!((point(&m[2], [0.0; 3])[2] + 1.0 - 4.0).abs() < 1e-4);
+        // the ram drawn in (frames closer than one stage): every stage stays at `from`
+        let near: HashMap<String, Mat> = [("a".to_string(), IDENT), ("b".to_string(), translation([0.0, 0.0, 0.5]))].into();
+        let mut n = vec![IDENT; 3];
+        rig_mats(&json!({"item": item}), &rig, &objs, &near, &mut n, [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
+        assert!((0..3).all(|k| point(&n[k], [0.0; 3])[2].abs() < 1e-4), "{:?}", (0..3).map(|k| point(&n[k], [0.0; 3])).collect::<Vec<_>>());
     }
 
     #[test]
