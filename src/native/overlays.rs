@@ -975,3 +975,34 @@ mod rig_mark_tests {
         assert!(rig_marks(&json!({})).is_empty());
     }
 }
+
+#[cfg(test)]
+mod plane_pose_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn drawn(item: &Value, pose: &HashMap<String, f64>) -> String {
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 500.0));
+        let mut cam = Camera::new(); cam.frame([[-6.0, 0.0, -6.0], [6.0, 4.0, 6.0]], 1.6);
+        let bodies = crate::native::pose::body_mats(item, pose);
+        let posed = crate::native::pose::is_posed(pose);
+        let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(rect), ..Default::default() }, |ui| {
+            let p = ui.painter().clone();
+            draw(&p, &cam, rect, item, &Show::default(), &Cx { susp: pose, rig: &Value::Null, objs: &[], hl: None, hot_handle: None, bodies: &bodies, posed, mats: &[] });
+        });
+        out.textures_delta.clear();
+        format!("{:?}", out.shapes)
+    }
+
+    #[test]
+    fn a_plane_turns_with_the_body_that_carries_it() {
+        let item = json!({"body": [{"name": "base"}, {"name": "house"}, {"name": "stick"}],
+            "joint": [{"name": "slew", "kind": "hinge", "parent": "base", "child": "house", "at": [0, 0, 0], "axis": [0, -1, 0], "turns": true},
+                      {"name": "stk", "kind": "hinge", "parent": "house", "child": "stick", "at": [0, 1, 2], "axis": [1, 0, 0], "min_deg": -40, "max_deg": 40}],
+            "plane": [{"name": "p", "parent": "house", "child": "stick", "at": [0.0, 1.0, 3.0], "normal": [1, 0, 0]}]});
+        let rest = drawn(&item, &HashMap::new());
+        let slewed = drawn(&item, &[("slew".to_string(), 90.0)].into_iter().collect());
+        assert_ne!(rest, slewed, "the plane's parent turned, so the plane must move");
+    }
+}
