@@ -508,3 +508,87 @@ mod hopper_key_tests {
         assert_eq!(out["hopper"]["rail_y"], shape["hopper"]["rail_y"], "the others stay");
     }
 }
+
+/// Draw a shape's box edges in one colour (a shape picked along with the main one).
+pub fn outline(painter: &egui::Painter, cam: &Camera, rect: Rect, shape: &Value, c: Color32) {
+    let Some((at, h, rot)) = geom(shape) else { return };
+    let corner = |i: usize| { let o = [if i & 1 == 0 { -h[0] } else { h[0] }, if i & 2 == 0 { -h[1] } else { h[1] }, if i & 4 == 0 { -h[2] } else { h[2] }]; add(at, rot_xyz(o, rot)) };
+    for i in 0..8usize { for bit in [1usize, 2, 4] { if i & bit == 0 { if let (Some(a), Some(b)) = (cam.project(corner(i), rect), cam.project(corner(i | bit), rect)) { painter.line_segment([a, b], Stroke::new(2.0, c)); } } } }
+}
+
+/// Move every extra picked shape by the same step as the main one: `start` holds them as the drag began, `delta` is how far the main shape's `at` has moved.
+pub fn move_extras(item: &mut Value, start: &[((usize, usize), Value)], delta: V3) {
+    for ((b, si), v0) in start {
+        let Some(at) = v3(&v0["at"]) else { continue };
+        let mut v = v0.clone();
+        v["at"] = json!([round3(at[0] + delta[0], None), round3(at[1] + delta[1], None), round3(at[2] + delta[2], None)]);
+        store(item, *b, *si, v);
+    }
+}
+
+#[cfg(test)]
+mod extra_tests {
+    use super::*;
+
+    #[test]
+    fn extra_shapes_move_by_the_same_step_as_the_main_one() {
+        let mut it = json!({"body": [{"name": "a", "shape": [{"box": [1, 1, 1], "at": [0, 0, 0]}, {"box": [1, 1, 1], "at": [2, 1, 0]}, {"box": [1, 1, 1], "at": [5, 5, 5]}]}]});
+        let start = vec![((0usize, 1usize), it["body"][0]["shape"][1].clone())];
+        move_extras(&mut it, &start, [0.5, -1.0, 0.25]);
+        assert_eq!(it["body"][0]["shape"][1]["at"], json!([2.5, 0.0, 0.25]));
+        assert_eq!(it["body"][0]["shape"][2]["at"], json!([5, 5, 5]), "one not picked stays");
+    }
+}
+
+/// Remove several shapes (body, index) at once; a body always keeps at least one, and the cut face and load box are not shapes to remove.
+pub fn remove_many(item: &mut Value, list: &[(usize, usize)]) -> Result<usize, String> {
+    let mut by_body: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
+    for &(b, si) in list { if si < CUT { by_body.entry(b).or_default().push(si); } }
+    let mut n = 0;
+    for (b, mut ix) in by_body {
+        ix.sort_unstable(); ix.dedup();
+        let len = item["body"][b]["shape"].as_array().map_or(0, |a| a.len());
+        if ix.len() >= len { return Err("A body needs at least one shape.".into()); }
+        for &i in ix.iter().rev() { item["body"][b]["shape"].as_array_mut().unwrap().remove(i); n += 1; }
+    }
+    Ok(n)
+}
+
+/// Copy several shapes (each moved 0.2 m along x, next to the original); returns where the copies stand. A body holds at most 32.
+pub fn duplicate_many(item: &mut Value, list: &[(usize, usize)]) -> Result<Vec<(usize, usize)>, String> {
+    let mut order: Vec<(usize, usize)> = list.iter().copied().filter(|&(_, si)| si < CUT).collect();
+    order.sort_unstable_by(|a, b| b.cmp(a));
+    let mut made = vec![];
+    for (b, si) in order {
+        let len = item["body"][b]["shape"].as_array().map_or(0, |a| a.len());
+        if len >= 32 { return Err("A body holds at most 32 shapes.".into()); }
+        let Some(mut c) = item["body"][b]["shape"].get(si).cloned() else { continue };
+        if let Some(at) = v3(&c["at"]) { c["at"] = json!([round3(at[0] + 0.2, None), at[1], at[2]]); }
+        item["body"][b]["shape"].as_array_mut().unwrap().insert(si + 1, c);
+        made.push((b, si + 1));
+    }
+    // a copy made later sits below the ones made before it (the list went from the highest index down): those moved up by one for each
+    let snapshot = made.clone();
+    for m in made.iter_mut() { m.1 += snapshot.iter().filter(|o| o.0 == m.0 && o.1 < m.1).count(); }
+    Ok(made)
+}
+
+#[cfg(test)]
+mod many_tests {
+    use super::*;
+
+    #[test]
+    fn several_shapes_go_or_copy_together_and_a_body_keeps_one() {
+        let mk = || json!({"body": [{"name": "a", "shape": [{"box": [1, 1, 1], "at": [0, 0, 0]}, {"box": [1, 1, 1], "at": [1, 0, 0]}, {"box": [1, 1, 1], "at": [2, 0, 0]}]}]});
+        let mut it = mk();
+        assert_eq!(remove_many(&mut it, &[(0, 0), (0, 2)]), Ok(2));
+        assert_eq!(it["body"][0]["shape"].as_array().unwrap().len(), 1);
+        assert!(remove_many(&mut mk(), &[(0, 0), (0, 1), (0, 2)]).is_err(), "not all of a body's shapes");
+        let mut it = mk();
+        let made = duplicate_many(&mut it, &[(0, 0), (0, 1)]).unwrap();
+        assert_eq!(it["body"][0]["shape"].as_array().unwrap().len(), 5);
+        assert_eq!(made.len(), 2);
+        assert_eq!(it["body"][0]["shape"][1]["at"], json!([0.2, 0.0, 0.0]));
+        assert_eq!(made, vec![(0, 3), (0, 1)], "the copy of shape 1 ends at 3 once the copy of shape 0 has pushed it down");
+    }
+}

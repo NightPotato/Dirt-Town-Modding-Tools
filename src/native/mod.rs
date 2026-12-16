@@ -94,6 +94,9 @@ struct App {
     shape_sel: Option<(usize, usize)>,
     shape_mode: usize,
     shape_drag: Option<shapes::Drag>,
+    /// Shapes picked (Ctrl+click) along with the main one, and where each stood when a drag began.
+    shape_extra: Vec<(usize, usize)>,
+    shape_extra0: Vec<((usize, usize), Value)>,
     marquee: Option<(egui::Pos2, egui::Pos2)>,
     driver_open: bool,
     driver_notes: Vec<String>,
@@ -180,7 +183,7 @@ impl App {
         let st = Arc::new(Mutex::new(crate::new_state()));
         let state = call(&st, Method::Get, "/api/state", &Value::Null).unwrap_or(Value::Null);
         let lay = crate::settings::Layout::load();
-        App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, msel: Default::default(), notes: vec![], pads: pads::Pads::new(), pads_key: None, script_find: String::new(), script_hit: None, color_mode: 0, last_color_mode: 0, shape_sel: None, shape_mode: 0, shape_drag: None, marquee: None, driver_open: false, driver_notes: vec![], upd: updates::State::default(), pending_version: String::new(), show_left: lay.left, show_right: lay.right, show_left_out: false, auto_dlg: None, conv_open: false, new_item: None, confirm: None, open_mode: dialogs::OpenMode::Normal, doc_dirty: HashMap::new(), new_vehicle: None, library_open: false, out_open: HashSet::new(), out_closed: HashSet::new(), out_init: String::new(), out_reveal: None, new_body: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: lay.dock,
+        App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, msel: Default::default(), notes: vec![], pads: pads::Pads::new(), pads_key: None, script_find: String::new(), script_hit: None, color_mode: 0, last_color_mode: 0, shape_sel: None, shape_mode: 0, shape_drag: None, shape_extra: vec![], shape_extra0: vec![], marquee: None, driver_open: false, driver_notes: vec![], upd: updates::State::default(), pending_version: String::new(), show_left: lay.left, show_right: lay.right, show_left_out: false, auto_dlg: None, conv_open: false, new_item: None, confirm: None, open_mode: dialogs::OpenMode::Normal, doc_dirty: HashMap::new(), new_vehicle: None, library_open: false, out_open: HashSet::new(), out_closed: HashSet::new(), out_init: String::new(), out_reveal: None, new_body: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: lay.dock,
               dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), sim_on: false, aud: audio::State::new(), ctl_open: false, ctl_cap: None, ctl_auto: true, scripts_open: false, script_cur: None, script_disk: HashMap::new(), stat_closed: Default::default(), sound_cache: None, posed_mats: vec![], right_w: lay.right_w, left_w: lay.left_w, dock_h: lay.dock_h, layout_saved: lay, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
     }
 
@@ -363,9 +366,8 @@ impl App {
             egui::Key::R => { self.shape_mode = 2; true }
             egui::Key::Delete | egui::Key::Backspace => {
                 let mut p = self.project().clone();
-                let n = p["item"]["body"][b]["shape"].as_array().map_or(0, |a| a.len());
-                if n <= 1 { self.say("A body needs at least one shape.", true); }
-                else { p["item"]["body"][b]["shape"].as_array_mut().unwrap().remove(si); self.shape_sel = None; self.commit(p); }
+                let mut list = vec![(b, si)]; list.extend(self.shape_extra.iter().copied());
+                match shapes::remove_many(&mut p["item"], &list) { Ok(_) => { self.shape_sel = None; self.shape_extra.clear(); self.commit(p); } Err(e) => self.say(e, true) }
                 true
             }
             _ => false,
@@ -376,12 +378,13 @@ impl App {
         let Some((b, si)) = self.shape_sel else { return false };
         if si >= shapes::CUT { return true; }
         let mut p = self.project().clone();
-        let n = p["item"]["body"][b]["shape"].as_array().map_or(0, |a| a.len());
-        if n >= 32 { self.say("A body holds at most 32 shapes.", true); return true; }
-        let Some(mut c) = p["item"]["body"][b]["shape"].get(si).cloned() else { return false };
-        if let Some(at) = c["at"].as_array().filter(|a| a.len() == 3) { c["at"] = json!([((at[0].as_f64().unwrap_or(0.0) + 0.2) * 1000.0).round() / 1000.0, at[1], at[2]]); }
-        p["item"]["body"][b]["shape"].as_array_mut().unwrap().insert(si + 1, c);
-        self.shape_sel = Some((b, si + 1)); self.commit(p); true
+        let mut list = vec![(b, si)]; list.extend(self.shape_extra.iter().copied());
+        match shapes::duplicate_many(&mut p["item"], &list) {
+            Ok(made) if !made.is_empty() => { self.shape_sel = made.first().copied(); self.shape_extra = made.iter().skip(1).copied().collect(); self.commit(p); }
+            Ok(_) => {}
+            Err(e) => self.say(e, true),
+        }
+        true
     }
 }
 
@@ -1650,7 +1653,7 @@ impl App {
         if resp.drag_started_by(egui::PointerButton::Primary) && self.pick.is_none() {
             let origin = ui.input(|i| i.pointer.press_origin());
             let sh_start = match (&sel_shape, self.shape_sel, origin) { (Some(s), Some((b, si)), Some(o)) => shapes::handle_at(s, self.shape_mode, &self.cam, rect, o).and_then(|h| shapes::begin(s, h, b, si, &self.cam, rect, o)), _ => None };
-            if let Some(d) = sh_start { self.shape_drag = Some(d); }
+            if let Some(d) = sh_start { self.shape_extra0 = self.shape_extra.iter().filter_map(|&(b, si)| shapes::value_of(&self.project()["item"], b, si).map(|v| ((b, si), v))).collect(); self.shape_drag = Some(d); }
             else if let Some(h) = origin.and_then(|o| overlays::handle_at(&handles, &self.cam, rect, o, 12.0)).map(|i| handles[i].clone()) { self.jh = Some(h); }
             else if let (Some(m), Some(ax), Some(p)) = (&sel_marker, hover_axis, resp.interact_pointer_pos()) {
                 let (o, d) = self.cam.ray(p, rect);
@@ -1663,7 +1666,11 @@ impl App {
             if resp.dragged_by(egui::PointerButton::Primary) || resp.drag_stopped() {
                 if let Some(p) = ui.input(|i| i.pointer.latest_pos()) {
                     let snap = ui.input(|i| i.modifiers.shift);
-                    if let Some(s) = shapes::apply(&d, &self.cam, rect, p, snap) { let mut proj = self.project().clone(); if shapes::store(&mut proj["item"], d.body, d.si, s) { self.commit(proj); } }
+                    if let Some(s) = shapes::apply(&d, &self.cam, rect, p, snap) {
+                        let mut proj = self.project().clone();
+                        if matches!(d.handle, shapes::Handle::Move(_)) && !self.shape_extra0.is_empty() { if let (Some(a0), Some(a1)) = (overlays::v3(&d.shape0["at"]), overlays::v3(&s["at"])) { shapes::move_extras(&mut proj["item"], &self.shape_extra0, [a1[0] - a0[0], a1[1] - a0[1], a1[2] - a0[2]]); } }
+                        if shapes::store(&mut proj["item"], d.body, d.si, s) { self.commit(proj); }
+                    }
                 }
             }
             if resp.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) { self.shape_drag = None; }
@@ -1710,7 +1717,9 @@ impl App {
                 else if let Some((b, si)) = (if posed || !self.show.boxes { None } else { self.prop_row.as_ref().filter(|(t, _)| t == "body").map(|(_, b)| *b).and_then(|b| shapes::shape_at(&self.project()["item"], b, &self.cam, rect, p, 7.0)) }) { self.shape_sel = Some((b, si)); }
                 else if let Some(m) = (if posed { None } else { overlays::marker_at(&self.marker_list(), &self.cam, rect, p, 14.0) })  { self.select_marker(&ctx, m); }
                 else if let Some(ji) = (if self.show.rams && !posed { overlays::arc_hit(&self.project()["item"], &self.cam, rect, p, 8.0) } else { None }) { self.select_marker(&ctx, overlays::Marker { table: "joint", index: ji, at: [0.0; 3] }); }
-                else if let Some((b, si)) = (if posed || !self.show.boxes || ui.input(|i| i.modifiers.alt) { None } else { shapes::shape_at(&self.project()["item"], usize::MAX, &self.cam, rect, p, 7.0) }) { self.sel = None; self.msel.clear(); self.prop_row = Some(("body".into(), b)); self.shape_sel = Some((b, si)); }
+                else if let Some((b, si)) = (if posed || !self.show.boxes || ui.input(|i| i.modifiers.alt) { None } else { shapes::shape_at(&self.project()["item"], usize::MAX, &self.cam, rect, p, 7.0) }) { if ui.input(|i| i.modifiers.command) && self.shape_sel.is_some() && self.shape_sel != Some((b, si)) {
+                    if let Some(k) = self.shape_extra.iter().position(|e| *e == (b, si)) { self.shape_extra.remove(k); } else { self.shape_extra.push((b, si)); }
+                } else { self.shape_extra.clear(); self.sel = None; self.msel.clear(); self.prop_row = Some(("body".into(), b)); self.shape_sel = Some((b, si)); } }
                 else {
                     let (o, d) = self.cam.ray(p, rect);
                     let mut hit = self.scene.pick_hit_posed(o, d, if lay { Some(&obj_m) } else { None }).map(|h| h.obj);
@@ -1748,6 +1757,8 @@ impl App {
         { let cx = overlays::Cx { susp: &self.pose, rig: &self.state["rig"], objs: if lay { &posed_objs } else { &self.scene.objects }, bodies: &body_m, posed, hl: hl.as_ref().map(|(t, i)| (t.as_str(), *i)), hot_handle: self.hot_handle };
           overlays::draw(&painter, &self.cam, rect, &self.project()["item"], &self.show, &cx); }
         if let Some((a, b)) = self.marquee { let r = egui::Rect::from_two_pos(a, b); painter.rect_filled(r, 0.0, egui::Color32::from_rgba_unmultiplied(90, 167, 255, 36)); painter.rect_stroke(r, 0.0, Stroke::new(1.0, ACC), egui::StrokeKind::Inside); }
+        if self.shape_sel.is_none() { self.shape_extra.clear(); }
+        for &(b, si) in &self.shape_extra { if let Some(v) = shapes::value_of(&self.project()["item"], b, si) { shapes::outline(&painter, &self.cam, rect, &v, Color32::WHITE); } }
         if let Some(s) = &sel_shape {
             let hot = self.shape_drag.as_ref().map(|d| d.handle).or(hover_sh);
             shapes::draw(&painter, &self.cam, rect, s, self.shape_mode, hot);
