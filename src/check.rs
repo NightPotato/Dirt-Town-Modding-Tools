@@ -15,7 +15,7 @@ pub struct Ctx<'a> {
     pub mod_dir: Option<&'a Path>,
     /// extra files by plain name (sounds, scripts) -> source path, for projects not yet exported
     pub files: &'a HashMap<String, PathBuf>,
-    /// which game build the vehicle is for: "staging2" (the newest, everything) or "stable" (without what the newer README added)
+    /// which game build the vehicle is for: "staging" (the newest, everything) or "stable" (without what the newer README added)
     pub branch: &'a str,
 }
 
@@ -26,7 +26,7 @@ impl<'a> Gate<'a> {
     pub fn lacks_table(&self, t: &str) -> bool { self.prof()["missingTables"].as_array().map(|a| a.iter().any(|x| x == t)).unwrap_or(false) }
     pub fn lacks_key(&self, path: &str, key: &str) -> bool { self.prof()["missingKeys"][path].as_array().map(|a| a.iter().any(|x| x == key || x == "*")).unwrap_or(false) }
     pub fn max_rows(&self, t: &str) -> Option<u64> { self.prof()["maxRows"][t].as_u64() }
-    fn why(&self, what: &str) -> String { format!("{} is not in the {} build, only in newer ones: take it out, or set this vehicle's game build to staging2 (Mod Info)", what, self.branch) }
+    fn why(&self, what: &str) -> String { format!("{} is not in the {} build, only in newer ones: take it out, or set this vehicle's game build to staging (Mod Info)", what, self.branch) }
 }
 
 struct Out(Vec<Value>);
@@ -1250,7 +1250,7 @@ mod tests {
         let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap();
         let files = HashMap::new();
         let dir = Path::new(EX);
-        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch: "staging2" };
+        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch: "staging" };
         check(item, m, id, &ctx).iter().filter(|f| f["level"] == "error").map(|f| f["msg"].as_str().unwrap().to_string()).collect()
     }
 
@@ -1313,7 +1313,7 @@ mod wheel_tests {
         let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap();
         let files = HashMap::new();
         let dir = Path::new(EX);
-        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch: "staging2" };
+        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch: "staging" };
         check(item, m, id, &ctx).iter().filter(|f| f["level"] == "error").map(|f| f["msg"].as_str().unwrap().to_string()).collect()
     }
     fn mutated(f: impl Fn(&mut Value)) -> Vec<String> {
@@ -1380,7 +1380,7 @@ mod truck_tests {
         let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap();
         let files = HashMap::new();
         let dir = Path::new(ROOT).join(ex);
-        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(&dir), files: &files, branch: "staging2" };
+        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(&dir), files: &files, branch: "staging" };
         check(item, m, id, &ctx).iter().filter(|f| f["level"] == "error").map(|f| f["msg"].as_str().unwrap().to_string()).collect()
     }
     fn mutated(f: impl Fn(&mut Value)) -> Vec<String> {
@@ -1462,7 +1462,7 @@ mod tune_tests {
         let it: toml::Value = std::fs::read_to_string(dir.join(mt["item"][0]["file"].as_str().unwrap())).unwrap().parse().unwrap();
         let mut item = serde_json::to_value(&it).unwrap(); item["tune"] = t;
         let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap(); let files = HashMap::new();
-        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch: "staging2" };
+        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch: "staging" };
         check(&item, &mt, &id, &ctx).iter().filter(|f| f["level"] == "error").map(|f| f["msg"].as_str().unwrap().to_string()).collect()
     }
     fn has(e: &[String], n: &str) -> bool { e == ["SKIP"] || e.iter().any(|x| x.contains(n)) }
@@ -1486,7 +1486,7 @@ mod voice_tests {
         let it: toml::Value = std::fs::read_to_string(dir.join(mt["item"][0]["file"].as_str().unwrap())).unwrap().parse().unwrap();
         let mut item = serde_json::to_value(&it).unwrap(); f(&mut item);
         let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap(); let files = HashMap::new();
-        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch: "staging2" };
+        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch: "staging" };
         check(&item, &mt, &id, &ctx).iter().filter(|x| x["level"] == "error").map(|x| x["msg"].as_str().unwrap().to_string()).collect()
     }
     fn has(e: &[String], n: &str) -> bool { e == ["SKIP"] || e.iter().any(|x| x.contains(n)) }
@@ -1522,10 +1522,10 @@ mod branch_tests {
         check(&item, &mt, &id, &ctx).iter().filter(|x| x["level"] == "error").map(|x| x["msg"].as_str().unwrap().to_string()).collect()
     }
     fn has(e: &[String], n: &str) -> bool { e == ["SKIP"] || e.iter().any(|x| x.contains(n)) }
-    #[test] fn the_dozer_is_fine_on_both() { for b in ["stable", "staging2"] { let e = errs_on("crawler_dozer", b, |_| {}); assert!(e == ["SKIP"] || e.is_empty(), "{}: {:?}", b, e); } }
+    #[test] fn the_dozer_is_fine_on_both() { for b in ["stable", "staging"] { let e = errs_on("crawler_dozer", b, |_| {}); assert!(e == ["SKIP"] || e.is_empty(), "{}: {:?}", b, e); } }
     // 2026-12-14: the public build reads everything the newest README describes, so the stable profile lacks nothing
-    #[test] fn the_truck_is_fine_on_stable_too() { for b in ["stable", "staging2"] { let e = errs_on("flatbed_truck", b, |_| {}); assert!(e == ["SKIP"] || e.is_empty(), "{}: {:?}", b, e); } }
-    #[test] fn the_hauler_is_fine_on_stable_too() { for b in ["stable", "staging2"] { let e = errs_on("articulated_hauler", b, |_| {}); assert!(e == ["SKIP"] || e.is_empty(), "{}: {:?}", b, e); } }
+    #[test] fn the_truck_is_fine_on_stable_too() { for b in ["stable", "staging"] { let e = errs_on("flatbed_truck", b, |_| {}); assert!(e == ["SKIP"] || e.is_empty(), "{}: {:?}", b, e); } }
+    #[test] fn the_hauler_is_fine_on_stable_too() { for b in ["stable", "staging"] { let e = errs_on("articulated_hauler", b, |_| {}); assert!(e == ["SKIP"] || e.is_empty(), "{}: {:?}", b, e); } }
     #[test] fn a_second_key_fob_is_fine_on_stable_too() {
         let two = |i: &mut Value| { let k = i["key_fob"][0].clone(); let mut k2 = k.clone(); k2["part"] = json!("cab_belt_l"); i["key_fob"] = json!([k, k2]); };
         assert!(!errs_on("articulated_hauler", "stable", two).iter().any(|x| x.contains("at most 1")));
@@ -1545,7 +1545,7 @@ mod driver_mark_tests {
         let mut item = serde_json::to_value(&it).unwrap(); item["driver"][0]["hands"] = hands;
         let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap(); let files = HashMap::new();
         let ps = parts.iter().map(|n| PartInfo { name: n.to_string(), parent: None }).collect();
-        let ctx = Ctx { schema: &schema, parts: ps, areas: None, mod_dir: Some(dir), files: &files, branch: "staging2" };
+        let ctx = Ctx { schema: &schema, parts: ps, areas: None, mod_dir: Some(dir), files: &files, branch: "staging" };
         check(&item, &mt, &id, &ctx).iter().filter(|x| x["level"] == "error" && x["where"] == "driver").map(|x| x["msg"].as_str().unwrap().to_string()).collect()
     }
     fn has(e: &[String], n: &str) -> bool { e == ["SKIP"] || e.iter().any(|x| x.contains(n)) }
@@ -1556,7 +1556,7 @@ mod driver_mark_tests {
     #[test] fn no_model_parts_known_means_no_check() { let e = errs(&[], HANDS()); assert!(e == ["SKIP"] || e.iter().all(|x| !x.contains("mark")), "{:?}", e); }
 }
 
-/// The developers' excavator drop (README_format2_excavator.md): the crawler_excavator example and its bucket item must pass on staging2, stable must refuse
+/// The developers' excavator drop (README_format2_excavator.md): the crawler_excavator example and its bucket item must pass on staging, stable must refuse
 /// what only the new README has, and each new rule must catch the one thing broken.
 #[cfg(test)]
 mod excavator_tests {
@@ -1573,11 +1573,11 @@ mod excavator_tests {
         let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch };
         check(&item, &mt, &id, &ctx).iter().filter(|x| x["level"] == "error").map(|x| x["msg"].as_str().unwrap().to_string()).collect()
     }
-    fn ex(f: impl Fn(&mut Value)) -> Vec<String> { errs(0, "staging2", f) }
+    fn ex(f: impl Fn(&mut Value)) -> Vec<String> { errs(0, "staging", f) }
     fn has(e: &[String], n: &str) -> bool { e == ["SKIP"] || e.iter().any(|x| x.contains(n)) }
-    #[test] fn the_excavator_passes_on_staging2() { let e = ex(|_| {}); assert!(e == ["SKIP"] || e.is_empty(), "{:?}", e); }
-    #[test] fn its_bucket_item_passes_on_staging2() { let e = errs(1, "staging2", |_| {}); assert!(e == ["SKIP"] || e.is_empty(), "{:?}", e); }
-    #[test] fn the_excavator_is_only_for_staging2() {
+    #[test] fn the_excavator_passes_on_staging() { let e = ex(|_| {}); assert!(e == ["SKIP"] || e.is_empty(), "{:?}", e); }
+    #[test] fn its_bucket_item_passes_on_staging() { let e = errs(1, "staging", |_| {}); assert!(e == ["SKIP"] || e.is_empty(), "{:?}", e); }
+    #[test] fn the_excavator_is_only_for_staging() {
         let e = errs(0, "stable", |_| {});
         for what in ["[[plane]]", "[coupler]", "[[hose]]", "turns", "rise_s", "grip_friction", "tool_coat", "keeps"] { assert!(has(&e, what), "{} not refused on stable: {:?}", what, e); }
         let b = errs(1, "stable", |_| {}); assert!(has(&b, "[s_pins]") && has(&b, "bevel"), "{:?}", b);
@@ -1606,10 +1606,10 @@ mod excavator_tests {
     #[test] fn a_coupler_start_is_one_of_three() { assert!(has(&ex(|i| i["coupler"]["start"] = json!("breaker")), "start")); }
     #[test] fn a_servo_on_a_coupler_needs_keeps() { assert!(has(&ex(|i| { i["grade_hold"][0]["servo"].as_object_mut().unwrap().remove("keeps"); }), "needs keeps")); }
     // the tool
-    #[test] fn the_s_pins_stand_a_pitch_apart() { assert!(has(&errs(1, "staging2", |i| i["s_pins"]["pins"] = json!([[0.0, 0.0, 0.0], [0.0, 0.0, 0.5]])), "0.678")); }
-    #[test] fn a_tool_is_not_a_hooked_attachment_too() { assert!(has(&errs(1, "staging2", |i| i["hooks"] = json!({"bar": [0.0, 0.0, 0.0], "ear_x": 0.5, "seat_radius": 0.05})), "not both")); }
-    #[test] fn a_tool_must_have_a_bucket() { assert!(has(&errs(1, "staging2", |i| { i.as_object_mut().unwrap().remove("bucket"); }), "must have [bucket]")); }
-    #[test] fn a_bevelled_box_may_be_thin_but_a_plain_one_may_not() { assert!(has(&errs(1, "staging2", |i| { i["body"][0]["shape"][0]["box"] = json!([0.5, 0.005, 0.5]); i["body"][0]["shape"][0].as_object_mut().unwrap().remove("bevel"); }), "at least 0.02")); }
+    #[test] fn the_s_pins_stand_a_pitch_apart() { assert!(has(&errs(1, "staging", |i| i["s_pins"]["pins"] = json!([[0.0, 0.0, 0.0], [0.0, 0.0, 0.5]])), "0.678")); }
+    #[test] fn a_tool_is_not_a_hooked_attachment_too() { assert!(has(&errs(1, "staging", |i| i["hooks"] = json!({"bar": [0.0, 0.0, 0.0], "ear_x": 0.5, "seat_radius": 0.05})), "not both")); }
+    #[test] fn a_tool_must_have_a_bucket() { assert!(has(&errs(1, "staging", |i| { i.as_object_mut().unwrap().remove("bucket"); }), "must have [bucket]")); }
+    #[test] fn a_bevelled_box_may_be_thin_but_a_plain_one_may_not() { assert!(has(&errs(1, "staging", |i| { i["body"][0]["shape"][0]["box"] = json!([0.5, 0.005, 0.5]); i["body"][0]["shape"][0].as_object_mut().unwrap().remove("bevel"); }), "at least 0.02")); }
     // hoses
     #[test] fn a_hose_leaves_its_fitting_along_a_direction() { assert!(has(&ex(|i| i["hose"][0]["out"] = json!([0.0, 0.0, 0.0])), "not zero")); }
     #[test] fn a_hose_guard_colour_needs_a_guard() { assert!(has(&ex(|i| { i["hose"][0]["guard"] = json!(false); i["hose"][0]["guard_color"] = json!([1.0, 0.0, 0.0]); }), "only with guard")); }
@@ -1641,10 +1641,10 @@ mod excavator_driver_tests {
         check(&item, &mt, "crawler_excavator", &ctx).iter().filter(|x| x["level"] == "error" && x["where"] == "driver").map(|x| x["msg"].as_str().unwrap().to_string()).collect()
     }
     fn has(e: &[String], n: &str) -> bool { e == ["SKIP"] || e.iter().any(|x| x.contains(n)) }
-    #[test] fn the_examples_rollers_and_thumbs_pass() { let e = errs("staging2", |_| {}); assert!(e == ["SKIP"] || e.iter().all(|x| !x.contains("roller") && !x.contains("thumb")), "{:?}", e); }
-    #[test] fn a_roller_needs_a_known_part() { assert!(has(&errs("staging2", |i| i["driver"][0]["hands"][0]["roller"] = json!("nope")), "names no part")); }
-    #[test] fn a_roller_needs_a_grip_hand() { assert!(has(&errs("staging2", |i| i["driver"][0]["hands"][0]["mark"] = json!("palm")), "belong to a hand on a grip")); }
-    #[test] fn a_thumb_needs_four_angles() { assert!(has(&errs("staging2", |i| i["driver"][0]["hands"][0]["thumb"]["angles"] = json!([1.0, 2.0])), "angles = [across")); }
-    #[test] fn a_thumb_figure_is_within_180() { assert!(has(&errs("staging2", |i| i["driver"][0]["hands"][1]["thumb"]["twist"] = json!(200.0)), "-180..180")); }
-    #[test] fn the_hands_roller_is_staging2_only() { assert!(has(&errs("stable", |_| {}), "is not in the stable build")); }
+    #[test] fn the_examples_rollers_and_thumbs_pass() { let e = errs("staging", |_| {}); assert!(e == ["SKIP"] || e.iter().all(|x| !x.contains("roller") && !x.contains("thumb")), "{:?}", e); }
+    #[test] fn a_roller_needs_a_known_part() { assert!(has(&errs("staging", |i| i["driver"][0]["hands"][0]["roller"] = json!("nope")), "names no part")); }
+    #[test] fn a_roller_needs_a_grip_hand() { assert!(has(&errs("staging", |i| i["driver"][0]["hands"][0]["mark"] = json!("palm")), "belong to a hand on a grip")); }
+    #[test] fn a_thumb_needs_four_angles() { assert!(has(&errs("staging", |i| i["driver"][0]["hands"][0]["thumb"]["angles"] = json!([1.0, 2.0])), "angles = [across")); }
+    #[test] fn a_thumb_figure_is_within_180() { assert!(has(&errs("staging", |i| i["driver"][0]["hands"][1]["thumb"]["twist"] = json!(200.0)), "-180..180")); }
+    #[test] fn the_hands_roller_is_staging_only() { assert!(has(&errs("stable", |_| {}), "is not in the stable build")); }
 }

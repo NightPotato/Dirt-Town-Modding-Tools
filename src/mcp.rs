@@ -8,7 +8,7 @@ use std::path::PathBuf;
 fn tools() -> Value {
     json!([
         {"name": "check_mod", "description": "Check a Dirt Town format 2 mod folder (or a .zip/loader package folder) against the game's rules, as the Mod Suite's Checks panel does. Returns every finding with the place it is in, and whether the mod passes.",
-         "inputSchema": {"type": "object", "properties": {"path": {"type": "string", "description": "the mod folder (the one with mod.toml)"}, "branch": {"type": "string", "enum": ["staging2", "stable"], "description": "the game build to check for (default staging2, the newest)"}}, "required": ["path"]}},
+         "inputSchema": {"type": "object", "properties": {"path": {"type": "string", "description": "the mod folder (the one with mod.toml)"}, "branch": {"type": "string", "enum": ["staging", "stable"], "description": "the game build to check for (default staging, the newest)"}}, "required": ["path"]}},
         {"name": "inspect_mod", "description": "Summarise a mod folder: its items and, for each, the bodies, joints, rams, controls, units and model files it declares.",
          "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}},
         {"name": "describe_schema", "description": "Look up the format 2 tables the Mod Suite knows: with no table, list them; with a table, list its keys with their type, range, default and meaning (the developers' ranges).",
@@ -26,7 +26,7 @@ fn check_mod(a: &Value) -> Result<String, String> {
     let mut st = crate::new_state();
     crate::server::load_mod_dir(&mut st, &PathBuf::from(dir))?;
     if let Some(b) = arg(a, "branch") {
-        if b != "stable" && b != "staging2" { return Err("branch is stable or staging2".into()); }
+        let Some(b) = crate::project::norm_branch(&b) else { return Err("branch is stable or staging".into()); };
         st.project["branch"] = json!(b); for s in st.slots.iter_mut() { s.project["branch"] = json!(b); }
     }
     let all = crate::server::all_findings(&st);

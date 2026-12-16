@@ -41,10 +41,10 @@ fn main() {
             let mut st = new_state();
             let dir = args.get(1).cloned().unwrap_or_default();
             if let Err(e) = server::load_mod_dir(&mut st, &PathBuf::from(&dir)) { eprintln!("{}", e); std::process::exit(2); }
-            // --branch stable | staging2: which game build the mod is for (default staging2, the newest)
+            // --branch stable | staging: which game build the mod is for (default staging, the newest)
             if let Some(i) = args.iter().position(|a| a == "--branch") {
                 let b = args.get(i + 1).cloned().unwrap_or_default();
-                if b != "stable" && b != "staging2" { eprintln!("--branch is stable or staging2"); std::process::exit(2); }
+                let Some(b) = project::norm_branch(&b) else { eprintln!("--branch is stable or staging"); std::process::exit(2); };
                 st.project["branch"] = serde_json::json!(b); for s in st.slots.iter_mut() { s.project["branch"] = serde_json::json!(b); }
             }
             let all = server::all_findings(&st);

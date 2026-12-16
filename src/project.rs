@@ -4,6 +4,9 @@ use std::path::{Path, PathBuf};
 
 use crate::{blender, mesh, official, tomlw};
 
+/// The game build a project, a command-line flag or an API call names: "stable" or "staging". The newest build was once called "staging2", which is still read.
+pub fn norm_branch(b: &str) -> Option<&'static str> { match b { "stable" => Some("stable"), "staging" | "staging2" => Some("staging"), _ => None } }
+
 pub fn fwd_vec(f: &str) -> [f64; 3] {
     match f { "POS_Y" => [0.0, 1.0, 0.0], "NEG_X" => [-1.0, 0.0, 0.0], "POS_X" => [1.0, 0.0, 0.0], _ => [0.0, -1.0, 0.0] }
 }
@@ -57,7 +60,7 @@ pub fn id_from(s: &str) -> String {
 
 pub fn blank(name: &str) -> Value {
     let id = id_from(name);
-    json!({"format": 1, "branch": "staging2", "source": {"kind": "none", "forward": "NEG_Y", "scale": 1.0, "shift": [0, 0, 0]},
+    json!({"format": 1, "branch": "staging", "source": {"kind": "none", "forward": "NEG_Y", "scale": 1.0, "shift": [0, 0, 0]},
            "mod": {"id": id, "name": name, "author": "", "version": 1}, "itemId": id,
            "parts": [], "assign": {}, "areas": {}, "files": {},
            "export": {"max_tris": 0, "auto_fit": true, "smooth_angle": 40, "apply_modifiers": true},
@@ -385,4 +388,20 @@ mod packer_tests {
     #[test] fn builtin_never_uses_it() { assert_eq!(pick_packer(&json!({"packer": "builtin"}), true), Ok(false)); assert_eq!(pick_packer(&json!({"packer": "builtin"}), false), Ok(false)); }
     #[test] fn official_insists() { assert_eq!(pick_packer(&json!({"packer": "official"}), true), Ok(true)); assert!(pick_packer(&json!({"packer": "official"}), false).unwrap_err().contains("not found")); }
     #[test] fn an_older_project_keeps_its_meaning() { assert_eq!(pick_packer(&json!({"official": false}), true), Ok(false)); assert_eq!(pick_packer(&json!({"official": true}), true), Ok(true)); assert_eq!(pick_packer(&json!({"official": true}), false), Ok(false)); }
+}
+
+#[cfg(test)]
+mod branch_name_tests {
+    use super::norm_branch;
+    #[test] fn the_newest_build_is_staging_and_the_old_name_still_reads() {
+        assert_eq!(norm_branch("staging"), Some("staging"));
+        assert_eq!(norm_branch("staging2"), Some("staging"));
+        assert_eq!(norm_branch("stable"), Some("stable"));
+        assert_eq!(norm_branch("beta"), None);
+    }
+    #[test] fn a_project_saved_for_staging2_is_checked_as_staging() {
+        // the check reads the build off the project: the old spelling must not fall back to something else
+        let p = serde_json::json!({"branch": "staging2"});
+        assert_eq!(p["branch"].as_str().and_then(norm_branch), Some("staging"));
+    }
 }

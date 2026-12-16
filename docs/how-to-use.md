@@ -57,7 +57,7 @@ The start screen has **Open…** (a `.blend`, a `.dtproj` project, a `.zip` or a
 
 **File → New vehicle from .blend…** first asks which **game build** the vehicle is for, then which Blender file:
 
-* **staging2**: the newest build. Everything the developers' latest README describes, the excavator drop included: `[[plane]]`, the S70 `[coupler]` and its `[s_pins]` tools, `[[hose]]`s, hinges that `turns`, the pump's shared `power`.
+* **staging**: the newest build. Everything the developers' latest README describes, the excavator drop included: `[[plane]]`, the S70 `[coupler]` and its `[s_pins]` tools, `[[hose]]`s, hinges that `turns`, the pump's shared `power`.
 * **stable**: the public build. It lacks what only the newest README added, so the editor refuses those keys and tables and does not offer them.
 
 ### A mod written for format 1, or a mod loader's package
@@ -252,7 +252,7 @@ The **Mod Info** tab (right) has everything about the mod itself and about the s
 ![Mod Info](images/10-mod-info.png)
 
 * **Mod**: id, name, author, version. Shared by every item in the mod.
-* **Game build**: stable or staging2, for the whole mod.
+* **Game build**: stable or staging, for the whole mod.
 * **Items**: one mod can hold several machines. **+ Add item** adds a blank item, one made **from the selected parts** (the same model with just those parts as one body; also in the Outliner's right-click menu), an **attachment** from the selected parts, a Blender file, or all the items of another built mod; click an item to edit it; ✕ removes one. Every item needs its own id. Export writes all of them and one `mod.toml` that lists them.
 * **This item**: its name (shown at the station), its id (the files are named after it), and its **Model** settings (the mesh file name, the paint colours, the rig, walk and far-copy files).
 * **Model source**: the front axis, scale, shift, *Re-read .blend* and *Auto-setup…* from section 5, and the ram pins you moved. Below are the item's **Scripts** and **Tuning** tables.

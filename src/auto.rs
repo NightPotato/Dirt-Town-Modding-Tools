@@ -11,7 +11,7 @@ pub fn templates() -> Value {
         {"id": "static", "title": "Static object", "desc": "One body and the model: no seat, tracks or drive. A deck, a pallet, scenery you can tow."},
         {"id": "tracked", "title": "Tracked machine", "desc": "A hull on a pair of tracks with engine, seat, controls and a hydrostatic drive. Tracks are sized from objects named track, tread or crawler."},
         {"id": "tracked_loader", "title": "Tracked loader", "desc": "A tracked machine plus lift arms and a bucket on hinges, with rams, a pump and their controls. Parts are told by name or bone: arm, boom or lift for the arms; bucket or bkt for the bucket."},
-        {"id": "tracked_excavator", "title": "Tracked excavator", "desc": "A tracked undercarriage, a house that turns for ever on a slew ring, and a boom, stick and bucket on hinges held in the house's plane, with a ram each and a swing ram, a pump and their controls (staging2). Parts are told by name or bone: boom; stick, dipper or arm; bucket or bkt; the tracks, shoes and carriage stay the undercarriage and everything else is the house."},
+        {"id": "tracked_excavator", "title": "Tracked excavator", "desc": "A tracked undercarriage, a house that turns for ever on a slew ring, and a boom, stick and bucket on hinges held in the house's plane, with a ram each and a swing ram, a pump and their controls (staging). Parts are told by name or bone: boom; stick, dipper or arm; bucket or bkt; the tracks, shoes and carriage stay the undercarriage and everything else is the house."},
         {"id": "wheeled", "title": "Wheeled machine (rigid)", "desc": "One body on two axle lines (single axles or a bogie of two), a wheel drive with gears and brakes, an engine, a seat and controls. Format 2 wheels do not steer: it drives straight. Wheels are found by objects named tire or tyre (rims and hubs join them); only wheels on the ground count."},
         {"id": "wheeled_articulated", "title": "Wheeled machine, articulated", "desc": "A tractor and a trailer frame on a hitch articulation that steers (a steer row) and rolls (a roll spring), wheels on two axle lines, a wheel drive. The hauler's layout; the model is split at the hitch."}
     ])
@@ -357,7 +357,7 @@ mod tests {
         let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap();
         let files: Map2<String, PathBuf> = Map2::new();
         let parts = p["parts"].as_array().unwrap().iter().map(|x| crate::check::PartInfo { name: x["name"].as_str().unwrap().into(), parent: x["parent"].as_str().map(String::from) }).collect();
-        let ctx = crate::check::Ctx { schema: &schema, parts, areas: None, mod_dir: None, files: &files, branch: "staging2" };
+        let ctx = crate::check::Ctx { schema: &schema, parts, areas: None, mod_dir: None, files: &files, branch: "staging" };
         crate::check::check(&p["item"], &p["mod"], p["itemId"].as_str().unwrap(), &ctx).iter().filter(|f| f["level"] == "error").map(|f| f["msg"].as_str().unwrap().to_string()).collect()
     }
 

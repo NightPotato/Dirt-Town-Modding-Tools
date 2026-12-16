@@ -61,7 +61,7 @@ pub fn findings_of(p: &Value, mesh_info: &Value) -> Vec<Value> {
         Some("blend") => { let mut v: Vec<String> = vec![]; for a in p["areas"].as_object().map(|m| m.values().filter_map(|x| x.as_str()).collect::<Vec<_>>()).unwrap_or_default() { if !a.is_empty() && !v.iter().any(|x| x == a) { v.push(a.to_string()); } } Some(v) }
         _ => None,
     };
-    let branch = p["branch"].as_str().filter(|b| ["stable", "staging2"].contains(b)).unwrap_or("staging2");
+    let branch = p["branch"].as_str().and_then(project::norm_branch).unwrap_or("staging");
     let ctx = check::Ctx { schema: &schema, parts, areas, mod_dir: mod_dir.as_deref(), files: &files, branch };
     let mut f = check::check(&p["item"], &p["mod"], p["itemId"].as_str().unwrap_or(""), &ctx);
     // the part layout (blend source): what the exporter will refuse
@@ -168,7 +168,7 @@ fn slot_for(st: &mut State, proj: Value) -> Result<Slot, String> {
         Some("blend") => { st.project = proj; scan(st)?; Ok(Slot { project: std::mem::take(&mut st.project), scene: std::mem::take(&mut st.scene), geom: std::mem::take(&mut st.geom), mesh_info: Value::Null, rig: Value::Null }) }
         Some("mesh") => {
             let dir = PathBuf::from(proj["source"]["path"].as_str().unwrap_or(""));
-            let (_, geom, extra) = project::import_mod(&dir, proj["itemId"].as_str(), "staging2")?;
+            let (_, geom, extra) = project::import_mod(&dir, proj["itemId"].as_str(), "staging")?;
             let (scene, geom, info) = if proj["pins"].as_object().map(|m| !m.is_empty()).unwrap_or(false) { project::mesh_scene(&proj)? } else { (extra["scene"].clone(), geom, extra["mesh"].clone()) };
             Ok(Slot { project: proj, scene, geom, mesh_info: info, rig: extra["rig"].clone() })
         }
@@ -199,7 +199,7 @@ fn mod_slots(dir: &Path, want: Option<&str>, branch: &str) -> Result<(Vec<Slot>,
     }
     Ok((slots, active))
 }
-pub fn load_mod_dir(st: &mut State, dir: &Path) -> Result<(), String> { let dir = &official::find_mod_root(dir, 5).unwrap_or(dir.to_path_buf()); let (slots, a) = mod_slots(dir, None, "staging2")?; st.slots = slots; unpark(st, a); Ok(()) }
+pub fn load_mod_dir(st: &mut State, dir: &Path) -> Result<(), String> { let dir = &official::find_mod_root(dir, 5).unwrap_or(dir.to_path_buf()); let (slots, a) = mod_slots(dir, None, "staging")?; st.slots = slots; unpark(st, a); Ok(()) }
 /// What opening a path gives: the items, which is active, notes for the user, and the project file it came from. `st` must be parked (its fields are scratch).
 fn slots_from_path(st: &mut State, path: &str, item: Option<&str>, branch: &str) -> Result<(Vec<Slot>, usize, Vec<String>, Option<PathBuf>), String> {
     let p = PathBuf::from(path);
@@ -277,7 +277,7 @@ fn add_items(st: &mut State, path: Option<&str>, from_active: Option<&str>) -> R
         return Ok(vec![format!("Added “{}” from the current model.", name)]);
     }
     let res = match path.filter(|p| !p.is_empty()) {
-        Some(p) => slots_from_path(st, p, None, br.as_str().unwrap_or("staging2")).map(|(s, _, n, _)| (s, n)),
+        Some(p) => slots_from_path(st, p, None, br.as_str().unwrap_or("staging")).map(|(s, _, n, _)| (s, n)),
         None => Ok((vec![Slot { project: project::blank("New item"), scene: empty_scene(), geom: vec![], mesh_info: Value::Null, rig: Value::Null }], vec!["Added a blank item: open a model into it with File → New vehicle, or build it in the other tabs.".to_string()])),
     };
     match res {
@@ -388,8 +388,8 @@ pub fn handle(st: &Mutex<State>, method: &Method, url: &str, body: &[u8]) -> Rep
         (Method::Post, "/api/open") => {
             let new_doc = b["newDoc"].as_bool().unwrap_or(false); if new_doc { doc_begin(&mut s); }
             // a vehicle can be started or imported for either game build (a format 1 conversion drops what stable lacks); a saved project keeps its own
-            let br = b["branch"].as_str().filter(|x| ["stable", "staging2"].contains(x));
-            let n = match open_path(&mut s, b["path"].as_str().unwrap_or(""), b["item"].as_str(), br.unwrap_or("staging2")) { Ok(n) => n, Err(e) => { if new_doc { doc_abort(&mut s); } return Err(e); } };
+            let br = b["branch"].as_str().and_then(project::norm_branch);
+            let n = match open_path(&mut s, b["path"].as_str().unwrap_or(""), b["item"].as_str(), br.unwrap_or("staging")) { Ok(n) => n, Err(e) => { if new_doc { doc_abort(&mut s); } return Err(e); } };
             if let Some(br) = br { set_branch(&mut s, br); }
             let mut v = state_json(&s);
             v["notes"] = n["notes"].clone();
@@ -397,8 +397,8 @@ pub fn handle(st: &Mutex<State>, method: &Method, url: &str, body: &[u8]) -> Rep
         }
         // the game build this mod is for: every item of the mod follows it
         (Method::Post, "/api/branch") => {
-            let br = b["branch"].as_str().unwrap_or("");
-            if !["stable", "staging2"].contains(&br) { return Err("the game build is stable or staging2".into()); }
+            let br = project::norm_branch(b["branch"].as_str().unwrap_or("")).unwrap_or("");
+            if br.is_empty() { return Err("the game build is stable or staging".into()); }
             set_branch(&mut s, br);
             json_reply(state_json(&s))
         }
@@ -528,4 +528,4 @@ fn pct(s: &str) -> String {
     String::from_utf8_lossy(&o).to_string()
 }
 
-pub fn open_initial(st: &mut State, f: &str) -> Result<(), String> { open_path(st, f, None, "staging2").map(|_| ()) }
+pub fn open_initial(st: &mut State, f: &str) -> Result<(), String> { open_path(st, f, None, "staging").map(|_| ()) }

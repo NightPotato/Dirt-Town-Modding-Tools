@@ -107,7 +107,7 @@ pub fn convert_item(f1: &Value, branch: &str) -> (Value, Report) {
         seat.insert("name".into(), json!(n_seat.clone())); seat.insert("body".into(), s["body"].clone()); seat.insert("eye".into(), s["at"].clone());
         r.add("converted", "[seat] body, at", "[[seat]] body, eye", "the driver's eye");
         if let Some(c) = f1["camera"].as_object() {
-            if branch == "stable" { r.add("dropped", "[camera]", "", "the seat's chase-camera keys are not in the stable build; switch the vehicle to staging2 to keep them"); }
+            if branch == "stable" { r.add("dropped", "[camera]", "", "the seat's chase-camera keys are not in the stable build; switch the vehicle to staging to keep them"); }
             else {
                 for (from, to) in [("distance_scale", "chase_distance_scale"), ("set", "chase_set"), ("speed_full", "chase_speed_full"), ("elevation_offset_deg", "chase_elevation_offset_deg")] {
                     if let Some(v) = c.get(from) { seat.insert(to.into(), v.clone()); r.add("converted", &format!("[camera] {}", from), &format!("[[seat]] {}", to), "the chase camera"); }
@@ -169,7 +169,7 @@ pub fn convert_item(f1: &Value, branch: &str) -> (Value, Report) {
             wd.insert("brake".into(), brk.map(Value::String).unwrap_or(json!(0)));
             for k in ["rimpull", "top_speed", "rise_s", "brake_rise_s", "stall_rpm"] { if !d[k].is_null() { wd.insert(k.into(), d[k].clone()); r.add("converted", &format!("[drive] {}", k), &format!("[[wheel_drive]] {}", k), ""); } }
             for k in ["stroke_s", "pivot_speed", "turn_speed"] { if !d[k].is_null() { r.add("dropped", &format!("[drive] {}", k), "", "a tracks-only key"); } }
-            if !d["steer_rate"].is_null() || !d["steer"].is_null() { r.add("dropped", "[drive] steer, steer_rate and [[axle]] steer_deg", "", "format 2 wheels do not steer except on a road drive's first axle (staging2) or by an articulation: use a road drive, or an articulated joint with a steer row"); }
+            if !d["steer_rate"].is_null() || !d["steer"].is_null() { r.add("dropped", "[drive] steer, steer_rate and [[axle]] steer_deg", "", "format 2 wheels do not steer except on a road drive's first axle (staging) or by an articulation: use a road drive, or an articulated joint with a steer row"); }
             if d["reverse_assist"] == true { r.add("changed", "[drive] reverse_assist", "(the seat)", "format 2's seat brakes a reverse pedal while rolling forward by itself where the throttle is a control's value"); }
             it.insert("wheel_drive".into(), json!([Value::Object(wd)])); r.add("converted", "[drive]", "[[wheel_drive]]", "the wheels' drive");
             drive_brake_out = Some(format!("{}.brake", n_drive));
@@ -300,15 +300,15 @@ mod tests {
 
     #[test] fn a_plain_object_converts_whole() {
         let Some(f1) = load(&format!("{}/skid_pallet/skid_pallet.toml", EX)) else { return };
-        let (it, r) = convert_item(&f1, "staging2");
+        let (it, r) = convert_item(&f1, "staging");
         assert_eq!(it["body"][0]["shape"].as_array().unwrap().len(), 3);
         assert!(it["body"][0]["shape"][0]["box"].is_array(), "half became box");
         assert_eq!(status(&r, "dropped"), 0, "{:?}", r.0);
         assert_eq!(it["recovery"].as_array().unwrap().len(), 2);
     }
-    #[test] fn the_camera_becomes_the_seats_chase_keys_on_staging2_only() {
+    #[test] fn the_camera_becomes_the_seats_chase_keys_on_staging_only() {
         let Some(f1) = load(&format!("{}/helicopter/helicopter.toml", EX)) else { return };
-        let (it, r) = convert_item(&f1, "staging2");
+        let (it, r) = convert_item(&f1, "staging");
         assert!(it["seat"][0]["chase_distance_scale"].is_number() || it["seat"][0]["chase_set"].is_string(), "{:?}", it["seat"]);
         assert!(has(&r, "converted", "[camera]"));
         let (it2, r2) = convert_item(&f1, "stable");
@@ -317,7 +317,7 @@ mod tests {
     }
     #[test] fn a_tracked_machine_gets_a_track_pair_a_drive_an_engine_and_a_travel_mix() {
         let Some(f1) = load(&format!("{}/skid_steer/skid_steer.toml", EX)) else { return };
-        let (it, r) = convert_item(&f1, "staging2");
+        let (it, r) = convert_item(&f1, "staging");
         assert!(it["track_pair"][0]["stations"].is_number());
         assert!(it["hydrostatic_drive"][0]["left"].is_string() && it["engine"][0]["power"].is_number());
         assert!(r.0.iter().any(|e| e.status == "added" && e.to.contains("[[engine]]")));
@@ -326,14 +326,14 @@ mod tests {
     }
     #[test] fn rams_are_worked_through_a_pump() {
         let Some(f1) = load(&format!("{}/skid_steer/skid_steer.toml", EX)) else { return };
-        let (it, _) = convert_item(&f1, "staging2");
+        let (it, _) = convert_item(&f1, "staging");
         let rams = it["ram"].as_array().unwrap();
         assert!(!rams.is_empty()); for ram in rams { assert_eq!(ram["pump"], "pump"); assert!(ram["ask"].as_str().unwrap().ends_with(".value")); }
         assert_eq!(it["pump"][0]["engine"], "engine");
     }
     #[test] fn a_trailers_mount_and_tow_levers_cannot_be_converted() {
         let Some(f1) = load(&format!("{}/tip_trailer/tip_trailer.toml", EX)) else { return };
-        let (it, r) = convert_item(&f1, "staging2");
+        let (it, r) = convert_item(&f1, "staging");
         assert!(has(&r, "dropped", "[[mount]]"));
         assert!(it.get("ram").is_none(), "a ram worked by a tow truck has nothing to read here");
         assert!(it["wheels"]["tyre_freq"].is_number() && it["axle"][0]["mount"] == "tyre");
@@ -342,7 +342,7 @@ mod tests {
         let mut n = 0;
         for d in ["backhoe", "flat_trailer", "helicopter", "skid_pallet", "skid_steer", "snow_blower", "tip_trailer"] {
             let Some(f1) = load(&format!("{}/{}/{}.toml", EX, d, d)) else { continue }; n += 1;
-            let (it, r) = convert_item(&f1, "staging2");
+            let (it, r) = convert_item(&f1, "staging");
             assert_eq!(it["body"].as_array().unwrap().len(), f1["body"].as_array().unwrap().len(), "{}", d);
             assert_eq!(it["joint"].as_array().map(|a| a.len()).unwrap_or(0), f1["joint"].as_array().map(|a| a.len()).unwrap_or(0), "{}", d);
             let boxes: usize = f1["body"].as_array().unwrap().iter().map(|b| b["box"].as_array().map(|a| a.len()).unwrap_or(0)).sum();
@@ -354,14 +354,14 @@ mod tests {
     }
     #[test] fn sliders_get_a_position_and_four_like_axles_become_two_bogies() {
         let Some(f1) = load(&format!("{}/flat_trailer/flat_trailer.toml", EX)) else { return };
-        let (it, r) = convert_item(&f1, "staging2");
+        let (it, r) = convert_item(&f1, "staging");
         assert!(it["joint"][0]["at"].is_array(), "{:?}", it["joint"]);
         assert!(r.0.iter().any(|e| e.status == "added" && e.to.contains("(a slider)")));
         let mut f4 = f1.clone(); let a0 = f4["axle"][0].clone(); f4["axle"] = serde_json::json!([a0.clone(), a0.clone(), a0.clone(), a0]);
-        let (it4, r4) = convert_item(&f4, "staging2");
+        let (it4, r4) = convert_item(&f4, "staging");
         assert_eq!(it4["bogie"].as_array().unwrap().len(), 2, "{:?}", it4["bogie"]); assert!(r4.0.iter().any(|e| e.to.contains("[[bogie]]")));
         let mut odd = f4.clone(); odd["axle"][0]["track"] = serde_json::json!(9.0);
-        let (it5, r5) = convert_item(&odd, "staging2"); assert!(it5.get("bogie").is_none()); assert!(r5.0.iter().any(|e| e.note.contains("cannot be paired")));
+        let (it5, r5) = convert_item(&odd, "staging"); assert!(it5.get("bogie").is_none()); assert!(r5.0.iter().any(|e| e.note.contains("cannot be paired")));
     }
     /// the converted item goes through the same checker as any format 2 item
     fn check_converted(dir: &str, branch: &str) -> Option<Vec<String>> {
@@ -376,19 +376,19 @@ mod tests {
     }
     #[test] fn these_format_1_examples_convert_to_items_the_format_2_checker_accepts() {
         for d in ["skid_pallet", "skid_steer", "tip_trailer", "flat_trailer", "backhoe", "snow_blower"] {
-            let Some(e) = check_converted(&format!("{}/{}", EX, d), "staging2") else { continue };
+            let Some(e) = check_converted(&format!("{}/{}", EX, d), "staging") else { continue };
             assert!(e.is_empty(), "{}: {:?}", d, e);
         }
     }
     #[test] fn what_cannot_be_converted_is_reported_not_hidden() {
         // a seat with no drive and no tracks or wheels: format 2 has no such machine, and the checker says so after the report said it
-        if let Some(e) = check_converted(&format!("{}/helicopter", EX), "staging2") { assert!(e.iter().any(|x| x.contains("nothing for the seat to drive")), "{:?}", e); }
+        if let Some(e) = check_converted(&format!("{}/helicopter", EX), "staging") { assert!(e.iter().any(|x| x.contains("nothing for the seat to drive")), "{:?}", e); }
         let Some(f1) = load(&format!("{}/helicopter/helicopter.toml", EX)) else { return };
-        let (_, r) = convert_item(&f1, "staging2"); assert!(r.0.iter().any(|e| e.status == "changed" && e.from.contains("no tracks or driven axles")));
+        let (_, r) = convert_item(&f1, "staging"); assert!(r.0.iter().any(|e| e.status == "changed" && e.from.contains("no tracks or driven axles")));
     }
     #[test] fn report_json_counts() {
         let Some(f1) = load(&format!("{}/skid_pallet/skid_pallet.toml", EX)) else { return };
-        let (_, r) = convert_item(&f1, "staging2"); let j = r.to_json();
+        let (_, r) = convert_item(&f1, "staging"); let j = r.to_json();
         assert_eq!(j["from"], 1); assert!(j["counts"]["converted"].as_u64().unwrap() > 0); assert!(j["entries"].as_array().unwrap().iter().all(|e| e["status"].is_string()));
         let _ = status(&r, "converted");
     }

@@ -100,7 +100,7 @@ fn every_table_draws() {
     let schema = crate::server::schema();
     let names: Vec<String> = schema["tables"].as_object().unwrap().keys().cloned().collect();
     assert!(names.len() > 50);
-    let profile = schema["branches"]["staging2"].clone();
+    let profile = schema["branches"]["staging"].clone();
     for start in [proj["item"].clone(), json!({})] {
         let mut item = start;
         for pass in 0..2 {

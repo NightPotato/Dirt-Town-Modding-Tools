@@ -384,11 +384,11 @@ pub fn table(ui: &mut egui::Ui, name: &str, item: &mut Value, schema: &Value, re
             ui.label(RichText::new(&title).strong());
             if !rows_now.is_empty() { ui.label(RichText::new(format!("{}", rows_now.len())).size(11.0).color(DIM)); }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let tip = if lacks { "Not in the stable build: only staging2 reads it." } else if full { "At the most rows this build allows" } else { "Add one" };
+                let tip = if lacks { "Not in the stable build: only staging reads it." } else if full { "At the most rows this build allows" } else { "Add one" };
                 if ui.add_enabled(!lacks && !full, egui::Button::new("+ Add").small()).on_hover_text(tip).clicked() { add = true; }
             });
         });
-        if lacks { ui.label(RichText::new("Not in the stable build: only staging2 reads it. Set the game build under Mod Info to use it.").size(11.0).color(WARN)); }
+        if lacks { ui.label(RichText::new("Not in the stable build: only staging reads it. Set the game build under Mod Info to use it.").size(11.0).color(WARN)); }
         if add { let row = new_row(name, spec, &rows_now, item, refs); if !item.is_object() { *item = json!({}); } let a = item.as_object_mut().unwrap().entry(name).or_insert_with(|| json!([])); a.as_array_mut().unwrap().push(row); changed = true; }
         let n = item[name].as_array().map_or(0, |a| a.len());
         let (mut dup, mut rem): (Option<usize>, Option<usize>) = (None, None);
@@ -440,7 +440,7 @@ pub fn table(ui: &mut egui::Ui, name: &str, item: &mut Value, schema: &Value, re
                 else if ui.add_enabled(!lacks, egui::Button::new("+ Add").small()).clicked() { let row = new_row(name, spec, &[], item, refs); if !item.is_object() { *item = json!({}); } item[name] = row; changed = true; }
             });
         });
-        if lacks { ui.label(RichText::new("Not in the stable build: only staging2 reads it.").size(11.0).color(WARN)); }
+        if lacks { ui.label(RichText::new("Not in the stable build: only staging reads it.").size(11.0).color(WARN)); }
         if present {
             let row = &mut item[name];
             changed |= fields(ui, spec, row, refs, br, name, name, name);

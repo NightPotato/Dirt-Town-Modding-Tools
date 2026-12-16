@@ -490,7 +490,7 @@ impl App {
         let mut proj = self.project().clone();
         let parts: Vec<String> = self.scene.objects.iter().map(|o| o.name.clone()).collect();
         let refs = forms::Refs::new(&proj["item"], &schema, parts);
-        let build = if proj["branch"] == "stable" { "stable" } else { "staging2" };
+        let build = if proj["branch"] == "stable" { "stable" } else { "staging" };
         let br = forms::Branch { profile: &schema["branches"][build] };
         let mut changed = false;
         for t in tables {
@@ -1139,7 +1139,7 @@ impl App {
         let parts: Vec<String> = self.scene.objects.iter().map(|o| o.name.clone()).collect();
         let refs = forms::Refs::new(&proj["item"], &self.schema, parts);
         let schema = self.schema.clone();
-        let build = if proj["branch"] == "stable" { "stable" } else { "staging2" };
+        let build = if proj["branch"] == "stable" { "stable" } else { "staging" };
         let br = forms::Branch { profile: &schema["branches"][build] };
         let changed = forms::row(ui, &table, idx, &mut proj["item"], &schema, &refs, &br, "prop");
         if changed { self.commit(proj); }
@@ -1198,7 +1198,7 @@ impl App {
             self.gview.pan = (rect.size() - (hi - lo) * z) / 2.0 - lo.to_vec2() * z;
             self.gview.fitted = true;
         }
-        let build = if self.project()["branch"] == "stable" { "stable" } else { "staging2" };
+        let build = if self.project()["branch"] == "stable" { "stable" } else { "staging" };
         let lacks = forms::Branch { profile: &self.schema["branches"][build] };
         let addable: Vec<String> = graph::ADD.iter().flat_map(|(_, ts)| ts.iter()).filter(|t| !self.schema["tables"][**t].is_null() && !lacks.table_lacks(t)).map(|t| t.to_string()).collect();
         let acts = graph::show(ui, rect, &g, &pos, &mut self.gview, &addable);

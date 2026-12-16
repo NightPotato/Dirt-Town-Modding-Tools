@@ -79,15 +79,15 @@ impl App {
             }
             // ---- the game build
             let branches = self.schema["branches"].clone();
-            let builds_differ = branches["stable"]["build"] != branches["staging2"]["build"];
+            let builds_differ = branches["stable"]["build"] != branches["staging"]["build"];
             if builds_differ {
                 ui.add_space(8.0);
                 section_bar(ui, "Game build");
-                let cur = if proj["branch"] == "stable" { "stable" } else { "staging2" };
+                let cur = if proj["branch"] == "stable" { "stable" } else { "staging" };
                 ui.horizontal_wrapped(|ui| {
-                    for b in ["staging2", "stable"] {
+                    for b in ["staging", "stable"] {
                         let label = format!("{}  ·  build {}", b, branches[b]["build"].as_str().map(String::from).unwrap_or_else(|| branches[b]["build"].to_string()));
-                        if ui.selectable_label(cur == b, label).clicked() && cur != b { acts.push(Do::Branch(if b == "stable" { "stable" } else { "staging2" })); }
+                        if ui.selectable_label(cur == b, label).clicked() && cur != b { acts.push(Do::Branch(if b == "stable" { "stable" } else { "staging" })); }
                     }
                 });
                 ui.label(RichText::new(if cur == "stable" { "Stable is the public build: it lacks some rows and keys, and Checks refuses them." } else { "Staging2 is the newest build and reads everything this editor knows. Choose stable to make a vehicle the public build can load." }).size(10.5).color(DIM));
@@ -446,10 +446,10 @@ impl App {
     pub(super) fn new_vehicle_window(&mut self, ctx: &egui::Context) {
         let Some((kind, mut b)) = self.new_vehicle else { return };
         let branches = &self.schema["branches"];
-        let differ = branches["stable"]["build"] != branches["staging2"]["build"];
-        let builds: Vec<String> = ["staging2", "stable"].iter().map(|n| format!("{}  (build {})", n, branches[*n]["build"].as_str().map(String::from).unwrap_or_else(|| branches[*n]["build"].to_string()))).collect();
+        let differ = branches["stable"]["build"] != branches["staging"]["build"];
+        let builds: Vec<String> = ["staging", "stable"].iter().map(|n| format!("{}  (build {})", n, branches[*n]["build"].as_str().map(String::from).unwrap_or_else(|| branches[*n]["build"].to_string()))).collect();
         let go_with = |app: &mut App, b: usize| {
-            let br = ["staging2", "stable"][b].to_string();
+            let br = ["staging", "stable"][b].to_string();
             app.open_mode = if kind == 0 { dialogs_mode_vehicle(br) } else { dialogs_mode_mod(br) };
             app.open_dialog(super::dialogs::Kind::Open);
         };
