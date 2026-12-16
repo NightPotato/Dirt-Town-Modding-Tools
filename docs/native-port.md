@@ -8,7 +8,7 @@ reference only, not built or developed.
 - Work happens on branches and is merged into `main`. CI (`.github/workflows/release.yml`) does nothing on any other push; on a push to `main` whose head commit
   message contains `[ci-build]` it tests, builds Linux (program, CLI, AppImage) and Windows (program, CLI) and publishes the release `vX.Y.Z` (`Cargo.toml`'s
   version) with `SHA256SUMS`. Raise the version in the commit that carries `[ci-build]`; a repeat with the same version replaces that release's files.
-- `scripts/release.sh` is the same build done locally with Nix (Windows + static Linux CLI) when no CI run is wanted.
+- The CI runs on a self-hosted runner (`docs/ci-runner.md`), so GitHub's build minutes are not used. `scripts/release.sh` is a local build with Nix (Windows + static Linux CLI) when no CI run is wanted.
 
 Build and run (inside `nix develop`):
 
