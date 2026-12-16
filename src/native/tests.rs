@@ -510,3 +510,13 @@ fn a_model_point_survives_the_trip_through_the_items_frame_and_back() {
     let back = xf.unpoint(xf.point(p));
     assert!((0..3).all(|i| (back[i] - p[i]).abs() < 1e-5), "{:?} vs {:?}", back, p);
 }
+
+#[test]
+fn a_box_edge_is_found_on_any_body_when_no_body_is_named() {
+    let item = json!({"body": [{"name": "a", "shape": [{"box": [0.5, 0.5, 0.5], "at": [-2.0, 1.0, 0.0]}]}, {"name": "b", "shape": [{"box": [0.5, 0.5, 0.5], "at": [2.0, 1.0, 0.0]}]}]});
+    let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 500.0));
+    let mut cam = Camera::new(); cam.frame([[-3.0, 0.0, -1.0], [3.0, 2.0, 1.0]], 1.6);
+    let corner = cam.project([2.5, 1.5, 0.5], rect).unwrap();
+    assert_eq!(super::shapes::shape_at(&item, usize::MAX, &cam, rect, corner, 6.0), Some((1, 0)));
+    assert_eq!(super::shapes::shape_at(&item, 0, &cam, rect, corner, 6.0), None, "named, only that body counts");
+}

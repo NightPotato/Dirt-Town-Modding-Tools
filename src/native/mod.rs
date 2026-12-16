@@ -1614,6 +1614,7 @@ impl App {
         if resp.clicked() {
             if let Some(p) = resp.interact_pointer_pos() {
                 if let Some(req) = self.pick.take() { self.apply_pick(req, p, rect); }
+                else if let Some((b, si)) = (if posed || !self.show.boxes || !ui.input(|i| i.modifiers.alt) { None } else { shapes::shape_at(&self.project()["item"], usize::MAX, &self.cam, rect, p, 7.0) }) { self.sel = None; self.msel.clear(); self.prop_row = Some(("body".into(), b)); self.shape_sel = Some((b, si)); }
                 else if let Some((b, si)) = (if posed || !self.show.boxes { None } else { self.prop_row.as_ref().filter(|(t, _)| t == "body").map(|(_, b)| *b).and_then(|b| shapes::shape_at(&self.project()["item"], b, &self.cam, rect, p, 7.0)) }) { self.shape_sel = Some((b, si)); }
                 else if let Some(m) = (if posed { None } else { overlays::marker_at(&self.marker_list(), &self.cam, rect, p, 14.0) })  { self.select_marker(&ctx, m); }
                 else if let Some(ji) = (if self.show.rams && !posed { overlays::arc_hit(&self.project()["item"], &self.cam, rect, p, 8.0) } else { None }) { self.select_marker(&ctx, overlays::Marker { table: "joint", index: ji, at: [0.0; 3] }); }

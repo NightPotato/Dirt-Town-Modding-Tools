@@ -52,10 +52,11 @@ fn poly_dist(cam: &Camera, rect: Rect, pts: &[V3], p: Pos2) -> f32 {
 }
 
 /// The box shape whose edge is nearest a screen point (within `reach` pixels): (body, shape).
+/// The box edge nearest a screen point within `reach` px: (body, shape). `only` limits it to one body; `usize::MAX` looks at every body.
 pub fn shape_at(item: &Value, only: usize, cam: &Camera, rect: Rect, p: Pos2, reach: f32) -> Option<(usize, usize)> {
     let mut best: Option<(f32, usize, usize)> = None;
     for (bi, b) in item["body"].as_array().into_iter().flatten().enumerate() {
-        if bi != only { continue; }
+        if only != usize::MAX && bi != only { continue; }
         for (si, sh) in b["shape"].as_array().into_iter().flatten().enumerate() {
             let Some((at, h, rot)) = geom(sh) else { continue };
             let corner = |i: usize| { let o = [if i & 1 == 0 { -h[0] } else { h[0] }, if i & 2 == 0 { -h[1] } else { h[1] }, if i & 4 == 0 { -h[2] } else { h[2] }]; add(at, rot_xyz(o, rot)) };
