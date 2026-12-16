@@ -5,10 +5,7 @@ API the old web UI used). It was `egui-port`; it becomes `main`. The earlier Tau
 reference only, not built or developed.
 
 ## Branches and releases
-- Work happens on branches and is merged into `main`. CI (`.github/workflows/release.yml`) does nothing on any other push; on a push to `main` whose head commit
-  message contains `[ci-build]` it tests, builds Linux (program, CLI, AppImage) and Windows (program, CLI) and publishes the release `vX.Y.Z` (`Cargo.toml`'s
-  version) with `SHA256SUMS`. Raise the version in the commit that carries `[ci-build]`; a repeat with the same version replaces that release's files.
-- The CI runs on a self-hosted runner (`docs/ci-runner.md`), so GitHub's build minutes are not used. `scripts/release.sh` is a local build with Nix (Windows + static Linux CLI) when no CI run is wanted.
+- Work happens on branches and is merged into `main`. There is no CI: releases are built, bundled and uploaded by hand (`scripts/release.sh`, `scripts/make-appimage.sh`, `gh release create`; see the README's Updates section).
 
 Build and run (inside `nix develop`):
 
@@ -68,7 +65,7 @@ Look: `src/native/theme.rs` holds the colour and spacing tokens (they match the 
 - Controls: a lone modifier key (Left Shift on its own) cannot be captured live: it is typed or picked. Live gamepad, joystick and wheel capture uses `gilrs` and has not been tried with a real device here.
 - The Windows build has been cross-compiled (`nix build .#windows-native`) but never run on Windows; everything has been tested on a virtual X display, not on the real Wayland desktop.
 - Paint's .blend path is untested with a real Blender (opening a .blend and auto-setup were).
-- Release: the workflow (`.github/workflows/release.yml`) and `scripts/make-appimage.sh` are written but have not run on GitHub.
+- Release: `scripts/make-appimage.sh` and the Linux desktop build have not been tried on another machine.
 
 ## Notes
 - Edits to files in this checkout from a background session need `.claude/settings.json` `worktree.bgIsolation = none`.

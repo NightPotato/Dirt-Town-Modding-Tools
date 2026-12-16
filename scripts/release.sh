@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# Build the programs on this machine with Nix (a Windows cross-build) into dist/release/vX.Y.Z/ with SHA256SUMS and notes. The usual way to release is the CI
-# (.github/workflows/release.yml: a commit with [ci-build] in its message merged into main builds Linux and Windows and publishes them); this is for a local build.
+# Build the programs on this machine with Nix (a Windows cross-build) into dist/release/vX.Y.Z/ with SHA256SUMS. Releases are built and uploaded by hand: this makes the Windows program and the command-line programs;
 #   dt-studio-windows-x86_64.exe       the desktop program for Windows (nothing else needs to sit beside it)
-#   dt-studio-cli-windows-x86_64.exe   Windows, no window: check / export on the command line, or --serve for the old browser UI
-#   dt-studio-cli-linux-x86_64         Linux, a static program that runs anywhere (the desktop program for Linux comes from the CI, built on a common glibc)
+#   dt-studio-cli-windows-x86_64.exe   Windows, no window: check, export and mcp on the command line
+#   dt-studio-cli-linux-x86_64         Linux, a static program that runs anywhere (the Linux desktop program is built by hand with cargo on a machine with an older glibc, then scripts/make-appimage.sh)
 # The names are the ones src/update.rs looks for. It builds and checks; it does not publish. SKIP_TESTS=1 skips the test run.
 set -euo pipefail
 cd "$(dirname "$0")/.."

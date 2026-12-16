@@ -34,7 +34,7 @@ Turn a Blender model into a **Dirt Town** machine mod, and edit it visually: bod
 |---|---|
 | **Linux** | Download `dt-studio-linux-x86_64.AppImage` from the [releases](https://github.com/NightPotato/Dirt-Town-Modding-Tools/releases), `chmod +x` it and run it (or run the plain `dt-studio-linux-x86_64`). It needs a normal desktop: X11 or Wayland and OpenGL. |
 | **Windows** | Run `dt-studio-windows-x86_64.exe`. Nothing else has to be installed. |
-| **From source** | `cargo run --release` (a Rust toolchain; on Linux also the libraries listed in `.github/workflows/release.yml`, or `nix develop` provides them). |
+| **From source** | `cargo run --release` (a Rust toolchain; on Linux also libxkbcommon, wayland, X11, OpenGL and libudev development packages, or `nix develop` provides them). |
 | **Command line** | The window-less builds (`dt-studio-cli-*`, or `cargo build --no-default-features`): `dt-studio check`, `dt-studio export` and `dt-studio mcp`, for scripts and AI agents. |
 
 ### What you need
@@ -67,7 +67,7 @@ A moment after it starts, the program asks this project's [GitHub releases](http
 
 A release is only installed from inside the program when it carries the right download **and** a checksum for it. To publish one:
 
-- Releases are made by the CI: raise `version` in `Cargo.toml` and merge into `main` with `[ci-build]` in the commit message (nothing else builds anything). It tests, builds Linux and Windows and publishes `vX.Y.Z`.
+- Releases are built and uploaded by hand (there is no CI): raise `version` in `Cargo.toml`, run `scripts/release.sh` (the Windows program and the Linux and Windows command-line programs, with `SHA256SUMS`, built with Nix), build the Linux desktop program with `cargo build --release` on a machine with an older, common glibc (and `scripts/make-appimage.sh` for the AppImage), then `gh release create vX.Y.Z <files> SHA256SUMS`. Put the Linux files in the same `SHA256SUMS` (`sha256sum dt-studio-* > SHA256SUMS`).
 - The file names are fixed: `dt-studio-linux-x86_64`, `dt-studio-linux-x86_64.AppImage`, `dt-studio-windows-x86_64.exe` (the desktop programs), `dt-studio-cli-windows-x86_64.exe`, `dt-studio-cli-linux-x86_64` (window-less) and `SHA256SUMS`.
 - A download is installed only after it matches its checksum (an uploaded file's own digest, a `<name>.sha256` file or `SHA256SUMS`).
 
@@ -88,7 +88,7 @@ nix build .#windows-native         # the Windows desktop program (cross-built)
 nix build .#windows-cli .#linux-static-cli
 cargo test --release               # the checker, writer, updater (against a local stand-in for GitHub, needs curl) and window tests
 scripts/shots.sh <examples_f2 folder>   # remakes docs/images from the developers' examples (a virtual display)
-scripts/release.sh                # a local Windows + static Linux CLI build with checksums (the CI does the real release)
+scripts/release.sh                # a local Windows + static Linux CLI build with checksums (the Linux desktop program and the AppImage are built by hand: see Updates)
 node scripts/audit_clean.js <reference.md> <paths>   # no copied sentences from the reference, no paths from the author's machine, in files and in built programs
 ```
 
