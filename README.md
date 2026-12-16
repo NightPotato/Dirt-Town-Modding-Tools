@@ -32,10 +32,10 @@ Turn a Blender model into a **Dirt Town** machine mod, and edit it visually: bod
 
 | Platform | How |
 |---|---|
-| **Linux (nix)** | `./dt-studio.sh` (or `./dt-studio.sh my_machine.blend` to open a file). It builds on first run. |
-| **Linux (other)** | Install webkit2gtk-4.1 and GTK3, then `cargo run --release`. |
-| **Windows** | Run `dt-studio-windows-x86_64.exe`. It needs the WebView2 runtime, which Windows 10 and 11 already include. |
-| **Browser / command line** | The window-less builds (`dt-studio-cli-*`): `dt-studio --serve` opens the same editor in your browser (on your own computer only). |
+| **Linux** | Download `dt-studio-linux-x86_64.AppImage` from the [releases](https://github.com/NightPotato/Dirt-Town-Modding-Tools/releases), `chmod +x` it and run it (or run the plain `dt-studio-linux-x86_64`). It needs a normal desktop: X11 or Wayland and OpenGL. |
+| **Windows** | Run `dt-studio-windows-x86_64.exe`. Nothing else has to be installed. |
+| **From source** | `cargo run --release` (a Rust toolchain; on Linux also the libraries listed in `.github/workflows/release.yml`, or `nix develop` provides them). |
+| **Command line / browser** | The window-less builds (`dt-studio-cli-*`, or `cargo build --no-default-features`): `dt-studio check`, `dt-studio export`, and `dt-studio --serve`, which serves the old browser editor in `web/` (frozen: it is not developed any more). |
 
 ### What you need
 
@@ -48,7 +48,7 @@ Turn a Blender model into a **Dirt Town** machine mod, and edit it visually: bod
 ```
 dt-studio                       open the desktop editor
 dt-studio model.blend           open it with a file
-dt-studio --serve [file]        the same editor in your browser (127.0.0.1 only)
+dt-studio --serve [file]        the old browser editor, frozen (127.0.0.1 only; window-less builds)
 dt-studio check <mod folder>    check a mod (every item in it) against the game's rules; exit code 1 on errors
 dt-studio export p.dtproj out   write the mod folder without the editor
 dt-studio blender               show which Blender will be used
@@ -68,9 +68,9 @@ A moment after it starts, the program asks this project's [GitHub releases](http
 
 A release is only installed from inside the program when it carries the right download **and** a checksum for it. To publish one:
 
-- Tag it `vX.Y.Z` (a number higher than the running program's version).
-- Attach the programs under these exact names: `dt-studio-windows-x86_64.exe` (the desktop program), `dt-studio-cli-windows-x86_64.exe` and `dt-studio-cli-linux-x86_64` (the window-less builds).
-- Publish a checksum for each: GitHub shows one for every uploaded file already (the program reads it), or attach a `<name>.sha256` file or one `SHA256SUMS` file listing them.
+- Releases are made by the CI: raise `version` in `Cargo.toml` and merge into `main` with `[ci-build]` in the commit message (nothing else builds anything). It tests, builds Linux and Windows and publishes `vX.Y.Z`.
+- The file names are fixed: `dt-studio-linux-x86_64`, `dt-studio-linux-x86_64.AppImage`, `dt-studio-windows-x86_64.exe` (the desktop programs), `dt-studio-cli-windows-x86_64.exe`, `dt-studio-cli-linux-x86_64` (window-less) and `SHA256SUMS`.
+- A download is installed only after it matches its checksum (an uploaded file's own digest, a `<name>.sha256` file or `SHA256SUMS`).
 
 Without a matching download or a checksum the release is still announced, with a link to its page, but it is not installed for you. `tests/update.sh` runs the whole flow against a local stand-in for GitHub.
 
@@ -84,18 +84,22 @@ Without a matching download or a checksum the release is still announced, with a
 
 ```
 cargo build --release              # a Rust toolchain; the UI and the Blender scripts are embedded
-nix develop                        # a shell with cargo, webkit2gtk, Blender, uv and the compilers
-nix build .#windows-gui            # the Windows desktop program (cross-built)
+nix develop                        # a shell with cargo, the window libraries, Blender, uv and the compilers
+nix build .#windows-native         # the Windows desktop program (cross-built)
 nix build .#windows-cli .#linux-static-cli
 cargo test --release               # the checker and writer tests
 tests/e2e.sh model.blend out/      # .blend -> export -> check through the real HTTP API (needs jq)
 tests/multi_item.sh                # multi-item mods through the HTTP API
 tests/update.sh                    # the updater against a mock release server
-scripts/release.sh                # builds the Windows and Linux programs with checksums and notes (DT_AUDIT_REF=<a reference document> also audits them)
+scripts/release.sh                # a local Windows + static Linux CLI build with checksums (the CI does the real release)
 node scripts/audit_clean.js <reference.md> <paths>   # no copied sentences from the reference, no paths from the author's machine, in files and in built programs
 ```
 
-Layout: `src/` (the window, the API, the checker, the TOML writer, the `.mesh` reader, project logic, auto-setup), `blender/` (the scripts run inside headless Blender: scan, export, pack), `web/` (the interface, three.js), `schema.json` (every table, key and range of the format), `docs/` (the guide).
+Layout: `src/` (`native/` is the window, the rest is the API, the checker, the TOML writer, the `.mesh` reader, project logic, auto-setup), `blender/` (the scripts run inside headless Blender: scan, export, pack), `web/` (the old browser interface, frozen), `schema.json` (every table, key and range of the format), `docs/` (the guide).
+
+## Branches
+
+`main` is the egui program. The earlier Tauri (webview) program is kept as the branch `legacy-tauri` and the tags `v0.2.1` and `option-a-tauri`, for reference only: it is not developed or built any more.
 
 ## Licence
 

@@ -23,6 +23,6 @@
       packages.${system} = let
         mk = p: p.rustPlatform.buildRustPackage { pname = "dt-studio"; version = "0.2.0"; src = ./.; cargoLock.lockFile = ./Cargo.lock; doCheck = false; buildNoDefaultFeatures = true; };
       in { windows-cli = mk pkgs.pkgsCross.mingwW64; linux-static-cli = mk pkgs.pkgsStatic;
-        windows-native = pkgs.pkgsCross.mingwW64.rustPlatform.buildRustPackage { pname = "dt-studio"; version = "0.2.1"; src = ./.; cargoLock.lockFile = ./Cargo.lock; doCheck = false; }; };
+        windows-native = pkgs.pkgsCross.mingwW64.rustPlatform.buildRustPackage { pname = "dt-studio"; version = "0.3.0"; src = ./.; cargoLock.lockFile = ./Cargo.lock; doCheck = false; }; };
     };
 }

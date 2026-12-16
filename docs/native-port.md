@@ -1,14 +1,20 @@
-# Native (egui) port: status
+# The native (egui) program: status
 
-Branch `egui-port`. Replaces the Tauri webview with an all-Rust window (egui + OpenGL) that calls the same backend
-(`server`, `check`, `project`, `mesh`) in-process through `server::handle` (the JSON API the web UI used). The Tauri app stays
-buildable on `main` (tag `option-a-tauri`); the default features still build it.
+The program is an all-Rust window (egui + OpenGL) that calls the backend (`server`, `check`, `project`, `mesh`) in-process through `server::handle` (the JSON
+API the old web UI used). It was `egui-port`; it becomes `main`. The earlier Tauri program is the branch `legacy-tauri` (and the tags `v0.2.1`, `option-a-tauri`):
+reference only, not built or developed. `web/` stays only because `dt-studio --serve` (the window-less builds) still serves it.
+
+## Branches and releases
+- Work happens on branches and is merged into `main`. CI (`.github/workflows/release.yml`) does nothing on any other push; on a push to `main` whose head commit
+  message contains `[ci-build]` it tests, builds Linux (program, CLI, AppImage) and Windows (program, CLI) and publishes the release `vX.Y.Z` (`Cargo.toml`'s
+  version) with `SHA256SUMS`. Raise the version in the commit that carries `[ci-build]`; a repeat with the same version replaces that release's files.
+- `scripts/release.sh` is the same build done locally with Nix (Windows + static Linux CLI) when no CI run is wanted.
 
 Build and run (inside `nix develop`):
 
-    cargo build --no-default-features --features native
-    ./target/debug/dt-studio --native <mod folder | .dtproj | .blend | .zip>
-    cargo test --no-default-features --features native
+    cargo build
+    ./target/debug/dt-studio <mod folder | .dtproj | .blend | .zip>
+    cargo test                           # cargo build --no-default-features is the window-less build
 
 Looking at it without opening a window on the desktop (the host is Wayland; these force X11 on a virtual display):
 
@@ -59,7 +65,7 @@ Look: `src/native/theme.rs` holds the tokens of `web/app.css`; Inter is embedded
 - Scripts window: line numbers, Find (Enter for the next match, the match is highlighted), auto-indent after Enter. Audio: + loop and + start, loops removable, files dropped on the window open (a .blend, .dtproj, .zip, mod folder) or join the mod (.wav).
 
 ## Not done
-- Live gamepad or joystick capture in the Controls window (egui has no gamepad input; a crate such as `gilrs` would add a libudev build dependency), a lone modifier key is typed instead.
+- Controls: a lone modifier key (Left Shift on its own) cannot be captured live: it is typed or picked. Live gamepad, joystick and wheel capture uses `gilrs` and has not been tried with a real device here.
 - The Windows build has been cross-compiled (`nix build .#windows-native`) but never run on Windows; everything has been tested on a virtual X display, not on the real Wayland desktop.
 - Paint's .blend path is untested with a real Blender (opening a .blend and auto-setup were).
 - Release: the workflow (`.github/workflows/release.yml`) and `scripts/make-appimage.sh` are written but have not run on GitHub.
