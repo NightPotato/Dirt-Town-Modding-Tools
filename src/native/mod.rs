@@ -324,10 +324,30 @@ impl App {
     }
 }
 
+impl App {
+    /// A file was dropped on the window.
+    fn dropped_file(&mut self, ctx: &egui::Context, path: &str) {
+        let low = path.to_lowercase();
+        if low.ends_with(".wav") {
+            if self.project()["item"].is_null() { self.say("Open a vehicle first, then drop the sound on it.", true); return; }
+            let mut p = self.project().clone();
+            let name = audio::assign_file(&mut p, path);
+            self.commit(p);
+            self.say(format!("Added {} to the mod: give it to a voice in the Audio tab.", name), false);
+        } else if low.ends_with(".blend") || low.ends_with(".dtproj") || low.ends_with(".zip") || std::path::Path::new(path).join("mod.toml").exists() {
+            if self.job.is_none() { self.start_open(ctx, path); }
+        } else { self.say("That file type is not opened here: a .blend, .dtproj, .zip or a mod folder, or a .wav to add.", true); }
+    }
+}
+
 impl eframe::App for App {
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) { let _ = self.api(Method::Post, "/api/audio/stop", &json!({})); }
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = &root.ctx().clone();
         self.poll_job(ctx);
+        // files dropped on the window: a project or model opens, a WAV joins the mod
+        let dropped: Vec<String> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_string_lossy().to_string()).filter(|p| !p.is_empty()).collect());
+        for p in dropped { self.dropped_file(ctx, &p); }
         self.updates_tick(ctx);
         self.driver_window(ctx);
         self.keys(ctx);

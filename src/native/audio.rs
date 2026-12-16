@@ -5,10 +5,10 @@ use serde_json::{json, Value};
 
 /// A place in the item where one sound file is named: `obj` is a JSON pointer into the item, `key` the field, `idx` the position when the field is a list.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Slot { pub label: String, pub obj: String, pub key: String, pub idx: Option<usize>, pub optional: bool }
+pub struct Slot { pub label: String, pub obj: String, pub key: String, pub idx: Option<usize>, pub optional: bool, pub parent: Option<(String, String, usize)> }
 /// A list a sound can be appended to (a take of a klonk, a hit of a track voice).
 #[derive(Clone, Debug, PartialEq)]
-pub struct Add { pub label: String, pub obj: String, pub key: String }
+pub struct Add { pub label: String, pub obj: String, pub key: String, pub wrap: Option<Value>, pub single: bool }
 #[derive(Clone, Debug, Default)]
 pub struct Group { pub title: String, pub slots: Vec<Slot>, pub adds: Vec<Add> }
 
@@ -24,20 +24,29 @@ impl Slot {
     }
     /// Remove the sound: an optional field goes, a list entry is cut out (and an emptied list goes too).
     pub fn clear(&self, item: &mut Value) {
+        if let Some((c, k, i)) = &self.parent {
+            let Some(o) = item.pointer_mut(c) else { return };
+            if *i == usize::MAX { o.as_object_mut().map(|m| m.remove(k)); return; }
+            let empty = o[k.as_str()].as_array_mut().map_or(false, |a| { if *i < a.len() { a.remove(*i); } a.is_empty() });
+            if empty { o.as_object_mut().map(|m| m.remove(k)); }
+            return;
+        }
         let Some(o) = item.pointer_mut(&self.obj) else { return };
         match self.idx {
             Some(i) => { let empty = o[self.key.as_str()].as_array_mut().map_or(false, |a| { if i < a.len() { a.remove(i); } a.is_empty() }); if empty { o.as_object_mut().map(|m| m.remove(&self.key)); } }
             None => { if self.optional { o.as_object_mut().map(|m| m.remove(&self.key)); } }
         }
     }
-    pub fn removable(&self) -> bool { self.idx.is_some() || self.optional }
+    pub fn removable(&self) -> bool { self.idx.is_some() || self.optional || self.parent.is_some() }
 }
 
 impl Add {
     pub fn push(&self, item: &mut Value, name: &str) {
         let Some(o) = item.pointer_mut(&self.obj) else { return };
+        let elem = match &self.wrap { Some(extra) => { let mut e = extra.clone(); e["file"] = json!(name); e } None => json!(name) };
+        if self.single { o[self.key.as_str()] = elem; return; }
         if !o[self.key.as_str()].is_array() { o[self.key.as_str()] = json!([]); }
-        if let Some(a) = o[self.key.as_str()].as_array_mut() { a.push(json!(name)); }
+        if let Some(a) = o[self.key.as_str()].as_array_mut() { a.push(elem); }
     }
 }
 
@@ -46,15 +55,19 @@ pub fn groups(item: &Value) -> Vec<Group> {
     let rows = |t: &str| item[t].as_array().cloned().unwrap_or_default();
     let name = |v: &Value, keys: &[&str]| keys.iter().find_map(|k| v[*k].as_str().filter(|s| !s.is_empty())).unwrap_or("").to_string();
     let mut out = vec![];
-    let one = |g: &mut Group, label: &str, obj: String, key: &str, optional: bool| g.slots.push(Slot { label: label.into(), obj, key: key.into(), idx: None, optional });
+    let one = |g: &mut Group, label: &str, obj: String, key: &str, optional: bool| g.slots.push(Slot { label: label.into(), obj, key: key.into(), idx: None, optional, parent: None });
     let list = |g: &mut Group, label: &str, v: &Value, obj: &str, key: &str, add: &str| {
-        for i in 0..v[key].as_array().map_or(0, |a| a.len()) { g.slots.push(Slot { label: format!("{} {}", label, i + 1), obj: obj.into(), key: key.into(), idx: Some(i), optional: false }); }
-        g.adds.push(Add { label: add.into(), obj: obj.into(), key: key.into() });
+        for i in 0..v[key].as_array().map_or(0, |a| a.len()) { g.slots.push(Slot { label: format!("{} {}", label, i + 1), obj: obj.into(), key: key.into(), idx: Some(i), optional: false, parent: None }); }
+        g.adds.push(Add { label: add.into(), obj: obj.into(), key: key.into(), wrap: None, single: false });
     };
     for (i, v) in rows("engine_voice").iter().enumerate().filter(|(_, v)| v.is_object()) {
         let mut g = Group { title: format!("Engine voice “{}”", name(v, &["name"])), ..Default::default() };
-        for j in 0..v["samples"].as_array().map_or(0, |a| a.len()) { if v["samples"][j].is_object() { one(&mut g, &format!("loop {}", j + 1), format!("/engine_voice/{}/samples/{}", i, j), "file", false); } }
-        if v["start"].is_object() { one(&mut g, "start", format!("/engine_voice/{}/start", i), "file", false); }
+        let voice = format!("/engine_voice/{}", i);
+        let n_loops = v["samples"].as_array().map_or(0, |a| a.len());
+        for j in 0..n_loops { if v["samples"][j].is_object() { one(&mut g, &format!("loop {}", j + 1), format!("{}/samples/{}", voice, j), "file", false); g.slots.last_mut().unwrap().parent = Some((voice.clone(), "samples".into(), j)); } }
+        if v["start"].is_object() { one(&mut g, "start", format!("{}/start", voice), "file", false); g.slots.last_mut().unwrap().parent = Some((voice.clone(), "start".into(), usize::MAX)); }
+        if n_loops < 8 { g.adds.push(Add { label: "+ loop".into(), obj: voice.clone(), key: "samples".into(), wrap: Some(json!({"rpm": 1000})), single: false }); }
+        if !v["start"].is_object() { g.adds.push(Add { label: "+ start".into(), obj: voice.clone(), key: "start".into(), wrap: Some(json!({})), single: true }); }
         out.push(g);
     }
     for (i, v) in rows("pump_voice").iter().enumerate().filter(|(_, v)| v.is_object()) {
@@ -164,15 +177,15 @@ mod tests {
         assert_eq!(it["ram_voice"][0]["hydraulic_lower"], "down.wav");
         g[3].slots[1].clear(&mut it);
         assert!(it["ram_voice"][0].get("hydraulic_lower").is_none(), "an optional sound is removed");
-        assert!(!g[0].slots[0].removable() && g[3].slots[1].removable());
+        assert!(g[0].slots[0].removable() && !g[2].slots[0].removable() && g[3].slots[1].removable(), "a loop and an optional sound can go, the horn can not");
         g[1].adds[0].push(&mut it, "mid.wav");
         assert_eq!(it["klonk"][0]["files"], json!(["soft.wav", "hard.wav", "mid.wav"]));
         g[1].slots[0].clear(&mut it);
         assert_eq!(it["klonk"][0]["files"], json!(["hard.wav", "mid.wav"]));
-        let h = Add { label: String::new(), obj: "/horn/0".into(), key: "extra".into() };
+        let h = Add { label: String::new(), obj: "/horn/0".into(), key: "extra".into(), wrap: None, single: false };
         h.push(&mut it, "a.wav");
         assert_eq!(it["horn"][0]["extra"], json!(["a.wav"]), "a missing list is created");
-        let last = Slot { label: String::new(), obj: "/horn/0".into(), key: "extra".into(), idx: Some(0), optional: false };
+        let last = Slot { label: String::new(), obj: "/horn/0".into(), key: "extra".into(), idx: Some(0), optional: false, parent: None };
         last.clear(&mut it);
         assert!(it["horn"][0].get("extra").is_none(), "an emptied list goes");
     }
@@ -407,5 +420,28 @@ impl App {
         match t { Target::Slot(s) => s.set(&mut p2["item"], &name), Target::Add(a) => a.push(&mut p2["item"], &name), Target::ModOnly => {} }
         self.say(format!("Added {}", name), false);
         self.commit(p2);
+    }
+}
+
+#[cfg(test)]
+mod voice_tests {
+    use super::*;
+
+    #[test]
+    fn an_engine_voice_can_grow_loops_and_a_start_and_lose_them_again() {
+        let mut it = json!({"engine_voice": [{"name": "v"}]});
+        let g = groups(&it);
+        assert_eq!(g[0].adds.iter().map(|a| a.label.as_str()).collect::<Vec<_>>(), ["+ loop", "+ start"]);
+        g[0].adds[0].push(&mut it, "idle.wav");
+        g[0].adds[1].push(&mut it, "start.wav");
+        assert_eq!(it["engine_voice"][0]["samples"], json!([{"rpm": 1000, "file": "idle.wav"}]), "a loop needs its rpm, which is filled in for the user to set");
+        assert_eq!(it["engine_voice"][0]["start"]["file"], "start.wav");
+        let g = groups(&it);
+        assert_eq!(g[0].adds.iter().map(|a| a.label.as_str()).collect::<Vec<_>>(), ["+ loop"], "the start is there now");
+        assert!(g[0].slots.iter().all(|s| s.removable()));
+        g[0].slots[1].clear(&mut it);
+        assert!(it["engine_voice"][0].get("start").is_none());
+        g[0].slots[0].clear(&mut it);
+        assert!(it["engine_voice"][0].get("samples").is_none(), "the last loop takes the list with it");
     }
 }
