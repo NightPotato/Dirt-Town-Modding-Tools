@@ -7,7 +7,7 @@ use eframe::egui::{self, Color32, Pos2, Rect, Stroke};
 use serde_json::{json, Value};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Handle { Move(usize), Size(usize, i8), Rot(usize) }
+pub enum Handle { Move(usize), Size(usize, i8), Rot(usize), Pt(usize) }
 
 #[derive(Clone, Debug)]
 pub struct Drag { pub body: usize, pub si: usize, pub handle: Handle, pub shape0: Value, pub t0: f32, pub p0: Pos2 }
@@ -89,6 +89,13 @@ fn hopper_write_back(orig: &Value, edited: &Value) -> Value {
     for k in ["front_z", "chute_z", "lip_z"] { o.insert(k.into(), json!(r(at1[2] + (g(k) - c0[2]) * kz))); }
     o.insert("lip_rise".into(), json!(r(g("lip_rise") * ky)));
     s
+}
+
+/// A profile's points in the body's frame (x of its `at`, then height and depth about it).
+pub fn profile_world(shape: &Value) -> Option<Vec<V3>> {
+    let pts = profile_points(shape)?;
+    let at = v3(&shape["at"]).unwrap_or([0.0; 3]);
+    Some(pts.iter().map(|p| [at[0], at[1] + p.0, at[2] + p.1]).collect())
 }
 
 /// A profile (a curved plate: [height, depth] points about `at`, `width` across) as the box that holds it: its centre and half extents.
@@ -181,6 +188,9 @@ pub fn shape_at(item: &Value, only: usize, cam: &Camera, rect: Rect, p: Pos2, re
 /// The handle under a screen point for the mode (0 move, 1 size, 2 rotate).
 pub fn handle_at(shape: &Value, mode: usize, cam: &Camera, rect: Rect, p: Pos2) -> Option<Handle> {
     let (at, h, rot) = geom(shape)?;
+    if let Some(pts) = profile_world(shape) {
+        if let Some((_, i)) = pts.iter().enumerate().filter_map(|(i, q)| { let s = cam.project(*q, rect)?; let d = s.distance(p); (d <= 9.0).then_some((d, i)) }).min_by(|a, b| a.0.partial_cmp(&b.0).unwrap()) { return Some(Handle::Pt(i)); }
+    }
     match mode {
         0 => super::overlays::gizmo_axis_at(cam, rect, at, p, 9.0).map(Handle::Move),
         1 => {
@@ -199,6 +209,9 @@ pub fn handle_at(shape: &Value, mode: usize, cam: &Camera, rect: Rect, p: Pos2) 
 /// Draw the handles of the selected shape.
 pub fn draw(painter: &egui::Painter, cam: &Camera, rect: Rect, shape: &Value, mode: usize, hot: Option<Handle>) {
     let Some((at, h, rot)) = geom(shape) else { return };
+    if let Some(pts) = profile_world(shape) {
+        for (i, q) in pts.iter().enumerate() { if let Some(s) = cam.project(*q, rect) { let on = hot == Some(Handle::Pt(i)); painter.circle_filled(s, if on { 6.0 } else { 4.5 }, if on { Color32::WHITE } else { hex(0x4fd1c5) }); painter.circle_stroke(s, 4.5, Stroke::new(1.0, Color32::BLACK)); } }
+    }
     let line = |a: V3, b: V3, c: Color32, w: f32| { if let (Some(p), Some(q)) = (cam.project(a, rect), cam.project(b, rect)) { painter.line_segment([p, q], Stroke::new(w, c)); } };
     match mode {
         0 => super::overlays::draw_gizmo(painter, cam, rect, at, match hot { Some(Handle::Move(a)) => Some(a), _ => None }),
@@ -236,6 +249,7 @@ pub fn begin(shape: &Value, handle: Handle, body: usize, si: usize, cam: &Camera
     let (at, h, rot) = geom(shape)?;
     let (o, d) = cam.ray(p, rect);
     let t0 = match handle {
+        Handle::Pt(_) => 0.0,
         Handle::Move(a) => closest_on_axis(o, d, at, AXES[a])?,
         Handle::Size(a, s) => closest_on_axis(o, d, face_point(at, h, rot, a, s), local_axes(rot)[a])?,
         Handle::Rot(_) => 0.0,
@@ -249,7 +263,18 @@ pub fn apply(d: &Drag, cam: &Camera, rect: Rect, p: Pos2, snap: bool) -> Option<
     let (o, ray) = cam.ray(p, rect);
     let mut s = d.shape0.clone();
     let q = |x: f32, step: f32| round3(x, if snap { Some(step) } else { None });
+    if let Handle::Pt(i) = d.handle {
+        // a profile point follows the pointer across the plane of the profile (x of its `at`)
+        let a = v3(&d.shape0["at"]).unwrap_or([0.0; 3]);
+        if ray[0].abs() < 1e-6 { return None; }
+        let t = (a[0] - o[0]) / ray[0];
+        let hit = add(o, mul(ray, t));
+        let step = if snap { 0.05 } else { 0.01 };
+        s["profile"][i] = json!([round3(hit[1] - a[1], Some(step)), round3(hit[2] - a[2], Some(step))]);
+        return Some(s);
+    }
     match d.handle {
+        Handle::Pt(_) => {}
         Handle::Move(a) => {
             let t = closest_on_axis(o, ray, at0, AXES[a])?;
             let mut at = at0; at[a] += t - d.t0;
@@ -416,5 +441,27 @@ mod hopper_tests {
         assert_eq!((big["hopper"]["rail_half_width"].clone(), big["hopper"]["floor_half_width"].clone()), (json!(2.4), json!(1.6)));
         assert_eq!((big["hopper"]["floor_y"].clone(), big["hopper"]["rail_y"].clone(), big["hopper"]["lip_rise"].clone()), (json!(0.5), json!(2.5), json!(1.0)));
         assert_eq!(big["hopper"]["thickness"], json!(0.1));
+    }
+}
+
+#[cfg(test)]
+mod profile_point_tests {
+    use super::*;
+
+    #[test]
+    fn a_profile_point_is_a_handle_and_follows_the_pointer_across_the_profiles_plane() {
+        let shape = json!({"profile": [[0.0, 0.0], [0.5, 0.2], [1.0, 0.6]], "width": 2.0, "at": [0.0, 1.0, 2.0]});
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 500.0));
+        let mut cam = Camera::new(); cam.yaw = std::f32::consts::FRAC_PI_2; cam.pitch = 0.0; cam.frame([[-2.0, 0.0, 0.0], [2.0, 3.0, 4.0]], 1.6);
+        let pts = profile_world(&shape).unwrap();
+        assert_eq!(pts[1], [0.0, 1.5, 2.2]);
+        let s1 = cam.project(pts[1], rect).unwrap();
+        assert_eq!(handle_at(&shape, 0, &cam, rect, s1), Some(Handle::Pt(1)));
+        let d = begin(&shape, Handle::Pt(1), 0, 0, &cam, rect, s1).unwrap();
+        let target = cam.project([0.0, 1.8, 2.4], rect).unwrap();
+        let out = apply(&d, &cam, rect, target, false).unwrap();
+        let moved = out["profile"][1].as_array().unwrap();
+        assert!((moved[0].as_f64().unwrap() - 0.8).abs() < 0.03 && (moved[1].as_f64().unwrap() - 0.4).abs() < 0.03, "{:?}", moved);
+        assert_eq!(out["profile"][0], shape["profile"][0], "the other points stay");
     }
 }
