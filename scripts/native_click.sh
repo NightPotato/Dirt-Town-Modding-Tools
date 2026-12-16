@@ -14,7 +14,7 @@ Xvfb "$disp" -screen 0 "${DT_SHOT_SIZE:-1360x840}x24" >/dev/null 2>&1 &
 xp=$!
 sleep 1
 log="$out/app.log"
-env -u WAYLAND_DISPLAY WINIT_UNIX_BACKEND=x11 DISPLAY="$disp" LIBGL_ALWAYS_SOFTWARE=1 ./target/debug/dt-studio --native ${file:+"$file"} >"$log" 2>&1 &
+env -u WAYLAND_DISPLAY WINIT_UNIX_BACKEND=x11 DISPLAY="$disp" LIBGL_ALWAYS_SOFTWARE=1 ./target/${DT_PROFILE:-debug}/dt-studio --native ${file:+"$file"} >"$log" 2>&1 &
 ap=$!
 export DISPLAY="$disp"
 while [ $# -gt 0 ]; do
