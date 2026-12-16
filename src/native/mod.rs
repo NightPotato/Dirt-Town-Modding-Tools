@@ -1532,6 +1532,15 @@ impl App {
         v[g.axis] += t - g.t0;
         let q = |x: f32| -> f64 { let x = x as f64; if snap { (((x / 0.05).round() * 0.05) * 1000.0).round() / 1000.0 } else { (x * 1000.0).round() / 1000.0 } };
         let mut proj = self.project().clone();
+        if g.table == "hose" || g.table == "hose_to" {
+            let to = g.table == "hose_to";
+            let Some(row) = forms::row_mut(&mut proj["item"], &format!("hose/{}", g.index)) else { return };
+            let part = row[if to { "to" } else { "from" }].as_str().unwrap_or("").to_string();
+            let Some(o) = self.scene.objects.iter().find(|x| x.name == part).map(|x| x.origin) else { return };
+            row[if to { "to_at" } else { "at" }] = json!([q(v[0] - o[0]), q(v[1] - o[1]), q(v[2] - o[2])]);
+            self.commit(proj);
+            return;
+        }
         if g.table == "pin" {
             let Some((name, _)) = self.ram_pin_list().into_iter().nth(g.index) else { return };
             let raw = self.pin_xf().map_or(v, |t| t.unpoint(v));
@@ -1554,6 +1563,15 @@ impl App {
                 mk.push(overlays::Marker { table: "pin", index: i, at });
             }
         }
+        // a hose's two fittings (the offset is from the part's origin, the part's own turn is not known here)
+        if self.show.rams && !pose::is_posed(&self.pose) {
+            let item = &self.project()["item"];
+            let origin = |n: &str| self.scene.objects.iter().find(|o| o.name == n).map(|o| o.origin);
+            for (i, h) in item["hose"].as_array().into_iter().flatten().enumerate() {
+                if let (Some(o), Some(a)) = (origin(h["from"].as_str().unwrap_or("")), overlays::v3(&h["at"])) { mk.push(overlays::Marker { table: "hose", index: i, at: viewport::add(o, a) }); }
+                if let (Some(o), Some(a)) = (origin(h["to"].as_str().unwrap_or("")), overlays::v3(&h["to_at"])) { mk.push(overlays::Marker { table: "hose_to", index: i, at: viewport::add(o, a) }); }
+            }
+        }
         mk
     }
     /// The rig's ram pins, each part once, in the order the view numbers them.
@@ -1566,7 +1584,9 @@ impl App {
 
     /// A click on a marker in the view selects its row: its tab opens, the row opens and its overlay turns white.
     fn select_marker(&mut self, ctx: &egui::Context, m: overlays::Marker) {
-        ctx.data_mut(|d| { d.insert_temp(forms::hl_id(), (m.table.to_string(), m.index)); d.insert_temp(forms::open_id(m.table, m.index), true); d.insert_temp(forms::scroll_id(), (m.table.to_string(), m.index)); });
+        let to_end = m.table == "hose_to";
+        let m = if to_end { overlays::Marker { table: "hose", ..m } } else { m };
+        ctx.data_mut(|d| { d.insert_temp(egui::Id::new("hose-end"), to_end); d.insert_temp(forms::hl_id(), (m.table.to_string(), m.index)); d.insert_temp(forms::open_id(m.table, m.index), true); d.insert_temp(forms::scroll_id(), (m.table.to_string(), m.index)); });
         if let Some((right, i)) = tab_of_where(m.table) { if right { self.rtab = i; } else { self.dtab = i; self.dock_open = true; } }
         self.say(format!("{} {}", m.table.replace('_', " "), m.index + 1), false);
     }
@@ -1648,7 +1668,8 @@ impl App {
         let mks = self.marker_list();
         let sel_ji = hl.as_ref().and_then(|(t, i)| overlays::joint_of(&self.project()["item"], t, *i));
         let sel_key: Option<(String, usize)> = match (&hl, sel_ji) { (Some((t, _)), Some(j)) if t != "joint" => Some(("joint".to_string(), j)), (Some((t, i)), _) => Some((t.clone(), *i)), _ => None };
-        let sel_marker = sel_key.as_ref().filter(|_| !posed).and_then(|(t, i)| mks.iter().find(|m| m.table == t.as_str() && m.index == *i)).cloned();
+        let hose_to: bool = ui.ctx().data(|d| d.get_temp(egui::Id::new("hose-end"))).unwrap_or(false);
+        let sel_marker = sel_key.as_ref().filter(|_| !posed).and_then(|(t, i)| { let t = if t == "hose" && hose_to { "hose_to" } else { t.as_str() }; mks.iter().find(|m| m.table == t && m.index == *i) }).cloned();
         let ptr = ui.input(|i| i.pointer.hover_pos());
         let sel_shape: Option<Value> = self.shape_sel.filter(|_| !posed && self.show.boxes).and_then(|(b, s)| shapes::value_of(&self.project()["item"], b, s)).filter(|s| shapes::geom(s).is_some());
         let hover_sh = match (&sel_shape, ptr) { (Some(s), Some(p)) if rect.contains(p) && self.shape_drag.is_none() && self.gz.is_none() && self.jh.is_none() && self.pick.is_none() => shapes::handle_at(s, self.shape_mode, &self.cam, rect, p), _ => None };
