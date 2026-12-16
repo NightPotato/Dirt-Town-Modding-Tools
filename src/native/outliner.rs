@@ -518,9 +518,13 @@ impl App {
             section_label(ui, "Part");
             ui.label(RichText::new(&o.name).strong());
             ui.label(RichText::new(format!("parent: {}", o.parent.as_deref().unwrap_or("none"))).color(DIM));
-            let sz = super::viewport::sub(o.bbox[1], o.bbox[0]);
-            ui.label(RichText::new(format!("size  {:.2} × {:.2} × {:.2} m", sz[0], sz[1], sz[2])).color(DIM));
-            ui.label(RichText::new(format!("triangles  {}", o.count / 3)).color(DIM));
+            if o.count == 0 {
+                ui.label(RichText::new(format!("a mark with no shape, at ({:.2}, {:.2}, {:.2})", o.origin[0], o.origin[1], o.origin[2])).color(DIM));
+            } else {
+                let sz = super::viewport::sub(o.bbox[1], o.bbox[0]);
+                ui.label(RichText::new(format!("size  {:.2} × {:.2} × {:.2} m", sz[0], sz[1], sz[2])).color(DIM));
+                ui.label(RichText::new(format!("triangles  {}", o.count / 3)).color(DIM));
+            }
         } else {
             section_label(ui, &format!("{} parts selected", sel.len()));
             egui::Frame::new().fill(BG).corner_radius(4).inner_margin(egui::Margin::same(6)).show(ui, |ui| {

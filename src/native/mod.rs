@@ -1506,7 +1506,14 @@ impl App {
                 else if let Some(ji) = (if self.show.rams && !posed { overlays::arc_hit(&self.project()["item"], &self.cam, rect, p, 8.0) } else { None }) { self.select_marker(&ctx, overlays::Marker { table: "joint", index: ji, at: [0.0; 3] }); }
                 else {
                     let (o, d) = self.cam.ray(p, rect);
-                    let hit = self.scene.pick_hit_posed(o, d, if lay { Some(&obj_m) } else { None }).map(|h| h.obj);
+                    let mut hit = self.scene.pick_hit_posed(o, d, if lay { Some(&obj_m) } else { None }).map(|h| h.obj);
+                    // a part with no geometry (a mark such as <part>_grip) is picked by its origin, a few pixels round it
+                    if self.show.points {
+                        let near = (0..self.scene.objects.len()).filter(|i| self.scene.objects[*i].count == 0 && !self.scene.hidden.contains(i))
+                            .filter_map(|i| { let og = self.scene.objects[i].origin; let og = obj_m.get(i).filter(|_| lay).map_or(og, |m| pose::point(m, og)); self.cam.project(og, rect).map(|s| (s.distance(p), i)) })
+                            .filter(|(dist, _)| *dist <= 9.0).min_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+                        if let Some((_, i)) = near { hit = Some(i); }
+                    }
                     let add = ui.input(|i| i.modifiers.command || i.modifiers.ctrl);
                     match (hit, add) { (Some(h), true) => self.select_toggle(h), (h, _) => self.select_only(h) }
                 }
@@ -1547,9 +1554,21 @@ impl App {
             painter.rect_filled(r, 6.0, ACC_D); painter.galley(r.min + egui::vec2(12.0, 6.0), g, Color32::WHITE);
         }
         // selection box
+        // parts with no geometry (marks and empty nodes): a dot at their origin, named when picked
+        if self.show.points {
+            let picked: std::collections::HashSet<usize> = self.selection().into_iter().collect();
+            for (i, o) in self.scene.objects.iter().enumerate().filter(|(i, o)| o.count == 0 && !self.scene.hidden.contains(i)) {
+                let og = obj_m.get(i).filter(|_| lay).map_or(o.origin, |m| pose::point(m, o.origin));
+                let Some(s) = self.cam.project(og, rect) else { continue };
+                if !rect.contains(s) { continue; }
+                let on = picked.contains(&i);
+                painter.circle_filled(s, if on { 4.5 } else { 2.5 }, if on { ACC } else { hex(0xb08cff) });
+                if on { painter.text(s + egui::vec2(7.0, -6.0), egui::Align2::LEFT_BOTTOM, &o.name, egui::FontId::proportional(11.5), ACC); }
+            }
+        }
         // (each picked part's box goes with the part when the model is posed)
         for si in self.selection().into_iter().take(60) {
-            let Some(o) = self.scene.objects.get(si) else { continue };
+            let Some(o) = self.scene.objects.get(si).filter(|o| o.count > 0) else { continue };
             let (a, b) = (o.bbox[0], o.bbox[1]);
             let m = obj_m.get(si).copied().filter(|_| lay);
             let c = |i: usize| { let p = [if i & 1 == 0 { a[0] } else { b[0] }, if i & 2 == 0 { a[1] } else { b[1] }, if i & 4 == 0 { a[2] } else { b[2] }]; m.map_or(p, |m| pose::point(&m, p)) };
