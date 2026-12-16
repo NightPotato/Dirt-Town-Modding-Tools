@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use tiny_http::Method;
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum Kind { Open, SaveAs, ExportDir }
+pub enum Kind { Open, SaveAs, ExportDir, Wav }
 
 pub struct Browser {
     kind: Kind,
@@ -23,7 +23,7 @@ pub struct Browser {
     err: String,
 }
 
-enum Act { Go(String), Open(String), Save(String), Export(String), Close }
+enum Act { Go(String), Pick(String), Open(String), Save(String), Export(String), Close }
 
 fn openable(name: &str) -> bool { let n = name.to_lowercase(); n.ends_with(".blend") || n.ends_with(".dtproj") || n.ends_with(".zip") }
 
@@ -44,7 +44,7 @@ impl App {
         // ---- the browser ----
         let mut act: Option<Act> = None;
         if let Some(b) = &mut self.dialog {
-            let title = match b.kind { Kind::Open => "Open", Kind::SaveAs => "Save project as", Kind::ExportDir => "Export the mod to a folder" };
+            let title = match b.kind { Kind::Open => "Open", Kind::SaveAs => "Save project as", Kind::ExportDir => "Export the mod to a folder", Kind::Wav => "Pick a WAV" };
             let mut open = true;
             egui::Window::new(title).id(egui::Id::new("browser")).open(&mut open).collapsible(false).resizable(true).default_size([560.0, 440.0]).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -60,7 +60,7 @@ impl App {
                 egui::Frame::new().fill(BG).stroke(egui::Stroke::new(1.0, LINE)).corner_radius(4).show(ui, |ui| {
                     egui::ScrollArea::vertical().max_height(h.max(120.0)).auto_shrink([false, false]).show(ui, |ui| {
                         for (name, dir) in b.entries.clone() {
-                            let ok = dir || (b.kind == Kind::Open && openable(&name)) || (b.kind == Kind::SaveAs && name.to_lowercase().ends_with(".dtproj"));
+                            let ok = dir || (b.kind == Kind::Open && openable(&name)) || (b.kind == Kind::Wav && name.to_lowercase().ends_with(".wav")) || (b.kind == Kind::SaveAs && name.to_lowercase().ends_with(".dtproj"));
                             let on = b.sel.as_deref() == Some(name.as_str());
                             let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 22.0), Sense::click());
                             if on { ui.painter().rect_filled(r, 0.0, BG4); } else if resp.hovered() && ok { ui.painter().rect_filled(r, 0.0, BG3); }
@@ -72,6 +72,7 @@ impl App {
                                 else { b.sel = Some(name.clone()); if b.kind == Kind::SaveAs { b.name = name.clone(); } }
                             }
                             if resp.double_clicked() && !dir && b.kind == Kind::Open { act = Some(Act::Open(join(&b.dir, &name))); }
+                            if resp.double_clicked() && !dir && b.kind == Kind::Wav { act = Some(Act::Pick(join(&b.dir, &name))); }
                         }
                     });
                 });
@@ -92,6 +93,13 @@ impl App {
                                 if ui.add_enabled(!b.name.trim().is_empty(), egui::Button::new(RichText::new("Save").color(egui::Color32::WHITE)).fill(ACC_D)).clicked() { act = Some(Act::Save(join(&b.dir, b.name.trim()))); }
                             });
                         }
+                        Kind::Wav => {
+                            ui.label(RichText::new("Mono 16-bit PCM works as it is.").size(11.5).color(DIM));
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if ui.button("Cancel").clicked() { act = Some(Act::Close); }
+                                if ui.add_enabled(b.sel.is_some(), egui::Button::new(RichText::new("Use this sound").color(egui::Color32::WHITE)).fill(ACC_D)).clicked() { if let Some(n) = &b.sel { act = Some(Act::Pick(join(&b.dir, n))); } }
+                            });
+                        }
                         Kind::ExportDir => {
                             ui.label(RichText::new("Pick (or create outside) an empty folder for the mod.").size(11.5).color(DIM));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -107,6 +115,7 @@ impl App {
         match act {
             Some(Act::Go(p)) => { if let Some(b) = &mut self.dialog { b.go(&self.st, &p); } }
             Some(Act::Close) => self.dialog = None,
+            Some(Act::Pick(p)) => { self.dialog = None; self.audio_picked(&p); }
             Some(Act::Open(p)) => { self.dialog = None; self.start_open(ctx, &p); }
             Some(Act::Save(p)) => { self.dialog = None; self.save(Some(p)); }
             Some(Act::Export(p)) => { self.dialog = None; self.last_export = p.clone(); self.start(ctx, JobKind::Export, "/api/export", json!({"outdir": p}), "Exporting…"); }

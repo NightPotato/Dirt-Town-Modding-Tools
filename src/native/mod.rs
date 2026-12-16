@@ -2,6 +2,7 @@
 //! `mesh`) runs in-process: the screen talks to it through `server::handle`, with the very JSON API the web UI used, so open, save, export,
 //! settings and the checker are not rewritten. Layout and tokens mirror web/index.html and web/app.css.
 mod dialogs;
+mod audio;
 mod controls;
 mod forms;
 mod graph;
@@ -96,6 +97,7 @@ struct App {
     pick: Option<forms::PickReq>,
     gview: graph::View,
     pose: HashMap<String, f64>,
+    aud: audio::State,
     ctl_open: bool,
     ctl_cap: Option<Cap>,
     ctl_auto: bool,
@@ -127,7 +129,7 @@ impl App {
         let st = Arc::new(Mutex::new(crate::new_state()));
         let state = call(&st, Method::Get, "/api/state", &Value::Null).unwrap_or(Value::Null);
         App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: true,
-              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), ctl_open: false, ctl_cap: None, ctl_auto: true, scripts_open: false, script_cur: None, script_disk: HashMap::new(), stat_closed: Default::default(), sound_cache: None, posed_mats: vec![], right_w: 0.0, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
+              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), aud: audio::State::new(), ctl_open: false, ctl_cap: None, ctl_auto: true, scripts_open: false, script_cur: None, script_disk: HashMap::new(), stat_closed: Default::default(), sound_cache: None, posed_mats: vec![], right_w: 0.0, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
     }
 
     // ---- state ----
@@ -168,6 +170,7 @@ impl App {
         self.gview = graph::View::default();
         self.pose.clear();
         self.script_disk.clear();
+        self.aud.clear();
         self.ctl_cap = None;
         self.script_cur = None;
         self.reload_scene(true);
@@ -381,6 +384,7 @@ impl App {
     fn dock_body(&mut self, ui: &mut egui::Ui) {
         if self.dtab == 0 { self.signals_tab(ui); return; }
         if self.dtab == 2 { self.paint_tab(ui); return; }
+        if self.dtab == 1 { self.audio_tab(ui); return; }
         let groups = groups::tab_groups(self.dtab);
         if groups.is_empty() { ui.label(RichText::new(format!("   {}: not ported yet.", DOCK_TABS[self.dtab])).color(DIM)); return; }
         egui::ScrollArea::vertical().id_salt("dockbody").auto_shrink([false, false]).show(ui, |ui| {
