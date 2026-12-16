@@ -171,6 +171,9 @@ pub fn model_left_out(proj: &Value, objs: &[Obj]) -> HashSet<usize> {
     (0..objs.len()).filter(|&i| below(i, &gone) && !below(i, &kept)).collect()
 }
 
+/// The Outliner's derived data, kept while the project, the rig and the scene stay as they are.
+pub struct OutlCache { gen: u64, rig: Value, proj: std::sync::Arc<Value>, objs: std::sync::Arc<Vec<Obj>>, bind: std::sync::Arc<Vec<Option<usize>>>, gone: std::sync::Arc<HashSet<usize>>, bodies: Vec<String> }
+
 pub struct NewBody { pub name: String, pub parent: String, pub kind: usize, pub from_sel: bool, /// Also make a control and a ram on the first pump, wired to the new joint.
     pub wired: bool }
 
@@ -225,15 +228,24 @@ impl App {
     }
 
     pub(super) fn outliner(&mut self, ui: &mut egui::Ui) {
-        let proj = self.project().clone();
-        let objs = self.scene.objects.clone();
+        // what the list needs of the project and the scene (which body each part rides, which parts the model leaves out) is worked out again only when they change:
+        // a model of a thousand parts and hundreds of rig rows made this a frame-time cost
+        let fresh = self.outl_cache.as_ref().map_or(false, |c| c.gen == self.scene.generation && c.objs.len() == self.scene.objects.len() && *c.proj == *self.project() && c.rig == self.state["rig"]);
+        if !fresh {
+            let proj = self.project().clone();
+            let objs = self.scene.objects.clone();
+            let rm = pose::rig_map(&proj, &self.state["rig"], &objs);
+            let bodies = names(&proj["item"], "body");
+            let bind: Vec<Option<usize>> = (0..objs.len()).map(|i| pose::bind_of_project(&proj, &rm, &objs, i).and_then(|b| bodies.iter().position(|x| *x == b))).collect();
+            let gone = if proj["source"]["kind"] == "blend" { HashSet::new() } else { model_left_out(&proj, &objs) };
+            self.outl_cache = Some(OutlCache { gen: self.scene.generation, rig: self.state["rig"].clone(), proj: std::sync::Arc::new(proj), objs: std::sync::Arc::new(objs), bind: std::sync::Arc::new(bind), gone: std::sync::Arc::new(gone), bodies });
+        }
+        let c = self.outl_cache.as_ref().unwrap();
+        let (proj_a, objs_a, bind_a, gone_a, bodies) = (c.proj.clone(), c.objs.clone(), c.bind.clone(), c.gone.clone(), c.bodies.clone());
+        let (proj, objs, bind, gone): (&Value, &Vec<Obj>, &Vec<Option<usize>>, &HashSet<usize>) = (&proj_a, &objs_a, &bind_a, &gone_a);
         let f = self.filter.to_lowercase();
         let blend = proj["source"]["kind"] == "blend";
-        let rm = pose::rig_map(&proj, &self.state["rig"], &objs);
-        let bodies = names(&proj["item"], "body");
         let sel: HashSet<usize> = self.selection().into_iter().collect();
-        // which body each object rides, then the rows
-        let bind: Vec<Option<usize>> = (0..objs.len()).map(|i| pose::bind_of_project(&proj, &rm, &objs, i).and_then(|b| bodies.iter().position(|x| *x == b))).collect();
         let key = format!("{}|{}", proj["itemId"].as_str().unwrap_or(""), proj["source"]["path"].as_str().unwrap_or(""));
         if self.out_init != key { self.out_init = key; self.out_open = bodies.first().map(|b| format!("b:{}", b)).into_iter().collect(); }
         for &i in &sel { if self.out_reveal != Some(i) { } }
@@ -242,7 +254,6 @@ impl App {
         let mut rows: Vec<Row> = vec![];
         let closed_b = self.out_closed.contains("bodies") && f.is_empty();
         rows.push(Row::Group { key: "bodies", label: "Bodies".into(), n: bodies.len(), open: !closed_b });
-        let gone = if blend { HashSet::new() } else { model_left_out(&proj, &objs) };
         let left: Vec<usize> = (0..objs.len()).filter(|&i| bind[i].is_none() && !gone.contains(&i)).collect();
         if !closed_b {
             for (bi, b) in bodies.iter().enumerate() {

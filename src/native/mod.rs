@@ -149,6 +149,10 @@ struct App {
     gview: graph::View,
     pose: HashMap<String, f64>,
     sim_on: bool,
+    pose_cache: Option<PoseCache>,
+    outl_cache: Option<outliner::OutlCache>,
+    prof_acc: std::cell::RefCell<HashMap<&'static str, f64>>,
+    prof_n: u32,
     tpl: Option<templates::Tpl>,
     sim_state: sim::SimState,
     aud: audio::State,
@@ -179,6 +183,13 @@ const DOCK_TABS: [&str; 7] = ["Signals", "Audio", "Paint", "Joints", "Drive", "C
 fn stay_open_menu(ui: &mut egui::Ui, label: egui::WidgetText, content: impl FnOnce(&mut egui::Ui)) {
     let cfg = egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
     egui::containers::menu::MenuButton::new(label).config(cfg).ui(ui, content);
+}
+
+/// The posed bodies, part matrices and part origins, kept while the project, rig, pose and scene stay as they are.
+struct PoseCache { lay: bool, gen: u64, pose: HashMap<String, f64>, proj: Value, rig: Value, out: (HashMap<String, pose::Mat>, Vec<pose::Mat>, Vec<viewport::Obj>) }
+
+fn cached_miss(c: &Option<PoseCache>, lay: bool, gen: u64, pose: &HashMap<String, f64>, proj: &Value, rig: &Value) -> bool {
+    !c.as_ref().map_or(false, |c| c.lay == lay && c.gen == gen && c.pose == *pose && c.proj == *proj && c.rig == *rig)
 }
 
 /// What a click in the view may pick: everything (the default), or one kind of thing, so a hose, a joint or a plane can be grabbed without the model or a shape in the way.
@@ -214,7 +225,7 @@ impl App {
         let state = call(&st, Method::Get, "/api/state", &Value::Null).unwrap_or(Value::Null);
         let lay = crate::settings::Layout::load();
         App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, msel: Default::default(), notes: vec![], pads: pads::Pads::new(), pads_key: None, script_find: String::new(), script_hit: None, color_mode: 0, last_color_mode: 0, shape_sel: None, shape_mode: 0, shape_drag: None, dock_tools: lay.dock_tools, view_rect: None, pick_mode: 0, shape_extra: vec![], shape_extra0: vec![], marquee: None, driver_open: false, driver_notes: vec![], upd: updates::State::default(), pending_version: String::new(), show_left: lay.left, show_right: lay.right, show_left_out: false, auto_dlg: None, conv_open: false, new_item: None, confirm: None, open_mode: dialogs::OpenMode::Normal, doc_dirty: HashMap::new(), new_vehicle: None, library_open: false, out_open: HashSet::new(), out_closed: HashSet::new(), out_init: String::new(), out_reveal: None, new_body: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: lay.dock,
-              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), sim_on: false, tpl: None, sim_state: Default::default(), aud: audio::State::new(), ctl_open: false, ctl_cap: None, ctl_auto: true, scripts_open: false, script_cur: None, script_disk: HashMap::new(), stat_closed: Default::default(), sound_cache: None, posed_mats: vec![], right_w: lay.right_w, left_w: lay.left_w, dock_h: lay.dock_h, layout_saved: lay, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
+              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), sim_on: false, pose_cache: None, outl_cache: None, prof_acc: Default::default(), prof_n: 0, tpl: None, sim_state: Default::default(), aud: audio::State::new(), ctl_open: false, ctl_cap: None, ctl_auto: true, scripts_open: false, script_cur: None, script_disk: HashMap::new(), stat_closed: Default::default(), sound_cache: None, posed_mats: vec![], right_w: lay.right_w, left_w: lay.left_w, dock_h: lay.dock_h, layout_saved: lay, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
     }
 
     // ---- state ----
@@ -441,6 +452,7 @@ impl App {
 impl eframe::App for App {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) { let _ = self.api(Method::Post, "/api/audio/stop", &json!({})); }
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let frame_t0 = Instant::now();
         self.save_layout(root.ctx());
         let ctx = &root.ctx().clone();
         self.poll_job(ctx);
@@ -469,8 +481,12 @@ impl eframe::App for App {
         });
 
         let panel_frame = egui::Frame::new().fill(BG2).stroke(Stroke::new(1.0, LINE));
+        let t = Instant::now();
         if self.show_left { self.left_panel(root, panel_frame); }
+        self.prof("left panel", t);
+        let t = Instant::now();
         if self.show_right { self.right_panel(root, panel_frame); }
+        self.prof("right panel", t);
 
         // ---- bottom dock ----
         let dock = egui::Panel::bottom("dock");
@@ -496,7 +512,9 @@ impl eframe::App for App {
             });
             let rect = ui.available_rect_before_wrap();
             let resp = ui.allocate_rect(rect, Sense::click_and_drag());
+            let t = Instant::now();
             self.viewport(ui, rect, &resp);
+            self.prof("viewport", t);
             if self.scene.objects.is_empty() && self.job.is_none() { self.welcome(ui, rect); }
         });
 
@@ -513,6 +531,7 @@ impl eframe::App for App {
         self.new_vehicle_window(ctx);
         self.library_window(ctx);
         self.toast(ctx);
+        self.prof_frame(frame_t0);
     }
 }
 
@@ -729,6 +748,23 @@ impl App {
             ui.separator();
             ui.checkbox(&mut self.dock_tools, "Dock tools in the view").on_hover_text("Open these windows in the 3D view's slot instead of floating over it");
         });
+    }
+
+    /// DT_FRAMES=1: where a frame's time goes, printed every 120 frames (milliseconds per frame, averaged).
+    fn prof(&self, what: &'static str, since: Instant) {
+        if std::env::var_os("DT_FRAMES").is_none() { return; }
+        *self.prof_acc.borrow_mut().entry(what).or_default() += since.elapsed().as_secs_f64() * 1000.0;
+    }
+    fn prof_frame(&mut self, t0: Instant) {
+        if std::env::var_os("DT_FRAMES").is_none() { return; }
+        *self.prof_acc.borrow_mut().entry("whole frame").or_default() += t0.elapsed().as_secs_f64() * 1000.0;
+        self.prof_n += 1;
+        if self.prof_n >= 30 {
+            let mut v: Vec<_> = self.prof_acc.borrow().iter().map(|(k, t)| (*k, t / self.prof_n as f64)).collect();
+            v.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
+            eprintln!("PROFILE ms/frame: {}", v.iter().map(|(k, t)| format!("{} {:.2}", k, t)).collect::<Vec<_>>().join(", "));
+            self.prof_acc.borrow_mut().clear(); self.prof_n = 0;
+        }
     }
 
     /// Keep the panel layout between runs: written when it changed and no mouse button is held (a drag is one write at its end).
@@ -1731,7 +1767,11 @@ impl App {
         // the rig's rockers and rams are laid from the bodies at rest too: their parts are modelled off to one side and belong between their pins
         let rigged = ["rocker_link", "pinned_ram", "cylinder", "tp_linkage", "driveshaft", "telescope"].iter().any(|k| self.state["rig"][*k].as_array().map_or(false, |a| !a.is_empty()));
         let lay = posed || rigged;
-        let (body_m, obj_m, posed_objs): (HashMap<String, pose::Mat>, Vec<pose::Mat>, Vec<viewport::Obj>) = if lay {
+        let t_pose = Instant::now();
+        // where every body and part stands depends only on the project, the rig, the pose and the scene: it is worked out again when one of them changes, not every frame
+        // (a rig of hundreds of rows made it most of a frame)
+        let cached = self.pose_cache.as_ref().filter(|c| c.lay == lay && c.gen == self.scene.generation && c.pose == self.pose && c.proj == *self.project() && c.rig == self.state["rig"]).map(|c| c.out.clone());
+        let (body_m, obj_m, posed_objs): (HashMap<String, pose::Mat>, Vec<pose::Mat>, Vec<viewport::Obj>) = if let Some(c) = cached { c } else if lay {
             let item = &self.project()["item"];
             let b = pose::body_mats(item, &self.pose);
             let mut om = pose::object_mats(self.project(), &self.state["rig"], &self.scene.objects, &b);
@@ -1741,7 +1781,12 @@ impl App {
             let po = self.scene.objects.iter().enumerate().map(|(i, o)| viewport::Obj { origin: pose::point(&om[i], o.origin), aim: pose::dir(&om[i], o.aim), ..o.clone() }).collect();
             (b, om, po)
         } else { (HashMap::new(), vec![], vec![]) };
+        if cached_miss(&self.pose_cache, lay, self.scene.generation, &self.pose, self.project(), &self.state["rig"]) {
+            self.pose_cache = Some(PoseCache { lay, gen: self.scene.generation, pose: self.pose.clone(), proj: self.project().clone(), rig: self.state["rig"].clone(), out: (body_m.clone(), obj_m.clone(), posed_objs.clone()) });
+        }
         self.posed_mats = obj_m.clone();
+        self.prof("viewport: the pose", t_pose);
+        let t_input = Instant::now();
         {
             if self.color_mode != self.last_color_mode { self.last_color_mode = self.color_mode; self.scene.invalidate(); }
             if self.color_mode == 2 {
@@ -1874,6 +1919,8 @@ impl App {
         let light = viewport::add(viewport::sub(viewport::mul(r, 0.5), f), viewport::mul(u, 0.9));
         let upload = if self.uploaded != self.scene.generation { self.uploaded = self.scene.generation; Some(self.scene.soup.clone()) } else { None };
         let hi: Vec<(usize, usize, [f32; 16])> = self.selection().iter().filter_map(|&i| self.scene.objects.get(i).map(|o| (o.first, o.count, obj_m.get(i).copied().unwrap_or(pose::IDENT)))).collect();
+        self.prof("viewport: input and picking", t_input);
+        let t_gl = Instant::now();
         painter.add(viewport::callback(rect, self.gl.clone(), viewport::Draw { vp: self.cam.view_proj(rect.width() / rect.height().max(1.0)), light, hi, upload, models: if lay { Some(obj_m.clone()) } else if !self.scene.hidden.is_empty() || !self.scene.excluded.is_empty() { Some(vec![pose::IDENT; self.scene.objects.len()]) } else { None }, ranges: self.scene.objects.iter().enumerate().map(|(i, o)| (o.first, if self.scene.hidden.contains(&i) || self.scene.excluded.contains(&i) { 0 } else { o.count })).collect() }));
         // the ground grid (no axis lines: the legend at the top left names the axes)
         let line = |a: viewport::V3, b: viewport::V3, c: Color32, w: f32| if let (Some(p), Some(q)) = (self.cam.project(a, rect), self.cam.project(b, rect)) { painter.line_segment([p, q], Stroke::new(w, c)); };
@@ -1884,8 +1931,12 @@ impl App {
             line([-10.0, 0.0, k as f32], [10.0, 0.0, k as f32], c, 1.0);
         }
         }
+        self.prof("viewport: model draw call", t_gl);
+        let t_ov = Instant::now();
         { let cx = overlays::Cx { susp: &self.pose, rig: &self.state["rig"], objs: if lay { &posed_objs } else { &self.scene.objects }, bodies: &body_m, posed, hl: hl.as_ref().map(|(t, i)| (t.as_str(), *i)), hot_handle: self.hot_handle, mats: if lay { &obj_m } else { &[] } };
           overlays::draw(&painter, &self.cam, rect, &self.project()["item"], &self.show, &cx); }
+        self.prof("viewport: overlays", t_ov);
+        let t_dots = Instant::now();
         if let Some((a, b)) = self.marquee { let r = egui::Rect::from_two_pos(a, b); painter.rect_filled(r, 0.0, egui::Color32::from_rgba_unmultiplied(90, 167, 255, 36)); painter.rect_stroke(r, 0.0, Stroke::new(1.0, ACC), egui::StrokeKind::Inside); }
         if self.shape_sel.is_none() { self.shape_extra.clear(); }
         for &(b, si) in &self.shape_extra { if let Some(v) = shapes::value_of(&self.project()["item"], b, si) { shapes::outline(&painter, &self.cam, rect, &v, Color32::WHITE); } }
@@ -1925,6 +1976,7 @@ impl App {
             let c = |i: usize| { let p = [if i & 1 == 0 { a[0] } else { b[0] }, if i & 2 == 0 { a[1] } else { b[1] }, if i & 4 == 0 { a[2] } else { b[2] }]; m.map_or(p, |m| pose::point(&m, p)) };
             for i in 0..8usize { for bit in [1usize, 2, 4] { if i & bit == 0 { line(c(i), c(i | bit), ACC, 1.0); } } }
         }
+        self.prof("viewport: shapes, handles and dots", t_dots);
         // HUD, top left: what is loaded and what is picked, then the axes (the old #hud and #axleg)
         let (parts, tris) = if self.scene.excluded.is_empty() { (self.scene.objects.len(), self.scene.soup.len() / 27) } else { let live = self.scene.objects.iter().enumerate().filter(|(i, _)| !self.scene.excluded.contains(i)); (live.clone().count(), live.map(|(_, o)| o.count / 3).sum::<usize>()) };
         if parts > 0 { painter.text(egui::pos2(rect.left() + 12.0, rect.top() + 10.0), egui::Align2::LEFT_TOP, format!("{} parts · {} triangles", parts, tris), egui::FontId::proportional(11.5), DIM); }

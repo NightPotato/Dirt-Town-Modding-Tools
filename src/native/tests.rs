@@ -648,3 +648,4 @@ fn a_pick_mode_takes_only_its_own_kind_of_marker() {
     assert!(m(7, "seat") && m(7, "recovery") && !m(7, "joint") && !m(7, "hose"));
     assert!(!m(1, "joint") && !m(2, "hose"), "parts and shapes modes take no markers");
 }
+
