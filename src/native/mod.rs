@@ -1193,6 +1193,7 @@ impl App {
         if changed { self.commit(proj); }
         self.row_tools(ui, &table, idx);
         let ctx = ui.ctx().clone();
+        self.connections_list(ui, &ctx, &table, idx);
         if advanced { if let Some(t) = graph::static_table(&table) { self.select_marker(&ctx, overlays::Marker { table: t, index: idx, at: [0.0; 3] }); } }
         if dup {
             let mut proj = self.project().clone();
@@ -1204,6 +1205,29 @@ impl App {
             self.prop_row = Some((table.clone(), idx + 1));
         }
         if delete { self.delete_unit(&table, idx); }
+    }
+
+    /// What this row reads from and what reads it, from the signal graph; a click opens that unit.
+    fn connections_list(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, table: &str, idx: usize) {
+        let item = self.project()["item"].clone();
+        let g = graph::graph_model(&item, &self.schema);
+        let Some(me) = g.nodes.iter().find(|n| graph::row_of(&item, &n.key) == Some((table, idx))).map(|n| n.key.clone()) else { return };
+        let reads: Vec<(String, String)> = g.edges.iter().filter(|e| e.to == me).map(|e| (e.from.clone(), e.label.clone())).collect();
+        let read_by: Vec<(String, String)> = g.edges.iter().filter(|e| e.from == me).map(|e| (e.to.clone(), e.label.clone())).collect();
+        if reads.is_empty() && read_by.is_empty() { return; }
+        ui.add_space(6.0);
+        ui.separator();
+        section_label(ui, "Connections");
+        let mut go: Option<String> = None;
+        for (head, list) in [("Reads", &reads), ("Read by", &read_by)] {
+            if list.is_empty() { continue; }
+            ui.label(RichText::new(head).size(11.0).color(DIM));
+            for (k, label) in list {
+                let name = g.node(k).map_or(k.as_str(), |n| n.label.as_str());
+                ui.horizontal(|ui| { if ui.link(name).clicked() { go = Some(k.clone()); } ui.label(RichText::new(label).size(10.5).color(DIM)); });
+            }
+        }
+        if let Some(k) = go { self.graph_act(ctx, graph::Act::Select(k)); }
     }
 
     /// The Signals tab: which unit feeds which, as a graph you can pan, zoom and rearrange; a click opens the row, a right-click on a line disconnects it.
