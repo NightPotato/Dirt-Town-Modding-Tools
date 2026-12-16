@@ -56,6 +56,7 @@ pub fn key_name(k: eframe::egui::Key) -> String {
     use eframe::egui::Key::*;
     let s = match k {
         Space => "Space", Enter => "Return", Tab => "Tab", Backspace => "Backspace", ArrowUp => "Up", ArrowDown => "Down", ArrowLeft => "Left", ArrowRight => "Right",
+        ShiftLeft => "Left Shift", ShiftRight => "Right Shift", ControlLeft => "Left Ctrl", ControlRight => "Right Ctrl", AltLeft => "Left Alt", AltRight => "Right Alt", SuperLeft => "Left GUI", SuperRight => "Right GUI", CapsLock => "Caps Lock",
         PageUp => "PageUp", PageDown => "PageDown", Home => "Home", End => "End", Insert => "Insert", Delete => "Delete", Minus => "-", Equals => "=", OpenBracket => "[", CloseBracket => "]",
         Semicolon => ";", Quote => "'", Backtick => "`", Comma => ",", Period => ".", Slash => "/", Backslash => "\\", Plus => "=", Colon => ";", Pipe => "\\", Questionmark => "/",
         Num0 => "0", Num1 => "1", Num2 => "2", Num3 => "3", Num4 => "4", Num5 => "5", Num6 => "6", Num7 => "7", Num8 => "8", Num9 => "9",
@@ -128,6 +129,7 @@ mod tests {
         assert_eq!(key_name(Key::F5), "F5");
         assert_eq!(key_name(Key::Space), "Space");
         assert_eq!(key_name(Key::OpenBracket), "[");
+        assert_eq!((key_name(Key::ShiftLeft), key_name(Key::ControlRight), key_name(Key::AltLeft)), ("Left Shift".to_string(), "Right Ctrl".to_string(), "Left Alt".to_string()));
     }
 
     #[test]
