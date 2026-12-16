@@ -1694,7 +1694,7 @@ impl App {
             for i in 0..8usize { for bit in [1usize, 2, 4] { if i & bit == 0 { line(c(i), c(i | bit), ACC, 1.0); } } }
         }
         // HUD, top left: what is loaded and what is picked, then the axes (the old #hud and #axleg)
-        let (parts, tris) = (self.scene.objects.len(), self.scene.soup.len() / 27);
+        let (parts, tris) = if self.scene.excluded.is_empty() { (self.scene.objects.len(), self.scene.soup.len() / 27) } else { let live = self.scene.objects.iter().enumerate().filter(|(i, _)| !self.scene.excluded.contains(i)); (live.clone().count(), live.map(|(_, o)| o.count / 3).sum::<usize>()) };
         if parts > 0 { painter.text(egui::pos2(rect.left() + 12.0, rect.top() + 10.0), egui::Align2::LEFT_TOP, format!("{} parts · {} triangles", parts, tris), egui::FontId::proportional(11.5), DIM); }
         let mut y = rect.top() + 27.0;
         if posed { painter.text(egui::pos2(rect.left() + 12.0, y), egui::Align2::LEFT_TOP, "Posed (Rest pose in the Pose tab)", egui::FontId::proportional(11.5), ACC); y += 16.0; }
