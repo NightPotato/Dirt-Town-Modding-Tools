@@ -883,3 +883,41 @@ mod gimbal_handle_tests {
         assert!(hs.iter().all(|h| h.ax.is_none()));
     }
 }
+
+/// The marks the rigging looks for by name, with a colour and what each is: the driver's hands and feet (`<part>_<mark>`), a key fob's `<part>_tip`, `_face` and
+/// `_hinge`, and a shift lever's `<part>_grip`.
+pub fn rig_marks(item: &Value) -> std::collections::HashMap<String, (u32, &'static str)> {
+    let mut m = std::collections::HashMap::new();
+    let d = &item["driver"];
+    for (key, cols, labels) in [("hands", [0x4fd1ff, 0xffa63c], ["left hand", "right hand"]), ("feet", [0x7be37b, 0xe3d27b], ["left foot", "right foot"])] {
+        for (i, h) in d[key].as_array().into_iter().flatten().enumerate().take(2) {
+            if let (Some(p), Some(k)) = (h["part"].as_str(), h["mark"].as_str()) { m.insert(format!("{}_{}", p, k), (cols[i], labels[i])); }
+            if let (Some(p), Some(k)) = (h["cross"]["part"].as_str(), h["cross"]["mark"].as_str()) { m.insert(format!("{}_{}", p, k), (cols[i], "foot steps here")); }
+            if let Some(p) = h["shift"]["part"].as_str() { m.insert(format!("{}_grip", p), (0xc58cff, "shift lever")); }
+        }
+    }
+    for f in item["key_fob"].as_array().into_iter().flatten() {
+        if let Some(p) = f["part"].as_str() { for (s, c, w) in [("tip", 0xff6b6b, "fob tip"), ("face", 0xffe066, "fob face"), ("hinge", 0x6fa8ff, "fob hinge")] { m.insert(format!("{}_{}", p, s), (c, w)); } }
+    }
+    m
+}
+
+#[cfg(test)]
+mod rig_mark_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn the_rigs_marks_are_found_by_the_names_the_rows_give_them() {
+        let item = json!({"driver": {"hands": [{"part": "wheel", "mark": "left"}, {"part": "wheel", "mark": "right", "shift": {"part": "lever"}}], "feet": [{}, {"part": "pedal", "mark": "foot", "cross": {"part": "brake", "mark": "pad"}}]},
+                          "key_fob": [{"part": "fob"}]});
+        let m = rig_marks(&item);
+        assert_eq!(m["wheel_left"].1, "left hand");
+        assert_eq!(m["wheel_right"].1, "right hand");
+        assert_eq!(m["lever_grip"].1, "shift lever");
+        assert_eq!(m["pedal_foot"].1, "right foot");
+        assert_eq!(m["brake_pad"].1, "foot steps here");
+        assert!(m.contains_key("fob_tip") && m.contains_key("fob_face") && m.contains_key("fob_hinge"));
+        assert!(rig_marks(&json!({})).is_empty());
+    }
+}

@@ -1750,13 +1750,16 @@ impl App {
         // parts with no geometry (marks and empty nodes): a dot at their origin, named when picked
         if self.show.points {
             let picked: std::collections::HashSet<usize> = self.selection().into_iter().collect();
+            let tints = overlays::rig_marks(&self.project()["item"]);
             for (i, o) in self.scene.objects.iter().enumerate().filter(|(i, o)| o.count == 0 && !self.scene.hidden.contains(i)) {
                 let og = obj_m.get(i).filter(|_| lay).map_or(o.origin, |m| pose::point(m, o.origin));
                 let Some(s) = self.cam.project(og, rect) else { continue };
                 if !rect.contains(s) { continue; }
                 let on = picked.contains(&i);
-                painter.circle_filled(s, if on { 4.5 } else { 2.5 }, if on { ACC } else { hex(0xb08cff) });
+                let rig = tints.get(o.name.as_str());
+                painter.circle_filled(s, if on { 4.5 } else if rig.is_some() { 4.0 } else { 2.5 }, if on { ACC } else if let Some((c, _)) = rig { hex(*c) } else { hex(0xb08cff) });
                 if on { painter.text(s + egui::vec2(7.0, -6.0), egui::Align2::LEFT_BOTTOM, &o.name, egui::FontId::proportional(11.5), ACC); }
+                else if let Some((c, what)) = rig { painter.text(s + egui::vec2(7.0, -6.0), egui::Align2::LEFT_BOTTOM, what, egui::FontId::proportional(10.5), hex(*c)); }
             }
         }
         // (each picked part's box goes with the part when the model is posed)
