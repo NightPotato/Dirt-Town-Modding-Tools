@@ -2,6 +2,7 @@
 #[cfg(feature = "native")]
 mod native;
 mod update; mod audio; mod mcp;
+mod snippets; mod repo;
 mod convert; mod auto; mod blender; mod check; mod official; mod mesh; mod project; mod server; mod settings; mod tomlw;
 
 use serde_json::Value;
@@ -60,6 +61,14 @@ fn main() {
             std::process::exit(bad as i32);
         }
         Some("mcp") => { mcp::run(); return; }
+        Some("repo") => {
+            let arg = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).cloned();
+            let listen = arg("--listen").unwrap_or_else(|| "127.0.0.1:8787".into());
+            let dir = PathBuf::from(arg("--data").unwrap_or_else(|| "repo-data".into()));
+            let token = arg("--token").or_else(|| std::env::var("DT_REPO_TOKEN").ok()).filter(|t| !t.is_empty());
+            if let Err(e) = repo::serve(&listen, repo::Config { dir, token }) { eprintln!("{}", e); std::process::exit(2); }
+            return;
+        }
         Some("export") => {
             let (Some(pf), Some(out)) = (args.get(1), args.get(2)) else { return usage() };
             match cli_export(pf, out) {

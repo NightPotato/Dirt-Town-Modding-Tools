@@ -16,40 +16,9 @@ use super::ui::*;
 use eframe::egui::{self, RichText};
 use serde_json::{json, Value};
 use std::path::PathBuf;
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Template { pub name: String, pub slot: String, pub describe: String, pub params: Vec<(String, String, String)>, pub tune: Vec<(String, [f64; 3], String)>, pub body: String, pub builtin: bool }
+pub use crate::snippets::{fill, parse, Template};
 
 const BUILT_IN: [&str; 2] = [include_str!("../../assets/templates/wheel_spin.luau"), include_str!("../../assets/templates/ram_limit_toast.luau")];
-
-/// Read a template from its text. None when it names no template or its slot is not step, render or cab.
-pub fn parse(text: &str, builtin: bool) -> Option<Template> {
-    let (mut name, mut slot, mut describe) = (String::new(), String::new(), String::new());
-    let (mut params, mut tune) = (vec![], vec![]);
-    let mut body_from = 0usize;
-    for (i, line) in text.lines().enumerate() {
-        let Some(rest) = line.strip_prefix("-- ") else { if line.trim().is_empty() && i == body_from { body_from += 1; continue; } break };
-        let Some((key, val)) = rest.split_once(':') else { break };
-        let val = val.trim();
-        match key.trim() {
-            "template" => name = val.to_string(),
-            "slot" => slot = val.to_string(),
-            "describe" => describe = val.to_string(),
-            "param" => { let (lhs, help) = val.split_once('|').unwrap_or((val, "")); let (n, d) = lhs.split_once('=').unwrap_or((lhs, "")); params.push((n.trim().to_string(), d.trim().to_string(), help.trim().to_string())); }
-            "tune" => {
-                let (lhs, help) = val.split_once('|').unwrap_or((val, ""));
-                let Some((n, nums)) = lhs.split_once('=') else { break };
-                let v: Vec<f64> = nums.split_whitespace().filter_map(|x| x.parse().ok()).collect();
-                if v.len() == 3 { tune.push((n.trim().to_string(), [v[0], v[1], v[2]], help.trim().to_string())); }
-            }
-            _ => break,
-        }
-        body_from = i + 1;
-    }
-    if name.is_empty() || !super::scripts::KEYS.contains(&slot.as_str()) { return None; }
-    let body: String = text.lines().skip(body_from).collect::<Vec<_>>().join("\n");
-    Some(Template { name, slot, describe, params, tune, body: format!("{}\n", body.trim_start_matches('\n')), builtin })
-}
 
 fn folder() -> PathBuf { crate::settings::templates_dir() }
 
@@ -62,16 +31,6 @@ pub fn all() -> Vec<Template> {
         for f in files { if let Some(t) = std::fs::read_to_string(&f).ok().and_then(|s| parse(&s, false)) { out.push(t); } }
     }
     out
-}
-
-/// The script text with each `{{param}}` replaced by what was entered (the default where nothing was).
-pub fn fill(t: &Template, values: &[(String, String)]) -> String {
-    let mut s = t.body.clone();
-    for (n, d, _) in &t.params {
-        let v = values.iter().find(|(k, _)| k == n).map(|(_, v)| v.trim()).filter(|v| !v.is_empty()).unwrap_or(d.as_str());
-        s = s.replace(&format!("{{{{{}}}}}", n), v);
-    }
-    s
 }
 
 /// Put a filled template into the project: the item's script slot gets the text (the slot is started when it has none) and the figures it reads join `[tune]`
