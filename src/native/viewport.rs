@@ -136,7 +136,7 @@ pub struct MatInfo { pub name: String, pub slot: String, pub area: String, pub c
 
 /// The scene as a flat triangle soup: 9 floats a vertex (position, face normal, colour), `Obj` marks each part's range.
 #[derive(Default)]
-pub struct Scene { pub objects: Vec<Obj>, pub soup: Vec<f32>, pub bounds: Option<[V3; 2]>, pub generation: u64, pub mats: Vec<MatInfo>, tri_mat: Vec<u32>, applied: Vec<V3>, pub hidden: std::collections::HashSet<usize> }
+pub struct Scene { pub objects: Vec<Obj>, pub soup: Vec<f32>, pub bounds: Option<[V3; 2]>, pub generation: u64, pub mats: Vec<MatInfo>, tri_mat: Vec<u32>, applied: Vec<V3>, pub hidden: std::collections::HashSet<usize>, pub excluded: std::collections::HashSet<usize> }
 
 fn v3_of(x: &Value) -> Option<V3> { let a = x.as_array()?; if a.len() != 3 { return None; } Some([a[0].as_f64()? as f32, a[1].as_f64()? as f32, a[2].as_f64()? as f32]) }
 fn f32s(b: &[u8], off: usize, n: usize) -> Vec<f32> { (0..n).map(|i| f32::from_le_bytes(b[off + i * 4..off + i * 4 + 4].try_into().unwrap())).collect() }
@@ -220,7 +220,7 @@ impl Scene {
     pub fn pick_hit_posed(&self, o: V3, d: V3, mats: Option<&[super::pose::Mat]>) -> Option<Hit> {
         let mut best: Option<Hit> = None;
         for (oi, ob) in self.objects.iter().enumerate() {
-            if self.hidden.contains(&oi) { continue; }
+            if self.hidden.contains(&oi) || self.excluded.contains(&oi) { continue; }
             let m = mats.and_then(|ms| ms.get(oi)).filter(|m| !super::pose::is_identity(m)).copied();
             let (o, d) = match &m { Some(m) => { let inv = super::pose::inverse_rigid(m); (super::pose::point(&inv, o), super::pose::dir(&inv, d)) } None => (o, d) };
             if ob.count == 0 || !ray_box(o, d, ob.bbox) { continue; }

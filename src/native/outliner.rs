@@ -496,3 +496,90 @@ fn chevron(p: &egui::Painter, c: egui::Pos2, open: bool) {
     let pts = if open { vec![c + egui::vec2(-4.0, -2.0), c + egui::vec2(4.0, -2.0), c + egui::vec2(0.0, 3.0)] } else { vec![c + egui::vec2(-2.0, -4.0), c + egui::vec2(-2.0, 4.0), c + egui::vec2(3.0, 0.0)] };
     p.add(egui::Shape::convex_polygon(pts, DIM, egui::Stroke::NONE));
 }
+
+// ------------------------------------------------------------------------------------------------------------------------------ Properties for parts
+
+impl App {
+    /// The picked parts: what they are, which body they ride, and (for a .blend) which model part they are in.
+    pub(super) fn part_panel(&mut self, ui: &mut egui::Ui) {
+        ui.set_max_width(ui.available_width());
+        let sel = self.selection();
+        let objs = self.scene.objects.clone();
+        let proj = self.project().clone();
+        let blend = proj["source"]["kind"] == "blend";
+        let bodies = names(&proj["item"], "body");
+        let mut acts: Vec<PAct> = vec![];
+        if sel.len() == 1 {
+            let o = &objs[sel[0]];
+            section_label(ui, "Part");
+            ui.label(RichText::new(&o.name).strong());
+            ui.label(RichText::new(format!("parent: {}", o.parent.as_deref().unwrap_or("none"))).color(DIM));
+            let sz = super::viewport::sub(o.bbox[1], o.bbox[0]);
+            ui.label(RichText::new(format!("size  {:.2} × {:.2} × {:.2} m", sz[0], sz[1], sz[2])).color(DIM));
+            ui.label(RichText::new(format!("triangles  {}", o.count / 3)).color(DIM));
+        } else {
+            section_label(ui, &format!("{} parts selected", sel.len()));
+            egui::Frame::new().fill(BG).corner_radius(4).inner_margin(egui::Margin::same(6)).show(ui, |ui| {
+                for &i in sel.iter().take(40) {
+                    let b = pose::bind_of_project(&proj, &objs, i);
+                    ui.horizontal(|ui| { ui.label(RichText::new(&objs[i].name).size(11.5)); ui.with_layout(Layout::right_to_left(Align::Center), |ui| { ui.label(RichText::new(b.as_deref().unwrap_or("left out")).size(11.0).color(DIM)); }); });
+                }
+                if sel.len() > 40 { ui.label(RichText::new(format!("{} more", sel.len() - 40)).size(11.0).color(DIM)); }
+            });
+        }
+        if !bodies.is_empty() {
+            ui.add_space(8.0);
+            section_label(ui, "Ride a body");
+            let id = egui::Id::new("ride-pick");
+            let mut pick: String = ui.data_mut(|d| d.get_temp::<String>(id)).filter(|p| bodies.contains(p)).unwrap_or_else(|| pose::bind_of_project(&proj, &objs, sel[0]).unwrap_or_else(|| bodies[0].clone()));
+            ui.horizontal_wrapped(|ui| {
+                egui::ComboBox::from_id_salt("ridebody").selected_text(&pick).width(110.0).show_ui(ui, |ui| for b in &bodies { ui.selectable_value(&mut pick, b.clone(), b); });
+                if ui.button("Bind selected").on_hover_text("The selected parts move with this body").clicked() { acts.push(PAct::Bind(pick.clone())); }
+                if !blend && ui.button("Auto").on_hover_text("Drop the manual binding: back to what the rig file, a body's part or the tree gives").clicked() { acts.push(PAct::Bind(String::new())); }
+            });
+            ui.data_mut(|d| d.insert_temp(id, pick));
+        }
+        if blend {
+            let parts = names(&proj, "parts");
+            ui.add_space(8.0);
+            section_label(ui, "Model part");
+            let (cur, _) = assign_of(&proj, &objs[sel[0]].name);
+            let id = egui::Id::new("part-pick");
+            let mut pick: String = ui.data_mut(|d| d.get_temp::<String>(id)).filter(|p| parts.contains(p)).or(cur.map(String::from)).or(parts.first().cloned()).unwrap_or_default();
+            ui.horizontal_wrapped(|ui| {
+                egui::ComboBox::from_id_salt("modelpart").selected_text(&pick).width(110.0).show_ui(ui, |ui| for p in &parts { ui.selectable_value(&mut pick, p.clone(), p); });
+                if ui.button("Assign to part").clicked() { acts.push(PAct::Part(Some(pick.clone()))); }
+                if ui.button("Leave out").clicked() { acts.push(PAct::Part(None)); }
+            });
+            ui.data_mut(|d| d.insert_temp(id, pick));
+        }
+        ui.add_space(8.0);
+        section_label(ui, "Actions");
+        ui.horizontal_wrapped(|ui| {
+            if primary(ui, "New body from these parts…").clicked() { acts.push(PAct::NewBody); }
+            if ui.button("Frame (F)").clicked() { acts.push(PAct::Frame); }
+        });
+        for a in acts {
+            match a {
+                PAct::Bind(b) => { let n: Vec<String> = sel.iter().map(|&i| objs[i].name.clone()).collect(); let mut p = proj.clone(); match bind_to_body(&mut p, &n, &b) { Ok(m) => { self.commit(p); self.say(m, false); } Err(e) => self.say(e, true) } }
+                PAct::Part(part) => { let n: Vec<String> = sel.iter().map(|&i| objs[i].name.clone()).collect(); let mut p = proj.clone(); assign_part(&mut p, &n, part.as_deref()); self.commit(p); }
+                PAct::NewBody => { let first = bodies.first().cloned().unwrap_or_default(); self.new_body = Some(NewBody { name: "body".into(), parent: first, kind: 0, from_sel: true }); }
+                PAct::Frame => { if let Some(b) = union_box(&objs, &sel) { self.cam.frame(b, self.view_aspect); } }
+            }
+        }
+    }
+
+    /// Nothing is picked: a count of what the item has, and a way to start a body.
+    pub(super) fn overview_panel(&mut self, ui: &mut egui::Ui) {
+        let it = self.project()["item"].clone();
+        let n = |k: &str| it[k].as_array().map_or(0, |a| a.len());
+        section_label(ui, "Overview");
+        ui.label(RichText::new("Nothing selected. Pick a body, a joint, a unit or some parts in the outliner (or click them in the view) and edit them here. Paint, joints and rams, drive, controls and extras are the tabs along the bottom; the mod's details and its items are under Mod Info.").size(11.5).color(DIM));
+        ui.add_space(6.0);
+        ui.label(RichText::new(format!("{} bodies · {} joints · {} rams · {} controls · {} engines", n("body"), n("joint"), n("ram"), n("control"), n("engine"))).size(11.5));
+        ui.add_space(6.0);
+        if ui.button("New body…").clicked() { let first = names(&it, "body").first().cloned().unwrap_or_default(); self.new_body = Some(NewBody { name: "body".into(), parent: first, kind: 0, from_sel: false }); }
+    }
+}
+
+enum PAct { Bind(String), Part(Option<String>), NewBody, Frame }

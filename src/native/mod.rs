@@ -78,6 +78,9 @@ struct App {
     sel: Option<usize>,
     msel: std::collections::BTreeSet<usize>,
     notes: Vec<String>,
+    show_left: bool,
+    show_right: bool,
+    show_left_out: bool,
     auto_dlg: Option<modinfo::AutoDlg>,
     conv_open: bool,
     new_item: Option<modinfo::NewItem>,
@@ -145,7 +148,7 @@ impl App {
         }
         let st = Arc::new(Mutex::new(crate::new_state()));
         let state = call(&st, Method::Get, "/api/state", &Value::Null).unwrap_or(Value::Null);
-        App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, msel: Default::default(), notes: vec![], auto_dlg: None, conv_open: false, new_item: None, confirm: None, open_mode: dialogs::OpenMode::Normal, doc_dirty: HashMap::new(), new_vehicle: None, library_open: false, out_open: HashSet::new(), out_closed: HashSet::new(), out_init: String::new(), out_reveal: None, new_body: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: true,
+        App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, msel: Default::default(), notes: vec![], show_left: true, show_right: true, show_left_out: false, auto_dlg: None, conv_open: false, new_item: None, confirm: None, open_mode: dialogs::OpenMode::Normal, doc_dirty: HashMap::new(), new_vehicle: None, library_open: false, out_open: HashSet::new(), out_closed: HashSet::new(), out_init: String::new(), out_reveal: None, new_body: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: true,
               dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), aud: audio::State::new(), ctl_open: false, ctl_cap: None, ctl_auto: true, scripts_open: false, script_cur: None, script_disk: HashMap::new(), stat_closed: Default::default(), sound_cache: None, posed_mats: vec![], right_w: 0.0, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
     }
 
@@ -320,8 +323,8 @@ impl eframe::App for App {
         });
 
         let panel_frame = egui::Frame::new().fill(BG2).stroke(Stroke::new(1.0, LINE));
-        self.left_panel(root, panel_frame);
-        self.right_panel(root, panel_frame);
+        if self.show_left { self.left_panel(root, panel_frame); }
+        if self.show_right { self.right_panel(root, panel_frame); }
 
         // ---- bottom dock ----
         let dock = egui::Panel::bottom("dock");
@@ -560,6 +563,12 @@ impl App {
             if ui.add(egui::Button::new("Frame all").shortcut_text("F")).clicked() { ui.close(); if let Some(b) = self.scene.bounds { self.cam.frame(b, self.view_aspect); } }
             if ui.add_enabled(!self.scene.hidden.is_empty(), egui::Button::new("Show all parts").shortcut_text("Alt+H")).clicked() { ui.close(); self.scene.hidden.clear(); }
             ui.separator();
+            ui.checkbox(&mut self.show_left, "Outliner and checks");
+            ui.checkbox(&mut self.show_right, "Properties");
+            ui.checkbox(&mut self.dock_open, "Bottom panel");
+            if self.project()["source"]["kind"] == "blend" { ui.checkbox(&mut self.show_left_out, "Show parts left out of the model"); }
+            if ui.button("Reset layout").clicked() { ui.close(); self.show_left = true; self.show_right = true; self.dock_open = true; self.right_w = 0.0; }
+            ui.separator();
             self.view_switches(ui);
         });
         ui.menu_button("Tools", |ui| {
@@ -634,15 +643,8 @@ impl App {
                 ui.add_space(4.0);
                 ui.indent("p", |ui| {
                     match (self.rtab, self.sel.and_then(|i| self.scene.objects.get(i))) {
-                        (0, Some(o)) => {
-                            section_label(ui, "Part");
-                            ui.label(RichText::new(&o.name).strong());
-                            ui.label(RichText::new(format!("parent: {}", o.parent.as_deref().unwrap_or("none"))).color(DIM));
-                            let sz = viewport::sub(o.bbox[1], o.bbox[0]);
-                            ui.label(RichText::new(format!("size  {:.2} × {:.2} × {:.2} m", sz[0], sz[1], sz[2])).color(DIM));
-                            ui.label(RichText::new(format!("triangles  {}", o.count / 3)).color(DIM));
-                        }
-                        (0, None) => { section_label(ui, "Overview"); ui.label(RichText::new("Nothing selected. Click a part in the view or the outliner.").color(DIM)); }
+                        (0, Some(_)) => { self.part_panel(ui); }
+                        (0, None) => { self.overview_panel(ui); }
                         _ => { ui.label(RichText::new("Not ported yet.").color(DIM)); }
                     }
                 });
@@ -1249,6 +1251,7 @@ impl App {
         let painter = ui.painter_at(rect);
         self.view_aspect = rect.width() / rect.height().max(1.0);
         // the pose: where each body stands, each part's matrix, and the parts' origins as posed (the ram pins follow them)
+        { let p = self.project(); let ex: HashSet<usize> = if p["source"]["kind"] == "blend" && !self.show_left_out { (0..self.scene.objects.len()).filter(|&i| outliner::assign_of(p, &self.scene.objects[i].name).1).collect() } else { HashSet::new() }; if ex != self.scene.excluded { self.scene.excluded = ex; } }
         let posed = pose::is_posed(&self.pose);
         // the rig's rockers and rams are laid from the bodies at rest too: their parts are modelled off to one side and belong between their pins
         let rigged = ["rocker_link", "pinned_ram"].iter().any(|k| self.state["rig"][*k].as_array().map_or(false, |a| !a.is_empty()));
@@ -1328,7 +1331,7 @@ impl App {
         let light = viewport::add(viewport::sub(viewport::mul(r, 0.5), f), viewport::mul(u, 0.9));
         let upload = if self.uploaded != self.scene.generation { self.uploaded = self.scene.generation; Some(self.scene.soup.clone()) } else { None };
         let hi = self.sel.and_then(|i| self.scene.objects.get(i)).map(|o| (o.first, o.count));
-        painter.add(viewport::callback(rect, self.gl.clone(), viewport::Draw { vp: self.cam.view_proj(rect.width() / rect.height().max(1.0)), light, hi, hi_model: self.sel.and_then(|i| obj_m.get(i).copied()).unwrap_or(pose::IDENT), upload, models: if lay { Some(obj_m.clone()) } else if !self.scene.hidden.is_empty() { Some(vec![pose::IDENT; self.scene.objects.len()]) } else { None }, ranges: self.scene.objects.iter().enumerate().map(|(i, o)| (o.first, if self.scene.hidden.contains(&i) { 0 } else { o.count })).collect() }));
+        painter.add(viewport::callback(rect, self.gl.clone(), viewport::Draw { vp: self.cam.view_proj(rect.width() / rect.height().max(1.0)), light, hi, hi_model: self.sel.and_then(|i| obj_m.get(i).copied()).unwrap_or(pose::IDENT), upload, models: if lay { Some(obj_m.clone()) } else if !self.scene.hidden.is_empty() || !self.scene.excluded.is_empty() { Some(vec![pose::IDENT; self.scene.objects.len()]) } else { None }, ranges: self.scene.objects.iter().enumerate().map(|(i, o)| (o.first, if self.scene.hidden.contains(&i) || self.scene.excluded.contains(&i) { 0 } else { o.count })).collect() }));
         // ground grid and the axes through the origin
         let line = |a: viewport::V3, b: viewport::V3, c: Color32, w: f32| if let (Some(p), Some(q)) = (self.cam.project(a, rect), self.cam.project(b, rect)) { painter.line_segment([p, q], Stroke::new(w, c)); };
         if self.show.grid {
