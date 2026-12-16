@@ -424,6 +424,26 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
             pen.dot(a, 0.02, col); pen.dot(b, 0.02, col);
         }
     }
+    // rigging preview: each lamp (a dot, its aim as a ray with an arrowhead) and the exhaust mouth, set from the part's origin (the part's own turn is not known here)
+    if show.points {
+        pen.xf.set(IDENT);
+        let origin = |name: &str| cx.objs.iter().find(|o| o.name == name).map(|o| o.origin);
+        let mut rays: Vec<(String, Value, &str, Color32, usize)> = vec![];
+        for (i, l) in item["lamp"].as_array().into_iter().flatten().enumerate() { rays.push((format!("lamp {}", l["kind"].as_str().unwrap_or("")), l.clone(), "lamp", hex(0xffe066), i)); }
+        if item["exhaust"].is_object() { rays.push(("exhaust".into(), item["exhaust"].clone(), "exhaust", hex(0xb0b6c0), 0)); }
+        for (label, r, table, base, i) in rays {
+            let Some(po) = origin(r["part"].as_str().unwrap_or("")) else { continue };
+            let Some(at) = v3(&r["at"]).map(|v| add(po, v)) else { continue };
+            let col = if cx.is(table, i) { white } else { base };
+            pen.dot(at, 0.05, col);
+            if let Some(aim) = v3(&r["aim"]).filter(|a| dot(*a, *a) > 1e-9) {
+                let tip = add(at, mul(norm(aim), 0.7));
+                pen.line(at, tip, col, 2.0);
+                pen.arrow(at, tip, col);
+            }
+            pen.label(at, label.trim(), alpha(col, 220), egui::vec2(6.0, -4.0));
+        }
+    }
     // joints: the pivot, and the line a hinge turns about or a slider runs along
     let rams = item["ram"].as_array().cloned().unwrap_or_default();
     let driven = |key: &str| rams.iter().any(|r| r["joint"] == key);
@@ -647,6 +667,11 @@ mod tests {
         let mut o2 = ctx.run_ui(egui::RawInput { screen_rect: Some(rect), ..Default::default() }, |ui| { let p = ui.painter().clone(); draw(&p, &cam, rect, &hosed, &Show::default(), &Cx { susp: &HashMap::new(), rig: &Value::Null, objs: &objs, hl: None, hot_handle: None, bodies: &HashMap::new(), posed: false }); });
         o2.textures_delta.clear();
         assert!(o2.shapes.iter().map(|s| match &s.shape { egui::Shape::Vec(v) => v.len(), _ => 1 }).sum::<usize>() > 15, "a hose draws its curve");
+        let lit = json!({"body": [{"name": "x"}], "lamp": [{"part": "a", "kind": "head", "at": [0, 0, 0], "aim": [0, 0, 1]}], "exhaust": {"part": "b", "at": [0, 0, 0], "aim": [0, 1, 0]}});
+        let mut o3 = ctx.run_ui(egui::RawInput { screen_rect: Some(rect), ..Default::default() }, |ui| { let p = ui.painter().clone(); draw(&p, &cam, rect, &lit, &Show::default(), &Cx { susp: &HashMap::new(), rig: &Value::Null, objs: &objs, hl: None, hot_handle: None, bodies: &HashMap::new(), posed: false }); });
+        o3.textures_delta.clear();
+        let n3 = o3.shapes.iter().map(|s| match &s.shape { egui::Shape::Vec(v) => v.len(), _ => 1 }).sum::<usize>();
+        assert!(n3 > count(json!({"body": [{"name": "x"}]}), Show::default()) + 8, "lamps and the exhaust draw");
         let mut off = Show::default(); off.boxes = false;
         assert_eq!(count(with, off), count(json!({"body": [{"name": "bed"}]}), Show::default()) - 0);
     }
