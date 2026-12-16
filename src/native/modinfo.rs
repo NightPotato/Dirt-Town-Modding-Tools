@@ -46,6 +46,7 @@ impl App {
         self.ctl_cap = None;
         self.script_cur = None;
         self.msel.clear();
+        self.shape_sel = None;
         self.reload_scene(true);
         if let Some(m) = say { self.say(m, false); }
     }

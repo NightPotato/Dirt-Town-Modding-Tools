@@ -14,10 +14,10 @@ const FREE_COLOR: u32 = 0xc678dd; // a joint that swings free between its stops
 const TOW_COLOR: u32 = 0xff9f43;
 
 pub fn v3(x: &Value) -> Option<V3> { let a = x.as_array()?; if a.len() != 3 { return None; } Some([a[0].as_f64()? as f32, a[1].as_f64()? as f32, a[2].as_f64()? as f32]) }
-fn alpha(c: Color32, a: u8) -> Color32 { Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a) }
+pub fn alpha(c: Color32, a: u8) -> Color32 { Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a) }
 
 /// Euler turn in degrees as three.js applies it by default (X, then Y, then Z in the local frame): v' = Rx Ry Rz v.
-fn rot_xyz(v: V3, deg: V3) -> V3 {
+pub fn rot_xyz(v: V3, deg: V3) -> V3 {
     let r = |d: f32| d.to_radians();
     let (sz, cz) = r(deg[2]).sin_cos();
     let v = [v[0] * cz - v[1] * sz, v[0] * sz + v[1] * cz, v[2]];

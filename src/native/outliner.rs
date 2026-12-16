@@ -164,6 +164,7 @@ enum Act {
     NewBody { parent: Option<String> },
     DeleteBody(usize),
     NewItem(Vec<usize>),
+    Shape(usize, usize),
 }
 
 impl App {
@@ -174,7 +175,7 @@ impl App {
         v.sort_unstable();
         v
     }
-    pub(super) fn select_only(&mut self, i: Option<usize>) { self.sel = i; self.msel.clear(); if let Some(i) = i { self.msel.insert(i); } self.prop_row = None; }
+    pub(super) fn select_only(&mut self, i: Option<usize>) { self.sel = i; self.shape_sel = None; self.msel.clear(); if let Some(i) = i { self.msel.insert(i); } self.prop_row = None; }
     pub(super) fn select_toggle(&mut self, i: usize) {
         let mut cur = self.selection();
         if let Some(p) = cur.iter().position(|&x| x == i) { cur.remove(p); } else { cur.push(i); }
@@ -277,7 +278,7 @@ impl App {
                         let (r, resp) = ui.allocate_exact_size(egui::vec2(w, rect_h), Sense::click());
                         if resp.hovered() { ui.painter().rect_filled(r, 0.0, BG3); }
                         ui.painter().text(egui::pos2(r.left() + 40.0, r.center().y), egui::Align2::LEFT_CENTER, format!("box {}  {}", si + 1, dims), egui::FontId::proportional(12.0), DIM);
-                        if resp.clicked() { acts.push(Act::Body(*body)); }
+                        if resp.clicked() { acts.push(Act::Shape(*body, *si)); }
                     }
                     Row::Part { obj, depth, body } => {
                         let o = &objs[*obj];
@@ -336,7 +337,8 @@ impl App {
         for a in acts {
             match a {
                 Act::Pick { obj, add } => { if add { self.select_toggle(obj); } else { self.select_only(Some(obj)); } }
-                Act::Body(i) => { self.sel = None; self.msel.clear(); self.prop_row = Some(("body".into(), i)); }
+                Act::Body(i) => { self.sel = None; self.msel.clear(); self.prop_row = Some(("body".into(), i)); self.shape_sel = None; }
+                Act::Shape(b, s) => { self.sel = None; self.msel.clear(); self.prop_row = Some(("body".into(), b)); self.shape_sel = Some((b, s)); }
                 Act::Joint(i) => { self.sel = None; self.msel.clear(); self.prop_row = Some(("joint".into(), i)); }
                 Act::Unit(t, i) => { self.sel = None; self.msel.clear(); self.prop_row = Some((t, i)); }
                 Act::Toggle(k) => {

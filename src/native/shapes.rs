@@ -1,0 +1,203 @@
+//! Editing a body's box shape in the view: click its edges to pick it, then Move (arrows), Size (a handle on each face, the opposite face stays put) or
+//! Rotate (a ring for each turn of `rot_deg`). The geometry is plain functions on the shape's JSON so it can be tested.
+use super::overlays::{alpha, closest_on_axis, rot_xyz, v3, AXES, AXIS_COLORS};
+use super::theme::hex;
+use super::viewport::{add, cross, dot, mul, norm, sub, Camera, V3};
+use eframe::egui::{self, Color32, Pos2, Rect, Stroke};
+use serde_json::{json, Value};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Handle { Move(usize), Size(usize, i8), Rot(usize) }
+
+#[derive(Clone, Debug)]
+pub struct Drag { pub body: usize, pub si: usize, pub handle: Handle, pub shape0: Value, pub t0: f32, pub p0: Pos2 }
+
+pub const MODES: [&str; 3] = ["Move", "Size", "Rotate"];
+
+/// A box shape's centre, half extents and Euler turn (degrees).
+pub fn geom(shape: &Value) -> Option<(V3, V3, V3)> {
+    Some((v3(&shape["at"]).unwrap_or([0.0; 3]), v3(&shape["box"])?, v3(&shape["rot_deg"]).unwrap_or([0.0; 3])))
+}
+
+/// The shape's own axes in the body's frame (what its x, y and z point along).
+pub fn local_axes(rot: V3) -> [V3; 3] { [rot_xyz(AXES[0], rot), rot_xyz(AXES[1], rot), rot_xyz(AXES[2], rot)] }
+
+/// The axes the three turns act about: x about the parent's x, y about what x leaves of y, z about the shape's own z (`rot_deg` is applied Z, then Y, then X).
+pub fn ring_axes(rot: V3) -> [V3; 3] {
+    let rx = |v: V3| rot_xyz(v, [rot[0], 0.0, 0.0]);
+    [AXES[0], rx(AXES[1]), rot_xyz(AXES[2], rot)]
+}
+
+/// Where a face handle stands.
+pub fn face_point(at: V3, half: V3, rot: V3, axis: usize, sign: i8) -> V3 { add(at, mul(local_axes(rot)[axis], half[axis] * sign as f32)) }
+
+/// A ring's radius: a little more than the shape.
+pub fn ring_radius(half: V3) -> f32 { (half[0] + half[1] + half[2]) / 3.0 * 1.2 + 0.15 }
+
+fn ring_points(at: V3, axis: V3, r: f32) -> Vec<V3> {
+    let u = if axis[1].abs() < 0.9 { norm(cross(axis, [0.0, 1.0, 0.0])) } else { norm(cross(axis, [1.0, 0.0, 0.0])) };
+    let w = cross(axis, u);
+    (0..=40).map(|k| { let a = k as f32 / 40.0 * std::f32::consts::TAU; add(at, add(mul(u, r * a.cos()), mul(w, r * a.sin()))) }).collect()
+}
+
+fn seg_dist(a: Pos2, b: Pos2, p: Pos2) -> f32 {
+    let ab = b - a; let l2 = ab.length_sq().max(1e-6);
+    let t = (((p - a).x * ab.x + (p - a).y * ab.y) / l2).clamp(0.0, 1.0);
+    (a + ab * t).distance(p)
+}
+
+fn poly_dist(cam: &Camera, rect: Rect, pts: &[V3], p: Pos2) -> f32 {
+    let s: Vec<Option<Pos2>> = pts.iter().map(|q| cam.project(*q, rect)).collect();
+    s.windows(2).filter_map(|w| Some(seg_dist(w[0]?, w[1]?, p))).fold(f32::MAX, f32::min)
+}
+
+/// The box shape whose edge is nearest a screen point (within `reach` pixels): (body, shape).
+pub fn shape_at(item: &Value, only: usize, cam: &Camera, rect: Rect, p: Pos2, reach: f32) -> Option<(usize, usize)> {
+    let mut best: Option<(f32, usize, usize)> = None;
+    for (bi, b) in item["body"].as_array().into_iter().flatten().enumerate() {
+        if bi != only { continue; }
+        for (si, sh) in b["shape"].as_array().into_iter().flatten().enumerate() {
+            let Some((at, h, rot)) = geom(sh) else { continue };
+            let corner = |i: usize| { let o = [if i & 1 == 0 { -h[0] } else { h[0] }, if i & 2 == 0 { -h[1] } else { h[1] }, if i & 4 == 0 { -h[2] } else { h[2] }]; add(at, rot_xyz(o, rot)) };
+            for i in 0..8usize { for bit in [1usize, 2, 4] { if i & bit == 0 {
+                if let (Some(a), Some(c)) = (cam.project(corner(i), rect), cam.project(corner(i | bit), rect)) { let d = seg_dist(a, c, p); if d <= reach && best.map_or(true, |x| d < x.0) { best = Some((d, bi, si)); } }
+            } } }
+        }
+    }
+    best.map(|x| (x.1, x.2))
+}
+
+/// The handle under a screen point for the mode (0 move, 1 size, 2 rotate).
+pub fn handle_at(shape: &Value, mode: usize, cam: &Camera, rect: Rect, p: Pos2) -> Option<Handle> {
+    let (at, h, rot) = geom(shape)?;
+    match mode {
+        0 => super::overlays::gizmo_axis_at(cam, rect, at, p, 9.0).map(Handle::Move),
+        1 => {
+            let mut best: Option<(f32, Handle)> = None;
+            for a in 0..3 { for s in [-1i8, 1] { if let Some(q) = cam.project(face_point(at, h, rot, a, s), rect) { let d = q.distance(p); if d <= 11.0 && best.map_or(true, |b| d < b.0) { best = Some((d, Handle::Size(a, s))); } } } }
+            best.map(|b| b.1)
+        }
+        _ => {
+            let r = ring_radius(h);
+            let axes = ring_axes(rot);
+            (0..3).map(|i| (poly_dist(cam, rect, &ring_points(at, axes[i], r), p), i)).filter(|x| x.0 <= 8.0).min_by(|a, b| a.0.partial_cmp(&b.0).unwrap()).map(|x| Handle::Rot(x.1))
+        }
+    }
+}
+
+/// Draw the handles of the selected shape.
+pub fn draw(painter: &egui::Painter, cam: &Camera, rect: Rect, shape: &Value, mode: usize, hot: Option<Handle>) {
+    let Some((at, h, rot)) = geom(shape) else { return };
+    let line = |a: V3, b: V3, c: Color32, w: f32| { if let (Some(p), Some(q)) = (cam.project(a, rect), cam.project(b, rect)) { painter.line_segment([p, q], Stroke::new(w, c)); } };
+    match mode {
+        0 => super::overlays::draw_gizmo(painter, cam, rect, at, match hot { Some(Handle::Move(a)) => Some(a), _ => None }),
+        1 => {
+            let axes = local_axes(rot);
+            for a in 0..3 { for s in [-1i8, 1] {
+                let q = face_point(at, h, rot, a, s);
+                if let Some(pp) = cam.project(q, rect) {
+                    let on = hot == Some(Handle::Size(a, s));
+                    let c = hex(AXIS_COLORS[a]);
+                    painter.rect_filled(Rect::from_center_size(pp, egui::vec2(if on { 12.0 } else { 9.0 }, if on { 12.0 } else { 9.0 })), 1.5, c);
+                    painter.rect_stroke(Rect::from_center_size(pp, egui::vec2(9.0, 9.0)), 1.5, Stroke::new(1.0, Color32::WHITE), egui::StrokeKind::Outside);
+                }
+                line(at, q, alpha(hex(AXIS_COLORS[a]), 90), 1.0);
+            } }
+            let _ = axes;
+        }
+        _ => {
+            let r = ring_radius(h);
+            let axes = ring_axes(rot);
+            for i in 0..3 {
+                let on = hot == Some(Handle::Rot(i));
+                let pts = ring_points(at, axes[i], r);
+                let c = if on { Color32::WHITE } else { hex(AXIS_COLORS[i]) };
+                for w in pts.windows(2) { line(w[0], w[1], c, if on { 3.5 } else { 2.0 }); }
+            }
+        }
+    }
+}
+
+fn round3(x: f32, snap: Option<f32>) -> f64 { let x = x as f64; let x = match snap { Some(s) => (x / s as f64).round() * s as f64, None => x }; (x * 1000.0).round() / 1000.0 }
+
+/// Start a drag on a handle: the parameter along the handle's line (or 0 for a ring).
+pub fn begin(shape: &Value, handle: Handle, body: usize, si: usize, cam: &Camera, rect: Rect, p: Pos2) -> Option<Drag> {
+    let (at, h, rot) = geom(shape)?;
+    let (o, d) = cam.ray(p, rect);
+    let t0 = match handle {
+        Handle::Move(a) => closest_on_axis(o, d, at, AXES[a])?,
+        Handle::Size(a, s) => closest_on_axis(o, d, face_point(at, h, rot, a, s), local_axes(rot)[a])?,
+        Handle::Rot(_) => 0.0,
+    };
+    Some(Drag { body, si, handle, shape0: shape.clone(), t0, p0: p })
+}
+
+/// The shape as the drag leaves it with the pointer at `p`.
+pub fn apply(d: &Drag, cam: &Camera, rect: Rect, p: Pos2, snap: bool) -> Option<Value> {
+    let (at0, h0, rot0) = geom(&d.shape0)?;
+    let (o, ray) = cam.ray(p, rect);
+    let mut s = d.shape0.clone();
+    let q = |x: f32, step: f32| round3(x, if snap { Some(step) } else { None });
+    match d.handle {
+        Handle::Move(a) => {
+            let t = closest_on_axis(o, ray, at0, AXES[a])?;
+            let mut at = at0; at[a] += t - d.t0;
+            s["at"] = json!([q(at[0], 0.05), q(at[1], 0.05), q(at[2], 0.05)]);
+        }
+        Handle::Size(a, sg) => {
+            let ax = local_axes(rot0)[a];
+            let t = closest_on_axis(o, ray, face_point(at0, h0, rot0, a, sg), ax)?;
+            let delta = t - d.t0;
+            let h = (h0[a] + sg as f32 * delta / 2.0).max(0.02);
+            let dh = h - h0[a];
+            let mut hh = h0; hh[a] = h;
+            let at = add(at0, mul(ax, sg as f32 * dh));
+            s["box"] = json!([q(hh[0], 0.025), q(hh[1], 0.025), q(hh[2], 0.025)]);
+            s["at"] = json!([q(at[0], 0.025), q(at[1], 0.025), q(at[2], 0.025)]);
+        }
+        Handle::Rot(i) => {
+            let c = cam.project(at0, rect)?;
+            let (v0, v1) = (d.p0 - c, p - c);
+            // the angle swept on screen (y points down, so a counter-clockwise sweep is negative), flipped when the axis points away from the viewer
+            let sweep = (v0.x * v1.y - v0.y * v1.x).atan2(v0.x * v1.x + v0.y * v1.y).to_degrees();
+            let axis = ring_axes(rot0)[i];
+            let toward = dot(axis, sub(cam.eye(), at0)) > 0.0;
+            let deg = if toward { -sweep } else { sweep };
+            let mut r = rot0; r[i] += deg;
+            s["rot_deg"] = json!([q(r[0], 5.0), q(r[1], 5.0), q(r[2], 5.0)]);
+        }
+    }
+    Some(s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_boxs_axes_follow_its_turn_and_a_face_handle_stands_on_the_face() {
+        let rot = [0.0, 90.0, 0.0];
+        let a = local_axes(rot);
+        assert!(a[2][0].abs() > 0.99 && a[2][2].abs() < 1e-5, "a quarter turn about y lays z along x: {:?}", a[2]);
+        let p = face_point([1.0, 2.0, 3.0], [0.5, 0.5, 2.0], [0.0; 3], 2, 1);
+        assert_eq!(p, [1.0, 2.0, 5.0]);
+        let p = face_point([1.0, 2.0, 3.0], [0.5, 0.5, 2.0], [0.0; 3], 0, -1);
+        assert_eq!(p, [0.5, 2.0, 3.0]);
+    }
+
+    #[test]
+    fn the_rings_turn_about_the_axes_rot_deg_acts_about() {
+        let ax = ring_axes([0.0, 0.0, 0.0]);
+        assert_eq!(ax, AXES);
+        let ax = ring_axes([90.0, 0.0, 0.0]);
+        assert!((ax[1][2] - 1.0).abs() < 1e-5 || (ax[1][2] + 1.0).abs() < 1e-5, "y turned by x is along z: {:?}", ax[1]);
+        assert_eq!(ax[0], AXES[0], "the x turn is about the parent's x whatever the others are");
+    }
+
+    #[test]
+    fn only_boxes_have_handles() {
+        assert!(geom(&json!({"profile": [[0, 0]], "width": 1})).is_none());
+        let (at, h, rot) = geom(&json!({"box": [1, 2, 3], "at": [4, 5, 6]})).unwrap();
+        assert_eq!((at, h, rot), ([4.0, 5.0, 6.0], [1.0, 2.0, 3.0], [0.0; 3]));
+    }
+}
