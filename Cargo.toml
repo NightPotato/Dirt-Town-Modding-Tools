@@ -13,6 +13,7 @@ native = ["dep:eframe", "dep:gilrs"]
 
 [dependencies]
 tiny_http = "0.12"
+meshopt = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 toml = { version = "0.8", features = ["preserve_order"] }
