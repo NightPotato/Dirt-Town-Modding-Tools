@@ -169,11 +169,30 @@ pub fn arc_hit(item: &Value, cam: &Camera, rect: Rect, pt: Pos2, reach: f32) -> 
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum HKind { Min, Max, Axis, Normal }
+pub enum HKind { Min, Max, Axis, Normal, Crown, Rise }
 
 /// A grab point on the selected joint: one end of its travel, or the tip of its axis.
 #[derive(Clone, Debug)]
 pub struct Handle { pub joint: usize, pub kind: HKind, pub pos: V3, pub label: String, pub ax: Option<usize> }
+
+/// A hopper container's two heights over the rails: how high the load may heap (`crown`) and where its weight acts (`load_rise`). `Handle::joint` holds the container's index.
+/// The height of the rails of the hopper a container sits over.
+pub fn container_rail_y(item: &Value, ci: usize) -> Option<f32> {
+    let c = &item["container"][ci];
+    let body = item["body"].as_array().and_then(|a| a.iter().find(|b| b["name"] == c["body"]))?;
+    body["shape"].as_array()?.iter().find_map(|s| s["hopper"]["rail_y"].as_f64()).map(|v| v as f32)
+}
+
+pub fn container_handles(item: &Value, ci: usize) -> Vec<Handle> {
+    let c = &item["container"][ci];
+    let body = item["body"].as_array().and_then(|a| a.iter().find(|b| b["name"] == c["body"]));
+    let Some(h) = body.and_then(|b| b["shape"].as_array()).and_then(|a| a.iter().find_map(|s| s["hopper"].as_object())) else { return vec![] };
+    let g = |k: &str| h.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+    let (ry, fz, lz) = (g("rail_y"), g("front_z"), g("lip_z"));
+    let (crown, rise) = (c["crown"].as_f64().unwrap_or(0.0) as f32, c["load_rise"].as_f64().unwrap_or(0.0) as f32);
+    vec![Handle { joint: ci, kind: HKind::Crown, pos: [0.0, ry + crown, lz], label: format!("crown {} m", fmt_num(crown as f64)), ax: None },
+         Handle { joint: ci, kind: HKind::Rise, pos: [0.0, ry + rise, (fz + lz) / 2.0], label: format!("load point {} m", fmt_num(rise as f64)), ax: None }]
+}
 
 /// The grab point on a plane's normal (`Handle::joint` holds the plane's index): drag it to turn the plane square to x, y or z.
 pub fn plane_handles(item: &Value, pi: usize) -> Vec<Handle> {
@@ -227,7 +246,7 @@ pub fn handle_at(hs: &[Handle], cam: &Camera, rect: Rect, pt: Pos2, reach: f32) 
 pub fn draw_handles(p: &egui::Painter, cam: &Camera, rect: Rect, hs: &[Handle], hot: Option<usize>) {
     for (i, h) in hs.iter().enumerate() {
         let Some(s) = cam.project(h.pos, rect) else { continue };
-        let c = match h.kind { HKind::Min => hex(0x6fa8ff), HKind::Max => hex(0xff8a4d), HKind::Axis => hex(0xff9a3c), HKind::Normal => hex(0x4fd1c5) };
+        let c = match h.kind { HKind::Min => hex(0x6fa8ff), HKind::Max => hex(0xff8a4d), HKind::Axis => hex(0xff9a3c), HKind::Normal => hex(0x4fd1c5), HKind::Crown | HKind::Rise => hex(0xffa63c) };
         let r = if hot == Some(i) { 7.0 } else { 5.5 };
         let sq = Rect::from_center_size(s, egui::vec2(r * 2.0, r * 2.0));
         p.rect_filled(sq, 2.0, c);
@@ -705,6 +724,7 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
     pen.xf.set(IDENT);
     if let Some(ji) = sel_ji { if (show.joints || show.rams) && !cx.posed { draw_handles(p, cam, rect, &joint_handles(item, ji), cx.hot_handle); } }
     if let (Some(("plane", pi)), true) = (cx.hl, show.joints && !cx.posed) { draw_handles(p, cam, rect, &plane_handles(item, pi), cx.hot_handle); }
+    if let (Some(("container", ci)), true) = (cx.hl, show.boxes && !cx.posed) { draw_handles(p, cam, rect, &container_handles(item, ci), cx.hot_handle); }
     // tow points
     for (i, r) in item["recovery"].as_array().into_iter().flatten().enumerate().filter(|_| show.tow) {
         pen.xf.set(bm(r["body"].as_str().unwrap_or("")));

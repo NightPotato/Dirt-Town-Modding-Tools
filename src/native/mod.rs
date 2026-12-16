@@ -1449,6 +1449,19 @@ impl App {
     /// One step of dragging a joint handle: a travel limit follows the pointer (degrees round to 1, 5 with Shift; metres to 1 cm, 5 cm), the axis snaps to +-x/y/z.
     fn drag_handle(&mut self, h: &overlays::Handle, p: egui::Pos2, rect: egui::Rect, snap: bool) {
         let mut proj = self.project().clone();
+        if matches!(h.kind, overlays::HKind::Crown | overlays::HKind::Rise) {
+            let ci = h.joint;
+            let base = [h.pos[0], h.pos[1], h.pos[2]];
+            let (o, d) = self.cam.ray(p, rect);
+            let Some(t) = overlays::closest_on_axis(o, d, base, [0.0, 1.0, 0.0]) else { return };
+            let Some(ry) = overlays::container_rail_y(&proj["item"], ci) else { return };
+            let y = base[1] + t;
+            let step = if snap { 0.05f64 } else { 0.01 };
+            let v = (((y - ry) as f64 / step).round() * step).clamp(0.0, 5.0);
+            proj["item"]["container"][ci][if h.kind == overlays::HKind::Crown { "crown" } else { "load_rise" }] = json!(((v * 1000.0).round()) / 1000.0);
+            self.commit(proj);
+            return;
+        }
         if h.kind == overlays::HKind::Normal {
             let Some(at) = overlays::v3(&proj["item"]["plane"][h.joint]["at"]) else { return };
             let Some(a) = overlays::snap_axis(&self.cam, rect, at, p) else { return };
@@ -1472,7 +1485,7 @@ impl App {
         let row = &mut proj["item"]["joint"][h.joint];
         let (Some(at), Some(ax)) = (overlays::v3(&row["at"]), overlays::v3(&row["axis"])) else { return };
         match h.kind {
-            overlays::HKind::Normal => return,
+            overlays::HKind::Normal | overlays::HKind::Crown | overlays::HKind::Rise => return,
             overlays::HKind::Axis => { let Some(a) = overlays::snap_axis(&self.cam, rect, at, p) else { return }; row["axis"] = json!([a[0] as f64, a[1] as f64, a[2] as f64]); }
             overlays::HKind::Min | overlays::HKind::Max => {
                 let min = h.kind == overlays::HKind::Min;
@@ -1628,6 +1641,7 @@ impl App {
         // the selected joint's handles: the two ends of its travel and its axis
         let handles = if (self.show.joints || self.show.rams) && !posed { sel_ji.map(|ji| overlays::joint_handles(&self.project()["item"], ji)).unwrap_or_default() } else { vec![] };
         let handles = if let (Some((t, i)), true) = (hl.as_ref(), self.show.joints && !posed) { if t == "plane" { overlays::plane_handles(&self.project()["item"], *i) } else { handles } } else { handles };
+        let handles = if let (Some((t, i)), true) = (hl.as_ref(), self.show.boxes && !posed) { if t == "container" { overlays::container_handles(&self.project()["item"], *i) } else { handles } } else { handles };
         let hover_h = match ptr { Some(p) if rect.contains(p) && self.gz.is_none() && self.jh.is_none() && self.pick.is_none() => overlays::handle_at(&handles, &self.cam, rect, p, 10.0), _ => None };
         self.hot_handle = self.jh.as_ref().and_then(|h| handles.iter().position(|x| x.kind == h.kind && x.joint == h.joint && x.ax == h.ax)).or(hover_h);
         if hover_h.is_some() { ctx.set_cursor_icon(CursorIcon::Grab); }

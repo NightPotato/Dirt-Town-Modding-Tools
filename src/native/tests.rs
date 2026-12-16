@@ -582,3 +582,14 @@ fn a_planes_normal_has_a_handle_that_stands_on_it() {
     assert!((hs[0].pos[2] - 0.62).abs() < 1e-5 && hs[0].pos[1] == 1.0, "{:?}", hs[0].pos);
     assert!(super::overlays::plane_handles(&json!({"plane": [{"at": [0, 0, 0], "normal": [0, 0, 0]}]}), 0).is_empty());
 }
+
+#[test]
+fn a_hopper_containers_heap_has_two_handles_over_the_rails() {
+    let item = json!({"body": [{"name": "bed", "shape": [{"hopper": {"rail_y": 2.0, "front_z": 2.0, "lip_z": -2.0}}]}], "container": [{"name": "load", "body": "bed", "crown": 1.0, "load_rise": 0.5}]});
+    let hs = super::overlays::container_handles(&item, 0);
+    assert_eq!(hs.len(), 2);
+    assert_eq!((hs[0].kind, hs[0].pos), (super::overlays::HKind::Crown, [0.0, 3.0, -2.0]));
+    assert_eq!((hs[1].kind, hs[1].pos), (super::overlays::HKind::Rise, [0.0, 2.5, 0.0]));
+    assert_eq!(super::overlays::container_rail_y(&item, 0), Some(2.0));
+    assert!(super::overlays::container_handles(&json!({"container": [{"body": "x"}]}), 0).is_empty());
+}
