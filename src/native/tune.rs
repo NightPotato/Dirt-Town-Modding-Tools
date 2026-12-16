@@ -24,20 +24,19 @@ impl App {
         let figs: Vec<String> = p["item"]["tune"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
         if figs.is_empty() { ui.label(RichText::new("No tuning figures. A script reads one as tune.<name>; the game's tuning page shows each between its min and max.").size(11.0).color(DIM)); }
         else {
-            egui::Grid::new("tunegrid").num_columns(5).spacing([8.0, 4.0]).show(ui, |ui| {
-                for h in ["figure", "value", "min", "max", ""] { ui.label(RichText::new(h).size(10.5).color(DIM)); }
-                ui.end_row();
-                for n in &figs {
-                    let reads = texts.iter().any(|t| crate::check::tune_reads(t).contains(n));
-                    ui.label(RichText::new(n).color(if reads { FG } else { DIM })).on_hover_text(if reads { "A script reads this" } else { "No script reads this figure" });
-                    for k in ["value", "min", "max"] {
+            ui.label(RichText::new("each figure: value, lowest, highest").size(10.5).color(DIM));
+            // one figure a block: its name, then value, min and max side by side (a five-column grid was wider than the panel and pushed it aside)
+            for n in &figs {
+                let reads = texts.iter().any(|t| crate::check::tune_reads(t).contains(n));
+                ui.label(RichText::new(n).size(11.5).color(if reads { FG } else { DIM })).on_hover_text(if reads { "A script reads this" } else { "No script reads this figure" });
+                ui.horizontal(|ui| {
+                    for (k, tip) in [("value", "value"), ("min", "lowest the tuning page allows"), ("max", "highest the tuning page allows")] {
                         let mut v = p["item"]["tune"][n.as_str()][k].as_f64().unwrap_or(0.0);
-                        if ui.add(egui::DragValue::new(&mut v).speed(0.01).max_decimals(4)).changed() { p["item"]["tune"][n.as_str()][k] = json!(v); changed = true; }
+                        if ui.add(egui::DragValue::new(&mut v).speed(0.01).max_decimals(4)).on_hover_text(tip).changed() { p["item"]["tune"][n.as_str()][k] = json!(v); changed = true; }
                     }
                     if ui.small_button("✕").on_hover_text("Remove this figure").clicked() { remove = Some(n.clone()); }
-                    ui.end_row();
-                }
-            });
+                });
+            }
         }
         if let Some(n) = remove { if let Some(m) = p["item"]["tune"].as_object_mut() { m.remove(&n); if m.is_empty() { p["item"].as_object_mut().map(|i| i.remove("tune")); } } changed = true; }
         ui.add_space(4.0);

@@ -83,3 +83,11 @@ pub fn section_bar(ui: &mut egui::Ui, title: &str) {
 pub fn button_row(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 28.0), egui::Layout::right_to_left(egui::Align::Center), add);
 }
+
+/// A label that wraps anywhere, for paths and ids with no spaces (the usual wrap only breaks at spaces, so a long path pushed its panel wider).
+pub fn wrap_any(ui: &mut egui::Ui, text: &str, size: f32, color: Color32) -> egui::Response {
+    let mut job = egui::text::LayoutJob::single_section(text.to_string(), egui::TextFormat { font_id: egui::FontId::proportional(size), color, ..Default::default() });
+    job.wrap.break_anywhere = true;
+    job.wrap.max_width = ui.available_width();
+    ui.add(egui::Label::new(job).wrap_mode(egui::TextWrapMode::Wrap))
+}

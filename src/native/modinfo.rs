@@ -109,14 +109,14 @@ impl App {
             });
             for (i, it) in items.iter().enumerate() {
                 let on = i == active;
-                let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), Sense::click());
+                let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 38.0), Sense::click());
                 if on { ui.painter().rect_filled(r, 4.0, BG4); } else if resp.hovered() { ui.painter().rect_filled(r, 4.0, BG3); }
                 ui.painter().circle_filled(egui::pos2(r.left() + 10.0, r.center().y), 3.5, if on { ACC } else { DIM });
                 let nm = it["name"].as_str().filter(|s| !s.is_empty()).or(it["id"].as_str()).unwrap_or("item");
-                ui.painter().text(egui::pos2(r.left() + 22.0, r.center().y), egui::Align2::LEFT_CENTER, nm, egui::FontId::proportional(12.5), if on { egui::Color32::WHITE } else { FG });
+                let clip = ui.painter().with_clip_rect(egui::Rect::from_min_max(r.min, egui::pos2(r.right() - 30.0, r.bottom())));
+                clip.text(egui::pos2(r.left() + 22.0, r.top() + 12.0), egui::Align2::LEFT_CENTER, nm, egui::FontId::proportional(12.5), if on { egui::Color32::WHITE } else { FG });
                 let kind = match it["kind"].as_str() { Some("blend") => "blend", Some("mesh") => "mod", _ => "empty" };
-                let rx = if items.len() > 1 { r.right() - 30.0 } else { r.right() - 8.0 };
-                ui.painter().text(egui::pos2(rx, r.center().y), egui::Align2::RIGHT_CENTER, format!("{}  {}", it["id"].as_str().unwrap_or(""), kind), egui::FontId::proportional(10.5), DIM);
+                clip.text(egui::pos2(r.left() + 22.0, r.top() + 27.0), egui::Align2::LEFT_CENTER, format!("{}  ·  {}", it["id"].as_str().unwrap_or(""), kind), egui::FontId::proportional(10.5), DIM);
                 if items.len() > 1 {
                     let x = egui::Rect::from_center_size(egui::pos2(r.right() - 14.0, r.center().y), egui::vec2(18.0, 18.0));
                     let xr = ui.interact(x, ui.id().with(("rmitem", i)), Sense::click());
@@ -147,8 +147,8 @@ impl App {
                 "none" => { ui.label(RichText::new("This item has no model yet. Open one with File > Open (a .blend or a built mod), or add this item from a Blender file.").size(11.5).color(DIM)); }
                 kind => {
                     ui.label(RichText::new(if kind == "blend" { "Blender file" } else { "Mod folder (mesh)" }).size(12.0));
-                    ui.label(RichText::new(src["path"].as_str().unwrap_or("")).size(10.5).color(DIM));
-                    for n in &self.notes { ui.label(RichText::new(n).size(11.0).color(WARN)); }
+                    wrap_any(ui, src["path"].as_str().unwrap_or(""), 10.5, DIM);
+                    for n in &self.notes { wrap_any(ui, n, 11.0, WARN); }
                     if kind == "blend" {
                         ui.add_space(4.0);
                         ui.label(RichText::new("Front faces").size(11.5).color(DIM));
