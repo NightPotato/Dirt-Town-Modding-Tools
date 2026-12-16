@@ -49,9 +49,20 @@ Look: `src/native/theme.rs` holds the tokens of `web/app.css`; Inter is embedded
 - A ram's joint (and a steering row's or roll spring's) is picked from a list of the item's joints, gimbal axes included.
 - **Paint tab** (`paint.rs`): the model's paint areas (name, colour picker, how many materials use each) and its materials; a colour change recolours the model in the view at once (`Scene::recolor` rewrites only the triangles of the changed materials). For a .blend source it also edits each material's slot and area, the vertex-colour mode, and adds, renames and removes areas (not exercised against a real .blend here: Blender is needed).
 - Form rows and overlays are linked: opening a row draws its overlay white, clicking an overlay opens its row (scrolled into view).
+- **Outliner** (`outliner.rs`): Bodies (each with its joints, box shapes and the parts that ride it), "Left out of the model" (a .blend's unassigned objects) and Units. Ctrl-click or Shift-drag (marquee) picks several parts; drag them onto a body, or right-click: move to a body, leave out, select similar, hide, new body or item from them. New body (fitted box, pivot at the end nearest the parent, parts bound), delete body (takes its joints and rams). For a `.blend` a body gets its model part made on first use; `pose::bind_of_project` is the one rule for which body a part rides.
+- **Properties for parts**: the picked parts, "ride a body", a .blend's model part (assign or leave out), new body from them, frame.
+- **Mod Info** (`modinfo.rs`): mod id/name/author/version, game build (stable or staging2), the items (switch, remove, add: blank, from selected parts, an attachment, a .blend, a built mod), item name and id, the model table, the model source (a .blend's forward axis, scale and shift, Re-read, Auto-setup with the template picker), moved ram pins, scripts and tuning. The conversion report of a format-1 mod. File > New vehicle / Open a built mod ask for the game build first; Project library; several projects open as tabs (close asks when there are unsaved changes).
+- **Updates** (`updates.rs`): checked at start-up and from File > Check for updates; the release notes, skip, update now (download checked against the SHA-256), restart. An AppImage updates itself from the `.AppImage` asset.
+- **Driver rigging** (`driver.rs`, Tools menu): detect the figure's hands and feet from the model's `<part>_grip` / `<part>_pad` marks, a report of missing marks, the `driver` table beside it.
+- **Shapes in the view** (`shapes.rs`): with a body selected, click a box's edge (or its row in the outliner); Move arrows, Size handles on each face (the opposite face stays), Rotate rings. Colour modes (painted, original, by body), parts left out of the model hidden (View menu), View panel toggles and Reset layout.
+- **Pose** also lays the rig's cylinder rockers, bucket rocker and link, dog-bone loader linkage, rams and driveshafts (`pose::rig_mats`), gimbal axes have end-of-travel handles.
+- Scripts window: line numbers, Find (Enter for the next match, the match is highlighted), auto-indent after Enter. Audio: + loop and + start, loops removable, files dropped on the window open (a .blend, .dtproj, .zip, mod folder) or join the mod (.wav).
 
 ## Not done
-See the "Native Porting" section of `todo.md` for the current list (new vehicle from .blend and part assignment, bodies and items in the outliner, Driver rigging, project library and tabs, updater UI, rotate and size gizmos, marquee select, release packaging).
+- Live gamepad or joystick capture in the Controls window (egui has no gamepad input; a crate such as `gilrs` would add a libudev build dependency), a lone modifier key is typed instead.
+- The Windows build has been cross-compiled (`nix build .#windows-native`) but never run on Windows; everything has been tested on a virtual X display, not on the real Wayland desktop.
+- Paint's .blend path is untested with a real Blender (opening a .blend and auto-setup were).
+- Release: the workflow (`.github/workflows/release.yml`) and `scripts/make-appimage.sh` are written but have not run on GitHub.
 
 ## Notes
 - Edits to files in this checkout from a background session need `.claude/settings.json` `worktree.bgIsolation = none`.
