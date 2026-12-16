@@ -245,9 +245,28 @@ fn look(objs: &[Obj], m: &mut [Mat], i: usize, p: V3, dir_: V3, rest_dir: Option
     m[i] = mat_mul(&mat_mul(&translation(p), &r), &translation(mul(o.origin, -1.0)));
 }
 
-/// The parts of the rig that follow the bodies, laid from the pose: an excavator's bucket rocker turns until its link keeps its length (`rocker_link`),
-/// and every `pinned_ram` has its barrel at one pin and its rod at the other, both looking at the other's pin. `m` holds each part's matrix from its body
-/// on the way in and the finished matrices on the way out. `axes` are the model's own x, y, z in the item's frame.
+/// The first root of `f` nearest zero in [lo, hi) scanned by `step`; the point nearest a root when there is none (a link out of reach holds its closest angle).
+fn root(f: &dyn Fn(f32) -> f32, lo: f32, hi: f32, step: f32) -> Option<f32> {
+    let (mut best, mut near): (Option<f32>, Option<(f32, f32)>) = (None, None);
+    let mut x = lo;
+    while x < hi {
+        let (u, w) = (f(x), f(x + step));
+        if near.map_or(true, |n| u.abs() < n.1) { near = Some((x, u.abs())); }
+        if u == 0.0 || u * w < 0.0 {
+            let (mut l, mut h) = (x, x + step);
+            for _ in 0..40 { let mid = (l + h) / 2.0; if f(l) * f(mid) <= 0.0 { h = mid; } else { l = mid; } }
+            let v = (l + h) / 2.0;
+            if best.map_or(true, |b| v.abs() < b.abs()) { best = Some(v); }
+        }
+        x += step;
+    }
+    best.or(near.map(|n| n.0))
+}
+
+/// The parts of the rig that follow the bodies, laid from the pose: a cylinder's rocker turns until its link keeps its length, an excavator's bucket rocker
+/// and link are solved in the rocker's plane, a loader's dog-bone linkage is solved in the arm's plane, and every `pinned_ram` and `driveshaft` has its two
+/// halves at their pins, each looking at the other's. `m` holds each part's matrix from its body on the way in and the finished matrices on the way out.
+/// `axes` are the model's own x, y, z in the item's frame.
 pub fn rig_mats(proj: &Value, rig: &Value, objs: &[Obj], bodies: &HashMap<String, Mat>, m: &mut Vec<Mat>, axes: [V3; 3]) {
     let item = &proj["item"];
     let idx = |n: &str| objs.iter().position(|o| o.name == n);
@@ -259,7 +278,90 @@ pub fn rig_mats(proj: &Value, rig: &Value, objs: &[Obj], bodies: &HashMap<String
         }).collect()
     };
     let up_y = [0.0, 1.0, 0.0];
-    let body_mat = |i: usize| bind_of_project(proj, objs, i).and_then(|b| bodies.get(&b).copied()).unwrap_or(IDENT);
+    let body_of = |i: usize| bind_of_project(proj, objs, i);
+    let body_mat = |i: usize| body_of(i).and_then(|b| bodies.get(&b).copied()).unwrap_or(IDENT);
+    let mut done_rockers: std::collections::HashSet<usize> = std::collections::HashSet::new();
+    // ---- a cylinder between two bodies holds its rest length: the intermediate part (a rocker) turns about the hinge of the body the cylinder ends on
+    for r in rig["cylinder"].as_array().into_iter().flatten() {
+        let (Some(pi), Some(qi)) = (r["base"].as_str().and_then(&idx), r["end"].as_str().and_then(&idx)) else { continue };
+        let (Some(bp), Some(bq)) = (body_of(pi), body_of(qi)) else { continue };
+        if bp == bq { continue; }
+        let body_part = |b: &str| item["body"].as_array().and_then(|a| a.iter().find(|x| x["name"] == b)).and_then(|x| x["part"].as_str().map(String::from));
+        // the intermediate part: an ancestor of the base that is not the body's own part
+        let mut a = objs[pi].parent.clone();
+        let mut ai: Option<usize> = None;
+        for _ in 0..64 {
+            let Some(name) = a else { break };
+            if Some(name.clone()) == body_part(&bp) { break; }
+            let Some(i) = idx(&name) else { break };
+            if body_of(i).as_deref() == Some(bp.as_str()) { ai = Some(i); break; }
+            a = objs[i].parent.clone();
+        }
+        let Some(ai) = ai else { continue };
+        if !done_rockers.insert(ai) { continue; }
+        let Some(j) = item["joint"].as_array().and_then(|a| a.iter().find(|x| x["child"] == bq.as_str() && x["kind"] == "hinge" && x["axis"].is_array())) else { continue };
+        let Some(axis) = v3(&j["axis"]) else { continue };
+        let axis = norm(axis);
+        let (mp, c, p0) = (bodies.get(&bp).copied().unwrap_or(IDENT), objs[ai].origin, objs[pi].origin);
+        let q0 = objs[qi].origin;
+        let qw = point(&bodies.get(&bq).copied().unwrap_or(IDENT), q0);
+        let l0 = { let d = sub(p0, q0); dot(d, d).sqrt() };
+        let qb = point(&inverse_rigid(&mp), qw);
+        let at = |deg: f32| add(rot_vec(sub(p0, c), axis, deg.to_radians()), c);
+        let f = |deg: f32| { let d = sub(at(deg), qb); dot(d, d).sqrt() - l0 };
+        let f0 = |deg: f32| { let d = sub(at(deg), q0); dot(d, d).sqrt() - l0 };
+        let dir0 = { let s = f0(0.25) - f0(-0.25); if s > 0.0 { 1.0f32 } else if s < 0.0 { -1.0 } else { 1.0 } };
+        // the link closes in two ways (the rocker's mirror image): the branch where the length crosses the same way it does at rest, the root nearest 0
+        let g = |deg: f32| f(deg);
+        let mut best: Option<f32> = None;
+        let mut near: Option<(f32, f32)> = None;
+        let mut x = -180.0f32;
+        while x < 180.0 {
+            let (u, w) = (g(x), g(x + 0.25));
+            if near.map_or(true, |n| u.abs() < n.1) { near = Some((x, u.abs())); }
+            if u == 0.0 || u * w < 0.0 {
+                let s = if w - u > 0.0 { 1.0 } else if w - u < 0.0 { -1.0 } else { dir0 };
+                if s == dir0 {
+                    let (mut l, mut h) = (x, x + 0.25);
+                    for _ in 0..40 { let mid = (l + h) / 2.0; if g(l) * g(mid) <= 0.0 { h = mid; } else { l = mid; } }
+                    let v = (l + h) / 2.0;
+                    if best.map_or(true, |b| v.abs() < b.abs()) { best = Some(v); }
+                }
+            }
+            x += 0.25;
+        }
+        let Some(best) = best.or(near.map(|n| n.0)) else { continue };
+        let mat = mat_mul(&mp, &rotate_about(axis, best, c));
+        for k in under(&objs[ai].name) { m[k] = mat; }
+    }
+    // ---- a loader's dog-bone linkage: the bucket's lug holds one pin of the floating bone, the guide link keeps its length, then the crank turns until the long link does
+    for r in rig["tp_linkage"].as_array().into_iter().flatten() {
+        let name = |k: &str| r[k].as_str().and_then(&idx);
+        let (Some(arm), Some(lugi), Some(dog), Some(dlug), Some(dfront), Some(crank), Some(link), Some(guide)) = (name("arm"), name("lug"), name("dogbone"), name("dog_lug"), name("dog_front"), name("crank"), name("link"), name("guide")) else { continue };
+        let Some(arm_body) = body_of(arm) else { continue };
+        let ma = bodies.get(&arm_body).copied().unwrap_or(IDENT);
+        let inv = inverse_rigid(&ma);
+        let lug = point(&m[lugi], objs[lugi].origin);
+        let yz = |i: usize| (objs[i].origin[1], objs[i].origin[2]);
+        let rot2 = |p: (f32, f32), c: (f32, f32), deg: f32| { let t = deg.to_radians(); let (dy, dz) = (p.0 - c.0, p.1 - c.1); (c.0 + dy * t.cos() - dz * t.sin(), c.1 + dy * t.sin() + dz * t.cos()) };
+        let dist2 = |p: (f32, f32), q: (f32, f32)| ((p.0 - q.0).powi(2) + (p.1 - q.1).powi(2)).sqrt();
+        let lb = point(&inv, lug);
+        let lq = (lb[1], lb[2]);
+        let (d0, f0, l0p, gp, k0, cc) = (yz(dog), yz(dfront), yz(dlug), yz(guide), yz(link), yz(crank));
+        let place = |p: (f32, f32), th: f32| { let q = rot2(p, l0p, th); (q.0 + lq.0 - l0p.0, q.1 + lq.1 - l0p.1) };
+        let th = root(&|t| dist2(place(f0, t), gp) - dist2(f0, gp), -180.0, 180.0, 0.25).unwrap_or(0.0);
+        let dn = place(d0, th);
+        let thc = root(&|t| dist2(rot2(k0, cc, t), dn) - dist2(k0, d0), -180.0, 180.0, 0.25).unwrap_or(0.0);
+        let x = [1.0, 0.0, 0.0];
+        let mdog = mat_mul(&mat_mul(&ma, &translation([0.0, lq.0 - l0p.0, lq.1 - l0p.1])), &rotate_about(x, th, [0.0, l0p.0, l0p.1]));
+        for k in under(&objs[dog].name) { m[k] = mdog; }
+        let mcr = mat_mul(&ma, &rotate_about(x, thc, [0.0, cc.0, cc.1]));
+        for k in under(&objs[crank].name) { m[k] = mcr; }
+        let w3 = |p: (f32, f32)| point(&ma, [0.0, p.0, p.1]);
+        let kn = rot2(k0, cc, thc);
+        look(objs, m, link, w3(kn), sub(w3(dn), w3(kn)), None, up_y, up_y);
+        look(objs, m, guide, w3(gp), sub(w3(place(f0, th)), w3(gp)), None, up_y, up_y);
+    }
     for r in rig["rocker_link"].as_array().into_iter().flatten() {
         let (Some(ri), Some(ci), Some(li)) = (r["rocker"].as_str().and_then(&idx), r["carrier"].as_str().and_then(&idx), r["link"].as_str().and_then(&idx)) else { continue };
         let (Some(pi), Some(lug), Some(len)) = (objs[ri].parent.as_deref().and_then(&idx), v3(&r["lug"].as_array().map(|a| { let mut v = a.clone(); v.push(Value::from(0.0)); Value::Array(v) }).unwrap_or(Value::Null)), r["length"].as_f64()) else { continue };
@@ -289,9 +391,12 @@ pub fn rig_mats(proj: &Value, rig: &Value, objs: &[Obj], bodies: &HashMap<String
         let fp = at(best);
         look(objs, m, li, fp, sub(l, fp), Some(sub(lug0, lo)), ax_w, axes[0]);
     }
-    for r in rig["pinned_ram"].as_array().into_iter().flatten() {
-        let (Some(a), Some(b)) = (r["barrel"].as_str().and_then(&idx), r["rod"].as_str().and_then(&idx)) else { continue };
-        let across = r["across"].as_str().and_then(|s| ["x", "y", "z"].iter().position(|k| *k == s));
+    // ---- the two halves of a ram or a driveshaft, each at its own pin looking at the other's
+    let mut pairs: Vec<(Value, String, String, Option<usize>)> = vec![];
+    for r in rig["pinned_ram"].as_array().into_iter().flatten() { pairs.push((r.clone(), r["barrel"].as_str().unwrap_or("").into(), r["rod"].as_str().unwrap_or("").into(), r["across"].as_str().and_then(|s| ["x", "y", "z"].iter().position(|k| *k == s)))); }
+    for r in rig["driveshaft"].as_array().into_iter().flatten() { pairs.push((r.clone(), r["tube"].as_str().unwrap_or("").into(), r["slip"].as_str().unwrap_or("").into(), None)); }
+    for (r, an, bn, across) in pairs {
+        let (Some(a), Some(b)) = (idx(&an), idx(&bn)) else { continue };
         // the frame the ram's up is read in: a named frame's body, else the world
         let frame_up = |rest: bool| -> V3 {
             let ax = match r["up"].as_str() { Some("x") => [1.0, 0.0, 0.0], Some("z") => [0.0, 0.0, 1.0], _ => up_y };
@@ -347,6 +452,36 @@ mod rig_tests {
         let bodies0: HashMap<String, Mat> = [("a".to_string(), IDENT), ("b".to_string(), IDENT)].into();
         rig_mats(&json!({"item": item}), &rig, &objs, &bodies0, &mut rest, [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
         assert!(rest.iter().all(|x| x.iter().zip(IDENT.iter()).all(|(a, b)| (a - b).abs() < 1e-4)), "{:?}", rest);
+    }
+
+    #[test]
+    fn a_driveshaft_is_laid_between_its_two_pins_like_a_ram() {
+        let item = json!({"body": [{"name": "a", "part": "pa"}, {"name": "b", "part": "pb"}]});
+        let rig = json!({"driveshaft": [{"tube": "tube", "slip": "slip"}]});
+        let objs = vec![obj("pa", None, [0.0; 3], [0.0, 0.0, 1.0]), obj("pb", None, [0.0, 0.0, 1.0], [0.0, 0.0, 1.0]),
+                        obj("tube", Some("pa"), [0.0; 3], [0.0, 0.0, 1.0]), obj("slip", Some("pb"), [0.0, 0.0, 1.0], [0.0, 0.0, -1.0])];
+        let bodies: HashMap<String, Mat> = [("a".to_string(), IDENT), ("b".to_string(), translation([1.0, 0.0, 0.0]))].into();
+        let mut m = vec![IDENT, translation([1.0, 0.0, 0.0]), IDENT, translation([1.0, 0.0, 0.0])];
+        rig_mats(&json!({"item": item}), &rig, &objs, &bodies, &mut m, [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
+        let a = dir(&m[2], [0.0, 0.0, 1.0]);
+        assert!((a[0] - 0.7071).abs() < 1e-3 && (a[2] - 0.7071).abs() < 1e-3, "the tube looks at the slip's pin: {:?}", a);
+    }
+
+    #[test]
+    fn a_loaders_dog_bone_linkage_stays_put_at_rest() {
+        // all points in the arm's y-z plane; the lug stands where the dog-bone's lug pin is, so nothing has to move
+        let item = json!({"body": [{"name": "arm", "part": "arm"}]});
+        let rig = json!({"tp_linkage": [{"arm": "arm", "lug": "lug", "dogbone": "dog", "dog_lug": "dlug", "dog_front": "dfront", "crank": "crank", "link": "link", "guide": "guide"}]});
+        let objs = vec![obj("arm", None, [0.0; 3], [0.0, 0.0, 1.0]), obj("lug", Some("arm"), [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]), obj("dog", Some("arm"), [0.0, 2.0, 1.0], [0.0, 0.0, 1.0]),
+                        obj("dlug", Some("arm"), [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]), obj("dfront", Some("arm"), [0.0, 1.0, 2.0], [0.0, 0.0, 1.0]), obj("crank", Some("arm"), [0.0, 0.0, 3.0], [0.0, 0.0, 1.0]),
+                        obj("link", Some("arm"), [0.0, 1.0, 3.0], [0.0, 0.0, 1.0]), obj("guide", Some("arm"), [0.0, 3.0, 3.0], [0.0, 0.0, 1.0])];
+        let bodies: HashMap<String, Mat> = [("arm".to_string(), IDENT)].into();
+        let mut m = vec![IDENT; objs.len()];
+        rig_mats(&json!({"item": item}), &rig, &objs, &bodies, &mut m, [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
+        let dog = point(&m[2], objs[2].origin);
+        assert!((dog[1] - 2.0).abs() < 1e-3 && (dog[2] - 1.0).abs() < 1e-3, "the dog-bone has not moved: {:?}", dog);
+        let crank = point(&m[5], objs[5].origin);
+        assert!((crank[1]).abs() < 1e-3 && (crank[2] - 3.0).abs() < 1e-3, "{:?}", crank);
     }
 
     #[test]

@@ -1273,7 +1273,7 @@ impl App {
         { let p = self.project(); let ex: HashSet<usize> = if p["source"]["kind"] == "blend" && !self.show_left_out { (0..self.scene.objects.len()).filter(|&i| outliner::assign_of(p, &self.scene.objects[i].name).1).collect() } else { HashSet::new() }; if ex != self.scene.excluded { self.scene.excluded = ex; } }
         let posed = pose::is_posed(&self.pose);
         // the rig's rockers and rams are laid from the bodies at rest too: their parts are modelled off to one side and belong between their pins
-        let rigged = ["rocker_link", "pinned_ram"].iter().any(|k| self.state["rig"][*k].as_array().map_or(false, |a| !a.is_empty()));
+        let rigged = ["rocker_link", "pinned_ram", "cylinder", "tp_linkage", "driveshaft"].iter().any(|k| self.state["rig"][*k].as_array().map_or(false, |a| !a.is_empty()));
         let lay = posed || rigged;
         let (body_m, obj_m, posed_objs): (HashMap<String, pose::Mat>, Vec<pose::Mat>, Vec<viewport::Obj>) = if lay {
             let item = &self.project()["item"];
