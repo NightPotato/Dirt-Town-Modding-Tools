@@ -49,8 +49,8 @@ impl Settings {
 
 /// The window layout kept between runs (its own file, so saving it never touches the user's settings): which panels are open and how big they are.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
-pub struct Layout { pub left: bool, pub right: bool, pub dock: bool, pub right_w: f32, pub left_w: f32, pub dock_h: f32 }
-impl Default for Layout { fn default() -> Self { Layout { left: true, right: true, dock: true, right_w: 0.0, left_w: 0.0, dock_h: 0.0 } } }
+pub struct Layout { pub left: bool, pub right: bool, pub dock: bool, pub right_w: f32, pub left_w: f32, pub dock_h: f32, #[serde(default)] pub dock_tools: bool }
+impl Default for Layout { fn default() -> Self { Layout { left: true, right: true, dock: true, right_w: 0.0, left_w: 0.0, dock_h: 0.0, dock_tools: false } } }
 impl Layout {
     fn file() -> PathBuf { file().with_file_name("layout.json") }
     pub fn load() -> Layout { std::fs::read(Layout::file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default() }

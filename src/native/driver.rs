@@ -95,7 +95,7 @@ impl App {
         let item = proj["item"].clone();
         let mut do_create: Option<bool> = None; // Some(true): detect, Some(false): empty
         let (mut detect_again, mut remove) = (false, false);
-        egui::Window::new("Driver rigging").id(egui::Id::new("driver-win")).open(&mut open).collapsible(false).resizable(true).default_pos([300.0, 90.0]).default_size([560.0, 560.0]).show(ctx, |ui| {
+        super::tool_win(egui::Window::new("Driver rigging").id(egui::Id::new("driver-win")).open(&mut open).collapsible(false).resizable(true).default_pos([300.0, 90.0]).default_size([560.0, 560.0]), self.dock_tools.then_some(self.view_rect).flatten()).show(ctx, |ui| {
             if item.is_null() || proj["source"]["kind"] == "none" { ui.label(RichText::new("Open a model first.").color(DIM)); return; }
             if !item["model"].is_object() { ui.label(RichText::new("A driver is drawn from the model: this item has no [model], so there is nothing to rig.").color(DIM)); return; }
             if item["seat"].as_array().map_or(true, |a| a.is_empty()) { ui.label(RichText::new("The driver sits in the seat: add a seat first (Drive tab).").color(DIM)); return; }

@@ -96,6 +96,9 @@ struct App {
     shape_mode: usize,
     /// Index into `PICK_MODES`.
     pick_mode: usize,
+    /// Tool windows sit in the 3D view's slot (Tools menu), and where that slot was last drawn.
+    dock_tools: bool,
+    view_rect: Option<egui::Rect>,
     shape_drag: Option<shapes::Drag>,
     /// Shapes picked (Ctrl+click) along with the main one, and where each stood when a drag began.
     shape_extra: Vec<(usize, usize)>,
@@ -192,6 +195,11 @@ fn mode_takes_marker(mode: usize, table: &str) -> bool {
     }
 }
 
+/// A tool window (Scripts, Controls, Driver rigging) docked: pinned over the 3D view's own slot, not movable or resizable. `None` leaves it floating.
+fn tool_win(w: egui::Window<'_>, docked: Option<egui::Rect>) -> egui::Window<'_> {
+    match docked { Some(r) => w.fixed_rect(r).movable(false).resizable(false), None => w }
+}
+
 const RIGHT_TABS: [&str; 3] = ["Properties", "Mod Info", "Export"];
 
 impl App {
@@ -203,7 +211,7 @@ impl App {
         let st = Arc::new(Mutex::new(crate::new_state()));
         let state = call(&st, Method::Get, "/api/state", &Value::Null).unwrap_or(Value::Null);
         let lay = crate::settings::Layout::load();
-        App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, msel: Default::default(), notes: vec![], pads: pads::Pads::new(), pads_key: None, script_find: String::new(), script_hit: None, color_mode: 0, last_color_mode: 0, shape_sel: None, shape_mode: 0, shape_drag: None, pick_mode: 0, shape_extra: vec![], shape_extra0: vec![], marquee: None, driver_open: false, driver_notes: vec![], upd: updates::State::default(), pending_version: String::new(), show_left: lay.left, show_right: lay.right, show_left_out: false, auto_dlg: None, conv_open: false, new_item: None, confirm: None, open_mode: dialogs::OpenMode::Normal, doc_dirty: HashMap::new(), new_vehicle: None, library_open: false, out_open: HashSet::new(), out_closed: HashSet::new(), out_init: String::new(), out_reveal: None, new_body: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: lay.dock,
+        App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, msel: Default::default(), notes: vec![], pads: pads::Pads::new(), pads_key: None, script_find: String::new(), script_hit: None, color_mode: 0, last_color_mode: 0, shape_sel: None, shape_mode: 0, shape_drag: None, dock_tools: lay.dock_tools, view_rect: None, pick_mode: 0, shape_extra: vec![], shape_extra0: vec![], marquee: None, driver_open: false, driver_notes: vec![], upd: updates::State::default(), pending_version: String::new(), show_left: lay.left, show_right: lay.right, show_left_out: false, auto_dlg: None, conv_open: false, new_item: None, confirm: None, open_mode: dialogs::OpenMode::Normal, doc_dirty: HashMap::new(), new_vehicle: None, library_open: false, out_open: HashSet::new(), out_closed: HashSet::new(), out_init: String::new(), out_reveal: None, new_body: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: lay.dock,
               dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), sim_on: false, sim_state: Default::default(), aud: audio::State::new(), ctl_open: false, ctl_cap: None, ctl_auto: true, scripts_open: false, script_cur: None, script_disk: HashMap::new(), stat_closed: Default::default(), sound_cache: None, posed_mats: vec![], right_w: lay.right_w, left_w: lay.left_w, dock_h: lay.dock_h, layout_saved: lay, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
     }
 
@@ -715,12 +723,14 @@ impl App {
             if ui.button("Scripts…").on_hover_text("Edit the item's step, render and cab scripts").clicked() { ui.close(); self.scripts_open = true; }
             if ui.button("Controls…").on_hover_text("Set the keys, gamepad and joystick inputs of each control").clicked() { ui.close(); self.ctl_open = true; }
             if ui.button("Driver rigging…").on_hover_text("Where the driver's hands and feet go: hands, feet, wheel").clicked() { ui.close(); self.driver_open = true; }
+            ui.separator();
+            ui.checkbox(&mut self.dock_tools, "Dock tools in the view").on_hover_text("Open these windows in the 3D view's slot instead of floating over it");
         });
     }
 
     /// Keep the panel layout between runs: written when it changed and no mouse button is held (a drag is one write at its end).
     fn save_layout(&mut self, ctx: &egui::Context) {
-        let now = crate::settings::Layout { left: self.show_left, right: self.show_right, dock: self.dock_open, right_w: self.right_w, left_w: self.left_w, dock_h: self.dock_h };
+        let now = crate::settings::Layout { left: self.show_left, right: self.show_right, dock: self.dock_open, right_w: self.right_w, left_w: self.left_w, dock_h: self.dock_h, dock_tools: self.dock_tools };
         if now != self.layout_saved && !ctx.input(|i| i.pointer.any_down()) { now.save(); self.layout_saved = now; }
     }
 
@@ -984,7 +994,7 @@ impl App {
             }
             _ => self.pads_key = None,
         }
-        egui::Window::new("Controls").id(egui::Id::new("controls-win")).open(&mut open).default_size([900.0, 520.0]).show(ctx, |ui| {
+        tool_win(egui::Window::new("Controls").id(egui::Id::new("controls-win")).open(&mut open).default_size([900.0, 520.0]), self.dock_tools.then_some(self.view_rect).flatten()).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.menu_button("+ New control", |ui| { for (k, l) in controls::KINDS { if ui.button(l).clicked() { add = Some(k); ui.close(); } } });
                 ui.checkbox(&mut self.ctl_auto, "keep prompting for the next input");
@@ -1123,7 +1133,7 @@ impl App {
         let tune_names: Vec<String> = self.project()["item"]["tune"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
         let win_key = egui::Id::new("scripts-win-bottom");
         let last_bottom: Option<f32> = ctx.data(|d| d.get_temp(win_key));
-        let win = egui::Window::new("Scripts").id(egui::Id::new("scripts-win")).open(&mut open).default_size([760.0, 520.0]).show(ctx, |ui| {
+        let win = tool_win(egui::Window::new("Scripts").id(egui::Id::new("scripts-win")).open(&mut open).default_size([760.0, 520.0]), self.dock_tools.then_some(self.view_rect).flatten()).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 for (k, f) in &slots { if ui.selectable_label(cur.as_deref() == Some(k.as_str()), format!("{}  ·  {}", k, f)).clicked() { pick = Some(k.clone()); } }
                 for k in scripts::KEYS.iter().filter(|k| !slots.iter().any(|s| s.0 == **k)) { if ui.add(egui::Button::new(format!("+ {}", k)).small()).on_hover_text("Start a script for this with a template").clicked() { add = Some(*k); } }
@@ -1706,6 +1716,7 @@ impl App {
     }
 
     fn viewport(&mut self, ui: &mut egui::Ui, rect: egui::Rect, resp: &egui::Response) {
+        self.view_rect = Some(rect);
         let painter = ui.painter_at(rect);
         self.view_aspect = rect.width() / rect.height().max(1.0);
         // the pose: where each body stands, each part's matrix, and the parts' origins as posed (the ram pins follow them)
