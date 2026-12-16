@@ -155,7 +155,7 @@ impl App {
     fn reload_scene(&mut self, frame: bool) {
         self.gen += 1;
         let (scene, geom) = { let s = self.st.lock().unwrap(); (s.scene.clone(), s.geom.clone()) };
-        let xf = viewport::Xf::from_item(&self.project()["item"]);
+        let xf = viewport::Xf::for_scene(&scene, self.project());
         self.scene = Scene::build_xf(&scene, &geom, self.gen, xf);
         self.sel = None;
         self.prop_row = None;

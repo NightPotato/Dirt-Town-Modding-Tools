@@ -101,6 +101,20 @@ impl Xf {
         let off = match m["offset"].as_array() { Some(a) if a.len() == 3 => [0, 1, 2].map(|i| a[i].as_f64().unwrap_or(0.0) as f32), _ => [0.0; 3] };
         if ax == [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]] && off == [0.0; 3] { None } else { Some(Xf { ax, off }) }
     }
+    /// The transform a scene needs to stand in the item's frame: the Blender-to-game step first when the scene came from a .blend (its forward axis, scale and
+    /// shift), then `[model] axes/offset`.
+    pub fn for_scene(scene: &Value, project: &Value) -> Option<Xf> {
+        let item = Self::from_item(&project["item"]);
+        if scene["frame"] != "blender" { return item; }
+        let src = &project["source"];
+        let k = src["scale"].as_f64().filter(|k| *k != 0.0).unwrap_or(1.0) as f32;
+        let sh = match src["shift"].as_array() { Some(a) if a.len() == 3 => [0, 1, 2].map(|i| a[i].as_f64().unwrap_or(0.0) as f32), _ => [0.0; 3] };
+        let (fx, fy) = match src["forward"].as_str().unwrap_or("NEG_Y") { "POS_Y" => (0.0f32, 1.0f32), "NEG_X" => (-1.0, 0.0), "POS_X" => (1.0, 0.0), _ => (0.0, -1.0) };
+        let (lx, ly) = (-fy, fx);
+        // game x = (x lx + y ly) k, game y = z k, game z = (x fx + y fy) k, then the shift
+        let blend = Xf { ax: [[lx * k, 0.0, fx * k], [ly * k, 0.0, fy * k], [0.0, k, 0.0]], off: sh };
+        Some(match item { None => blend, Some(t) => Xf { ax: [t.lin(blend.ax[0]), t.lin(blend.ax[1]), t.lin(blend.ax[2])], off: t.point(sh) } })
+    }
     pub fn lin(&self, p: V3) -> V3 { [0, 1, 2].map(|c| p[0] * self.ax[0][c] + p[1] * self.ax[1][c] + p[2] * self.ax[2][c]) }
     pub fn point(&self, p: V3) -> V3 { add(self.lin(p), self.off) }
     /// A mirroring axes choice turns triangles inside out: their normals must flip.

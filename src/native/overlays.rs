@@ -538,3 +538,31 @@ mod tests {
         assert!(st.project["item"]["body"].as_array().map_or(false, |a| !a.is_empty()));
     }
 }
+
+#[cfg(test)]
+mod blender_frame_tests {
+    use super::*;
+    use crate::native::viewport::Xf;
+    use serde_json::json;
+
+    #[test]
+    fn a_blend_scene_is_turned_into_the_game_frame_before_the_models_own_axes() {
+        // Blender: x right, y forward (here -y is the front), z up. The default forward NEG_Y: a point 2 m up (z) and 3 m in front (-y) lands at y 2, z 3.
+        let proj = json!({"source": {"kind": "blend", "forward": "NEG_Y", "scale": 1, "shift": [0.0, -0.5, 2.0]}, "item": {}});
+        let t = Xf::for_scene(&json!({"frame": "blender"}), &proj).unwrap();
+        let p = t.point([0.0, -3.0, 2.0]);
+        assert!((p[0] - 0.0).abs() < 1e-5 && (p[1] - 1.5).abs() < 1e-5 && (p[2] - 5.0).abs() < 1e-5, "{:?}", p);
+        assert_eq!(t.lin([1.0, 0.0, 0.0]), [1.0, 0.0, 0.0], "with the front at -y, blender x is the game x, as the web viewer does it");
+        assert!(!t.mirrors(), "a plain change of axes does not turn triangles inside out");
+        // a game-frame scene (an exported mod) is drawn as it is
+        assert!(Xf::for_scene(&json!({"frame": "game"}), &proj).is_none());
+        assert!(Xf::for_scene(&json!({}), &proj).is_none());
+        // forward POS_X: the front is blender +x
+        let proj = json!({"source": {"forward": "POS_X"}, "item": {}});
+        let t = Xf::for_scene(&json!({"frame": "blender"}), &proj).unwrap();
+        assert_eq!(t.point([4.0, 0.0, 0.0]), [0.0, 0.0, 4.0]);
+        // [model] offset comes after the frame step
+        let proj = json!({"source": {"forward": "POS_X"}, "item": {"model": {"offset": [0.0, 1.0, 0.0]}}});
+        assert_eq!(Xf::for_scene(&json!({"frame": "blender"}), &proj).unwrap().point([4.0, 0.0, 0.0]), [0.0, 1.0, 4.0]);
+    }
+}
