@@ -904,9 +904,13 @@ impl App {
                 }
                 for a in &axes {
                     let mut v = self.pose.get(&a.key).copied().unwrap_or(0.0);
-                    ui.label(RichText::new(&a.label).size(11.5).color(if v.abs() > 1e-9 { ACC } else { FG })).on_hover_text(format!("{} to {}{}", a.lo, a.hi, a.unit));
-                    ui.spacing_mut().slider_width = (ui.available_width() - 108.0).max(60.0);
-                    let r = ui.add(egui::Slider::new(&mut v, a.lo..=a.hi).suffix(a.unit).max_decimals(2).clamping(egui::SliderClamping::Always));
+                    // the slider and its number box are one row: shorter than the panel by 28 px (room for a minus sign), with half of that on each side
+                    let slider_w = (ui.available_width() - 96.0).max(60.0);
+                    let r = ui.vertical_centered(|ui| {
+                        ui.label(RichText::new(&a.label).size(11.5).color(if v.abs() > 1e-9 { ACC } else { FG })).on_hover_text(format!("{} to {}{}", a.lo, a.hi, a.unit));
+                        ui.spacing_mut().slider_width = slider_w;
+                        ui.horizontal(|ui| { ui.add_space(14.0); ui.add(egui::Slider::new(&mut v, a.lo..=a.hi).suffix(a.unit).max_decimals(2).clamping(egui::SliderClamping::Always)) }).inner
+                    }).inner;
                     if r.changed() { if v.abs() < 1e-9 { self.pose.remove(&a.key); } else { self.pose.insert(a.key.clone(), v); } }
                     if r.double_clicked() { self.pose.remove(&a.key); }
                     ui.add_space(4.0);
