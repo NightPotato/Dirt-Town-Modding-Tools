@@ -46,8 +46,9 @@ pub fn side_vec(side: &str) -> V3 { match side { "rear" => [0.0, 0.0, -1.0], "le
 
 /// What the view shows over the model (the View menu's switches).
 #[derive(Clone, Copy)]
-pub struct Show { pub boxes: bool, pub joints: bool, pub rams: bool, pub wheels: bool, pub points: bool, pub hitch: bool, pub tow: bool, pub grid: bool }
-impl Default for Show { fn default() -> Self { Show { boxes: true, joints: true, rams: true, wheels: true, points: true, hitch: true, tow: true, grid: true } } }
+pub struct Show { pub boxes: bool, pub joints: bool, pub rams: bool, pub wheels: bool, pub points: bool, pub hitch: bool, pub tow: bool, pub grid: bool, /// The model's hoses (their own switch: they used to hide with the rams).
+    pub hoses: bool }
+impl Default for Show { fn default() -> Self { Show { boxes: true, joints: true, rams: true, wheels: true, points: true, hitch: true, tow: true, grid: true, hoses: true } } }
 
 /// What the drawing needs beside the item: the rig file (cylinders), the scene's parts (their origins are the cylinders' pins) and the row
 /// the user has selected in a form, drawn white.
@@ -484,8 +485,8 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
             pen.label(c(h, h), &format!("plane: {}", pl["name"].as_str().unwrap_or("")), alpha(col, 220), egui::vec2(4.0, -2.0));
         }
     }
-    // hoses: drawn-only lines between two model parts; each fitting sits at its offset from the part's origin (the part's own turn is not known here), a curve leaves along `out`
-    if show.rams {
+    // hoses: drawn-only lines between two model parts; each fitting sits at its offset from the part's origin (turned with the part when posed), a curve leaves along `out`
+    if show.hoses {
         pen.xf.set(IDENT);
         // a fitting's offset is in its part's frame: it turns with the part's matrix when the machine is posed
         let place = |name: &str, off: V3| -> Option<V3> { let i = cx.objs.iter().position(|o| o.name == name)?; let o = cx.objs[i].origin; Some(add(o, cx.mats.get(i).map_or(off, |m| pose::dir(m, off)))) };
@@ -497,8 +498,8 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
             let db = norm(turn(h["to"].as_str().unwrap_or(""), v3(&h["to_out"]).map(norm).unwrap_or([0.0, 1.0, 0.0])));
             let (c1, c2) = (add(a, mul(da, k)), add(b, mul(db, k)));
             let pts: Vec<V3> = (0..=16).map(|s| { let t = s as f32 / 16.0; let u = 1.0 - t; let w = [u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t]; [0, 1, 2].map(|i| w[0] * a[i] + w[1] * c1[i] + w[2] * c2[i] + w[3] * b[i]) }).collect();
-            let col = if cx.is("hose", hi) { white } else { hex(0x8a8f98) };
-            pen.poly(&pts, col, 2.5);
+            let col = if cx.is("hose", hi) { white } else { hex(0xc9cfd9) };
+            pen.poly(&pts, col, 3.0);
             pen.dot(a, 0.02, col); pen.dot(b, 0.02, col);
         }
     }
@@ -854,6 +855,12 @@ mod tests {
         let mut o2 = ctx.run_ui(egui::RawInput { screen_rect: Some(rect), ..Default::default() }, |ui| { let p = ui.painter().clone(); draw(&p, &cam, rect, &hosed, &Show::default(), &Cx { susp: &HashMap::new(), rig: &Value::Null, objs: &objs, hl: None, hot_handle: None, bodies: &HashMap::new(), posed: false, mats: &[] }); });
         o2.textures_delta.clear();
         assert!(o2.shapes.iter().map(|s| match &s.shape { egui::Shape::Vec(v) => v.len(), _ => 1 }).sum::<usize>() > 15, "a hose draws its curve");
+        // hoses have their own switch: they stay with the joint-travel switch off, and go with their own
+        let n_of = |show: &Show| { let mut o = ctx.run_ui(egui::RawInput { screen_rect: Some(rect), ..Default::default() }, |ui| { let p = ui.painter().clone(); draw(&p, &cam, rect, &hosed, show, &Cx { susp: &HashMap::new(), rig: &Value::Null, objs: &objs, hl: None, hot_handle: None, bodies: &HashMap::new(), posed: false, mats: &[] }); }); o.textures_delta.clear(); o.shapes.iter().map(|s| match &s.shape { egui::Shape::Vec(v) => v.len(), _ => 1 }).sum::<usize>() };
+        let mut no_rams = Show::default(); no_rams.rams = false;
+        let mut no_hoses = Show::default(); no_hoses.hoses = false;
+        assert_eq!(n_of(&no_rams), n_of(&Show::default()), "the rams switch no longer hides hoses");
+        assert!(n_of(&no_hoses) + 15 < n_of(&Show::default()), "the Hoses switch hides them");
         let lit = json!({"body": [{"name": "x"}], "lamp": [{"part": "a", "kind": "head", "at": [0, 0, 0], "aim": [0, 0, 1]}], "exhaust": {"part": "b", "at": [0, 0, 0], "aim": [0, 1, 0]}});
         let mut o3 = ctx.run_ui(egui::RawInput { screen_rect: Some(rect), ..Default::default() }, |ui| { let p = ui.painter().clone(); draw(&p, &cam, rect, &lit, &Show::default(), &Cx { susp: &HashMap::new(), rig: &Value::Null, objs: &objs, hl: None, hot_handle: None, bodies: &HashMap::new(), posed: false, mats: &[] }); });
         o3.textures_delta.clear();

@@ -165,7 +165,9 @@ pub fn model_left_out(proj: &Value, objs: &[Obj]) -> HashSet<usize> {
     };
     let drawn: Vec<String> = proj["item"]["body"].as_array().into_iter().flatten().filter_map(|b| b["part"].as_str().map(String::from)).collect();
     let gone = |n: &str| pre.iter().any(|p| n.starts_with(p.as_str())) || whole.iter().any(|w| w == n);
-    let kept = |n: &str| drawn.iter().any(|d| d == n);
+    // only a drawn part that itself sits in a left-out branch is spared (with what hangs from it): a body drawing a part above the root does not spare the whole machine
+    let spared: Vec<String> = (0..objs.len()).filter(|&i| drawn.contains(&objs[i].name) && below(i, &gone)).map(|i| objs[i].name.clone()).collect();
+    let kept = |n: &str| spared.iter().any(|d| d == n);
     (0..objs.len()).filter(|&i| below(i, &gone) && !below(i, &kept)).collect()
 }
 

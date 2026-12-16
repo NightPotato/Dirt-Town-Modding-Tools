@@ -1536,8 +1536,10 @@ impl App {
             let to = g.table == "hose_to";
             let Some(row) = forms::row_mut(&mut proj["item"], &format!("hose/{}", g.index)) else { return };
             let part = row[if to { "to" } else { "from" }].as_str().unwrap_or("").to_string();
-            let Some(o) = self.scene.objects.iter().find(|x| x.name == part).map(|x| x.origin) else { return };
-            row[if to { "to_at" } else { "at" }] = json!([q(v[0] - o[0]), q(v[1] - o[1]), q(v[2] - o[2])]);
+            let Some((_, origin, m)) = self.hose_end(&part, [0.0; 3]) else { return };
+            // the point as the pose stands, taken back into the part's own frame
+            let off = pose::dir(&pose::inverse_rigid(&m), viewport::sub(v, origin));
+            row[if to { "to_at" } else { "at" }] = json!([q(off[0]), q(off[1]), q(off[2])]);
             self.commit(proj);
             return;
         }
@@ -1564,16 +1566,23 @@ impl App {
             }
         }
         // a hose's two fittings (the offset is from the part's origin, the part's own turn is not known here)
-        if self.show.rams && !pose::is_posed(&self.pose) {
+        if self.show.hoses {
             let item = &self.project()["item"];
-            let origin = |n: &str| self.scene.objects.iter().find(|o| o.name == n).map(|o| o.origin);
             for (i, h) in item["hose"].as_array().into_iter().flatten().enumerate() {
-                if let (Some(o), Some(a)) = (origin(h["from"].as_str().unwrap_or("")), overlays::v3(&h["at"])) { mk.push(overlays::Marker { table: "hose", index: i, at: viewport::add(o, a) }); }
-                if let (Some(o), Some(a)) = (origin(h["to"].as_str().unwrap_or("")), overlays::v3(&h["to_at"])) { mk.push(overlays::Marker { table: "hose_to", index: i, at: viewport::add(o, a) }); }
+                if let Some((at, _, _)) = overlays::v3(&h["at"]).and_then(|a| self.hose_end(h["from"].as_str().unwrap_or(""), a)) { mk.push(overlays::Marker { table: "hose", index: i, at }); }
+                if let Some((at, _, _)) = overlays::v3(&h["to_at"]).and_then(|a| self.hose_end(h["to"].as_str().unwrap_or(""), a)) { mk.push(overlays::Marker { table: "hose_to", index: i, at }); }
             }
         }
         mk
     }
+    /// Where a hose fitting stands now: the part's origin as posed plus the offset turned with the part. Also the posed origin and the part's matrix (identity at rest).
+    fn hose_end(&self, part: &str, off: viewport::V3) -> Option<(viewport::V3, viewport::V3, pose::Mat)> {
+        let i = self.scene.objects.iter().position(|o| o.name == part)?;
+        let m = self.posed_mats.get(i).copied().unwrap_or(pose::IDENT);
+        let origin = pose::point(&m, self.scene.objects[i].origin);
+        Some((viewport::add(origin, pose::dir(&m, off)), origin, m))
+    }
+
     /// The rig's ram pins, each part once, in the order the view numbers them.
     fn ram_pin_list(&self) -> Vec<(String, viewport::V3)> {
         let mut seen: Vec<(String, viewport::V3)> = vec![];
@@ -1669,7 +1678,7 @@ impl App {
         let sel_ji = hl.as_ref().and_then(|(t, i)| overlays::joint_of(&self.project()["item"], t, *i));
         let sel_key: Option<(String, usize)> = match (&hl, sel_ji) { (Some((t, _)), Some(j)) if t != "joint" => Some(("joint".to_string(), j)), (Some((t, i)), _) => Some((t.clone(), *i)), _ => None };
         let hose_to: bool = ui.ctx().data(|d| d.get_temp(egui::Id::new("hose-end"))).unwrap_or(false);
-        let sel_marker = sel_key.as_ref().filter(|_| !posed).and_then(|(t, i)| { let t = if t == "hose" && hose_to { "hose_to" } else { t.as_str() }; mks.iter().find(|m| m.table == t && m.index == *i) }).cloned();
+        let sel_marker = sel_key.as_ref().filter(|(t, _)| !posed || t == "hose").and_then(|(t, i)| { let t = if t == "hose" && hose_to { "hose_to" } else { t.as_str() }; mks.iter().find(|m| m.table == t && m.index == *i) }).cloned();
         let ptr = ui.input(|i| i.pointer.hover_pos());
         let sel_shape: Option<Value> = self.shape_sel.filter(|_| !posed && self.show.boxes).and_then(|(b, s)| shapes::value_of(&self.project()["item"], b, s)).filter(|s| shapes::geom(s).is_some());
         let hover_sh = match (&sel_shape, ptr) { (Some(s), Some(p)) if rect.contains(p) && self.shape_drag.is_none() && self.gz.is_none() && self.jh.is_none() && self.pick.is_none() => shapes::handle_at(s, self.shape_mode, &self.cam, rect, p), _ => None };
@@ -1748,7 +1757,7 @@ impl App {
             if let Some(p) = resp.interact_pointer_pos() {
                 if let Some(req) = self.pick.take() { self.apply_pick(req, p, rect); }
                 else if let Some((b, si)) = (if posed || !self.show.boxes { None } else { self.prop_row.as_ref().filter(|(t, _)| t == "body").map(|(_, b)| *b).and_then(|b| shapes::shape_at(&self.project()["item"], b, &self.cam, rect, p, 7.0)) }) { self.shape_sel = Some((b, si)); }
-                else if let Some(m) = (if posed { None } else { overlays::marker_at(&self.marker_list(), &self.cam, rect, p, 14.0) })  { self.select_marker(&ctx, m); }
+                else if let Some(m) = overlays::marker_at(&self.marker_list().into_iter().filter(|m| !posed || m.table.starts_with("hose")).collect::<Vec<_>>(), &self.cam, rect, p, 14.0)  { self.select_marker(&ctx, m); }
                 else if let Some(ji) = (if self.show.rams && !posed { overlays::arc_hit(&self.project()["item"], &self.cam, rect, p, 8.0) } else { None }) { self.select_marker(&ctx, overlays::Marker { table: "joint", index: ji, at: [0.0; 3] }); }
                 else if let Some((b, si)) = (if posed || !self.show.boxes || ui.input(|i| i.modifiers.alt) { None } else { shapes::shape_at(&self.project()["item"], usize::MAX, &self.cam, rect, p, 7.0) }) { if ui.input(|i| i.modifiers.command) && self.shape_sel.is_some() && self.shape_sel != Some((b, si)) {
                     if let Some(k) = self.shape_extra.iter().position(|e| *e == (b, si)) { self.shape_extra.remove(k); } else { self.shape_extra.push((b, si)); }
@@ -1874,6 +1883,7 @@ impl App {
         ui.checkbox(&mut self.show.points, "Seat eye and marks").on_hover_text("The driver's eye point and the model's marks, parts with no shape of their own");
         ui.checkbox(&mut self.show.hitch, "Hitch pin").on_hover_text("The pin a trailer couples to");
         ui.checkbox(&mut self.show.tow, "Tow points").on_hover_text("The recovery points: a ring the hook passes through, and the side it faces");
+        ui.checkbox(&mut self.show.hoses, "Hoses").on_hover_text("The model's drawn-only hoses and their fittings (click a fitting to move it)");
         ui.add_space(4.0);
         section_label(ui, "Helpers");
         ui.checkbox(&mut self.show.grid, "Grid and axes");

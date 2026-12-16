@@ -593,3 +593,27 @@ fn a_hopper_containers_heap_has_two_handles_over_the_rails() {
     assert_eq!(super::overlays::container_rail_y(&item, 0), Some(2.0));
     assert!(super::overlays::container_handles(&json!({"container": [{"body": "x"}]}), 0).is_empty());
 }
+
+/// The staged crawler excavator's hoses name the parts `boom` and `stick`: they must be found among the model's parts (only runs where that folder is).
+#[test]
+fn the_excavators_hoses_find_their_parts() {
+    let Some(dir) = ["/home/devon/.claude/jobs/5d17cd4e/tmp/exc/src"].iter().find(|d| std::path::Path::new(d).join("crawler_excavator.toml").exists()) else { return };
+    let st = std::sync::Mutex::new(crate::new_state());
+    let _ = super::call(&st, super::Method::Post, "/api/open", &json!({"path": dir}));
+    let g = st.lock().unwrap();
+    let sc = super::viewport::Scene::build_xf(&g.scene, &g.geom, 1, super::viewport::Xf::for_scene(&g.scene, &g.project));
+    let hoses = g.project["item"]["hose"].as_array().cloned().unwrap_or_default();
+    assert!(!hoses.is_empty());
+    let missing: Vec<String> = hoses.iter().flat_map(|h| [h["from"].as_str().unwrap_or("").to_string(), h["to"].as_str().unwrap_or("").to_string()]).filter(|n| !sc.objects.iter().any(|o| &o.name == n)).collect();
+    assert!(missing.is_empty(), "parts not found: {:?}", missing);
+}
+
+
+#[test]
+fn leaving_out_a_part_does_not_leave_out_the_machine_when_a_body_draws_a_part_above_it() {
+    let mk = |n: &str, parent: Option<&str>| super::viewport::Obj { name: n.into(), parent: parent.map(String::from), first: 0, count: 0, bbox: [[0.0; 3]; 2], origin: [0.0; 3], aim: [0.0, 0.0, 1.0], len: 0.0 };
+    let objs = vec![mk("base", None), mk("arm", Some("base")), mk("bucket", Some("arm")), mk("bucket_rod", Some("bucket"))];
+    // the excavator: its bodies draw `base` and `arm`, `bucket` is drawn by its own item
+    let proj = json!({"item": {"model": {"leave_out_named": ["bucket"]}, "body": [{"name": "a", "part": "base"}, {"name": "b", "part": "arm"}]}});
+    assert_eq!(super::outliner::model_left_out(&proj, &objs), [2usize, 3].into_iter().collect());
+}
