@@ -1542,6 +1542,17 @@ impl App {
         let mut proj = self.project().clone();
         let body = body_of_part(&proj["item"], &self.scene.objects, h.obj);
         let r3 = |v: f32| (v as f64 * 1000.0).round() / 1000.0;
+        if req.key == "+shape" {
+            let b: usize = req.row.trim_start_matches("body/").parse().unwrap_or(usize::MAX);
+            let n = proj["item"]["body"][b]["shape"].as_array().map_or(0, |a| a.len());
+            if n >= 32 { self.say("A body holds at most 32 shapes.", true); return; }
+            if !proj["item"]["body"][b]["shape"].is_array() { self.say("That body is gone.", true); return; }
+            proj["item"]["body"][b]["shape"].as_array_mut().unwrap().push(json!({"box": [0.25, 0.25, 0.25], "at": [r3(pt[0]), r3(pt[1]), r3(pt[2])]}));
+            self.commit(proj);
+            self.sel = None; self.msel.clear(); self.prop_row = Some(("body".into(), b)); self.shape_sel = Some((b, n));
+            self.say("Box added: move and size it with the handles.", false);
+            return;
+        }
         let Some(row) = forms::row_mut(&mut proj["item"], &req.row) else { self.say("That row is gone.", true); return };
         row[req.key.as_str()] = json!([r3(pt[0]), r3(pt[1]), r3(pt[2])]);
         if row.get("body").is_some() && matches!(req.key.as_str(), "at" | "eye") { if let Some(b) = body { row["body"] = json!(b); } }

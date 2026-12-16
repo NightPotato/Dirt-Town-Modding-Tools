@@ -85,6 +85,11 @@ impl App {
             let mine: Vec<usize> = (0..objs.len()).filter(|&i| pose::bind_of_project(&proj, &rm, &objs, i).as_deref() == Some(bname.as_str())).collect();
             let id = egui::Id::new("fit-n");
             let (mut n, mut axis): (usize, usize) = ui.data_mut(|d| d.get_temp::<(usize, usize)>(id)).unwrap_or((3, 0));
+            ui.horizontal(|ui| {
+                if ui.button("Add a box by clicking").on_hover_text("Click the model: a small box is added to this body there, ready to move and size").clicked() {
+                    ui.ctx().data_mut(|d| d.insert_temp(super::forms::pick_id(), super::forms::PickReq { row: format!("body/{}", idx), key: "+shape".into(), label: "a new box".into() }));
+                }
+            });
             ui.horizontal_wrapped(|ui| {
                 if primary(ui, "Fit boxes").on_hover_text("Replace this body's shapes with boxes fitted to the parts that ride it").clicked() {
                     if posed { say = Some(("Rest pose first: boxes are fitted to the model at rest.".into(), true)); }
