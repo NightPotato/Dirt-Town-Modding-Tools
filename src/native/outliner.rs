@@ -275,7 +275,7 @@ impl App {
         // Up / Down walk the rows (parts, bodies, joints, shapes, units) while the pointer is over the list and no text box has focus
         let mut scroll_to: Option<f32> = None;
         let list_rect = ui.available_rect_before_wrap();
-        let step: i32 = if ui.ctx().egui_wants_keyboard_input() || !ui.rect_contains_pointer(list_rect) { 0 } else { ui.input(|i| i.key_pressed(egui::Key::ArrowDown) as i32 - i.key_pressed(egui::Key::ArrowUp) as i32) };
+        let step: i32 = if self.sim_on || ui.ctx().egui_wants_keyboard_input() || !ui.rect_contains_pointer(list_rect) { 0 } else { ui.input(|i| i.key_pressed(egui::Key::ArrowDown) as i32 - i.key_pressed(egui::Key::ArrowUp) as i32) };
         if step != 0 {
             let cur = rows.iter().position(|r| match r {
                 Row::Part { obj, .. } => sel.contains(obj) && self.sel == Some(*obj),

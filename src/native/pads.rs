@@ -5,6 +5,9 @@ use super::controls::Got;
 use gilrs::{Axis, Button, EventType, Gilrs, MappingSource};
 use std::collections::HashMap;
 
+/// Whether gilrs knows what the device's inputs are (an SDL mapping, or the driver's own): then a right stick is `RS x`, not `axis 4`. A device with no mapping at all is a raw joystick.
+pub fn is_labelled(s: MappingSource) -> bool { s != MappingSource::None }
+
 /// A mapped gamepad's button as the game names it; a trigger is an axis end, so it is reported as one by the caller.
 pub fn pad_button_name(b: Button) -> Option<&'static str> {
     Some(match b {
@@ -48,11 +51,11 @@ impl Pads {
         let Some(g) = self.g.as_mut() else { return &self.live };
         while let Some(ev) = g.next_event() {
             let id = usize::from(ev.id);
-            let mapped = g.connected_gamepad(ev.id).map_or(false, |p| p.mapping_source() == MappingSource::SdlMappings);
+            let mapped = g.connected_gamepad(ev.id).map_or(false, |p| is_labelled(p.mapping_source()));
             match ev.event {
                 EventType::AxisChanged(a, v, code) => {
-                    if mapped { if let Some((n, flip)) = pad_axis_name(a) { self.live.insert(n.into(), if flip { -v } else { v }); } }
-                    else {
+                    if let Some((n, flip)) = pad_axis_name(a) { self.live.insert(n.into(), if flip { -v } else { v }); }
+                    if !mapped {
                         if !self.raw_order.contains(&id) { self.raw_order.push(id); }
                         let dev = ["left", "right", "wheel", "pedals", "shifter", "handbrake"][self.raw_order.iter().position(|x| *x == id).unwrap_or(0).min(5)];
                         self.live.insert(format!("{} {}", dev, raw_axis_name(code.into_u32())), v);
@@ -79,12 +82,12 @@ impl Pads {
     pub fn poll(&mut self, dev: usize, device: &str) -> Option<Got> {
         let g = self.g.as_mut()?;
         // a mapped gamepad is a gamepad; the stick list prefers devices that are not mapped, as the browser did
-        let mapped: Vec<bool> = g.gamepads().map(|(_, p)| p.mapping_source() == MappingSource::SdlMappings).collect();
+        let mapped: Vec<bool> = g.gamepads().map(|(_, p)| is_labelled(p.mapping_source())).collect();
         let any_mapped = mapped.iter().any(|m| *m);
         let any_raw = mapped.iter().any(|m| !*m);
         while let Some(ev) = g.next_event() {
             let id = usize::from(ev.id);
-            let is_mapped = g.connected_gamepad(ev.id).map_or(false, |p| p.mapping_source() == MappingSource::SdlMappings);
+            let is_mapped = g.connected_gamepad(ev.id).map_or(false, |p| is_labelled(p.mapping_source()));
             if dev == 1 && !is_mapped && any_mapped { continue; }
             if dev == 2 && is_mapped && any_raw { continue; }
             match ev.event {
@@ -140,5 +143,18 @@ mod tests {
         assert_eq!(raw_button_number(0x123), 4);
         assert_eq!(raw_button_number(0x130), 1);
         assert_eq!(raw_button_number(5), 6);
+    }
+}
+
+#[cfg(test)]
+mod label_tests {
+    use super::*;
+
+    #[test]
+    fn a_driver_mapped_pad_counts_as_a_gamepad_and_only_a_bare_device_is_raw() {
+        assert!(is_labelled(MappingSource::SdlMappings));
+        assert!(is_labelled(MappingSource::Driver), "its right stick is RS x and RS y too");
+        assert!(!is_labelled(MappingSource::None));
+        assert_eq!(pad_axis_name(Axis::RightStickY), Some(("RS y", true)));
     }
 }
