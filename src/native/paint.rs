@@ -273,7 +273,7 @@ mod tests {
         let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(rect), ..Default::default() }, |ui| {
             let _ = show(ui, &mut proj, &mats, &schema, &mats[..1.min(mats.len())]);
             let mut b = proj.clone(); b["source"]["kind"] = json!("blend");
-            let _ = show(ui, &mut b, &mats, &schema);
+            let _ = show(ui, &mut b, &mats, &schema, &mats[..1.min(mats.len())]);
         });
         out.textures_delta.clear();
         // recolour: every material to white changes the soup; the same colours again change nothing
