@@ -14,6 +14,30 @@ pub struct Drag { pub body: usize, pub si: usize, pub handle: Handle, pub shape0
 
 pub const MODES: [&str; 3] = ["Move", "Size", "Rotate"];
 
+/// The index that stands for a cutting body's cut face among its shapes (the face edits like a box: width, height and thickness are twice its half extents).
+pub const CUT: usize = 1_000_000;
+
+/// A body's shape `si` as the editor handles it: the shape itself, or for `CUT` the cut face as a box.
+pub fn value_of(item: &Value, b: usize, si: usize) -> Option<Value> {
+    let body = &item["body"][b];
+    if si != CUT { return body["shape"].get(si).cloned(); }
+    let f = body["cut"]["face"].as_object()?;
+    let g = |k: &str| f.get(k).and_then(|v| v.as_f64());
+    Some(json!({"box": [g("width")? / 2.0, g("height")? / 2.0, (g("thickness")? / 2.0).max(0.005)], "at": f.get("at").cloned().unwrap_or(json!([0, 0, 0]))}))
+}
+
+/// Put an edited shape back (`CUT` writes the face's width, height, thickness and point). False when there is nothing to put it in.
+pub fn store(item: &mut Value, b: usize, si: usize, new: Value) -> bool {
+    if si != CUT { return match item["body"][b]["shape"].get_mut(si) { Some(slot) => { *slot = new; true } None => false }; }
+    let (Some(bx), Some(face)) = (v3(&new["box"]), item["body"][b]["cut"]["face"].as_object_mut()) else { return false };
+    let r = |x: f32| (x as f64 * 1000.0).round() / 1000.0;
+    face.insert("width".into(), json!(r(bx[0] * 2.0)));
+    face.insert("height".into(), json!(r(bx[1] * 2.0)));
+    face.insert("thickness".into(), json!(r(bx[2] * 2.0)));
+    if let Some(at) = new.get("at") { face.insert("at".into(), at.clone()); }
+    true
+}
+
 /// A box shape's centre, half extents and Euler turn (degrees).
 pub fn geom(shape: &Value) -> Option<(V3, V3, V3)> {
     if let Some(b) = v3(&shape["box"]) { return Some((v3(&shape["at"]).unwrap_or([0.0; 3]), b, v3(&shape["rot_deg"]).unwrap_or([0.0; 3]))); }
@@ -91,7 +115,10 @@ pub fn shape_at(item: &Value, only: usize, cam: &Camera, rect: Rect, p: Pos2, re
     let mut best: Option<(f32, usize, usize)> = None;
     for (bi, b) in item["body"].as_array().into_iter().flatten().enumerate() {
         if only != usize::MAX && bi != only { continue; }
-        for (si, sh) in b["shape"].as_array().into_iter().flatten().enumerate() {
+        // the cut face counts as one more shape of the body
+        let face = value_of(item, bi, CUT);
+        let shapes: Vec<(usize, &Value)> = b["shape"].as_array().into_iter().flatten().enumerate().chain(face.as_ref().map(|f| (CUT, f))).collect();
+        for (si, sh) in shapes {
             let Some((at, h, rot)) = geom(sh) else { continue };
             let corner = |i: usize| { let o = [if i & 1 == 0 { -h[0] } else { h[0] }, if i & 2 == 0 { -h[1] } else { h[1] }, if i & 4 == 0 { -h[2] } else { h[2] }]; add(at, rot_xyz(o, rot)) };
             for i in 0..8usize { for bit in [1usize, 2, 4] { if i & bit == 0 {
@@ -268,5 +295,37 @@ mod profile_tests {
         // a box shape comes back as it is
         let b = json!({"box": [1.0, 1.0, 1.0], "at": [0.0, 1.0, 0.0]});
         assert_eq!(write_back(&b, &b), b);
+    }
+}
+
+#[cfg(test)]
+mod cut_face_tests {
+    use super::*;
+
+    fn item() -> Value { json!({"body": [{"name": "bucket", "shape": [{"box": [1.0, 0.5, 1.0], "at": [0, 1, 0]}], "cut": {"sharpness": 0.02, "face": {"width": 2.0, "height": 1.0, "thickness": 0.1, "at": [0.0, 0.5, 1.0]}}}]}) }
+
+    #[test]
+    fn the_cut_face_edits_as_a_box_and_writes_back_its_figures() {
+        let mut it = item();
+        let v = value_of(&it, 0, CUT).unwrap();
+        assert_eq!(v["box"], json!([1.0, 0.5, 0.05]));
+        assert_eq!(v["at"], json!([0.0, 0.5, 1.0]));
+        assert!(store(&mut it, 0, CUT, json!({"box": [1.5, 0.5, 0.05], "at": [0.0, 0.7, 1.0]})));
+        assert_eq!(it["body"][0]["cut"]["face"], json!({"width": 3.0, "height": 1.0, "thickness": 0.1, "at": [0.0, 0.7, 1.0]}));
+        assert_eq!(it["body"][0]["cut"]["sharpness"], json!(0.02));
+        assert!(value_of(&json!({"body": [{"name": "b"}]}), 0, CUT).is_none());
+        assert!(!store(&mut json!({"body": [{"name": "b"}]}), 0, CUT, v));
+        // a real shape still goes in its slot
+        assert!(store(&mut it, 0, 0, json!({"box": [2.0, 2.0, 2.0], "at": [0, 0, 0]})));
+        assert_eq!(it["body"][0]["shape"][0]["box"], json!([2.0, 2.0, 2.0]));
+    }
+
+    #[test]
+    fn a_click_on_the_cut_faces_edge_picks_it() {
+        let it = item();
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 500.0));
+        let mut cam = Camera::new(); cam.frame([[-2.0, 0.0, -2.0], [2.0, 2.0, 3.0]], 1.6);
+        let corner = cam.project([1.0, 1.0, 1.05], rect).unwrap();
+        assert_eq!(shape_at(&it, 0, &cam, rect, corner, 5.0), Some((0, CUT)));
     }
 }

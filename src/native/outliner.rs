@@ -4,7 +4,7 @@
 use super::theme::*;
 use super::ui::*;
 use super::viewport::{Obj, V3};
-use super::{forms, overlays, pose, App};
+use super::{forms, overlays, pose, shapes, App};
 use eframe::egui::{self, Align, Color32, Layout, RichText, Sense};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -250,6 +250,7 @@ impl App {
                 if open {
                     for (ji, j) in proj["item"]["joint"].as_array().into_iter().flatten().enumerate() { if j["child"] == b.as_str() { rows.push(Row::Joint(ji)); } }
                     for si in 0..proj["item"]["body"][bi]["shape"].as_array().map_or(0, |a| a.len()) { rows.push(Row::Shape { body: bi, si }); }
+                    if proj["item"]["body"][bi]["cut"]["face"].is_object() { rows.push(Row::Shape { body: bi, si: shapes::CUT }); }
                     for &i in mine.iter().filter(|&&i| matches(i)) { rows.push(Row::Part { obj: i, depth: 1, body: Some(bi) }); }
                 }
             }
@@ -349,11 +350,12 @@ impl App {
                         if resp.clicked() { acts.push(Act::Joint(*j)); }
                     }
                     Row::Shape { body, si } => {
-                        let sh = &proj["item"]["body"][*body]["shape"][*si];
+                        let shv = shapes::value_of(&proj["item"], *body, *si).unwrap_or(Value::Null);
+                        let sh = &shv;
                         let dims = match sh["box"].as_array() { Some(b) => b.iter().map(|v| format!("{:.1}", v.as_f64().unwrap_or(0.0) * 2.0)).collect::<Vec<_>>().join("×"), None => if sh["profile"].is_array() { "profile".into() } else if sh["hopper"].is_object() { "hopper".into() } else { "shape".into() } };
                         let (r, resp) = ui.allocate_exact_size(egui::vec2(w, rect_h), Sense::click());
                         if resp.hovered() { ui.painter().rect_filled(r, 0.0, BG3); }
-                        ui.painter().text(egui::pos2(r.left() + 40.0, r.center().y), egui::Align2::LEFT_CENTER, format!("box {}  {}", si + 1, dims), egui::FontId::proportional(12.0), DIM);
+                        ui.painter().text(egui::pos2(r.left() + 40.0, r.center().y), egui::Align2::LEFT_CENTER, if *si == shapes::CUT { format!("cut face  {}", dims) } else if sh["profile"].is_array() { format!("profile {}  {}", si + 1, dims) } else { format!("box {}  {}", si + 1, dims) }, egui::FontId::proportional(12.0), DIM);
                         if resp.clicked() { acts.push(Act::Shape(*body, *si)); }
                     }
                     Row::Part { obj, depth, body } => {

@@ -343,6 +343,7 @@ impl App {
     /// W / E / R pick the shape tool and Delete removes the selected shape (only while a shape is selected). True when the key was used.
     fn shape_key(&mut self, k: egui::Key) -> bool {
         let Some((b, si)) = self.shape_sel else { return false };
+        if si == shapes::CUT && matches!(k, egui::Key::Delete | egui::Key::Backspace) { self.say("The cut face belongs to the body: remove its cut key to take it away.", true); return true; }
         match k {
             egui::Key::W => { self.shape_mode = 0; true }
             egui::Key::E => { self.shape_mode = 1; true }
@@ -360,6 +361,7 @@ impl App {
     /// Ctrl+D copies the selected shape (moved 0.2 m along x), as the Duplicate button does.
     fn shape_key_dup(&mut self) -> bool {
         let Some((b, si)) = self.shape_sel else { return false };
+        if si == shapes::CUT { return true; }
         let mut p = self.project().clone();
         let n = p["item"]["body"][b]["shape"].as_array().map_or(0, |a| a.len());
         if n >= 32 { self.say("A body holds at most 32 shapes.", true); return true; }
@@ -1550,7 +1552,7 @@ impl App {
         let sel_key: Option<(String, usize)> = match (&hl, sel_ji) { (Some((t, _)), Some(j)) if t != "joint" => Some(("joint".to_string(), j)), (Some((t, i)), _) => Some((t.clone(), *i)), _ => None };
         let sel_marker = sel_key.as_ref().filter(|_| !posed).and_then(|(t, i)| mks.iter().find(|m| m.table == t.as_str() && m.index == *i)).cloned();
         let ptr = ui.input(|i| i.pointer.hover_pos());
-        let sel_shape: Option<Value> = self.shape_sel.filter(|_| !posed && self.show.boxes).and_then(|(b, s)| self.project()["item"]["body"][b]["shape"].get(s).cloned()).filter(|s| shapes::geom(s).is_some());
+        let sel_shape: Option<Value> = self.shape_sel.filter(|_| !posed && self.show.boxes).and_then(|(b, s)| shapes::value_of(&self.project()["item"], b, s)).filter(|s| shapes::geom(s).is_some());
         let hover_sh = match (&sel_shape, ptr) { (Some(s), Some(p)) if rect.contains(p) && self.shape_drag.is_none() && self.gz.is_none() && self.jh.is_none() && self.pick.is_none() => shapes::handle_at(s, self.shape_mode, &self.cam, rect, p), _ => None };
         if hover_sh.is_some() { ctx.set_cursor_icon(CursorIcon::Grab); }
         // the selected joint's handles: the two ends of its travel and its axis
@@ -1576,7 +1578,7 @@ impl App {
             if resp.dragged_by(egui::PointerButton::Primary) || resp.drag_stopped() {
                 if let Some(p) = ui.input(|i| i.pointer.latest_pos()) {
                     let snap = ui.input(|i| i.modifiers.shift);
-                    if let Some(s) = shapes::apply(&d, &self.cam, rect, p, snap) { let mut proj = self.project().clone(); if let Some(slot) = proj["item"]["body"][d.body]["shape"].get_mut(d.si) { *slot = s; self.commit(proj); } }
+                    if let Some(s) = shapes::apply(&d, &self.cam, rect, p, snap) { let mut proj = self.project().clone(); if shapes::store(&mut proj["item"], d.body, d.si, s) { self.commit(proj); } }
                 }
             }
             if resp.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) { self.shape_drag = None; }
