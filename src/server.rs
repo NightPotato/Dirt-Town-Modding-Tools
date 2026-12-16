@@ -530,3 +530,77 @@ fn pct(s: &str) -> String {
 }
 
 pub fn open_initial(st: &mut State, f: &str) -> Result<(), String> { open_path(st, f, None, "staging").map(|_| ()) }
+
+/// Open a mod, export it through the same call the window makes, read the written folder back and check it: what the old scripted end-to-end tests did, without a browser.
+/// The `.blend` -> auto-setup path needs Blender and is not run here.
+#[cfg(test)]
+mod end_to_end_tests {
+    use super::*;
+
+    fn example(name: &str) -> Option<PathBuf> {
+        let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+        ["../../Ref/official/examples_f2/", "../../../../../Ref/official/examples_f2/"].iter().map(|r| here.join(r).join(name)).find(|p| p.join("mod.toml").is_file())
+    }
+    fn temp(tag: &str) -> PathBuf { let d = std::env::temp_dir().join(format!("dt-e2e-{}-{}", std::process::id(), tag)); let _ = std::fs::remove_dir_all(&d); d }
+    fn items_of(dir: &Path) -> Vec<String> {
+        let t: toml::Value = std::fs::read_to_string(dir.join("mod.toml")).unwrap().parse().unwrap();
+        t["item"].as_array().map(|a| a.iter().filter_map(|i| i["id"].as_str().map(String::from)).collect()).unwrap_or_default()
+    }
+    /// (the exported folder, the items it names, the export reply) for an official example.
+    fn export(name: &str) -> Option<(PathBuf, Vec<String>, Value)> {
+        let src = example(name)?;
+        let st = Mutex::new(crate::new_state());
+        load_mod_dir(&mut st.lock().unwrap(), &src).expect("the example opens");
+        let out = temp(name);
+        let (code, _, body) = handle(&st, &Method::Post, "/api/export", json!({"outdir": out.to_string_lossy()}).to_string().as_bytes());
+        let reply: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(code, 200, "{}: {}", name, reply);
+        Some((out.clone(), items_of(&out), reply))
+    }
+    fn errors_of(dir: &Path) -> Vec<String> {
+        let mut st = crate::new_state();
+        load_mod_dir(&mut st, dir).expect("the exported folder opens again");
+        let mut e: Vec<String> = vec![];
+        for (id, f, mesh_err) in all_findings(&st) {
+            if let Some(m) = mesh_err { e.push(format!("{}: mesh: {}", id, m)); }
+            for x in f.iter().filter(|x| x["level"] == "error") { e.push(format!("{}: {}", id, x["msg"])); }
+        }
+        for x in mod_level_findings(&st).iter().filter(|x| x["level"] == "error") { e.push(x["msg"].to_string()); }
+        e
+    }
+
+    #[test] fn every_official_example_exports_and_reads_back_clean() {
+        let mut ran = 0;
+        for name in ["crawler_dozer", "articulated_hauler", "flatbed_truck", "wheel_loader", "crawler_excavator", "tipping_trailer"] {
+            let Some((out, items, reply)) = export(name) else { continue };
+            ran += 1;
+            assert_eq!(reply["ok"], true, "{}: the export did not finish: {}", name, reply["log"]);
+            assert!(!items.is_empty(), "{}: mod.toml names no item", name);
+            for id in &items { assert!(out.join(format!("{}.toml", id)).is_file() || std::fs::read_dir(&out).unwrap().flatten().any(|f| f.path().extension().map_or(false, |x| x == "toml") && f.file_name() != "mod.toml"), "{}: item {} has no file", name, id); }
+            let e = errors_of(&out);
+            assert!(e.is_empty(), "{} read back with problems: {:?}", name, e);
+            let _ = std::fs::remove_dir_all(&out);
+        }
+        if example("crawler_dozer").is_some() { assert_eq!(ran, 6, "every example that is there was exported"); }
+    }
+    #[test] fn several_items_go_into_one_mod() {
+        let Some((out, items, _)) = export("wheel_loader") else { return };
+        assert_eq!(items.len(), 2, "the loader and its bucket are one mod: {:?}", items);
+        let t: toml::Value = std::fs::read_to_string(out.join("mod.toml")).unwrap().parse().unwrap();
+        assert_eq!(t["format"].as_integer(), Some(2));
+        for it in t["item"].as_array().unwrap() { let f = it["file"].as_str().unwrap(); assert!(out.join(f).is_file(), "{} is written", f); }
+        let _ = std::fs::remove_dir_all(&out);
+    }
+    #[test] fn a_failing_check_stops_an_export_until_it_is_forced() {
+        let Some(src) = example("wheel_loader") else { return };
+        let st = Mutex::new(crate::new_state());
+        { let mut s = st.lock().unwrap(); load_mod_dir(&mut s, &src).unwrap(); s.project["item"]["body"][0]["mass"] = json!(-5); }
+        let out = temp("blocked");
+        let (_, _, body) = handle(&st, &Method::Post, "/api/export", json!({"outdir": out.to_string_lossy()}).to_string().as_bytes());
+        let reply: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(reply["ok"], false, "{}", reply);
+        assert!(reply["findings"].as_array().map_or(false, |f| f.iter().any(|x| x["level"] == "error")));
+        assert!(!out.join("mod.toml").exists(), "nothing is written while a check fails");
+        let _ = std::fs::remove_dir_all(&out);
+    }
+}
