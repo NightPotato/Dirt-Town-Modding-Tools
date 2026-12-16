@@ -1436,6 +1436,13 @@ impl App {
     /// One step of dragging a joint handle: a travel limit follows the pointer (degrees round to 1, 5 with Shift; metres to 1 cm, 5 cm), the axis snaps to +-x/y/z.
     fn drag_handle(&mut self, h: &overlays::Handle, p: egui::Pos2, rect: egui::Rect, snap: bool) {
         let mut proj = self.project().clone();
+        if h.kind == overlays::HKind::Normal {
+            let Some(at) = overlays::v3(&proj["item"]["plane"][h.joint]["at"]) else { return };
+            let Some(a) = overlays::snap_axis(&self.cam, rect, at, p) else { return };
+            proj["item"]["plane"][h.joint]["normal"] = json!([a[0] as f64, a[1] as f64, a[2] as f64]);
+            self.commit(proj);
+            return;
+        }
         if let Some(ai) = h.ax {
             // one axis of a gimbal: the end of its travel follows the pointer round that axis
             let at = overlays::v3(&proj["item"]["joint"][h.joint]["at"]);
@@ -1452,6 +1459,7 @@ impl App {
         let row = &mut proj["item"]["joint"][h.joint];
         let (Some(at), Some(ax)) = (overlays::v3(&row["at"]), overlays::v3(&row["axis"])) else { return };
         match h.kind {
+            overlays::HKind::Normal => return,
             overlays::HKind::Axis => { let Some(a) = overlays::snap_axis(&self.cam, rect, at, p) else { return }; row["axis"] = json!([a[0] as f64, a[1] as f64, a[2] as f64]); }
             overlays::HKind::Min | overlays::HKind::Max => {
                 let min = h.kind == overlays::HKind::Min;
@@ -1595,6 +1603,7 @@ impl App {
         if hover_sh.is_some() { ctx.set_cursor_icon(CursorIcon::Grab); }
         // the selected joint's handles: the two ends of its travel and its axis
         let handles = if (self.show.joints || self.show.rams) && !posed { sel_ji.map(|ji| overlays::joint_handles(&self.project()["item"], ji)).unwrap_or_default() } else { vec![] };
+        let handles = if let (Some((t, i)), true) = (hl.as_ref(), self.show.joints && !posed) { if t == "plane" { overlays::plane_handles(&self.project()["item"], *i) } else { handles } } else { handles };
         let hover_h = match ptr { Some(p) if rect.contains(p) && self.gz.is_none() && self.jh.is_none() && self.pick.is_none() => overlays::handle_at(&handles, &self.cam, rect, p, 10.0), _ => None };
         self.hot_handle = self.jh.as_ref().and_then(|h| handles.iter().position(|x| x.kind == h.kind && x.joint == h.joint && x.ax == h.ax)).or(hover_h);
         if hover_h.is_some() { ctx.set_cursor_icon(CursorIcon::Grab); }

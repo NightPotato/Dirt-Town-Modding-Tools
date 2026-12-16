@@ -572,3 +572,13 @@ fn a_blends_empty_nodes_become_parts_with_no_geometry_so_they_can_be_clicked() {
     assert_eq!(sc.objects.len(), 1);
     assert_eq!((sc.objects[0].name.as_str(), sc.objects[0].count, sc.objects[0].origin), ("tag_lamp", 0, [1.0, 2.0, 3.0]));
 }
+
+#[test]
+fn a_planes_normal_has_a_handle_that_stands_on_it() {
+    let item = json!({"plane": [{"name": "arm", "at": [0.0, 1.0, 0.0], "normal": [0, 0, 2]}]});
+    let hs = super::overlays::plane_handles(&item, 0);
+    assert_eq!(hs.len(), 1);
+    assert_eq!(hs[0].kind, super::overlays::HKind::Normal);
+    assert!((hs[0].pos[2] - 0.62).abs() < 1e-5 && hs[0].pos[1] == 1.0, "{:?}", hs[0].pos);
+    assert!(super::overlays::plane_handles(&json!({"plane": [{"at": [0, 0, 0], "normal": [0, 0, 0]}]}), 0).is_empty());
+}
