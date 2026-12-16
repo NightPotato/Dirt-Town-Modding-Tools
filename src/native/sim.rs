@@ -38,7 +38,10 @@ pub fn step(item: &Value, pose: &mut HashMap<String, f64>, down: &HashSet<String
         let Some(ax) = axes.iter().find(|a| a.key == joint) else { continue };
         let rate = if ax.unit == " m" { r["rate"].as_f64().unwrap_or(0.3) } else { r["rate_deg"].as_f64().unwrap_or(30.0) };
         let now = pose.get(joint).copied().unwrap_or(0.0);
-        let to = (now + v * rate * dt).clamp(ax.lo, ax.hi);
+        let turns = item["joint"].as_array().and_then(|a| a.iter().find(|j| j["name"] == joint)).map_or(false, |j| j["turns"] == true);
+        let raw = now + v * rate * dt;
+        // a joint that turns for ever (an excavator's slew) wraps round instead of stopping at 180
+        let to = if turns { (raw + 180.0).rem_euclid(360.0) - 180.0 } else { raw.clamp(ax.lo, ax.hi) };
         if (to - now).abs() > 1e-12 { if to.abs() < 1e-9 { pose.remove(joint); } else { pose.insert(joint.to_string(), to); } moved = true; }
     }
     moved
@@ -81,5 +84,24 @@ mod tests {
         step(&it, &mut pose, &held(&["S"]), 1.0);
         assert!((pose["boom"] - 20.0).abs() < 1e-9);
         assert!(!step(&it, &mut pose, &held(&[]), 1.0));
+    }
+}
+
+#[cfg(test)]
+mod slew_tests {
+    use super::*;
+
+    #[test]
+    fn a_joint_that_turns_wraps_round_instead_of_stopping() {
+        let it = json!({"control": [{"name": "swing", "kind": "axis", "key": "D / A"}],
+            "joint": [{"name": "slew", "kind": "hinge", "parent": "a", "child": "b", "at": [0, 1, 0], "axis": [0, 1, 0], "turns": true}],
+            "ram": [{"name": "slew", "joint": "slew", "ask": "swing.value", "rate_deg": 90}]});
+        let mut pose = HashMap::new();
+        let down: HashSet<String> = ["D".to_string()].into_iter().collect();
+        for _ in 0..6 { step(&it, &mut pose, &down, 1.0); }
+        // six seconds at 90 degrees a second is 540: a turn and a half, so it stands at 180 (or -180), not stuck at the end of a range
+        assert!((pose["slew"].abs() - 180.0).abs() < 1e-6, "{}", pose["slew"]);
+        step(&it, &mut pose, &down, 0.5);
+        assert!(pose["slew"] > -180.0 && pose["slew"] < -130.0, "{}", pose["slew"]);
     }
 }

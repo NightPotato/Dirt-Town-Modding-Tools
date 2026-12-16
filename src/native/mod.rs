@@ -326,12 +326,19 @@ impl App {
         }
     }
 
+    /// While Simulate is on, a key some control is bound to drives the machine and is not an editor shortcut.
+    fn sim_owns(&self, key: egui::Key) -> bool {
+        if !self.sim_on { return false; }
+        let name = controls::key_name(key).to_uppercase();
+        self.project()["item"]["control"].as_array().into_iter().flatten().any(|c| controls::binding_list(c, "key").iter().any(|b| b.split('/').any(|t| t.trim().to_uppercase() == name)))
+    }
+
     fn keys(&mut self, ctx: &egui::Context) {
         if ctx.egui_wants_keyboard_input() { return; }
         // each key event carries the modifiers held when it happened (the frame's own state can already show them released)
         let evs: Vec<(egui::Key, egui::Modifiers)> = ctx.input(|i| i.events.iter().filter_map(|e| match e { egui::Event::Key { key, pressed: true, modifiers, .. } => Some((*key, *modifiers)), _ => None }).collect());
         for (k, m) in evs {
-            if !m.command && !m.alt && self.shape_key(k) { continue; }
+            if !m.command && !m.alt && !self.sim_owns(k) && self.shape_key(k) { continue; }
             if m.command && k == egui::Key::D && self.shape_key_dup() { continue; }
             if !m.command { continue; }
             match k {
@@ -1669,8 +1676,9 @@ impl App {
         if resp.hovered() {
             let s = ui.input(|i| i.smooth_scroll_delta.y);
             if s != 0.0 { self.cam.zoom(s); }
-            if ui.input(|i| i.key_pressed(egui::Key::F)) { if let Some(b) = self.scene.bounds { self.cam.frame(b, self.view_aspect); } }
+            if ui.input(|i| i.key_pressed(egui::Key::F)) && !self.sim_owns(egui::Key::F) { if let Some(b) = self.scene.bounds { self.cam.frame(b, self.view_aspect); } }
             let (kh, shift, alt) = ui.input(|i| (i.key_pressed(egui::Key::H), i.modifiers.shift, i.modifiers.alt));
+            let kh = kh && !self.sim_owns(egui::Key::H);
             if kh && !ctx.egui_wants_keyboard_input() {
                 if alt { self.scene.hidden.clear(); }
                 else if let Some(s) = self.sel { if shift { self.scene.hidden = (0..self.scene.objects.len()).filter(|i| *i != s).collect(); } else { self.scene.hidden.insert(s); self.sel = None; } }
