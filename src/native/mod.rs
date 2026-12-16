@@ -81,6 +81,8 @@ struct App {
     sel: Option<usize>,
     msel: std::collections::BTreeSet<usize>,
     notes: Vec<String>,
+    color_mode: usize,
+    last_color_mode: usize,
     shape_sel: Option<(usize, usize)>,
     shape_mode: usize,
     shape_drag: Option<shapes::Drag>,
@@ -159,7 +161,7 @@ impl App {
         }
         let st = Arc::new(Mutex::new(crate::new_state()));
         let state = call(&st, Method::Get, "/api/state", &Value::Null).unwrap_or(Value::Null);
-        App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, msel: Default::default(), notes: vec![], shape_sel: None, shape_mode: 0, shape_drag: None, marquee: None, driver_open: false, driver_notes: vec![], upd: updates::State::default(), pending_version: String::new(), show_left: true, show_right: true, show_left_out: false, auto_dlg: None, conv_open: false, new_item: None, confirm: None, open_mode: dialogs::OpenMode::Normal, doc_dirty: HashMap::new(), new_vehicle: None, library_open: false, out_open: HashSet::new(), out_closed: HashSet::new(), out_init: String::new(), out_reveal: None, new_body: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: true,
+        App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, msel: Default::default(), notes: vec![], color_mode: 0, last_color_mode: 0, shape_sel: None, shape_mode: 0, shape_drag: None, marquee: None, driver_open: false, driver_notes: vec![], upd: updates::State::default(), pending_version: String::new(), show_left: true, show_right: true, show_left_out: false, auto_dlg: None, conv_open: false, new_item: None, confirm: None, open_mode: dialogs::OpenMode::Normal, doc_dirty: HashMap::new(), new_vehicle: None, library_open: false, out_open: HashSet::new(), out_closed: HashSet::new(), out_init: String::new(), out_reveal: None, new_body: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: true,
               dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), aud: audio::State::new(), ctl_open: false, ctl_cap: None, ctl_auto: true, scripts_open: false, script_cur: None, script_disk: HashMap::new(), stat_closed: Default::default(), sound_cache: None, posed_mats: vec![], right_w: 0.0, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
     }
 
@@ -1283,7 +1285,20 @@ impl App {
             (b, om, po)
         } else { (HashMap::new(), vec![], vec![]) };
         self.posed_mats = obj_m.clone();
-        { let cols: Vec<viewport::V3> = self.scene.mats.iter().map(|m| paint::eff_color(self.project(), m)).collect(); self.scene.recolor(&cols); }
+        {
+            if self.color_mode != self.last_color_mode { self.last_color_mode = self.color_mode; self.scene.invalidate(); }
+            if self.color_mode == 2 {
+                // by body: every part takes the colour of the body it rides
+                let nb = self.project()["item"]["body"].as_array().map_or(0, |a| a.len());
+                let binds: Vec<Option<usize>> = (0..self.scene.objects.len()).map(|i| pose::bind_of_project(self.project(), &self.scene.objects, i).and_then(|b| self.project()["item"]["body"].as_array().and_then(|a| a.iter().position(|x| x["name"] == b.as_str())))).collect();
+                let sig = binds.iter().fold(1469598103934665603u64 ^ nb as u64, |h, b| (h ^ b.map_or(0xffff, |x| x as u64)).wrapping_mul(1099511628211)) | 1;
+                let cols: Vec<Option<viewport::V3>> = binds.iter().map(|b| Some(match b { Some(bi) => { let c = overlays::BODY_COLORS[*bi % overlays::BODY_COLORS.len()]; [(c >> 16) as f32 / 255.0, ((c >> 8) & 255) as f32 / 255.0, (c & 255) as f32 / 255.0] } None => [0.4, 0.4, 0.42] })).collect();
+                self.scene.recolor_objects(&cols, sig);
+            } else {
+                let cols: Vec<viewport::V3> = if self.color_mode == 1 { self.scene.mats.iter().map(|m| m.color).collect() } else { self.scene.mats.iter().map(|m| paint::eff_color(self.project(), m)).collect() };
+                self.scene.recolor(&cols);
+            }
+        }
         let ctx = ui.ctx().clone();
         if let Some(req) = ctx.data_mut(|d| d.remove_temp::<forms::PickReq>(forms::pick_id())) { self.pick = Some(req); }
         let hl: Option<(String, usize)> = ctx.data(|d| d.get_temp(forms::hl_id()));
@@ -1460,5 +1475,10 @@ impl App {
         ui.add_space(4.0);
         section_label(ui, "Helpers");
         ui.checkbox(&mut self.show.grid, "Grid and axes");
+        ui.add_space(4.0);
+        section_label(ui, "Colours");
+        ui.radio_value(&mut self.color_mode, 0, "Painted").on_hover_text("The colours the mod will have: paint areas applied");
+        ui.radio_value(&mut self.color_mode, 1, "Original").on_hover_text("The model's own material colours");
+        ui.radio_value(&mut self.color_mode, 2, "By body").on_hover_text("Each part in the colour of the body it rides");
     }
 }

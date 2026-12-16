@@ -136,7 +136,7 @@ pub struct MatInfo { pub name: String, pub slot: String, pub area: String, pub c
 
 /// The scene as a flat triangle soup: 9 floats a vertex (position, face normal, colour), `Obj` marks each part's range.
 #[derive(Default)]
-pub struct Scene { pub objects: Vec<Obj>, pub soup: Vec<f32>, pub bounds: Option<[V3; 2]>, pub generation: u64, pub mats: Vec<MatInfo>, tri_mat: Vec<u32>, applied: Vec<V3>, pub hidden: std::collections::HashSet<usize>, pub excluded: std::collections::HashSet<usize> }
+pub struct Scene { pub objects: Vec<Obj>, pub soup: Vec<f32>, pub bounds: Option<[V3; 2]>, pub generation: u64, pub mats: Vec<MatInfo>, tri_mat: Vec<u32>, applied: Vec<V3>, pub hidden: std::collections::HashSet<usize>, pub excluded: std::collections::HashSet<usize>, pub obj_sig: u64 }
 
 fn v3_of(x: &Value) -> Option<V3> { let a = x.as_array()?; if a.len() != 3 { return None; } Some([a[0].as_f64()? as f32, a[1].as_f64()? as f32, a[2].as_f64()? as f32]) }
 fn f32s(b: &[u8], off: usize, n: usize) -> Vec<f32> { (0..n).map(|i| f32::from_le_bytes(b[off + i * 4..off + i * 4 + 4].try_into().unwrap())).collect() }
@@ -203,6 +203,19 @@ impl Scene {
             if m != u32::MAX && changed[m as usize] { for v in 0..3 { let s = (t * 3 + v) * 9 + 6; self.soup[s..s + 3].copy_from_slice(&cols[m as usize]); } }
         }
         for (i, c) in changed.iter().enumerate() { if *c { self.applied[i] = cols[i]; } }
+        self.generation += 1;
+        true
+    }
+
+    /// Forget which colours are in the soup, so the next `recolor` writes them all again.
+    pub fn invalidate(&mut self) { self.applied = vec![[f32::NAN; 3]; self.applied.len()]; self.obj_sig = 0; }
+
+    /// Colour each part by itself (`cols`: one per part, None keeps what it has), skipping the work when `sig` says nothing changed since the last call.
+    pub fn recolor_objects(&mut self, cols: &[Option<V3>], sig: u64) -> bool {
+        if sig == self.obj_sig { return false; }
+        self.obj_sig = sig;
+        for (o, c) in self.objects.iter().zip(cols) { if let Some(c) = c { for v in o.first..o.first + o.count { let s = v * 9 + 6; if s + 3 <= self.soup.len() { self.soup[s..s + 3].copy_from_slice(c); } } } }
+        self.applied = vec![[f32::NAN; 3]; self.applied.len()];
         self.generation += 1;
         true
     }
