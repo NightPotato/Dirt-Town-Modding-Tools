@@ -155,8 +155,8 @@ pub enum Act { Select(String), Move(String, Pos2), PutBack(String), Disconnect {
 
 /// The canvas's own state: pan, zoom, the selected node, and a node being dragged.
 pub struct View { pub pan: Vec2, pub zoom: f32, pub sel: Option<String>, drag: Option<(String, Vec2)>, pub fitted: bool, link: Option<(String, bool)>, ctx_pos: Pos2, /// Nodes snap to a 5 px grid while dragged (on unless switched off).
-    pub snap: bool }
-impl Default for View { fn default() -> Self { View { pan: Vec2::new(10.0, 6.0), zoom: 1.0, sel: None, drag: None, fitted: false, link: None, ctx_pos: Pos2::ZERO, snap: true } } }
+    pub snap: bool, space: Option<Pos2> }
+impl Default for View { fn default() -> Self { View { pan: Vec2::new(10.0, 6.0), zoom: 1.0, sel: None, drag: None, fitted: false, link: None, ctx_pos: Pos2::ZERO, snap: true, space: None } } }
 
 fn bezier(p0: Pos2, p1: Pos2, p2: Pos2, p3: Pos2, n: usize) -> Vec<Pos2> {
     (0..=n).map(|i| { let t = i as f32 / n as f32; let u = 1.0 - t; Pos2::new(u * u * u * p0.x + 3.0 * u * u * t * p1.x + 3.0 * u * t * t * p2.x + t * t * t * p3.x, u * u * u * p0.y + 3.0 * u * u * t * p1.y + 3.0 * u * t * t * p2.y + t * t * t * p3.y) }).collect()
@@ -279,6 +279,25 @@ pub fn show(ui: &mut egui::Ui, rect: Rect, g: &Graph, pos: &HashMap<String, Pos2
         match &hover_node { Some(h) => { v.sel = Some(h.clone()); acts.push(Act::Select(h.clone())); } None => { v.sel = None; } }
     }
     if let Some(s) = v.sel.clone() { if resp.hovered() && !ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_pressed(egui::Key::Delete)) { acts.push(Act::Delete(s)); v.sel = None; } }
+    // Space: the add-a-unit list at the pointer (the same list as right-click on empty canvas)
+    if resp.hovered() && hover_node.is_none() && !ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_pressed(egui::Key::Space)) {
+        if let Some(p) = ui.input(|i| i.pointer.latest_pos()) { v.space = Some(p); v.ctx_pos = to_world(p); }
+    }
+    if let Some(at) = v.space {
+        let mut close = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        let area = egui::Area::new(egui::Id::new("graph-space-add")).order(egui::Order::Foreground).fixed_pos(at).show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.label(egui::RichText::new("Add a unit").color(DIM));
+                for (head, tables) in ADD {
+                    let ok: Vec<&&str> = tables.iter().filter(|t| addable.iter().any(|a| a == **t)).collect();
+                    if ok.is_empty() { continue; }
+                    ui.menu_button(*head, |ui| { for t in ok { let label = { let s = t.replace('_', " "); let mut c = s.chars(); c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() }; if ui.button(label).clicked() { acts.push(Act::AddNode(t.to_string(), Pos2::new((v.ctx_pos.x - NODE_W / 2.0).round(), (v.ctx_pos.y - NODE_H / 2.0).round()))); close = true; ui.close(); } } });
+                }
+            });
+        });
+        if area.response.clicked_elsewhere() && ui.input(|i| i.pointer.any_click()) { close = true; }
+        if close { v.space = None; }
+    }
     // right-click: an edge can be disconnected, a moved node put back
     resp.context_menu(|ui| {
         if let Some(i) = hover_edge {

@@ -720,10 +720,7 @@ impl App {
         self.right_w = self.right_w.clamp(220.0, (root.available_width() * 0.5).max(220.0));
         egui::Panel::right("right").exact_size(self.right_w).frame(frame).show(root, |ui| {
             // the panel is as wide as `right_w` says (egui's own auto-sizing let it shrink under its content); its left edge drags
-            let edge = egui::Rect::from_min_size(ui.max_rect().left_top(), egui::vec2(6.0, ui.max_rect().height()));
-            let er = ui.interact(edge, egui::Id::new("right-split"), Sense::drag());
-            if er.hovered() || er.dragged() { ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal); }
-            if er.dragged() { self.right_w -= er.drag_delta().x; }
+            let edge = egui::Rect::from_min_size(ui.max_rect().left_top(), egui::vec2( 8.0, ui.max_rect().height()));
             ui.set_min_width(ui.available_width()); // a side panel otherwise shrinks to its content until dragged
             ui.add_space(6.0);
             ui.horizontal(|ui| { ui.add_space(10.0); for (i, t) in RIGHT_TABS.iter().enumerate() { tab(ui, &mut self.rtab, i, t); } });
@@ -741,6 +738,10 @@ impl App {
                     }
                 });
             });
+            // the drag strip is added last so it sits above the scroll area (the later widget wins the pointer)
+            let er = ui.interact(edge, egui::Id::new("right-split"), Sense::drag());
+            if er.hovered() || er.dragged() { ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal); }
+            if er.dragged() { self.right_w -= er.drag_delta().x; }
         });
     }
 
