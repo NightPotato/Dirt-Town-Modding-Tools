@@ -154,8 +154,9 @@ pub fn layout(g: &Graph, graph_pos: &Value) -> HashMap<String, Pos2> {
 pub enum Act { Select(String), Move(String, Pos2), PutBack(String), Disconnect { to: String, field: String }, AutoLayout, Link { from: String, to: String, at: Pos2 }, AddNode(String, Pos2), Delete(String) }
 
 /// The canvas's own state: pan, zoom, the selected node, and a node being dragged.
-pub struct View { pub pan: Vec2, pub zoom: f32, pub sel: Option<String>, drag: Option<(String, Vec2)>, pub fitted: bool, link: Option<(String, bool)>, ctx_pos: Pos2 }
-impl Default for View { fn default() -> Self { View { pan: Vec2::new(10.0, 6.0), zoom: 1.0, sel: None, drag: None, fitted: false, link: None, ctx_pos: Pos2::ZERO } } }
+pub struct View { pub pan: Vec2, pub zoom: f32, pub sel: Option<String>, drag: Option<(String, Vec2)>, pub fitted: bool, link: Option<(String, bool)>, ctx_pos: Pos2, /// Nodes snap to a 5 px grid while dragged (on unless switched off).
+    pub snap: bool }
+impl Default for View { fn default() -> Self { View { pan: Vec2::new(10.0, 6.0), zoom: 1.0, sel: None, drag: None, fitted: false, link: None, ctx_pos: Pos2::ZERO, snap: true } } }
 
 fn bezier(p0: Pos2, p1: Pos2, p2: Pos2, p3: Pos2, n: usize) -> Vec<Pos2> {
     (0..=n).map(|i| { let t = i as f32 / n as f32; let u = 1.0 - t; Pos2::new(u * u * u * p0.x + 3.0 * u * u * t * p1.x + 3.0 * u * t * t * p2.x + t * t * t * p3.x, u * u * u * p0.y + 3.0 * u * u * t * p1.y + 3.0 * u * t * t * p2.y + t * t * t * p3.y) }).collect()
@@ -269,7 +270,7 @@ pub fn show(ui: &mut egui::Ui, rect: Rect, g: &Graph, pos: &HashMap<String, Pos2
     }
     if let Some((key, grab)) = v.drag.clone() {
         if resp.dragged_by(egui::PointerButton::Primary) || resp.drag_stopped() {
-            if let Some(p) = ui.input(|i| i.pointer.latest_pos()) { let w = to_world(p) - grab; acts.push(Act::Move(key, Pos2::new((w.x / 5.0).round() * 5.0, (w.y / 5.0).round() * 5.0))); }
+            if let Some(p) = ui.input(|i| i.pointer.latest_pos()) { let w = to_world(p) - grab; acts.push(Act::Move(key, { let g = if v.snap { 5.0 } else { 1.0 }; Pos2::new((w.x / g).round() * g, (w.y / g).round() * g) })); }
         }
         if resp.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) { v.drag = None; }
     } else if v.link.is_some() {

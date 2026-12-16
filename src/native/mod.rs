@@ -1222,6 +1222,7 @@ impl App {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(8.0);
+                ui.checkbox(&mut self.gview.snap, "Snap").on_hover_text("Nodes snap to a 5 px grid while you drag them");
                 if ui.button("Auto layout").on_hover_text("Put every node back in its column").clicked() { self.graph_act(&ctx, graph::Act::AutoLayout); }
                 if ui.button("Fit").on_hover_text("Fit the whole graph in the panel").clicked() { self.gview.fitted = false; }
                 ui.label(RichText::new(format!("{}%", (self.gview.zoom * 100.0).round())).size(11.0).color(DIM));
