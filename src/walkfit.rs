@@ -506,7 +506,7 @@ pub struct HullOut { pub body: usize, pub name: String, pub pts: Vec<V3> }
 /// Each body's drawn top smoothed, its triangles the smoothing took off left out (`trim`), and each of its part groups cut into hulls (`fit`) standing plumb down to
 /// the body's lowest drawn point but where a walker fits under them. `groups` is {(body index, group name): triangles in that body's frame}. With the area of drawn top
 /// the smoothing cut over 10 cm, per body.
-pub fn fit_bodies(groups: &BTreeMap<(usize, String), Vec<Tri>>) -> (Vec<HullOut>, BTreeMap<usize, f64>) {
+pub fn fit_bodies(groups: &BTreeMap<(usize, String), Vec<Tri>>, drawn: &dyn Fn(usize) -> bool) -> (Vec<HullOut>, BTreeMap<usize, f64>) {
     let (mut hulls, mut removed) = (vec![], BTreeMap::new());
     let n = (WALKER / H).round() as usize;
     let dirs = fib_dirs(64);
@@ -518,6 +518,14 @@ pub fn fit_bodies(groups: &BTreeMap<(usize, String), Vec<Tri>>) -> (Vec<HullOut>
         let flat = smooth(&top, floor, &tris, x0, z0);
         let cut: usize = (0..top.a.len()).filter(|&i| (if top.a[i].is_finite() { top.a[i] } else { floor }) - flat.a[i] > 0.10).count();
         removed.insert(k, cut as f64 * H * H);
+        if drawn(k) {
+            let kept: Vec<(&(usize, String), Vec<Tri>)> = groups.iter().filter(|(key, _)| key.0 == k).map(|(key, part)| (key, trim(part, &flat, x0, z0))).collect();
+            if kept.iter().all(|(_, t)| t.is_empty()) { continue; }
+            let all: Vec<Tri> = kept.iter().flat_map(|(_, t)| t.iter().copied()).collect();
+            let air = voxels(&all);
+            for ((b, name), part) in &kept { for pts in fit_drawn(part, &air, 0) { hulls.push(HullOut { body: *b, name: name.clone(), pts: decimate(&pts, &dirs) }); } }
+            continue;
+        }
         // a walker fits under a hull that stands wholly HEADROOM over the floor: the cells where the drawn bottom is that high, kept where a walker-wide patch of them is
         let flipped: Vec<Tri> = tris.iter().map(|t| [[t[0][0], -t[0][1], t[0][2]], [t[1][0], -t[1][1], t[1][2]], [t[2][0], -t[2][1], t[2][2]]]).collect();
         let bottom = raster_top(&flipped, x0, z0, top.nx, top.nz, true);
@@ -767,7 +775,6 @@ fn plain(name: &str, what: &str, ext: &str) -> Result<(), String> {
 /// names. `skip` leaves out every part whose name, or the name of a part it hangs from, contains the text; `drawn` (bodies held to their drawn shape) is not supported yet.
 /// Writes nothing unless every item passes.
 pub fn make_for_mod(folder: &Path, skip: Option<&str>, drawn: &[String]) -> Result<Made, String> {
-    if !drawn.is_empty() { return Err("holding a body to its drawn shape (--drawn) is not supported yet: the bodies fit plumb without it".into()); }
     let read = |p: &Path| -> Result<toml::Table, String> { std::fs::read_to_string(p).map_err(|e| format!("{}: cannot be read ({})", p.display(), e))?.parse::<toml::Table>().map_err(|e| format!("{}: is not TOML: {}", p.display(), e)) };
     let manifest = folder.join("mod.toml");
     let man = read(&manifest).map_err(|_| format!("{}: holds no mod.toml", folder.display()))?;
@@ -796,6 +803,7 @@ pub fn make_for_mod(folder: &Path, skip: Option<&str>, drawn: &[String]) -> Resu
         jobs.push((path, item, file, walk, rig_name));
     }
     if jobs.is_empty() { return Err(format!("{}: no item's [model] names a walk surface, so there is none to fit", manifest.display())); }
+    for b in drawn { if !jobs.iter().any(|(_, item, ..)| tables(item, "body").iter().any(|x| sv(x, "name") == Some(b.as_str()))) { return Err(format!("--drawn {} names no [[body]] of any item", b)); } }
     let mut done: Vec<(String, String, String)> = vec![];
     for (item_path, item, file, walk, rig_file) in &jobs {
         let model = item.get("model").and_then(|m| m.as_table()).unwrap();
@@ -803,6 +811,7 @@ pub fn make_for_mod(folder: &Path, skip: Option<&str>, drawn: &[String]) -> Resu
         let data = std::fs::read(&mesh_path).map_err(|_| format!("{}: is not in the mod's folder", mesh_path.display()))?;
         let rig = match rig_file { Some(r) => { plain(r, "[model] rig", "").map_err(|e| format!("{}: {}", item_path.display(), e))?; read(&folder.join(r))? } None => toml::Table::new() };
         let m = read_mesh(&data).map_err(|e| format!("{}: {}", mesh_path.display(), e))?;
+        let body_names_all: Vec<String> = tables(item, "body").iter().map(|b| sv(b, "name").unwrap_or("").to_string()).collect();
         let origins: Vec<V3> = tables(item, "body").iter().map(|b| b.get("origin").and_then(|o| o.as_array()).map(|a| [0, 1, 2].map(|i| a.get(i).and_then(|x| x.as_float().or_else(|| x.as_integer().map(|n| n as f64))).unwrap_or(0.0))).unwrap_or([0.0; 3])).collect();
         if origins.is_empty() { return Err(format!("{}: has no [[body]]", item_path.display())); }
         let names: Vec<String> = m.parts.iter().map(|p| p.name.clone()).collect();
@@ -812,7 +821,8 @@ pub fn make_for_mod(folder: &Path, skip: Option<&str>, drawn: &[String]) -> Resu
         let gone = left_out(item, model, &m.parts);
         let (groups, counts) = item_groups(&m, &frame, &body_of, &gone, &origins, &skip.map(String::from), &skips).map_err(|e| format!("{}: {}", mesh_path.display(), e))?;
         if groups.is_empty() { return Err(format!("{}: every drawn part is left out: nothing is left to fit", mesh_path.display())); }
-        let (hulls, removed) = fit_bodies(&groups);
+        let held: HashSet<usize> = drawn.iter().filter_map(|b| body_names_all.iter().position(|n| n == b)).collect();
+        let (hulls, removed) = fit_bodies(&groups, &|k| held.contains(&k));
         // `[model] walk_bodies` renumbers the bodies where it is stated
         let body_names: Vec<String> = tables(item, "body").iter().map(|b| sv(b, "name").unwrap_or("").to_string()).collect();
         let order = strs(model.get("walk_bodies"));
@@ -841,3 +851,228 @@ pub fn make_for_mod(folder: &Path, skip: Option<&str>, drawn: &[String]) -> Resu
 
 #[allow(dead_code)]
 fn _unused(_: PathBuf) {}
+
+// ------------------------------------------------------------------------------------------------------------------------------ a body held to its drawn shape
+
+/// The air round a drawn shape on an H voxel grid: each air voxel's centre and its distance to the nearest solid one, and the whole distance grid. A bucket's inside
+/// is air, open to the grid's edge through its mouth; a closed part's inside is not.
+pub struct Air { c: Vec<V3>, d: Vec<f64>, grid: Vec<f64>, dims: [usize; 3], o: V3 }
+
+/// Felzenszwalb's exact squared-distance transform along one line.
+fn edt_line(f: &[f64], out: &mut [f64]) {
+    let n = f.len();
+    let (mut v, mut z) = (vec![0usize; n], vec![0.0f64; n + 1]);
+    let mut k = 0usize;
+    z[0] = NEG; z[1] = f64::INFINITY;
+    let inf_free: Vec<usize> = (0..n).filter(|i| f[*i].is_finite()).collect();
+    if inf_free.is_empty() { for o in out.iter_mut() { *o = f64::INFINITY; } return; }
+    v[0] = inf_free[0];
+    for &q in &inf_free[1..] {
+        loop {
+            let p = v[k];
+            let s = ((f[q] + (q * q) as f64) - (f[p] + (p * p) as f64)) / (2.0 * q as f64 - 2.0 * p as f64);
+            if s <= z[k] && k > 0 { k -= 1; continue; }
+            if s <= z[k] { v[0] = q; z[0] = NEG; z[1] = f64::INFINITY; break; }
+            k += 1; v[k] = q; z[k] = s; z[k + 1] = f64::INFINITY;
+            break;
+        }
+    }
+    let mut j = 0usize;
+    for q in 0..n {
+        while z[j + 1] < q as f64 { j += 1; }
+        let p = v[j];
+        out[q] = (q as f64 - p as f64).powi(2) + f[p];
+    }
+}
+
+fn voxels(tris: &[Tri]) -> Air {
+    let pts: Vec<V3> = tris.iter().flatten().copied().collect();
+    let (mut lo, mut hi) = ([f64::INFINITY; 3], [NEG; 3]);
+    for p in &pts { for c in 0..3 { lo[c] = lo[c].min(p[c]); hi[c] = hi[c].max(p[c]); } }
+    let o = [lo[0] - 2.0 * H, lo[1] - 2.0 * H, lo[2] - 2.0 * H];
+    let dims = [0, 1, 2].map(|c| ((hi[c] + 2.0 * H - o[c]) / H).ceil() as usize + 1);
+    let at = |i: usize, j: usize, k: usize| (k * dims[1] + j) * dims[0] + i;
+    let mut solid = vec![false; dims[0] * dims[1] * dims[2]];
+    let (s, _) = sample(tris, 0.5 * H);
+    for p in s {
+        let ijk = [0, 1, 2].map(|c| ((p[c] - o[c]) / H).floor() as i64);
+        if (0..3).all(|c| ijk[c] >= 0 && ijk[c] < dims[c] as i64) { solid[at(ijk[0] as usize, ijk[1] as usize, ijk[2] as usize)] = true; }
+    }
+    // fill holes: air that no path of air joins to the grid's edge is inside a closed shell
+    let mut outside = vec![false; solid.len()];
+    let mut stack: Vec<[usize; 3]> = vec![];
+    for k in 0..dims[2] { for j in 0..dims[1] { for i in 0..dims[0] {
+        if (i == 0 || j == 0 || k == 0 || i == dims[0] - 1 || j == dims[1] - 1 || k == dims[2] - 1) && !solid[at(i, j, k)] { outside[at(i, j, k)] = true; stack.push([i, j, k]); }
+    } } }
+    while let Some([i, j, k]) = stack.pop() {
+        for (di, dj, dk) in [(1i64, 0i64, 0i64), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)] {
+            let (x, y, z) = (i as i64 + di, j as i64 + dj, k as i64 + dk);
+            if x < 0 || y < 0 || z < 0 || x >= dims[0] as i64 || y >= dims[1] as i64 || z >= dims[2] as i64 { continue; }
+            let a = at(x as usize, y as usize, z as usize);
+            if !solid[a] && !outside[a] { outside[a] = true; stack.push([x as usize, y as usize, z as usize]); }
+        }
+    }
+    let air_cell: Vec<bool> = outside;
+    // the distance of every cell to the nearest solid one, in metres (an EDT of the not-solid cells over the filled shape)
+    let mut f: Vec<f64> = (0..solid.len()).map(|a| if air_cell[a] { f64::INFINITY } else { 0.0 }).collect();
+    let mut tmp = vec![0.0f64; dims[0].max(dims[1]).max(dims[2])];
+    for axis in 0..3 {
+        let (n, stride): (usize, usize) = match axis { 0 => (dims[0], 1), 1 => (dims[1], dims[0]), _ => (dims[2], dims[0] * dims[1]) };
+        let lines: Vec<(usize, usize)> = match axis { 0 => (0..dims[2]).flat_map(|k| (0..dims[1]).map(move |j| (j, k))).collect(), 1 => (0..dims[2]).flat_map(|k| (0..dims[0]).map(move |i| (i, k))).collect(), _ => (0..dims[1]).flat_map(|j| (0..dims[0]).map(move |i| (i, j))).collect() };
+        for (a, b) in lines {
+            let base = match axis { 0 => at(0, a, b), 1 => at(a, 0, b), _ => at(a, b, 0) };
+            let line: Vec<f64> = (0..n).map(|q| f[base + q * stride]).collect();
+            edt_line(&line, &mut tmp[..n]);
+            for q in 0..n { f[base + q * stride] = tmp[q]; }
+        }
+    }
+    let grid: Vec<f64> = f.iter().map(|v| if v.is_finite() { v.sqrt() * H } else { f64::INFINITY }).collect();
+    let (mut c, mut d) = (vec![], vec![]);
+    for k in 0..dims[2] { for j in 0..dims[1] { for i in 0..dims[0] {
+        let a = at(i, j, k);
+        if air_cell[a] { c.push([o[0] + (i as f64 + 0.5) * H, o[1] + (j as f64 + 0.5) * H, o[2] + (k as f64 + 0.5) * H]); d.push(grid[a]); }
+    } } }
+    Air { c, d, grid, dims, o }
+}
+
+fn inside(eq: &[[f64; 4]], p: V3) -> bool { eq.iter().all(|e| e[0] * p[0] + e[1] * p[1] + e[2] * p[2] + e[3] <= 1e-9) }
+
+/// Hulls standing within TOL of `tris`, a group of a body that turns far from the attitude it is fitted at: a hull is kept where its surface, what the walker meets, lies
+/// within TOL of the drawn shape over 95 % of it and within 3 TOL over 99.5 %, or where it is under MIN_SIDE every way, and is otherwise cut across whichever axis, height
+/// among them, and place, a cell apart, leaves its two halves holding the least air by depth.
+fn fit_drawn(tris: &[Tri], air: &Air, depth: usize) -> Vec<Vec<V3>> {
+    if tris.is_empty() { return vec![]; }
+    let pts: Vec<V3> = tris.iter().flatten().copied().collect();
+    let (mut lo, mut hi) = ([f64::INFINITY; 3], [NEG; 3]);
+    for p in &pts { for c in 0..3 { lo[c] = lo[c].min(p[c]); hi[c] = hi[c].max(p[c]); } }
+    let ext = (0..3).map(|c| hi[c] - lo[c]).fold(0.0, f64::max);
+    if ext < MIN_PART && depth == 0 { return vec![]; }
+    let Some(hull) = hull_of(&pts) else { return vec![] };
+    let held: Vec<usize> = (0..air.c.len()).filter(|&i| inside(&hull.equations, air.c[i])).collect();
+    let (c, d): (Vec<V3>, Vec<f64>) = (held.iter().map(|&i| air.c[i]).collect(), held.iter().map(|&i| air.d[i]).collect());
+    // the surface's distance from the drawn shape, each point weighted by the area it stands for
+    let faces: Vec<Tri> = hull.simplices.iter().map(|s| [hull.points[s[0]], hull.points[s[1]], hull.points[s[2]]]).collect();
+    let (s, t) = sample(&faces, H);
+    let area: Vec<f64> = faces.iter().map(|f| 0.5 * { let x = cross(sub(f[1], f[0]), sub(f[2], f[0])); dot(x, x).sqrt() }).collect();
+    let mut per = vec![0usize; faces.len()];
+    for ti in &t { per[*ti] += 1; }
+    let weight: Vec<f64> = t.iter().map(|ti| area[*ti] / per[*ti] as f64).collect();
+    let off: Vec<f64> = s.iter().map(|p| {
+        let ijk = [0, 1, 2].map(|c| (((p[c] - air.o[c]) / H).floor() as i64).clamp(0, air.dims[c] as i64 - 1) as usize);
+        air.grid[(ijk[2] * air.dims[1] + ijk[1]) * air.dims[0] + ijk[0]]
+    }).collect();
+    let total: f64 = weight.iter().sum::<f64>().max(1e-12);
+    let far = |r: f64| weight.iter().zip(off.iter()).filter(|(_, o)| **o > r).map(|(w, _)| *w).sum::<f64>() / total;
+    if ext < MIN_SIDE || depth >= MAX_DEPTH || (far(TOL) <= 0.05 && far(3.0 * TOL) <= 0.005) { return vec![hull.vertices.iter().map(|&i| hull.points[i]).collect()]; }
+    let mut best: Option<(f64, Vec<Tri>, Vec<Tri>)> = None;
+    for axis in 0..3 {
+        if hi[axis] - lo[axis] < MIN_SIDE { continue; }
+        let mut at = lo[axis] + H;
+        while at < hi[axis] - 0.5 * H {
+            let (a, b) = split_tris(tris, axis, at);
+            let mut score = 0.0;
+            for half in [&a, &b] {
+                if half.is_empty() { continue; }
+                let hp: Vec<V3> = half.iter().flatten().copied().collect();
+                if let Some(h) = hull_of(&hp) { score += c.iter().zip(d.iter()).filter(|(p, _)| inside(&h.equations, **p)).map(|(_, d)| *d).sum::<f64>(); }
+            }
+            if best.as_ref().map_or(true, |bst| score < bst.0) { best = Some((score, a, b)); }
+            at += H;
+        }
+    }
+    let total_depth: f64 = d.iter().sum();
+    let Some((score, a, b)) = best else { return vec![hull.vertices.iter().map(|&i| hull.points[i]).collect()] };
+    if score >= total_depth { return vec![hull.vertices.iter().map(|&i| hull.points[i]).collect()]; }
+    let sub_air = Air { c, d, grid: air.grid.clone(), dims: air.dims, o: air.o };
+    let mut out = fit_drawn(&a, &sub_air, depth + 1);
+    out.extend(fit_drawn(&b, &sub_air, depth + 1));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A DIGM mesh (version 2) of parts that are axis-aligned boxes: (name, parent, [lo, hi]); each box a primitive of 12 triangles.
+    fn box_mesh(parts: &[(&str, i32, [V3; 2])]) -> Vec<u8> {
+        let (mut verts, mut idx, mut prims) = (vec![], vec![], vec![]);
+        for (pi, (_, _, [lo, hi])) in parts.iter().enumerate() {
+            let base = verts.len() as u32;
+            for k in 0..8 { verts.push([if k & 1 == 0 { lo[0] } else { hi[0] }, if k & 2 == 0 { lo[1] } else { hi[1] }, if k & 4 == 0 { lo[2] } else { hi[2] }]); }
+            let first = idx.len() as u32;
+            for q in [[0u32, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]] { idx.extend([q[0], q[1], q[2], q[0], q[2], q[3]]); }
+            prims.push([pi as u32, 0, first, 36, base]);
+        }
+        let mut out = Vec::new();
+        out.extend_from_slice(b"DIGM");
+        for v in [2u32, parts.len() as u32, prims.len() as u32, verts.len() as u32, idx.len() as u32] { out.extend_from_slice(&v.to_le_bytes()); }
+        for (name, parent, _) in parts {
+            let mut n = [0u8; 32]; n[..name.len()].copy_from_slice(name.as_bytes());
+            out.extend_from_slice(&n);
+            out.extend_from_slice(&parent.to_le_bytes());
+            for f in [0f32, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0] { out.extend_from_slice(&f.to_le_bytes()); }
+        }
+        for p in &prims { for v in p { out.extend_from_slice(&v.to_le_bytes()); } }
+        for v in &verts { for c in v { out.extend_from_slice(&(*c as f32).to_le_bytes()); } for _ in 0..3 { out.extend_from_slice(&0f32.to_le_bytes()); } out.extend_from_slice(&[255, 255, 255, 255]); }
+        for i in &idx { out.extend_from_slice(&i.to_le_bytes()); }
+        out
+    }
+
+    fn mod_folder(name: &str, parts: &[(&str, i32, [V3; 2])], model_extra: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("dt_walk_{}_{}", name, std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("mod.toml"), "format = 2\nid = \"m\"\n[[item]]\nid = \"m\"\nfile = \"m.toml\"\n").unwrap();
+        std::fs::write(d.join("m.toml"), format!("name = \"M\"\n[[body]]\nname = \"hull\"\n[model]\nfile = \"m.mesh\"\nwalk = \"m.walk.toml\"\n{}\n", model_extra)).unwrap();
+        std::fs::write(d.join("m.mesh"), box_mesh(parts)).unwrap();
+        d
+    }
+
+    #[test]
+    fn a_box_gets_one_hull_standing_on_its_floor_and_the_file_records_the_meshs_hash() {
+        let d = mod_folder("box", &[("chassis", -1, [[-1.0, 0.0, -2.0], [1.0, 1.0, 2.0]])], "");
+        let made = make_for_mod(&d, None, &[]).unwrap();
+        assert_eq!(made.files[0].0, "m.walk.toml");
+        let text = std::fs::read_to_string(d.join("m.walk.toml")).unwrap();
+        assert!(text.contains(&format!("mesh_hash = \"{:016x}\"", fnv1a64(&std::fs::read(d.join("m.mesh")).unwrap()))));
+        assert_eq!(text.matches("[[hull]]").count(), 1, "{}", text);
+        assert!(text.contains("body = 0") && text.contains("part = \"chassis\""));
+        let pts_line = text.lines().find(|l| l.starts_with("points = [")).unwrap();
+        let v: Vec<f64> = pts_line.trim_start_matches("points = [").trim_end_matches(']').split(", ").map(|x| x.parse().unwrap()).collect();
+        let (xs, ys, zs): (Vec<f64>, Vec<f64>, Vec<f64>) = (v.iter().step_by(3).cloned().collect(), v.iter().skip(1).step_by(3).cloned().collect(), v.iter().skip(2).step_by(3).cloned().collect());
+        assert!(xs.iter().all(|x| x.abs() <= 1.0 + 1e-9) && zs.iter().all(|z| z.abs() <= 2.0 + 1e-9), "within the box's footprint");
+        assert!((ys.iter().cloned().fold(NEG, f64::max) - 1.0).abs() < 0.02 && ys.iter().cloned().fold(f64::INFINITY, f64::min) <= 0.0 + 1e-9, "from its floor to its top");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_part_that_is_skipped_or_too_small_leaves_no_hull_and_the_fit_says_so() {
+        let d = mod_folder("small", &[("cab_inside", -1, [[0.0, 0.0, 0.0], [0.03, 0.03, 0.03]]), ("body", -1, [[-1.0, 0.0, -1.0], [1.0, 0.5, 1.0]])], "");
+        let made = make_for_mod(&d, None, &[]).unwrap();
+        assert!(!std::fs::read_to_string(d.join("m.walk.toml")).unwrap().contains("cab_inside"), "a bolt-sized part is left out");
+        assert_eq!(made.files.len(), 1);
+        let e = make_for_mod(&d, Some("cab_|^body"), &[]).err().expect("everything skipped");
+        assert!(e.contains("every drawn part is left out"), "{}", e);
+        assert!(make_for_mod(&d, None, &["nobody".to_string()]).err().unwrap().contains("names no [[body]]"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_skip_pattern_takes_alternatives_with_start_and_end_anchors() {
+        assert!(matches_pattern("cab_|^mirror", "cab_glass") && matches_pattern("cab_|^mirror", "mirror_l") && !matches_pattern("cab_|^mirror", "left_mirror"));
+        assert!(matches_pattern("_l$", "wheel_l") && !matches_pattern("_l$", "wheel_l2"));
+        assert!(!matches_pattern("", "anything"));
+    }
+
+    #[test]
+    fn the_distance_transform_and_the_hole_fill_see_a_closed_shell_as_solid_inside() {
+        let mut out = vec![0.0; 5];
+        edt_line(&[f64::INFINITY, f64::INFINITY, 0.0, f64::INFINITY, f64::INFINITY], &mut out);
+        assert_eq!(out, vec![4.0, 1.0, 0.0, 1.0, 4.0]);
+        // a closed box of triangles: its inside is not air, the space round it is
+        let tris: Vec<Tri> = (0..6).flat_map(|f| { let (ax, s) = (f / 2, if f % 2 == 0 { -1.0 } else { 1.0 }); let (u, v) = ((ax + 1) % 3, (ax + 2) % 3); let c = |a: f64, b: f64| { let mut p = [0.0; 3]; p[ax] = s; p[u] = a; p[v] = b; p }; vec![[c(-1.0, -1.0), c(1.0, -1.0), c(1.0, 1.0)], [c(-1.0, -1.0), c(1.0, 1.0), c(-1.0, 1.0)]] }).collect();
+        let air = voxels(&tris);
+        assert!(!air.c.iter().any(|p| p[0].abs() < 0.8 && p[1].abs() < 0.8 && p[2].abs() < 0.8), "the shell's inside is filled");
+        assert!(air.c.iter().any(|p| p[0] > 1.02), "the space just outside it is air");
+    }
+}
