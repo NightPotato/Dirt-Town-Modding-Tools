@@ -1155,10 +1155,11 @@ impl App {
         if self.project()["item"].is_null() { ui.label(RichText::new("  Open or start a vehicle first.").color(DIM)); return; }
         let mut proj = self.project().clone();
         let mats = self.scene.mats.clone();
+        let picked: Vec<_> = self.scene.materials_of(&self.selection()).into_iter().filter_map(|i| mats.get(i).cloned()).collect();
         let schema = self.schema.clone();
         let mut changed = false;
         egui::ScrollArea::vertical().id_salt("paintbody").auto_shrink([false, false]).show(ui, |ui| {
-            egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 6)).show(ui, |ui| { changed = paint::show(ui, &mut proj, &mats, &schema); ui.add_space(12.0); });
+            egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 6)).show(ui, |ui| { changed = paint::show(ui, &mut proj, &mats, &schema, &picked); ui.add_space(12.0); });
         });
         if changed { self.commit(proj); }
     }

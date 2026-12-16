@@ -93,10 +93,25 @@ pub fn set_slot(project: &mut Value, m: &MatInfo, slot: &str) {
     } else { project["areas"][m.name.as_str()] = json!(""); }
 }
 
+/// Colour a material through a paint area: it goes in the `paint` slot with that area.
+pub fn assign_area(project: &mut Value, m: &MatInfo, area: &str) {
+    if !project["slots"].is_object() { project["slots"] = json!({}); }
+    if !project["areas"].is_object() { project["areas"] = json!({}); }
+    project["slots"][m.name.as_str()] = json!("paint");
+    project["areas"][m.name.as_str()] = json!(area);
+}
+
+/// Take a material out of its paint area (its slot stays): it keeps its own colour.
+pub fn clear_area(project: &mut Value, m: &MatInfo) {
+    if !project["areas"].is_object() { project["areas"] = json!({}); }
+    project["areas"][m.name.as_str()] = json!("");
+    if project["slots"][m.name.as_str()] == "paint" { project["slots"][m.name.as_str()] = json!("trim"); }
+}
+
 fn swatch(ui: &mut egui::Ui, rgb: &mut [f32; 3]) -> bool { ui.color_edit_button_rgb(rgb).changed() }
 
 /// The tab. True when the project changed.
-pub fn show(ui: &mut egui::Ui, project: &mut Value, mats: &[MatInfo], schema: &Value) -> bool {
+pub fn show(ui: &mut egui::Ui, project: &mut Value, mats: &[MatInfo], schema: &Value, picked: &[MatInfo]) -> bool {
     let blend = is_blend(project);
     let mut changed = false;
     let list = areas(project);
@@ -123,6 +138,18 @@ pub fn show(ui: &mut egui::Ui, project: &mut Value, mats: &[MatInfo], schema: &V
     }
     if let Some((a, kind, new)) = act { if kind == 0 { changed |= rename_area(project, &a, &new); } else { remove_area(project, &a); changed = true; } }
     if list.is_empty() { ui.label(RichText::new("none yet").size(11.0).color(DIM)); }
+    // the picked parts' materials: all to one area at once, or none (not paintable)
+    if blend && !picked.is_empty() {
+        ui.add_space(8.0);
+        section_bar(ui, &format!("Picked parts: {} material{}", picked.len(), if picked.len() == 1 { "" } else { "s" }));
+        ui.label(RichText::new(picked.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join(", ")).size(10.5).color(DIM));
+        ui.horizontal(|ui| {
+            egui::ComboBox::from_id_salt("pickedarea").selected_text("Assign to area…").width(150.0).show_ui(ui, |ui| {
+                for (a, _) in &list { if ui.selectable_label(false, a).clicked() { for m in picked { assign_area(project, m, a); } changed = true; } }
+            });
+            if ui.button("Not paintable").on_hover_text("Take these materials out of every paint area: they keep their own colour").clicked() { for m in picked { clear_area(project, m); } changed = true; }
+        });
+    }
     ui.add_space(8.0);
     section_bar(ui, if blend { "Materials" } else { "Materials in the mesh" });
     if blend {
@@ -184,6 +211,16 @@ mod tests {
         set_color(&mut p, &plain, [0.5, 0.5, 0.5]);
         assert_eq!(p["colors"]["tyre"], json!([0.5, 0.5, 0.5]));
         assert_eq!(eff_color(&p, &plain), [0.5, 0.5, 0.5]);
+    }
+
+    #[test]
+    fn picked_materials_go_to_an_area_or_out_of_every_area() {
+        let mut p = json!({"source": {"kind": "blend"}, "item": {"model": {"paint": {"cab": [0.9, 0.9, 0.9]}}}, "areas": {}, "slots": {"Glass": "glass"}});
+        let (a, g) = (mat("Body", "paint", ""), mat("Glass", "glass", ""));
+        assign_area(&mut p, &a, "cab"); assign_area(&mut p, &g, "cab");
+        assert_eq!((p["areas"]["Body"].as_str(), p["slots"]["Glass"].as_str()), (Some("cab"), Some("paint")));
+        clear_area(&mut p, &g);
+        assert_eq!((p["areas"]["Glass"].as_str(), p["slots"]["Glass"].as_str()), (Some(""), Some("trim")), "out of the area, out of the paint slot");
     }
 
     #[test]

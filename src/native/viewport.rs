@@ -223,6 +223,16 @@ impl Scene {
     }
 
     /// Forget which colours are in the soup, so the next `recolor` writes them all again.
+    /// The materials the given parts are made of (indices into `mats`), each once, in order.
+    pub fn materials_of(&self, objs: &[usize]) -> Vec<usize> {
+        let mut out: Vec<usize> = vec![];
+        for &i in objs {
+            let Some(o) = self.objects.get(i) else { continue };
+            let (a, b) = (o.first / 3, (o.first + o.count) / 3);
+            for t in a..b.min(self.tri_mat.len()) { let m = self.tri_mat[t]; if m != u32::MAX && !out.contains(&(m as usize)) { out.push(m as usize); } }
+        }
+        out
+    }
     pub fn invalidate(&mut self) { self.applied = vec![[f32::NAN; 3]; self.applied.len()]; self.obj_sig = 0; }
 
     /// Colour each part by itself (`cols`: one per part, None keeps what it has), skipping the work when `sig` says nothing changed since the last call.
