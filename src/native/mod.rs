@@ -322,6 +322,8 @@ impl App {
         // each key event carries the modifiers held when it happened (the frame's own state can already show them released)
         let evs: Vec<(egui::Key, egui::Modifiers)> = ctx.input(|i| i.events.iter().filter_map(|e| match e { egui::Event::Key { key, pressed: true, modifiers, .. } => Some((*key, *modifiers)), _ => None }).collect());
         for (k, m) in evs {
+            if !m.command && !m.alt && self.shape_key(k) { continue; }
+            if m.command && k == egui::Key::D && self.shape_key_dup() { continue; }
             if !m.command { continue; }
             match k {
                 egui::Key::O => self.open_dialog(dialogs::Kind::Open),
@@ -331,6 +333,37 @@ impl App {
                 _ => {}
             }
         }
+    }
+}
+
+impl App {
+    /// W / E / R pick the shape tool and Delete removes the selected shape (only while a shape is selected). True when the key was used.
+    fn shape_key(&mut self, k: egui::Key) -> bool {
+        let Some((b, si)) = self.shape_sel else { return false };
+        match k {
+            egui::Key::W => { self.shape_mode = 0; true }
+            egui::Key::E => { self.shape_mode = 1; true }
+            egui::Key::R => { self.shape_mode = 2; true }
+            egui::Key::Delete | egui::Key::Backspace => {
+                let mut p = self.project().clone();
+                let n = p["item"]["body"][b]["shape"].as_array().map_or(0, |a| a.len());
+                if n <= 1 { self.say("A body needs at least one shape.", true); }
+                else { p["item"]["body"][b]["shape"].as_array_mut().unwrap().remove(si); self.shape_sel = None; self.commit(p); }
+                true
+            }
+            _ => false,
+        }
+    }
+    /// Ctrl+D copies the selected shape (moved 0.2 m along x), as the Duplicate button does.
+    fn shape_key_dup(&mut self) -> bool {
+        let Some((b, si)) = self.shape_sel else { return false };
+        let mut p = self.project().clone();
+        let n = p["item"]["body"][b]["shape"].as_array().map_or(0, |a| a.len());
+        if n >= 32 { self.say("A body holds at most 32 shapes.", true); return true; }
+        let Some(mut c) = p["item"]["body"][b]["shape"].get(si).cloned() else { return false };
+        if let Some(at) = c["at"].as_array().filter(|a| a.len() == 3) { c["at"] = json!([((at[0].as_f64().unwrap_or(0.0) + 0.2) * 1000.0).round() / 1000.0, at[1], at[2]]); }
+        p["item"]["body"][b]["shape"].as_array_mut().unwrap().insert(si + 1, c);
+        self.shape_sel = Some((b, si + 1)); self.commit(p); true
     }
 }
 
