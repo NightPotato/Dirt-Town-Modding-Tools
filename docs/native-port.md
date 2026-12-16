@@ -80,3 +80,12 @@ Look: `src/native/theme.rs` holds the colour and spacing tokens (they match the 
   switches are pills; the ✕ on a key says "back to the default" when the key has one.
 - The window: the header lays the window controls out first from the right edge, so they cannot be pushed off the screen; panels are a fraction of
   the window width; the camera frames the model for the view's actual aspect.
+
+## Added after the first port (this round)
+- **Layout kept between runs** (`settings::Layout`, `layout.json` beside the settings): panels open or shut, left and right widths, dock height. Reset layout does not yet reset the left width and dock height (egui keeps those itself).
+- **Keys**: W / E / R pick the shape tool, Delete removes and Ctrl+D duplicates the selected shape; Up / Down walk the Outliner; Space opens the add-a-unit list in the Signals graph; a Snap switch for dragging graph nodes. The Properties panel's left edge drags again.
+- **View drawings** (`overlays.rs`): a posed joint's angle and offset with their figures, a container's load box, `[[plane]]` squares with their normal, the model's `[[hose]]` curves, lamps with their aim and the exhaust mouth, a cutting body's cut face. Hoses, lamps and the exhaust are placed from the part's origin, ignoring the part's own turn. **Cab** button (`Camera::cab`): sit at the seat's eye, drag turns the head.
+- **Ram pins**: click a pin of an opened mod's mesh and drag its arrows; stored as `pins` (`Xf::unpoint` turns the view's point back into the model's frame), the mesh redrawn when the drag ends. Alt+click on a box edge picks a shape on any body.
+- **New body** has "also add a control and a ram" (`outliner::wire_ram`). **Mod Info > Tuning** is a table with the figures scripts read (`tune.rs`). **Properties** lists a unit's connections. Free-form JSON fields spread long values over lines.
+- **Simulate** (Pose tab, `sim.rs`): keyboard controls move each ram's joint at the ram's rate. Experimental; no physics or scripts.
+- Not tried against the real desktop: all of the above was built and unit-tested, not driven with the mouse here.
