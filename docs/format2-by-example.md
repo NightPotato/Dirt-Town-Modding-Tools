@@ -136,4 +136,4 @@ A loader's **bracket** (`[bracket]`, **Drive** tab) names the bracket body, the 
 
 ## Which game build
 
-New projects ask which game build they are for. **stable** is the public build; **staging** is the newest and also has planes, the S70 quick coupler and its tools, hoses, hinges that turn and the pump's shared power (the developers' excavator drop, example `crawler_excavator`). Mod Info → Game build changes the choice at any time.
+New projects ask which game build they are for. **stable** is the public build; **staging** is the newest and also has planes, the S70 quick coupler and its tools, hoses, hinges that turn and the pump's shared power (the developers' excavator drop, example `crawler_excavator`), and towed trailers with a `[drawbar]`, a container's `box` and `gate`, and a road drive's `range_box` (the drawbar drop, example `tipping_trailer`). Mod Info → Game build changes the choice at any time.
