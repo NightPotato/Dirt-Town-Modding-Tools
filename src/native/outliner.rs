@@ -231,7 +231,43 @@ impl App {
         let rect_h = 22.0;
         let selected_names = |app: &App| app.selection();
         let _ = selected_names;
-        egui::ScrollArea::vertical().id_salt("outl").auto_shrink([false, false]).show_rows(ui, rect_h, rows.len(), |ui, range| {
+        // Up / Down walk the rows (parts, bodies, joints, shapes, units) while the pointer is over the list and no text box has focus
+        let mut scroll_to: Option<f32> = None;
+        let list_rect = ui.available_rect_before_wrap();
+        let step: i32 = if ui.ctx().egui_wants_keyboard_input() || !ui.rect_contains_pointer(list_rect) { 0 } else { ui.input(|i| i.key_pressed(egui::Key::ArrowDown) as i32 - i.key_pressed(egui::Key::ArrowUp) as i32) };
+        if step != 0 {
+            let cur = rows.iter().position(|r| match r {
+                Row::Part { obj, .. } => sel.contains(obj) && self.sel == Some(*obj),
+                Row::Body { i, .. } => hl_row.as_ref().map_or(false, |(t, x)| t == "body" && x == i) && self.shape_sel.is_none() && sel.is_empty(),
+                Row::Joint(j) => hl_row.as_ref().map_or(false, |(t, x)| t == "joint" && x == j) && sel.is_empty(),
+                Row::Shape { body, si } => self.shape_sel == Some((*body, *si)),
+                Row::Unit { table, index, .. } => hl_row.as_ref().map_or(false, |(t, x)| t == table && x == index) && sel.is_empty(),
+                _ => false });
+            let pickable = |r: &Row| matches!(r, Row::Part { .. } | Row::Body { .. } | Row::Joint(_) | Row::Shape { .. } | Row::Unit { .. });
+            let mut k = cur.map_or(if step > 0 { -1 } else { rows.len() as i32 }, |c| c as i32);
+            loop {
+                k += step;
+                if k < 0 || k >= rows.len() as i32 { break; }
+                if pickable(&rows[k as usize]) {
+                    match &rows[k as usize] {
+                        Row::Part { obj, .. } => acts.push(Act::Pick { obj: *obj, add: false }),
+                        Row::Body { i, .. } => acts.push(Act::Body(*i)),
+                        Row::Joint(j) => acts.push(Act::Joint(*j)),
+                        Row::Shape { body, si } => acts.push(Act::Shape(*body, *si)),
+                        Row::Unit { table, index, .. } => acts.push(Act::Unit(table.clone(), *index)),
+                        _ => {}
+                    }
+                    let vis: (f32, f32) = ui.data(|d| d.get_temp(egui::Id::new("outl-vis"))).unwrap_or((0.0, 0.0));
+                    let (top, bot) = (k as f32 * rect_h, (k as f32 + 1.0) * rect_h);
+                    if top < vis.0 { scroll_to = Some(top); } else if bot > vis.1 { scroll_to = Some((bot - (vis.1 - vis.0)).max(0.0)); }
+                    break;
+                }
+            }
+        }
+        let mut sa = egui::ScrollArea::vertical().id_salt("outl").auto_shrink([false, false]);
+        if let Some(o) = scroll_to { sa = sa.vertical_scroll_offset(o); }
+        sa.show_rows(ui, rect_h, rows.len(), |ui, range| {
+            ui.data_mut(|d| d.insert_temp(egui::Id::new("outl-vis"), (range.start as f32 * rect_h, range.end as f32 * rect_h)));
             for ri in range {
                 let w = ui.available_width();
                 match &rows[ri] {
