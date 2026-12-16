@@ -67,6 +67,7 @@ pub fn markers(item: &Value, show: &Show) -> Vec<Marker> {
     if show.hitch {
         for (i, h) in item["hitch"].as_array().into_iter().flatten().enumerate() { if let Some(at) = v3(&h["at"]) { out.push(Marker { table: "hitch", index: i, at }); } }
     }
+    if show.joints { for (i, p) in item["plane"].as_array().into_iter().flatten().enumerate() { if let Some(at) = v3(&p["at"]) { out.push(Marker { table: "plane", index: i, at }); } } }
     if show.joints { for (i, j) in item["joint"].as_array().into_iter().flatten().enumerate() { if let Some(at) = v3(&j["at"]) { out.push(Marker { table: "joint", index: i, at }); } } }
     out
 }

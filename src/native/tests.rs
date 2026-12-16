@@ -555,3 +555,12 @@ fn the_digging_bucket_item_draws_only_its_bucket_and_stands_it_where_its_shapes_
     let shown = sc.objects.len() - gone.len();
     assert!(shown > 0 && shown < sc.objects.len() / 2, "{} of {} parts shown", shown, sc.objects.len());
 }
+
+#[test]
+fn a_planes_point_is_a_marker_so_it_can_be_picked_and_dragged() {
+    let item = json!({"plane": [{"name": "arm", "parent": "a", "child": "b", "at": [0.0, 2.0, 1.0], "normal": [1, 0, 0]}]});
+    let ms = super::overlays::markers(&item, &super::overlays::Show::default());
+    assert_eq!(ms.len(), 1);
+    assert_eq!((ms[0].table, ms[0].index, ms[0].at), ("plane", 0, [0.0, 2.0, 1.0]));
+    assert_eq!(super::overlays::marker_key("plane"), "at");
+}
