@@ -592,3 +592,51 @@ mod many_tests {
         assert_eq!(made, vec![(0, 3), (0, 1)], "the copy of shape 1 ends at 3 once the copy of shape 0 has pushed it down");
     }
 }
+
+/// The shape a click lands inside: the ray under the pointer against every body's boxes (turned by their `rot_deg`; a profile, hopper, cut face or load box by the box
+/// that holds it), the nearest one (body, shape). With `only` set, just that body's.
+pub fn shape_inside(item: &Value, cam: &Camera, rect: Rect, p: Pos2, only: Option<usize>) -> Option<(usize, usize)> {
+    let (o, d) = cam.ray(p, rect);
+    let mut best: Option<(f32, usize, usize)> = None;
+    for (bi, b) in item["body"].as_array().into_iter().flatten().enumerate() {
+        if only.map_or(false, |x| x != bi) { continue; }
+        let mut list: Vec<(usize, Value)> = b["shape"].as_array().into_iter().flatten().cloned().enumerate().collect();
+        for k in [CUT, LOAD] { if let Some(v) = value_of(item, bi, k) { list.push((k, v)); } }
+        for (si, sh) in list {
+            let Some((at, h, rot)) = geom(&sh) else { continue };
+            let ax = local_axes(rot);
+            // the ray in the box's own frame, then the slab test on each pair of faces
+            let rel = sub(o, at);
+            let (lo, ld) = ([dot(rel, ax[0]), dot(rel, ax[1]), dot(rel, ax[2])], [dot(d, ax[0]), dot(d, ax[1]), dot(d, ax[2])]);
+            let (mut t0, mut t1) = (0.0f32, f32::INFINITY);
+            let mut hit = true;
+            for a in 0..3 {
+                if ld[a].abs() < 1e-9 { if lo[a].abs() > h[a] { hit = false; break; } continue; }
+                let (mut ta, mut tb) = ((-h[a] - lo[a]) / ld[a], (h[a] - lo[a]) / ld[a]);
+                if ta > tb { std::mem::swap(&mut ta, &mut tb); }
+                t0 = t0.max(ta); t1 = t1.min(tb);
+                if t0 > t1 { hit = false; break; }
+            }
+            if hit && best.map_or(true, |bb| t0 < bb.0) { best = Some((t0, bi, si)); }
+        }
+    }
+    best.map(|b| (b.1, b.2))
+}
+
+#[cfg(test)]
+mod inside_tests {
+    use super::*;
+
+    #[test]
+    fn a_click_inside_a_box_picks_the_nearest_one_the_ray_goes_through() {
+        let item = json!({"body": [{"name": "a", "shape": [{"box": [1.0, 1.0, 1.0], "at": [0.0, 1.0, 0.0]}]}, {"name": "b", "shape": [{"box": [0.4, 0.4, 0.4], "at": [0.0, 1.0, 3.0], "rot_deg": [0, 45, 0]}]}]});
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 500.0));
+        let mut cam = Camera::new(); cam.yaw = std::f32::consts::FRAC_PI_2 + 0.0; cam.pitch = 0.0; cam.frame([[-2.0, 0.0, -2.0], [2.0, 2.0, 4.0]], 1.6);
+        let at_a = cam.project([0.0, 1.0, 0.0], rect).unwrap();
+        assert_eq!(shape_inside(&item, &cam, rect, at_a, None), Some((0, 0)));
+        let at_b = cam.project([0.0, 1.0, 3.0], rect).unwrap();
+        assert_eq!(shape_inside(&item, &cam, rect, at_b, None), Some((1, 0)));
+        assert_eq!(shape_inside(&item, &cam, rect, at_b, Some(0)), None, "limited to one body");
+        assert_eq!(shape_inside(&item, &cam, rect, Pos2::new(5.0, 5.0), None), None, "empty space");
+    }
+}
