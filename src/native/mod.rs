@@ -1858,7 +1858,7 @@ impl App {
         let upload = if self.uploaded != self.scene.generation { self.uploaded = self.scene.generation; Some(self.scene.soup.clone()) } else { None };
         let hi: Vec<(usize, usize, [f32; 16])> = self.selection().iter().filter_map(|&i| self.scene.objects.get(i).map(|o| (o.first, o.count, obj_m.get(i).copied().unwrap_or(pose::IDENT)))).collect();
         painter.add(viewport::callback(rect, self.gl.clone(), viewport::Draw { vp: self.cam.view_proj(rect.width() / rect.height().max(1.0)), light, hi, upload, models: if lay { Some(obj_m.clone()) } else if !self.scene.hidden.is_empty() || !self.scene.excluded.is_empty() { Some(vec![pose::IDENT; self.scene.objects.len()]) } else { None }, ranges: self.scene.objects.iter().enumerate().map(|(i, o)| (o.first, if self.scene.hidden.contains(&i) || self.scene.excluded.contains(&i) { 0 } else { o.count })).collect() }));
-        // ground grid and the axes through the origin
+        // the ground grid (no axis lines: the legend at the top left names the axes)
         let line = |a: viewport::V3, b: viewport::V3, c: Color32, w: f32| if let (Some(p), Some(q)) = (self.cam.project(a, rect), self.cam.project(b, rect)) { painter.line_segment([p, q], Stroke::new(w, c)); };
         if self.show.grid {
         for k in -10..=10 {
@@ -1866,9 +1866,6 @@ impl App {
             line([k as f32, 0.0, -10.0], [k as f32, 0.0, 10.0], c, 1.0);
             line([-10.0, 0.0, k as f32], [10.0, 0.0, k as f32], c, 1.0);
         }
-        line([0.0; 3], [1.5, 0.0, 0.0], hex(0xff5555), 2.0);
-        line([0.0; 3], [0.0, 1.5, 0.0], hex(0x5599ff), 2.0);
-        line([0.0; 3], [0.0, 0.0, 1.5], hex(0x55dd66), 2.0);
         }
         { let cx = overlays::Cx { susp: &self.pose, rig: &self.state["rig"], objs: if lay { &posed_objs } else { &self.scene.objects }, bodies: &body_m, posed, hl: hl.as_ref().map(|(t, i)| (t.as_str(), *i)), hot_handle: self.hot_handle, mats: if lay { &obj_m } else { &[] } };
           overlays::draw(&painter, &self.cam, rect, &self.project()["item"], &self.show, &cx); }
@@ -1963,7 +1960,7 @@ impl App {
         ui.checkbox(&mut self.show.hoses, "Hoses").on_hover_text("The model's drawn-only hoses and their fittings (click a fitting to move it)");
         ui.add_space(4.0);
         section_label(ui, "Helpers");
-        ui.checkbox(&mut self.show.grid, "Grid and axes");
+        ui.checkbox(&mut self.show.grid, "Grid");
         ui.add_space(4.0);
         section_label(ui, "Colours");
         ui.radio_value(&mut self.color_mode, 0, "Painted").on_hover_text("The colours the mod will have: paint areas applied");
