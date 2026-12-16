@@ -374,6 +374,19 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
     }
     pen.xf.set(IDENT);
     let sel_ji = cx.hl.and_then(|(t, i)| joint_of(item, t, i));
+    // a container's load box (a bed's room for the load): its floor, walls and top, on the body that carries it
+    if show.boxes {
+        for (ci, c) in item["container"].as_array().into_iter().flatten().enumerate() {
+            let Some(bx) = c["box"].as_object() else { continue };
+            let g = |k: &str| bx.get(k).and_then(|v| v.as_f64()).map(|v| v as f32);
+            let (Some(hw), Some(fy), Some(ty), Some(fz), Some(rz)) = (g("half_width"), g("floor_y"), g("top_y"), g("front_z"), g("rear_z")) else { continue };
+            pen.xf.set(bm(c["body"].as_str().unwrap_or("")));
+            let col = if cx.is("container", ci) { white } else { hex(0xffa63c) };
+            let centre = [0.0, (fy + ty) / 2.0, (fz + rz) / 2.0];
+            pen.box_(centre, [hw, (ty - fy) / 2.0, (fz - rz) / 2.0], None, col, 1.5);
+            pen.label([0.0, ty, rz], &format!("load: {}", c["name"].as_str().unwrap_or("container")), alpha(col, 220), egui::vec2(6.0, -4.0));
+        }
+    }
     // joints: the pivot, and the line a hinge turns about or a slider runs along
     let rams = item["ram"].as_array().cloned().unwrap_or_default();
     let driven = |key: &str| rams.iter().any(|r| r["joint"] == key);
@@ -573,6 +586,24 @@ mod tests {
         let at_rest = count(HashMap::new());
         let posed = count([("h".to_string(), 25.0), ("s".to_string(), 0.4)].into_iter().collect());
         assert!(posed > at_rest, "a posed joint should add drawing ({} vs {})", posed, at_rest);
+    }
+
+    /// A container's box is drawn on its body (and not when collision shapes are switched off).
+    #[test]
+    fn a_container_box_is_drawn() {
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 500.0));
+        let mut cam = Camera::new(); cam.frame([[-3.0, 0.0, -3.0], [3.0, 3.0, 3.0]], 1.6);
+        let count = |item: Value, show: Show| {
+            let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(rect), ..Default::default() }, |ui| { let p = ui.painter().clone(); draw(&p, &cam, rect, &item, &show, &Cx { susp: &HashMap::new(), rig: &Value::Null, objs: &[], hl: None, hot_handle: None, bodies: &HashMap::new(), posed: false }); });
+            out.textures_delta.clear();
+            out.shapes.iter().map(|s| match &s.shape { egui::Shape::Vec(v) => v.len(), _ => 1 }).sum::<usize>()
+        };
+        let none = json!({"body": [{"name": "bed"}]});
+        let with = json!({"body": [{"name": "bed"}], "container": [{"name": "load", "body": "bed", "box": {"half_width": 1.0, "floor_y": 1.0, "top_y": 2.0, "front_z": 2.0, "rear_z": -2.0}}]});
+        assert!(count(with.clone(), Show::default()) > count(none, Show::default()) + 10);
+        let mut off = Show::default(); off.boxes = false;
+        assert_eq!(count(with, off), count(json!({"body": [{"name": "bed"}]}), Show::default()) - 0);
     }
 
     /// Everything draws for the real backhoe item (and its rig) and for an empty one without panicking, with each switch on and off.
