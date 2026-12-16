@@ -147,6 +147,9 @@ struct App {
     sound_cache: Option<(String, Option<u64>)>,
     posed_mats: Vec<pose::Mat>,
     right_w: f32,
+    left_w: f32,
+    dock_h: f32,
+    layout_saved: crate::settings::Layout,
     prop_row: Option<(String, usize)>,
     pending_link: Option<PendingLink>,
     gz: Option<Gz>,
@@ -167,8 +170,9 @@ impl App {
         }
         let st = Arc::new(Mutex::new(crate::new_state()));
         let state = call(&st, Method::Get, "/api/state", &Value::Null).unwrap_or(Value::Null);
-        App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, msel: Default::default(), notes: vec![], pads: pads::Pads::new(), pads_key: None, script_find: String::new(), script_hit: None, color_mode: 0, last_color_mode: 0, shape_sel: None, shape_mode: 0, shape_drag: None, marquee: None, driver_open: false, driver_notes: vec![], upd: updates::State::default(), pending_version: String::new(), show_left: true, show_right: true, show_left_out: false, auto_dlg: None, conv_open: false, new_item: None, confirm: None, open_mode: dialogs::OpenMode::Normal, doc_dirty: HashMap::new(), new_vehicle: None, library_open: false, out_open: HashSet::new(), out_closed: HashSet::new(), out_init: String::new(), out_reveal: None, new_body: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: true,
-              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), aud: audio::State::new(), ctl_open: false, ctl_cap: None, ctl_auto: true, scripts_open: false, script_cur: None, script_disk: HashMap::new(), stat_closed: Default::default(), sound_cache: None, posed_mats: vec![], right_w: 0.0, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
+        let lay = crate::settings::Layout::load();
+        App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, msel: Default::default(), notes: vec![], pads: pads::Pads::new(), pads_key: None, script_find: String::new(), script_hit: None, color_mode: 0, last_color_mode: 0, shape_sel: None, shape_mode: 0, shape_drag: None, marquee: None, driver_open: false, driver_notes: vec![], upd: updates::State::default(), pending_version: String::new(), show_left: lay.left, show_right: lay.right, show_left_out: false, auto_dlg: None, conv_open: false, new_item: None, confirm: None, open_mode: dialogs::OpenMode::Normal, doc_dirty: HashMap::new(), new_vehicle: None, library_open: false, out_open: HashSet::new(), out_closed: HashSet::new(), out_init: String::new(), out_reveal: None, new_body: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: lay.dock,
+              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), aud: audio::State::new(), ctl_open: false, ctl_cap: None, ctl_auto: true, scripts_open: false, script_cur: None, script_disk: HashMap::new(), stat_closed: Default::default(), sound_cache: None, posed_mats: vec![], right_w: lay.right_w, left_w: lay.left_w, dock_h: lay.dock_h, layout_saved: lay, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
     }
 
     // ---- state ----
@@ -349,6 +353,7 @@ impl App {
 impl eframe::App for App {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) { let _ = self.api(Method::Post, "/api/audio/stop", &json!({})); }
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.save_layout(root.ctx());
         let ctx = &root.ctx().clone();
         self.poll_job(ctx);
         // files dropped on the window: a project or model opens, a WAV joins the mod
@@ -371,8 +376,8 @@ impl eframe::App for App {
 
         // ---- bottom dock ----
         let dock = egui::Panel::bottom("dock");
-        let dock = if self.dock_open { dock.resizable(true).default_size((root.available_height() * 0.44).clamp(260.0, 640.0)).size_range((root.available_height() * 0.36).clamp(220.0, 420.0)..=(root.available_height() * 0.7).clamp(260.0, 760.0)) } else { dock.resizable(false).exact_size(30.0) };
-        dock.frame(panel_frame).show(root, |ui| {
+        let dock = if self.dock_open { dock.resizable(true).default_size(if self.dock_h > 1.0 { self.dock_h } else { (root.available_height() * 0.44).clamp(260.0, 640.0) }).size_range((root.available_height() * 0.36).clamp(220.0, 420.0)..=(root.available_height() * 0.7).clamp(260.0, 760.0)) } else { dock.resizable(false).exact_size(30.0) };
+        let dock_r = dock.frame(panel_frame).show(root, |ui| {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.add_space(10.0);
@@ -384,6 +389,7 @@ impl eframe::App for App {
             });
             if self.dock_open { ui.separator(); self.dock_body(ui); }
         });
+        if self.dock_open { self.dock_h = dock_r.response.rect.height(); }
 
         // ---- centre: tab strip + the 3D view ----
         egui::CentralPanel::default().frame(egui::Frame::new().fill(BG0)).show(root, |ui| {
@@ -612,7 +618,7 @@ impl App {
             ui.checkbox(&mut self.show_right, "Properties");
             ui.checkbox(&mut self.dock_open, "Bottom panel");
             if self.project()["source"]["kind"] == "blend" { ui.checkbox(&mut self.show_left_out, "Show parts left out of the model"); }
-            if ui.button("Reset layout").clicked() { ui.close(); self.show_left = true; self.show_right = true; self.dock_open = true; self.right_w = 0.0; }
+            if ui.button("Reset layout").clicked() { ui.close(); self.show_left = true; self.show_right = true; self.dock_open = true; self.right_w = 0.0; self.left_w = 0.0; self.dock_h = 0.0; }
             ui.separator();
             self.view_switches(ui);
         });
@@ -623,8 +629,14 @@ impl App {
         });
     }
 
+    /// Keep the panel layout between runs: written when it changed and no mouse button is held (a drag is one write at its end).
+    fn save_layout(&mut self, ctx: &egui::Context) {
+        let now = crate::settings::Layout { left: self.show_left, right: self.show_right, dock: self.dock_open, right_w: self.right_w, left_w: self.left_w, dock_h: self.dock_h };
+        if now != self.layout_saved && !ctx.input(|i| i.pointer.any_down()) { now.save(); self.layout_saved = now; }
+    }
+
     fn left_panel(&mut self, root: &mut egui::Ui, frame: egui::Frame) {
-        egui::Panel::left("left").default_size((root.available_width() * 0.2).clamp(190.0, 260.0)).size_range(150.0..=(root.available_width() * 0.28).clamp(150.0, 520.0)).frame(frame).show(root, |ui| {
+        let left_r = egui::Panel::left("left").default_size(if self.left_w > 1.0 { self.left_w } else { (root.available_width() * 0.2).clamp(190.0, 260.0) }).size_range(150.0..=(root.available_width() * 0.28).clamp(150.0, 520.0)).frame(frame).show(root, |ui| {
             ui.set_min_width(ui.available_width());
             let h = ui.available_height();
             ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), h * 0.62), Layout::top_down(Align::Min), |ui| {
@@ -667,6 +679,7 @@ impl App {
                 }
             });
         });
+        self.left_w = left_r.response.rect.width();
     }
 
     fn right_panel(&mut self, root: &mut egui::Ui, frame: egui::Frame) {
