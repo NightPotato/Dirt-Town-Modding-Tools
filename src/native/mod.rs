@@ -163,6 +163,12 @@ struct App {
 }
 
 const DOCK_TABS: [&str; 7] = ["Signals", "Audio", "Paint", "Joints", "Drive", "Controls", "Extras"];
+/// A menu button whose menu stays open while switches in it are clicked (it closes on a click outside it or Esc), so several can be set in one visit.
+fn stay_open_menu(ui: &mut egui::Ui, label: egui::WidgetText, content: impl FnOnce(&mut egui::Ui)) {
+    let cfg = egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    egui::containers::menu::MenuButton::new(label).config(cfg).ui(ui, content);
+}
+
 const RIGHT_TABS: [&str; 3] = ["Properties", "Mod Info", "Export"];
 
 impl App {
@@ -653,7 +659,7 @@ impl App {
             if ui.add_enabled(!self.undo.is_empty(), egui::Button::new("Undo").shortcut_text("Ctrl+Z")).clicked() { ui.close(); self.step(true); }
             if ui.add_enabled(!self.redo.is_empty(), egui::Button::new("Redo").shortcut_text("Ctrl+Shift+Z")).clicked() { ui.close(); self.step(false); }
         });
-        ui.menu_button("View", |ui| {
+        stay_open_menu(ui, "View".into(), |ui| {
             if ui.add(egui::Button::new("Frame all").shortcut_text("F")).clicked() { ui.close(); if let Some(b) = self.scene.bounds { self.cam.frame(b, self.view_aspect); } }
             if ui.add_enabled(!self.scene.hidden.is_empty(), egui::Button::new("Show all parts").shortcut_text("Alt+H")).clicked() { ui.close(); self.scene.hidden.clear(); }
             ui.separator();
@@ -1758,7 +1764,7 @@ impl App {
                 let eye = self.project()["item"]["seat"].as_array().and_then(|a| a.iter().find_map(|s| overlays::v3(&s["eye"])));
                 if ui.add_enabled(eye.is_some(), egui::Button::new(RichText::new("Cab").size(11.5))).on_hover_text("Look out from the driver's eye (the seat's eye point); drag to turn your head").on_disabled_hover_text("The item has no seat with an eye point").clicked() { if let Some(e) = eye { self.cam.cab(e); } }
                 if ui.add(egui::Button::new(RichText::new("Frame").size(11.5))).on_hover_text("Fit the model in view (F)").clicked() { if let Some(b) = self.scene.bounds { self.cam.frame(b, self.view_aspect); } }
-                ui.menu_button(RichText::new("View").size(11.5), |ui| { ui.set_min_width(210.0); self.view_switches(ui); });
+                stay_open_menu(ui, RichText::new("View").size(11.5).into(), |ui| { ui.set_min_width(210.0); self.view_switches(ui); });
             });
         }
     }
