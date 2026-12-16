@@ -387,6 +387,30 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
             pen.label(at, name, if sel { white } else { alpha(hex(0xdddddd), 170) }, egui::vec2(8.0, -5.0));
             if let Some(ax) = v3(&j["axis"]) { let a = norm(ax); pen.line(sub(at, mul(a, 0.5)), add(at, mul(a, 0.5)), if sel { white } else { hex(0xff9a3c) }, 2.0); }
         }
+        // the pose now: a hinge's swept angle and the line it points along, a slider's offset, each with its figure
+        if show.joints {
+            let now = cx.susp.get(name).copied().unwrap_or(0.0);
+            let pose_c = hex(0xffd54a);
+            if now.abs() > 1e-6 {
+                match j["kind"].as_str().unwrap_or("") {
+                    "hinge" => if let Some(ax) = v3(&j["axis"]) {
+                        let u = perp_to(ax);
+                        let tip = add(at, rot_about(mul(u, 0.84), ax, now as f32));
+                        pen.poly(&hinge_arc(at, ax, 0.0, now, 0.55), pose_c, 2.0);
+                        pen.line(at, add(at, mul(u, 0.84)), alpha(pose_c, 120), 1.0);
+                        pen.line(at, tip, pose_c, 2.0);
+                        pen.label(tip, &format!("{:.1}°", now), pose_c, egui::vec2(6.0, -4.0));
+                    },
+                    "slider" => if let Some(ax) = v3(&j["axis"]) {
+                        let tip = add(at, mul(norm(ax), now as f32));
+                        pen.line(at, tip, pose_c, 3.0);
+                        pen.dot(tip, 0.03, pose_c);
+                        pen.label(tip, &format!("{:.3} m", now), pose_c, egui::vec2(6.0, -4.0));
+                    },
+                    _ => {}
+                }
+            }
+        }
         if !show.rams { continue; }
         // the joint's travel: green when a ram drives it, purple when it swings free between its stops
         let col = |driven: bool| if sel { white } else { hex(if driven { RAM_COLOR } else { FREE_COLOR }) };
@@ -532,6 +556,23 @@ mod tests {
         let s = cam.project(target.at, rect).unwrap();
         assert_eq!(marker_at(&ms, &cam, rect, s + egui::vec2(3.0, 2.0), 14.0), Some(target));
         assert!(marker_at(&ms, &cam, rect, Pos2::new(2.0, 2.0), 14.0).is_none());
+    }
+
+    /// A posed hinge and slider draw their swept angle and offset (the painter gets the extra lines and two text labels).
+    #[test]
+    fn a_posed_joint_draws_its_angle_and_offset() {
+        let ctx = egui::Context::default();
+        let item = json!({"body": [{"name": "a"}, {"name": "b"}], "joint": [{"name": "h", "kind": "hinge", "parent": "a", "child": "b", "at": [0, 1, 0], "axis": [1, 0, 0], "min_deg": -40, "max_deg": 40}, {"name": "s", "kind": "slider", "parent": "a", "child": "b", "at": [0, 1, 0], "axis": [0, 1, 0], "min": 0, "max": 1}]});
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 500.0));
+        let mut cam = Camera::new(); cam.frame([[-3.0, 0.0, -3.0], [3.0, 3.0, 3.0]], 1.6);
+        let count = |pose: HashMap<String, f64>| {
+            let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(rect), ..Default::default() }, |ui| { let p = ui.painter().clone(); draw(&p, &cam, rect, &item, &Show::default(), &Cx { susp: &pose, rig: &Value::Null, objs: &[], hl: None, hot_handle: None, bodies: &HashMap::new(), posed: true }); });
+            out.textures_delta.clear();
+            out.shapes.iter().map(|s| match &s.shape { egui::Shape::Vec(v) => v.len(), _ => 1 }).sum::<usize>()
+        };
+        let at_rest = count(HashMap::new());
+        let posed = count([("h".to_string(), 25.0), ("s".to_string(), 0.4)].into_iter().collect());
+        assert!(posed > at_rest, "a posed joint should add drawing ({} vs {})", posed, at_rest);
     }
 
     /// Everything draws for the real backhoe item (and its rig) and for an empty one without panicking, with each switch on and off.
