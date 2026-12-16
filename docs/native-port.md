@@ -96,3 +96,8 @@ Look: `src/native/theme.rs` holds the colour and spacing tokens (they match the 
 - **Drawings**: strut ghost wheels at both ends of travel, a bucket's load box, heap, guard and cutting edge, hook ears, a bracket's shaft.
 - **Shapes**: a profile and a cutting body's cut face have move and size handles (the cut face is `shapes::CUT`, one more shape of its body); a plane's point can be dragged; the Paint tab assigns the picked parts' materials to an area or takes them out of every area; the Drive tab opens with a wiring view; Shift, Ctrl, Alt, Super and Caps Lock are captured live in Controls.
 - Still open (see `todo.md`): a hopper's heap and handles, a profile's own points, adding a shape by clicking, wipers, key fobs and the driver's hand and foot targets, multi-selection for shapes and the Pose tab, empty nodes of a `.blend`.
+
+## Added after that
+- **View menus** stay open while switches are clicked (`stay_open_menu`). A plain click on a collision shape's edge selects it on any body (Alt skips shapes); the Hopper, profile (move, size and every point), cut face and a container's load box are all shapes of their body (`shapes::CUT`, `LOAD`).
+- **Drawings**: hoppers, a hopper container's heap crown and load point, a bogie's beam, the driver's hand and foot marks, a shift lever's grip and a key fob's marks (`overlays::rig_marks`). A `.blend`'s empty nodes are clickable dots. A plane's normal has a handle; "Add a box by clicking" adds a shape at a click.
+- **Simulate** reads gamepads, joysticks and wheels (`Pads::live`), wraps a turning slew, and does not let a bound key trigger an editor shortcut.
