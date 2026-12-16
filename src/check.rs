@@ -572,7 +572,17 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
             if !ok { o.err("seat", "spring is { hz 0.1..20, damping 0..5, travel 0..0.5 }, all three required".into()); }
         }
         if let Some(f) = st["float"].as_str() { if ckind(f) != "toggle" { o.err("seat", format!("float = '{}' names no toggle control", f)); } }
-        if let Some(cf) = st.get("chase_focus") { if !cf["body"].is_string() || nums(&cf["at"]).len() != 3 { o.err("seat", "chase_focus is { body, at = [x,y,z], up }; body and at required".into()); } }
+        if let Some(cf) = st.get("chase_focus") {
+            if !cf["body"].is_string() || nums(&cf["at"]).len() != 3 { o.err("seat", "chase_focus is { body, at = [x,y,z], up, toward }; body and at required".into()); }
+            else if !bnames.contains(&s(cf, "body")) { o.err("seat", format!("chase_focus body '{}' names no [[body]]", s(cf, "body"))); }
+            if let Some(u) = cf.get("up") { if !u.as_f64().map(|x| (-5.0..=5.0).contains(&x)).unwrap_or(false) { o.err("seat", "chase_focus up is -5 to 5 m".into()); } }
+            if let Some(t) = cf.get("toward") {
+                if !newest { o.err("seat", gate.why("chase_focus toward")); }
+                let ok = t["body"].is_string() && nums(&t["at"]).len() == 3 && t["share"].as_f64().map(|x| (0.0..=1.0).contains(&x)).unwrap_or(false);
+                if !ok { o.err("seat", "chase_focus toward is { body, at = [x,y,z], share = 0 to 1 }, all three required".into()); }
+                else if !bnames.contains(&s(t, "body")) { o.err("seat", format!("chase_focus toward body '{}' names no [[body]]", s(t, "body"))); }
+            }
+        }
     } else {
         if !engines.is_empty() { o.err("engine", "an engine needs the seat: it is cranked when a player takes it".into()); }
         if !controls.is_empty() { o.err("control", "controls need a [[seat]]".into()); }
@@ -1669,6 +1679,14 @@ mod excavator_tests {
         for what in ["[[plane]]", "[coupler]", "[[hose]]", "turns", "rise_s", "grip_friction", "tool_coat", "keeps"] { assert!(has(&e, what), "{} not refused on stable: {:?}", what, e); }
         let b = errs(1, "stable", |_| {}); assert!(has(&b, "[s_pins]") && has(&b, "bevel"), "{:?}", b);
     }
+    // the seat's chase focus
+    #[test] fn the_chase_focus_looks_toward_a_point() { let e = ex(|_| {}); assert!(e == ["SKIP"] || e.is_empty(), "{:?}", e); }
+    #[test] fn toward_needs_its_three_keys() { assert!(has(&ex(|i| { i["seat"][0]["chase_focus"]["toward"].as_object_mut().unwrap().remove("share"); }), "all three required")); }
+    #[test] fn toward_share_is_a_fraction() { assert!(has(&ex(|i| i["seat"][0]["chase_focus"]["toward"]["share"] = json!(1.5)), "all three required")); }
+    #[test] fn toward_names_a_body() { assert!(has(&ex(|i| i["seat"][0]["chase_focus"]["toward"]["body"] = json!("nothing")), "names no [[body]]")); }
+    #[test] fn the_focus_body_is_a_body() { assert!(has(&ex(|i| i["seat"][0]["chase_focus"]["body"] = json!("nothing")), "names no [[body]]")); }
+    #[test] fn the_focus_is_not_up_in_the_clouds() { assert!(has(&ex(|i| i["seat"][0]["chase_focus"]["up"] = json!(9.0)), "up is -5 to 5")); }
+    #[test] fn toward_is_staging_only() { assert!(has(&errs(0, "stable", |_| {}), "chase_focus toward")); }
     // planes
     #[test] fn a_plane_needs_hinges_about_its_normal() { assert!(has(&ex(|i| i["plane"][0]["normal"] = json!([0.0, 1.0, 0.0])), "does not lie along the plane's normal")); }
     #[test] fn a_plane_is_not_across_a_slider() { assert!(has(&ex(|i| { i["joint"][2]["kind"] = json!("slider"); }), "is not a hinge")); }
