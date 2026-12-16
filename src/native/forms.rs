@@ -249,10 +249,13 @@ fn field_row(ui: &mut egui::Ui, f: &Value, obj: &mut Map<String, Value>, refs: &
                 let step = f["step"].as_f64().unwrap_or(0.1);
                 let mut ch = false;
                 ui.spacing_mut().item_spacing.x = 4.0;
+                // a position also gets the "click the model" button, and every key a ✕ after it: the three inputs leave room for both
+                let positional = f["max"].as_f64().map_or(true, |m| m > 1.0) && !matches!(key.as_str(), "axis" | "through" | "normal" | "aim" | "box" | "rot_deg" | "across" | "offset");
+                let reserve = if positional { 52.0 } else { 26.0 };
                 for i in 0..3 {
                     let mut dv = egui::DragValue::new(&mut a[i]).speed(step).max_decimals(4);
                     if i == 2 { if let Some(sf) = &sfx { dv = dv.suffix(sf.clone()); } }
-                    let r = ui.add_sized([((wt - 8.0) / 3.0).clamp(44.0, 68.0), 22.0], dv);
+                    let r = ui.add_sized([((wt - 8.0 - reserve) / 3.0).clamp(40.0, 68.0), 22.0], dv);
                     // a thin bar in the axis colour marks which of x, y, z this is (x left, y up, z front)
                     ui.painter().rect_filled(egui::Rect::from_min_size(r.rect.left_top() + egui::vec2(0.0, 3.0), egui::vec2(2.0, r.rect.height() - 6.0)), 1.0, axis_color(i));
                     if r.lost_focus() { r.surrender_focus(); }
@@ -261,7 +264,6 @@ fn field_row(ui: &mut egui::Ui, f: &Value, obj: &mut Map<String, Value>, refs: &
                 }
                 if ch { set(obj, Some(json!(a)), &mut out); }
                 // a position (not a direction or a size) can be set by clicking the model
-                let positional = f["max"].as_f64().map_or(true, |m| m > 1.0) && !matches!(key.as_str(), "axis" | "through" | "normal" | "aim" | "box" | "rot_deg" | "across" | "offset");
                 if positional && icon_button(ui, Icon::Target, egui::vec2(22.0, 22.0), BG3, true).on_hover_text("Click a point on the model to set this").clicked() {
                     ui.ctx().data_mut(|d| d.insert_temp(pick_id(), PickReq { row: rowp.to_string(), key: key.clone(), label: format!("{} \u{2013} {}", human_row(rowp), lab_text.to_lowercase()) }));
                 }

@@ -3,6 +3,7 @@
 //! settings and the checker are not rewritten. Layout and tokens mirror web/index.html and web/app.css.
 mod dialogs;
 mod audio;
+mod bodytools;
 mod controls;
 mod pads;
 mod shapes;
@@ -1141,6 +1142,7 @@ impl App {
         let br = forms::Branch { profile: &schema["branches"][build] };
         let changed = forms::row(ui, &table, idx, &mut proj["item"], &schema, &refs, &br, "prop");
         if changed { self.commit(proj); }
+        self.row_tools(ui, &table, idx);
         let ctx = ui.ctx().clone();
         if advanced { if let Some(t) = graph::static_table(&table) { self.select_marker(&ctx, overlays::Marker { table: t, index: idx, at: [0.0; 3] }); } }
         if dup {
