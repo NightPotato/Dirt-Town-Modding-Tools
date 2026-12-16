@@ -145,6 +145,7 @@ struct App {
     gview: graph::View,
     pose: HashMap<String, f64>,
     sim_on: bool,
+    sim_state: sim::SimState,
     aud: audio::State,
     ctl_open: bool,
     ctl_cap: Option<Cap>,
@@ -203,7 +204,7 @@ impl App {
         let state = call(&st, Method::Get, "/api/state", &Value::Null).unwrap_or(Value::Null);
         let lay = crate::settings::Layout::load();
         App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, msel: Default::default(), notes: vec![], pads: pads::Pads::new(), pads_key: None, script_find: String::new(), script_hit: None, color_mode: 0, last_color_mode: 0, shape_sel: None, shape_mode: 0, shape_drag: None, pick_mode: 0, shape_extra: vec![], shape_extra0: vec![], marquee: None, driver_open: false, driver_notes: vec![], upd: updates::State::default(), pending_version: String::new(), show_left: lay.left, show_right: lay.right, show_left_out: false, auto_dlg: None, conv_open: false, new_item: None, confirm: None, open_mode: dialogs::OpenMode::Normal, doc_dirty: HashMap::new(), new_vehicle: None, library_open: false, out_open: HashSet::new(), out_closed: HashSet::new(), out_init: String::new(), out_reveal: None, new_body: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: lay.dock,
-              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), sim_on: false, aud: audio::State::new(), ctl_open: false, ctl_cap: None, ctl_auto: true, scripts_open: false, script_cur: None, script_disk: HashMap::new(), stat_closed: Default::default(), sound_cache: None, posed_mats: vec![], right_w: lay.right_w, left_w: lay.left_w, dock_h: lay.dock_h, layout_saved: lay, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
+              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), sim_on: false, sim_state: Default::default(), aud: audio::State::new(), ctl_open: false, ctl_cap: None, ctl_auto: true, scripts_open: false, script_cur: None, script_disk: HashMap::new(), stat_closed: Default::default(), sound_cache: None, posed_mats: vec![], right_w: lay.right_w, left_w: lay.left_w, dock_h: lay.dock_h, layout_saved: lay, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
     }
 
     // ---- state ----
@@ -442,10 +443,10 @@ impl eframe::App for App {
         if self.sim_on && !ctx.egui_wants_keyboard_input() {
             let down = sim::keys_down(ctx);
             let analog = self.pads.live().clone();
-            if !down.is_empty() || analog.values().any(|v| v.abs() > 0.12) {
+            if !down.is_empty() || !self.sim_state.prev.is_empty() || analog.values().any(|v| v.abs() > 0.12) || !self.sim_state.latched.is_empty() {
                 let dt = ctx.input(|i| i.stable_dt).min(0.1) as f64;
                 let item = self.project()["item"].clone();
-                if sim::step(&item, &mut self.pose, &down, &analog, dt) { ctx.request_repaint(); }
+                if sim::step_with(&item, &mut self.pose, &down, &analog, dt, &mut self.sim_state) { ctx.request_repaint(); }
             }
             if self.pads.count() > 0 { ctx.request_repaint_after(std::time::Duration::from_millis(33)); }
         }

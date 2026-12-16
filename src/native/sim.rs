@@ -37,14 +37,31 @@ pub fn control_value(ctrl: &Value, down: &HashSet<String>, analog: &HashMap<Stri
 
 /// One step of `dt` seconds: each ram that asks for `<control>.value` moves its joint's pose by value x rate x dt, kept inside the joint's travel.
 /// Returns true when anything moved.
-pub fn step(item: &Value, pose: &mut HashMap<String, f64>, down: &HashSet<String>, analog: &HashMap<String, f32>, dt: f64) -> bool {
+/// What a toggle and a press remember between steps: the keys held at the last step (to see a key go down) and the toggles switched on.
+#[derive(Default, Clone)]
+pub struct SimState { pub prev: HashSet<String>, pub latched: HashSet<String> }
+
+pub fn step(item: &Value, pose: &mut HashMap<String, f64>, down: &HashSet<String>, analog: &HashMap<String, f32>, dt: f64) -> bool { step_with(item, pose, down, analog, dt, &mut SimState::default()) }
+
+/// `step`, with the memory a toggle (a key press flips it, it then reads 1 until pressed again) and a press (1 for the step its key goes down) need.
+pub fn step_with(item: &Value, pose: &mut HashMap<String, f64>, down: &HashSet<String>, analog: &HashMap<String, f32>, dt: f64, st: &mut SimState) -> bool {
     let axes = pose::pose_axes(item);
     let mut moved = false;
+    let fresh: HashSet<String> = down.difference(&st.prev).cloned().collect();
+    let key_went_down = |c: &Value| controls::binding_list(c, "key").iter().any(|b| b.split('/').any(|t| fresh.contains(&t.trim().to_uppercase())));
+    for c in item["control"].as_array().into_iter().flatten().filter(|c| c["kind"] == "toggle") {
+        let n = c["name"].as_str().unwrap_or("").to_string();
+        if key_went_down(c) { if !st.latched.remove(&n) { st.latched.insert(n); } }
+    }
     for r in item["ram"].as_array().into_iter().flatten() {
         let (Some(ask), Some(joint)) = (r["ask"].as_str(), r["joint"].as_str()) else { continue };
         let cname = ask.split('.').next().unwrap_or("");
         let Some(c) = item["control"].as_array().and_then(|a| a.iter().find(|c| c["name"] == cname)) else { continue };
-        let v = control_value(c, down, analog) as f64;
+        let v = match c["kind"].as_str() {
+            Some("toggle") => if st.latched.contains(cname) { 1.0 } else { 0.0 },
+            Some("press") => if key_went_down(c) { 1.0 } else { 0.0 },
+            _ => control_value(c, down, analog) as f64,
+        };
         if v == 0.0 { continue; }
         let Some(ax) = axes.iter().find(|a| a.key == joint) else { continue };
         let rate = if ax.unit == " m" { r["rate"].as_f64().unwrap_or(0.3) } else { r["rate_deg"].as_f64().unwrap_or(30.0) };
@@ -55,6 +72,7 @@ pub fn step(item: &Value, pose: &mut HashMap<String, f64>, down: &HashSet<String
         let to = if turns { (raw + 180.0).rem_euclid(360.0) - 180.0 } else { raw.clamp(ax.lo, ax.hi) };
         if (to - now).abs() > 1e-12 { if to.abs() < 1e-9 { pose.remove(joint); } else { pose.insert(joint.to_string(), to); } moved = true; }
     }
+    st.prev = down.clone();
     moved
 }
 
@@ -136,5 +154,36 @@ mod pad_tests {
         assert_eq!(control_value(&hold, &none, &a("A", 0.0)), 0.0);
         let wheel = json!({"name": "steer", "kind": "axis", "stick": "wheel x"});
         assert_eq!(control_value(&wheel, &none, &a("wheel x", -0.8)), -0.8);
+    }
+}
+
+#[cfg(test)]
+mod toggle_tests {
+    use super::*;
+
+    fn item() -> Value {
+        json!({"control": [{"name": "lock", "kind": "toggle", "key": "L"}, {"name": "pulse", "kind": "press", "key": "P"}],
+               "joint": [{"name": "a", "kind": "hinge", "parent": "x", "child": "y", "at": [0, 1, 0], "axis": [1, 0, 0], "min_deg": 0, "max_deg": 90},
+                         {"name": "b", "kind": "hinge", "parent": "x", "child": "z", "at": [0, 1, 0], "axis": [1, 0, 0], "min_deg": 0, "max_deg": 90}],
+               "ram": [{"name": "ra", "joint": "a", "ask": "lock.value", "rate_deg": 10}, {"name": "rb", "joint": "b", "ask": "pulse.value", "rate_deg": 10}]})
+    }
+    fn held(ks: &[&str]) -> HashSet<String> { ks.iter().map(|k| k.to_string()).collect() }
+
+    #[test]
+    fn a_toggle_latches_on_a_key_press_and_a_press_lasts_one_step() {
+        let it = item();
+        let (mut pose, mut st, none) = (HashMap::new(), SimState::default(), HashMap::new());
+        step_with(&it, &mut pose, &held(&["L"]), &none, 1.0, &mut st);        // L goes down: the toggle latches on
+        assert_eq!(pose["a"], 10.0);
+        step_with(&it, &mut pose, &held(&["L"]), &none, 1.0, &mut st);        // held: no new press, but still on
+        assert_eq!(pose["a"], 20.0);
+        step_with(&it, &mut pose, &held(&[]), &none, 1.0, &mut st);           // let go: stays on
+        assert_eq!(pose["a"], 30.0);
+        step_with(&it, &mut pose, &held(&["L"]), &none, 1.0, &mut st);        // pressed again: off
+        assert_eq!(pose["a"], 30.0);
+        // a press moves for the step its key goes down, not while it is held
+        step_with(&it, &mut pose, &held(&["P"]), &none, 1.0, &mut st);
+        step_with(&it, &mut pose, &held(&["P"]), &none, 1.0, &mut st);
+        assert_eq!(pose["b"], 10.0);
     }
 }
