@@ -46,8 +46,8 @@ pub fn side_vec(side: &str) -> V3 { match side { "rear" => [0.0, 0.0, -1.0], "le
 
 /// What the view shows over the model (the View menu's switches).
 #[derive(Clone, Copy)]
-pub struct Show { pub boxes: bool, pub joints: bool, pub rams: bool, pub wheels: bool, pub points: bool, pub tow: bool, pub grid: bool }
-impl Default for Show { fn default() -> Self { Show { boxes: true, joints: true, rams: true, wheels: true, points: true, tow: true, grid: true } } }
+pub struct Show { pub boxes: bool, pub joints: bool, pub rams: bool, pub wheels: bool, pub points: bool, pub hitch: bool, pub tow: bool, pub grid: bool }
+impl Default for Show { fn default() -> Self { Show { boxes: true, joints: true, rams: true, wheels: true, points: true, hitch: true, tow: true, grid: true } } }
 
 /// What the drawing needs beside the item: the rig file (cylinders), the scene's parts (their origins are the cylinders' pins) and the row
 /// the user has selected in a form, drawn white.
@@ -63,6 +63,8 @@ pub fn markers(item: &Value, show: &Show) -> Vec<Marker> {
     if show.tow { for (i, r) in item["recovery"].as_array().into_iter().flatten().enumerate() { if let Some(at) = v3(&r["at"]) { out.push(Marker { table: "recovery", index: i, at }); } } }
     if show.points {
         for (i, s) in item["seat"].as_array().into_iter().flatten().enumerate() { if let Some(at) = v3(&s["eye"]) { out.push(Marker { table: "seat", index: i, at }); } }
+    }
+    if show.hitch {
         for (i, h) in item["hitch"].as_array().into_iter().flatten().enumerate() { if let Some(at) = v3(&h["at"]) { out.push(Marker { table: "hitch", index: i, at }); } }
     }
     if show.joints { for (i, j) in item["joint"].as_array().into_iter().flatten().enumerate() { if let Some(at) = v3(&j["at"]) { out.push(Marker { table: "joint", index: i, at }); } } }
@@ -460,7 +462,7 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
     }
     pen.xf.set(IDENT);
     for (i, s) in item["seat"].as_array().into_iter().flatten().enumerate().filter(|_| show.points) { pen.xf.set(bm(s["body"].as_str().unwrap_or(""))); if let Some(e) = v3(&s["eye"]) { pen.dot(e, 0.16, if cx.is("seat", i) { white } else { hex(0xffe066) }); } }
-    for (i, h) in item["hitch"].as_array().into_iter().flatten().enumerate().filter(|_| show.points) { pen.xf.set(bm(h["body"].as_str().unwrap_or(""))); if let Some(e) = v3(&h["at"]) { pen.dot(e, 0.13, if cx.is("hitch", i) { white } else { hex(0x66e0a3) }); } }
+    for (i, h) in item["hitch"].as_array().into_iter().flatten().enumerate().filter(|_| show.hitch) { pen.xf.set(bm(h["body"].as_str().unwrap_or(""))); if let Some(e) = v3(&h["at"]) { pen.dot(e, 0.13, if cx.is("hitch", i) { white } else { hex(0x66e0a3) }); } }
     pen.xf.set(IDENT);
     if let Some(ji) = sel_ji { if (show.joints || show.rams) && !cx.posed { draw_handles(p, cam, rect, &joint_handles(item, ji), cx.hot_handle); } }
     // tow points
@@ -516,8 +518,13 @@ mod tests {
         let ms = markers(&item, &Show::default());
         assert_eq!(ms.len(), 4);
         assert_eq!(ms[0], Marker { table: "recovery", index: 0, at: [0.0, 1.0, 2.0] });
-        let mut off = Show::default(); off.tow = false; off.points = false; off.joints = false;
+        let mut off = Show::default(); off.tow = false; off.points = false; off.hitch = false; off.joints = false;
         assert!(markers(&item, &off).is_empty(), "switched off, nothing can be clicked");
+        // the hitch pin has a switch of its own, apart from the seat eye
+        let mut no_hitch = Show::default(); no_hitch.hitch = false;
+        assert!(markers(&item, &no_hitch).iter().all(|m| m.table != "hitch") && markers(&item, &no_hitch).iter().any(|m| m.table == "seat"));
+        let mut no_eye = Show::default(); no_eye.points = false;
+        assert!(markers(&item, &no_eye).iter().all(|m| m.table != "seat") && markers(&item, &no_eye).iter().any(|m| m.table == "hitch"));
         // screen picking: the point under the cursor wins, nothing beyond reach does
         let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 500.0));
         let mut cam = Camera::new(); cam.frame([[-3.0, 0.0, -3.0], [3.0, 3.0, 3.0]], 1.6);
@@ -539,7 +546,7 @@ mod tests {
         let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 500.0));
         let mut cam = Camera::new();
         cam.frame([[-2.0, 0.0, -3.0], [2.0, 3.0, 3.0]], 1.6);
-        let mut none = Show::default(); none.boxes = false; none.joints = false; none.rams = false; none.wheels = false; none.points = false; none.tow = false; none.grid = false;
+        let mut none = Show::default(); none.boxes = false; none.joints = false; none.rams = false; none.wheels = false; none.points = false; none.hitch = false; none.tow = false; none.grid = false;
         let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(rect), ..Default::default() }, |ui| {
             let p = ui.painter().clone();
             let cx = Cx { susp: &HashMap::new(), rig: &st.rig, objs: &sc.objects, hl: Some(("joint", 0)), hot_handle: None, bodies: &HashMap::new(), posed: false };

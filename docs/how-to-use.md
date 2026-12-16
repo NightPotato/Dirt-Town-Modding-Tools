@@ -57,7 +57,7 @@ The start screen has **Open…** (a `.blend`, a `.dtproj` project, a `.zip` or a
 
 **File → New vehicle from .blend…** first asks which **game build** the vehicle is for, then which Blender file:
 
-* **staging**: the newest build. Everything the developers' latest README describes, the excavator drop included: `[[plane]]`, the S70 `[coupler]` and its `[s_pins]` tools, `[[hose]]`s, hinges that `turns`, the pump's shared `power`.
+* **staging**: the newest build. Everything the developers' latest README describes, the excavator and drawbar drops included: `[[plane]]`, the S70 `[coupler]` and its `[s_pins]` tools, `[[hose]]`s, hinges that `turns`, the pump's shared `power`, and a towed trailer's `[drawbar]` with a container's `box` and `gate`.
 * **stable**: the public build. It lacks what only the newest README added, so the editor refuses those keys and tables and does not offer them.
 
 ### A mod written for format 1, or a mod loader's package

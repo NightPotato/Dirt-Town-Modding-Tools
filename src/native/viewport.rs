@@ -56,9 +56,12 @@ impl Camera {
         self.yaw -= dx * 0.008;
         self.pitch = (self.pitch + dy * 0.008).clamp(-1.5, 1.5);
     }
-    pub fn pan(&mut self, dx: f32, dy: f32, height_px: f32) {
+    /// Panning: by default the step grows with the distance to the target (a close camera pans slowly); `by_distance = false` pans as if the camera stood `PAN_STEADY_DIST` away.
+    pub const PAN_STEADY_DIST: f32 = 10.0;
+    pub fn pan(&mut self, dx: f32, dy: f32, height_px: f32, by_distance: bool) {
         let (_, r, u) = self.basis();
-        let k = 2.0 * self.dist * (Self::FOV / 2.0).tan() / height_px;
+        let reach = if by_distance { self.dist } else { Self::PAN_STEADY_DIST };
+        let k = 2.0 * reach * (Self::FOV / 2.0).tan() / height_px;
         self.target = add(self.target, add(mul(r, -dx * k), mul(u, dy * k)));
     }
     pub fn zoom(&mut self, scroll: f32) { self.dist = (self.dist * (-scroll * 0.0015).exp()).clamp(0.05, 2000.0); }

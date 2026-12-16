@@ -25,6 +25,7 @@
     "road_drive",
     "grade_hold",
     "hitch",
+    "drawbar",
     "winch",
     "deck",
     "bracket",
@@ -277,7 +278,7 @@
         {
           "key": "cut",
           "type": "any",
-          "help": "{ sharpness = 0.005..0.3, face = { width, height, thickness, at } }: a soil tool (blade, bucket)"
+          "help": "{ sharpness = 0.005..0.3, face = { width, height, thickness, at }, push = true or false }: a soil tool (blade, bucket); push = false is for a container's plates that stand on a heap they tip onto"
         },
         {
           "key": "nose",
@@ -311,7 +312,7 @@
         {
           "key": "tool_coat",
           "type": "bool",
-          "help": "the part and what hangs from it wear the tool's dirt, not the machine's (an excavator's coupler); only on a body with a part, not with cut"
+          "help": "the part and what hangs from it wear the tool's dirt, not the machine's; true by default with cut, else false; true beside no cut is an excavator's coupler (only on a body with a part), false beside cut draws the body as the machine is drawn"
         }
       ],
       "children": {
@@ -1642,12 +1643,12 @@
           "type": "signal",
           "min": -1,
           "max": 1,
-          "help": "signal for the rear hydraulic outlets that a tipping trailer's ram follows"
+          "help": "the rear outlets' spool a coupled tipping trailer's ram, or a [drawbar] item's outlets ram, follows: up raises its bed, down lowers it, while the engine runs"
         },
         {
           "key": "takes",
           "type": "any",
-          "help": "kinds of trailer the hitch accepts (by default the first three)"
+          "help": "kinds of the game's trailer the hitch accepts (by default the first three); a mod's [drawbar] trailer goes on every pin whatever this names"
         }
       ]
     },
@@ -3763,9 +3764,8 @@
           "max": 5,
           "step": 0.01,
           "default": 1,
-          "req": true,
           "unit": "m",
-          "help": "height the load may heap above the rails before spilling"
+          "help": "height the load may heap above the rails before spilling; required with a hopper; required with a hopper"
         },
         {
           "key": "load_rise",
@@ -3774,8 +3774,8 @@
           "max": 5,
           "step": 0.01,
           "default": 0.5,
-          "req": true,
-          "unit": "m"
+          "unit": "m",
+          "help": "required with a hopper; required with a hopper"
         },
         {
           "key": "metal",
@@ -3791,6 +3791,16 @@
           "key": "sells",
           "type": "bool",
           "help": "the load sells at a selling point off the map"
+        },
+        {
+          "key": "box",
+          "type": "any",
+          "help": "a plain box in place of a hopper: { half_width, floor_y, top_y, front_z, rear_z }, all required, each run at least 0.05 m; the body has no hopper shape and the container no crown or load_rise"
+        },
+        {
+          "key": "gate",
+          "type": "any",
+          "help": "a tailgate that is a body of its own on a plain hinge: { joint, latch_deg, open_deg }, 0.1 to 90 degrees each; needs tip; no ram on its hinge; not with a [[tailgate]]"
         }
       ]
     },
@@ -4693,6 +4703,12 @@
           "step": 0.1,
           "default": 25,
           "help": "the final drive"
+        },
+        {
+          "key": "range_box",
+          "type": "bool",
+          "default": false,
+          "help": "a range box worked by the item's select: each position is its share of max_speed, and a lower range pulls that much harder"
         }
       ]
     },
@@ -5508,6 +5524,160 @@
           "help": "[r, g, b]; yellow by default"
         }
       ]
+    },
+    "drawbar": {
+      "title": "Drawbar (a towed trailer)",
+      "array": false,
+      "help": "makes the item a towed machine, the other side of a pin hitch: every pin couples it by its eye and a jack stands it; no seat, engine or pump; beside it only name, model, body, joint, ram, container, wheels, axle, bogie and recovery",
+      "fields": [
+        {
+          "key": "eye",
+          "type": "vec3",
+          "min": -20,
+          "max": 20,
+          "step": 0.05,
+          "req": true,
+          "unit": "m",
+          "help": "the drawbar's eye, on the pin when coupled; z over 0"
+        },
+        {
+          "key": "reach",
+          "type": "num",
+          "min": 0.01,
+          "max": 2,
+          "step": 0.01,
+          "default": 0.3,
+          "unit": "m",
+          "help": "how far the eye may stand off the pin across the ground and still couple"
+        },
+        {
+          "key": "reach_y",
+          "type": "num",
+          "min": 0.01,
+          "max": 2,
+          "step": 0.01,
+          "default": 0.5,
+          "unit": "m",
+          "help": "and up or down, which the jack's leg is wound to match"
+        },
+        {
+          "key": "draw_rate",
+          "type": "num",
+          "min": 0.01,
+          "max": 5,
+          "step": 0.01,
+          "default": 0.5,
+          "unit": "m/s",
+          "help": "how fast a coupling draws the eye onto the pin across the ground"
+        },
+        {
+          "key": "yaw_max_deg",
+          "type": "num",
+          "min": 1,
+          "max": 89,
+          "step": 1,
+          "default": 75,
+          "help": "the eye's turn on the pin each way, sideways"
+        },
+        {
+          "key": "pitch_max_deg",
+          "type": "num",
+          "min": 1,
+          "max": 89,
+          "step": 1,
+          "default": 30
+        },
+        {
+          "key": "roll_max_deg",
+          "type": "num",
+          "min": 1,
+          "max": 89,
+          "step": 1,
+          "default": 20
+        },
+        {
+          "key": "drawbar_half",
+          "type": "vec3",
+          "min": 0.005,
+          "max": 5,
+          "step": 0.005,
+          "req": true,
+          "unit": "m",
+          "help": "half sizes of the drawbar's box"
+        },
+        {
+          "key": "drawbar_at",
+          "type": "vec3",
+          "min": -20,
+          "max": 20,
+          "step": 0.05,
+          "req": true,
+          "unit": "m",
+          "help": "the drawbar's box centre, in the item's frame"
+        },
+        {
+          "key": "jack_half",
+          "type": "vec3",
+          "min": 0.005,
+          "max": 5,
+          "step": 0.005,
+          "req": true,
+          "unit": "m",
+          "help": "half sizes of the jack's foot"
+        },
+        {
+          "key": "jack_at",
+          "type": "vec3",
+          "min": -20,
+          "max": 20,
+          "step": 0.05,
+          "req": true,
+          "unit": "m",
+          "help": "the jack's foot centre with the leg wound up; z over 0"
+        },
+        {
+          "key": "leg_travel",
+          "type": "num",
+          "min": 0.01,
+          "max": 3,
+          "step": 0.01,
+          "req": true,
+          "unit": "m",
+          "help": "how far the leg winds down"
+        },
+        {
+          "key": "leg_rate",
+          "type": "num",
+          "min": 0.01,
+          "max": 2,
+          "step": 0.01,
+          "req": true,
+          "unit": "m/s",
+          "help": "how fast it winds"
+        },
+        {
+          "key": "brake_torque",
+          "type": "num",
+          "min": 1,
+          "max": 1000000,
+          "step": 100,
+          "req": true,
+          "unit": "N m",
+          "help": "the brake on each tyre: its carrier's brake works it while coupled, whole when set down"
+        },
+        {
+          "key": "outlets",
+          "type": "ref",
+          "ref": "ram",
+          "help": "the ram the carrier's rear outlets work while coupled (no pump or ask; on a hinge or slider with stops)"
+        },
+        {
+          "key": "leg_part",
+          "type": "ref",
+          "ref": "part",
+          "help": "the model's part drawn as the jack's inner leg, slid down by the leg; needs [model]"
+        }
+      ]
     }
   },
   "branches": {
@@ -5515,19 +5685,20 @@
     "_source": "generated by scripts/branch_profile.js from the developers' two published documents for the newer and the older build",
     "staging": {
       "label": "staging",
-      "build": "2d4db417ddf2",
-      "help": "The newest build: everything the developers' latest README (the excavator drop) describes."
+      "build": "a6b08be93651",
+      "help": "The newest build: everything the developers' latest README (the drawbar drop) describes."
     },
     "stable": {
       "label": "stable",
       "build": "27290801",
-      "help": "The public build. It lacks what the newest (excavator) README added: planes, the S70 coupler and its tools, hoses, hinges that turn, the pump's shared power and the rest.",
+      "help": "The public build. It lacks what the newest READMEs added: planes, the S70 coupler and its tools, hoses, hinges that turn, the pump's shared power, drawbar trailers, a container's box and gate and the rest.",
       "missingTables": [
         "plane",
         "coupler",
         "s_pins",
         "hose",
-        "hose_look"
+        "hose_look",
+        "drawbar"
       ],
       "missingKeys": {
         "body": [
@@ -5580,6 +5751,13 @@
           "slam_soft_gain",
           "slam_soft_hz",
           "bangs"
+        ],
+        "container": [
+          "box",
+          "gate"
+        ],
+        "road_drive": [
+          "range_box"
         ]
       },
       "maxRows": {},
@@ -5617,7 +5795,11 @@
         "klonk.slam_soft_hz": "readme",
         "klonk.bangs": "readme",
         "hose": "readme",
-        "body.shape.sharpness": "readme"
+        "body.shape.sharpness": "readme",
+        "road_drive.range_box": "readme",
+        "container.gate": "readme",
+        "container.box": "readme",
+        "drawbar": "readme"
       }
     }
   }

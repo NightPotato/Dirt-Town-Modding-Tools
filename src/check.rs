@@ -359,6 +359,10 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
         if let Some(c) = cut {
             if bi == 0 && !hooked { o.err(&w, "the root does not cut".into()); }
             match c["sharpness"].as_f64() { Some(x) if (0.005..=0.3).contains(&x) => {}, _ => o.err(&w, "cut.sharpness is required, 0.005 to 0.3 m".into()) }
+            if let Some(p) = c.get("push") {
+                if !newest { o.err(&w, gate.why("cut.push")); }
+                if !p.is_boolean() { o.err(&w, "cut.push is true or false".into()); }
+            }
             if let Some(f) = c.get("face") {
                 faces += 1;
                 let ok = f["width"].as_f64().map(|x| (0.02..=40.0).contains(&x)).unwrap_or(false) && f["height"].as_f64().map(|x| (0.02..=20.0).contains(&x)).unwrap_or(false)
@@ -693,7 +697,8 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
     }
     if !axles.is_empty() {
         let lines = axles.iter().filter(|a| !in_bogie.contains(&s(a, "name"))).count() + bogies.len();
-        if lines != 2 { o.err("axle", format!("wheels need exactly two axle lines (a lone axle counts as one, so does a bogie); this item has {}", lines)); }
+        let want = if item.get("drawbar").is_some() { 1 } else { 2 };
+        if lines != want { o.err("axle", format!("{} need exactly {} (a lone axle counts as one, so does a bogie); this item has {}", if want == 1 { "a towed machine's wheels" } else { "wheels" }, if want == 1 { "one axle line".to_string() } else { "two axle lines".to_string() }, lines)); }
     }
     for sp in springs {
         // on the first axle line: the first axle row, or its bogie's other axle
@@ -738,6 +743,10 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
         units.signal(&mut o, &w, "throttle", &d["throttle"], -1.0, 1.0);
         for (k, lo) in [("brake", 0.0), ("park", 0.0)] { if let Some(v) = d.get(k) { units.signal(&mut o, &w, k, v, lo, 1.0); } }
         if let Some(v) = d.get("steer") { units.signal(&mut o, &w, "steer", v, -1.0, 1.0); }
+        if d.get("range_box").is_some() {
+            if !newest { o.err(&w, gate.why("range_box")); }
+            if d["range_box"] == true && selects.is_empty() { o.err(&w, "a range box is worked by the item's select: it needs a select control".into()); }
+        }
         for (k, lo, hi, neg) in [("gear_ratios", 0.01, 100.0, false), ("reverse_ratios", -100.0, -0.01, true)] {
             if let Some(g) = d.get(k) { let v = nums(g); if v.is_empty() || v.len() > 9 || v.iter().any(|x| *x < lo || *x > hi || (neg && *x >= 0.0)) { o.err(&w, format!("{} is 1 to 9 numbers from {} to {}", k, lo, hi)); } }
         }
@@ -750,7 +759,49 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
         let body = bodies.iter().find(|b| s(b, "name") == s(c, "body"));
         match body {
             None => o.err(&w, format!("body '{}' names no [[body]]", s(c, "body"))),
-            Some(b) => if arr(b, "shape").iter().filter(|x| x.get("hopper").is_some()).count() != 1 { o.err(&w, "the container's body has exactly one hopper shape".into()); },
+            Some(b) => {
+                let hoppers = arr(b, "shape").iter().filter(|x| x.get("hopper").is_some()).count();
+                if c.get("box").is_some() {
+                    if hoppers != 0 { o.err(&w, "a container with a box has no hopper shape on its body".into()); }
+                    for k in ["crown", "load_rise"] { if c.get(k).is_some() { o.err(&w, format!("a container with a box states no {}", k)); } }
+                } else {
+                    if hoppers != 1 { o.err(&w, "the container's body has exactly one hopper shape".into()); }
+                    for k in ["crown", "load_rise"] { if c.get(k).is_none() { o.err(&w, format!("{} is required with a hopper", k)); } }
+                }
+            }
+        }
+        if let Some(bx) = c.get("box") {
+            if !newest { o.err(&w, gate.why("a container's box")); }
+            let g = |k: &str| bx[k].as_f64();
+            let ok = ["half_width", "floor_y", "top_y", "front_z", "rear_z"].iter().all(|k| g(k).is_some()) && bx.as_object().map(|m| m.len() == 5).unwrap_or(false);
+            if !ok { o.err(&w, "box is { half_width, floor_y, top_y, front_z, rear_z }, all five required and nothing else".into()); }
+            else {
+                let (hw, fy, ty, fz, rz) = (g("half_width").unwrap(), g("floor_y").unwrap(), g("top_y").unwrap(), g("front_z").unwrap(), g("rear_z").unwrap());
+                if hw < 0.05 || ty - fy < 0.05 || fz - rz < 0.05 { o.err(&w, "a box's width, height and length each run at least 0.05 m: half_width, top_y over floor_y, front_z over rear_z".into()); }
+            }
+        }
+        if let Some(gt) = c.get("gate") {
+            if !newest { o.err(&w, gate.why("a container's gate")); }
+            if c.get("tip").is_none() { o.err(&w, "a gate needs the container's tip hinge".into()); }
+            if !gates.is_empty() { o.err(&w, "a container has a gate or a [[tailgate]], not both".into()); }
+            let (latch, open) = (gt["latch_deg"].as_f64(), gt["open_deg"].as_f64());
+            match (gt["joint"].as_str(), latch, open) {
+                (Some(jn), Some(la), Some(op)) if (0.1..=90.0).contains(&la) && (0.1..=90.0).contains(&op) => {
+                    match joints.iter().find(|j| s(j, "name") == jn) {
+                        Some(j) if s(j, "kind") == "hinge" => {
+                            if s(j, "parent") != s(c, "body") { o.err(&w, "the gate's hinge hangs from the container's body".into()); }
+                            if rams.iter().any(|r| s(r, "joint") == jn) { o.err(&w, "no ram goes on a gate's hinge".into()); }
+                            let (lo, hi) = (j["min_deg"].as_f64().unwrap_or(0.0), j["max_deg"].as_f64().unwrap_or(0.0));
+                            if op >= hi - lo { o.err(&w, "open_deg is under the gate hinge's travel from min_deg to max_deg, or the lip would never pour".into()); }
+                            if let Some(tj) = c["tip"].as_str().and_then(|t| joints.iter().find(|x| s(x, "name") == t)) {
+                                if la >= tj["max_deg"].as_f64().unwrap_or(0.0) { o.err(&w, "latch_deg stands under the tip hinge's max_deg, or the gate would never unlatch".into()); }
+                            }
+                        }
+                        _ => o.err(&w, format!("the gate's joint '{}' names no hinge", jn)),
+                    }
+                }
+                _ => o.err(&w, "gate is { joint = a hinge's name, latch_deg, open_deg }, the two angles 0.1 to 90 degrees, all required".into()),
+            }
         }
         if let Some(t) = c["tip"].as_str() {
             match joints.iter().find(|j| s(j, "name") == t) {
@@ -763,6 +814,7 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
         let w = "tailgate";
         let Some(c) = containers.iter().find(|c| s(c, "name") == s(g, "container")) else { o.err(w, format!("container '{}' names no [[container]]", s(g, "container"))); continue };
         let b = bodies.iter().find(|b| s(b, "name") == s(c, "body"));
+        if c.get("box").is_some() { o.err(w, "a [[tailgate]] goes on a container with a hopper, never on a box".into()); }
         if let Some(b) = b {
             if b.get("cut").is_none() && b["bears"] != true { o.err(w, "the container's body has to bear or cut, because the gate rebuilds its plates as it swings".into()); }
             if b.get("center_of_mass").is_some() { o.err(w, "the container's body states no center_of_mass".into()); }
@@ -995,6 +1047,41 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
           if arr(item, "bogie").iter().any(|b| b["axles"].as_array().map(|x| x.iter().any(|n| n == &a["name"])).unwrap_or(false)) { o.err("axle", format!("axle '{}' oscillates and is a bogie's: an oscillating axle is no bogie's", s(a, "name"))); }
       } }
     for st in seats { for k in ["face_between", "tool_forward"] { if let Some(n) = st[k].as_str() { if !bnames.contains(&n) { o.err("seat", format!("{} '{}' names no [[body]]", k, n)); } } } }
+    // ---- the drawbar: a towed machine, the other side of a pin hitch
+    if let Some(db) = item.get("drawbar") {
+        for t in top.keys() { if !["name", "drawbar", "model", "body", "joint", "ram", "container", "wheels", "axle", "bogie", "recovery"].contains(&t.as_str()) { o.err("drawbar", format!("a towed machine has no [{}]: beside [drawbar] an item has only name, [model], [[body]], [[joint]], [[ram]], [[container]], [wheels], [[axle]], [[bogie]] and [[recovery]]", t)); } }
+        if item.get("hitch").is_some() { o.err("drawbar", "a towed machine has no [[hitch]]".into()); }
+        if axles.is_empty() { o.err("drawbar", "a towed machine stands on one axle line: one [[axle]] or one [[bogie]]'s two".into()); }
+        if let Some(root) = bodies.first() {
+            if root.get("center_of_mass").is_none() { o.err("drawbar", "the frame, the first body, states its center_of_mass: the jack's foot moves in its shape".into()); }
+            if root.get("cut").is_some() || root["bears"] != json!(null) && root["bears"] != false { o.err("drawbar", "the frame neither cuts nor bears".into()); }
+        }
+        let z_of = |a: &Value| a["z"].as_f64().unwrap_or(0.0);
+        if !axles.is_empty() {
+            let mid = axles.iter().map(z_of).sum::<f64>() / axles.len() as f64;
+            let radius = item["wheels"]["radius"].as_f64();
+            if mid.abs() > 0.001 { o.err("axle", format!("a towed machine's frame origin stands on the ground under the middle of its axle line: the line's z is 0 within 1 mm (it is {:.3})", mid)); }
+            if let Some(r) = radius { if axles.iter().any(|a| (a["y"].as_f64().unwrap_or(0.0) - r).abs() > 0.001) { o.err("axle", "a towed machine's hubs stand the tyres' radius up, within 1 mm".into()); } }
+            for a in axles { if a["mount"].as_str() != Some("tyre") || s(a, "body") != bodies.first().map(|b| s(b, "name")).unwrap_or("") { o.err("axle", format!("axle '{}' is tyre-mounted on the frame, the first body, as a towed machine's are", s(a, "name"))); } }
+        }
+        if nums(&db["eye"]).get(2).map(|z| *z <= 0.0).unwrap_or(true) { o.err("drawbar", "the eye's z is over 0".into()); }
+        if nums(&db["jack_at"]).get(2).map(|z| *z <= 0.0).unwrap_or(true) { o.err("drawbar", "jack_at's z is over 0".into()); }
+        if let Some(on) = db["outlets"].as_str() {
+            match rams.iter().find(|r| s(r, "name") == on) {
+                None => o.err("drawbar", format!("outlets '{}' names no [[ram]]", on)),
+                Some(r) => {
+                    if r.get("pump").is_some() || r.get("ask").is_some() { o.err("drawbar", "outlets names a ram with no pump and no ask: the carrier's rear outlets work it".into()); }
+                    let jn = s(r, "joint").split('.').next().unwrap_or("");
+                    match joints.iter().find(|j| s(j, "name") == jn) {
+                        Some(j) if (s(j, "kind") == "hinge" && j["turns"] != true) || s(j, "kind") == "slider" => {}
+                        _ => o.err("drawbar", "outlets' ram is on a hinge or a slider with stops, not a gimbal's axis or a joint that turns".into()),
+                    }
+                }
+            }
+        }
+        if let Some(p) = db["leg_part"].as_str() { if !has_model { o.err("drawbar", "leg_part needs [model]".into()); } else if !part_known(p) { o.err("drawbar", format!("leg_part '{}' names no part of the model", p)); } }
+        for k in ["reach", "reach_y"] { if let Some(x) = db[k].as_f64() { if !(0.01..=2.0).contains(&x) { o.err("drawbar", format!("{} is 0.01 to 2 m", k)); } } }
+    }
     // ---- hitch, recovery
     for h in arr(item, "hitch") {
         if !bnames.contains(&s(h, "body")) { o.err("hitch", format!("body '{}' names no [[body]]", s(h, "body"))); }
@@ -1647,4 +1734,60 @@ mod excavator_driver_tests {
     #[test] fn a_thumb_needs_four_angles() { assert!(has(&errs("staging", |i| i["driver"][0]["hands"][0]["thumb"]["angles"] = json!([1.0, 2.0])), "angles = [across")); }
     #[test] fn a_thumb_figure_is_within_180() { assert!(has(&errs("staging", |i| i["driver"][0]["hands"][1]["thumb"]["twist"] = json!(200.0)), "-180..180")); }
     #[test] fn the_hands_roller_is_staging_only() { assert!(has(&errs("stable", |_| {}), "is not in the stable build")); }
+}
+
+/// The drawbar drop (staging build a6b08be93651): a towed machine, a container's box and gate, a cutting body's `push`, a road drive's range box.
+#[cfg(test)]
+mod drawbar_tests {
+    use super::*;
+    use serde_json::json;
+    const ROOT: &str = "../../Ref/official/examples_f2/tipping_trailer";
+    fn errs(branch: &str, f: impl Fn(&mut Value)) -> Vec<String> {
+        let dir = Path::new(ROOT); if !dir.is_dir() { return vec!["SKIP".into()]; }
+        let mt: toml::Value = std::fs::read_to_string(dir.join("mod.toml")).unwrap().parse().unwrap(); let mt = serde_json::to_value(&mt).unwrap();
+        let id = mt["item"][0]["id"].as_str().unwrap().to_string();
+        let it: toml::Value = std::fs::read_to_string(dir.join(mt["item"][0]["file"].as_str().unwrap())).unwrap().parse().unwrap();
+        let mut item = serde_json::to_value(&it).unwrap(); f(&mut item);
+        let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap(); let files = HashMap::new();
+        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch };
+        check(&item, &mt, &id, &ctx).iter().filter(|x| x["level"] == "error").map(|x| x["msg"].as_str().unwrap().to_string()).collect()
+    }
+    fn ex(f: impl Fn(&mut Value)) -> Vec<String> { errs("staging", f) }
+    fn has(e: &[String], n: &str) -> bool { e == ["SKIP"] || e.iter().any(|x| x.contains(n)) }
+    #[test] fn the_trailer_passes_on_staging() { let e = ex(|_| {}); assert!(e == ["SKIP"] || e.is_empty(), "{:?}", e); }
+    #[test] fn the_trailer_is_only_for_staging() {
+        let e = errs("stable", |_| {});
+        for what in ["drawbar", "a container's box", "a container's gate", "cut.push"] { assert!(has(&e, what), "{} not refused on stable: {:?}", what, e); }
+    }
+    // the drawbar
+    #[test] fn a_trailer_has_no_seat() { assert!(has(&ex(|i| i["seat"] = json!([{"name": "cab", "body": "frame"}])), "a towed machine has no [seat]")); }
+    #[test] fn a_trailer_stands_on_one_axle_line() { assert!(has(&ex(|i| { i["axle"][1]["name"] = json!("rear_axle"); i.as_object_mut().unwrap().remove("bogie"); }), "one axle line")); }
+    #[test] fn the_axle_line_is_at_the_frames_origin() { assert!(has(&ex(|i| { i["axle"][0]["z"] = json!(1.5); i["axle"][1]["z"] = json!(0.5); }), "the line's z is 0")); }
+    #[test] fn the_hubs_stand_a_radius_up() { assert!(has(&ex(|i| { i["axle"][0]["y"] = json!(0.5); i["axle"][1]["y"] = json!(0.5); }), "radius up")); }
+    #[test] fn the_tyres_are_on_the_frame() { assert!(has(&ex(|i| i["axle"][0]["mount"] = json!("strut")), "tyre-mounted")); }
+    #[test] fn the_frame_states_its_centre_of_mass() { assert!(has(&ex(|i| { i["body"][0].as_object_mut().unwrap().remove("center_of_mass"); }), "center_of_mass")); }
+    #[test] fn the_frame_does_not_cut() { assert!(has(&ex(|i| i["body"][0]["cut"] = json!({"sharpness": 0.02})), "neither cuts nor bears")); }
+    #[test] fn the_eye_is_ahead_of_the_frame() { assert!(has(&ex(|i| i["drawbar"]["eye"] = json!([0.0, 0.55, -1.0])), "the eye's z is over 0")); }
+    #[test] fn the_jack_is_ahead_of_the_frame() { assert!(has(&ex(|i| i["drawbar"]["jack_at"] = json!([0.0, 0.33, -1.0])), "jack_at's z is over 0")); }
+    #[test] fn the_outlets_ram_has_no_pump() { assert!(has(&ex(|i| i["ram"][0]["ask"] = json!("tip.value")), "no pump and no ask")); }
+    #[test] fn the_outlets_ram_is_named() { assert!(has(&ex(|i| i["drawbar"]["outlets"] = json!("nothing")), "names no [[ram]]")); }
+    #[test] fn the_leg_part_needs_a_model() { assert!(has(&ex(|i| { i.as_object_mut().unwrap().remove("model"); }), "leg_part needs [model]")); }
+    #[test] fn a_trailer_has_no_hitch_or_lamps() { assert!(has(&ex(|i| i["lamp"] = json!([{"name": "l"}])), "a towed machine has no [lamp]")); }
+    // a container's box and gate
+    #[test] fn a_box_is_five_figures() { assert!(has(&ex(|i| { i["container"][0]["box"].as_object_mut().unwrap().remove("rear_z"); }), "all five required")); }
+    #[test] fn a_box_has_a_size() { assert!(has(&ex(|i| i["container"][0]["box"]["top_y"] = json!(0.93)), "at least 0.05 m")); }
+    #[test] fn a_box_states_no_crown() { assert!(has(&ex(|i| i["container"][0]["crown"] = json!(1.0)), "states no crown")); }
+    #[test] fn a_hopper_needs_its_crown_and_rise() {
+        let e = ex(|i| { i["container"][0].as_object_mut().unwrap().remove("box"); i["container"][0].as_object_mut().unwrap().remove("gate"); i["body"][1]["shape"] = json!([{"hopper": {"floor_half_width": 1.0, "rail_half_width": 1.1, "floor_y": 0.9, "knee_y": 1.0, "rail_y": 1.5, "front_z": 2.5, "chute_z": -1.0, "lip_z": -1.7, "lip_rise": 0.1, "front_lean_deg": 0.0, "thickness": 0.05}}]); });
+        assert!(has(&e, "crown is required with a hopper") && has(&e, "load_rise is required with a hopper"), "{:?}", e);
+    }
+    #[test] fn a_gate_needs_its_tip() { assert!(has(&ex(|i| { i["container"][0].as_object_mut().unwrap().remove("tip"); }), "needs the container's tip hinge")); }
+    #[test] fn a_gate_hangs_from_the_container() { assert!(has(&ex(|i| i["joint"][1]["parent"] = json!("frame")), "hangs from the container's body")); }
+    #[test] fn no_ram_on_a_gate() { assert!(has(&ex(|i| { let mut r = i["ram"][0].clone(); r["name"] = json!("gate_ram"); r["joint"] = json!("gate"); i["ram"] = json!([i["ram"][0].clone(), r]); }), "no ram goes on a gate's hinge")); }
+    #[test] fn a_gate_unlatches_before_the_bed_is_fully_up() { assert!(has(&ex(|i| i["container"][0]["gate"]["latch_deg"] = json!(60)), "latch_deg stands under")); }
+    #[test] fn a_gate_opens_within_its_travel() { assert!(has(&ex(|i| i["container"][0]["gate"]["open_deg"] = json!(120)), "gate is {") || has(&ex(|i| i["container"][0]["gate"]["open_deg"] = json!(95)), "open_deg is under")); }
+    #[test] fn a_gate_names_a_hinge() { assert!(has(&ex(|i| i["container"][0]["gate"]["joint"] = json!("nothing")), "names no hinge")); }
+    #[test] fn a_gate_and_a_tailgate_not_both() { assert!(has(&ex(|i| i["tailgate"] = json!([{"name": "tg", "container": "bed"}])), "a gate or a [[tailgate]]")); }
+    // a cutting body
+    #[test] fn push_is_true_or_false() { assert!(has(&ex(|i| i["body"][1]["cut"]["push"] = json!(3)), "cut.push is true or false")); }
 }

@@ -476,3 +476,13 @@ fn hidden_parts_are_not_picked() {
     sc.hidden.clear();
     assert_eq!(sc.pick_hit(top, [0.0, -1.0, 0.0]).unwrap().obj, first, "shown again, it is the first hit again");
 }
+
+/// Panning follows the zoom distance unless the setting is off, when it moves at one steady speed.
+#[test]
+fn panning_by_distance_is_a_setting() {
+    let moved = |dist: f32, by: bool| { let mut c = Camera::new(); c.dist = dist; c.target = [0.0, 0.0, 0.0]; c.pan(40.0, 0.0, 500.0, by); dot(c.target, c.target).sqrt() };
+    let (near, far) = (moved(2.0, true), moved(20.0, true));
+    assert!((far / near - 10.0).abs() < 1e-3, "by distance a 10x farther camera pans 10x as much: {} {}", near, far);
+    let (a, b) = (moved(2.0, false), moved(20.0, false));
+    assert!((a - b).abs() < 1e-4 && a > near, "off, the same drag moves the same at any zoom: {} {}", a, b);
+}

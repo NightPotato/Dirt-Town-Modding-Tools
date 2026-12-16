@@ -15,6 +15,8 @@ pub struct Settings {
     #[serde(default)] pub hide_left_out: Option<bool>,
     /// How many edits Undo can step back through (0 turns it off); 50 when not set.
     #[serde(default)] pub undo_steps: Option<u32>,
+    /// Panning the 3D view moves slower the closer the camera is to its target (on unless turned off); off pans at one steady speed.
+    #[serde(default)] pub pan_by_distance: Option<bool>,
 }
 
 pub fn home() -> PathBuf {
