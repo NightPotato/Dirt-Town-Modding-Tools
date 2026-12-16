@@ -1431,10 +1431,37 @@ impl App {
         v[g.axis] += t - g.t0;
         let q = |x: f32| -> f64 { let x = x as f64; if snap { (((x / 0.05).round() * 0.05) * 1000.0).round() / 1000.0 } else { (x * 1000.0).round() / 1000.0 } };
         let mut proj = self.project().clone();
+        if g.table == "pin" {
+            let Some((name, _)) = self.ram_pin_list().into_iter().nth(g.index) else { return };
+            let raw = self.pin_xf().map_or(v, |t| t.unpoint(v));
+            proj["pins"][name.as_str()] = json!([q(raw[0]), q(raw[1]), q(raw[2])]);
+            self.commit(proj);
+            return;
+        }
         let Some(row) = forms::row_mut(&mut proj["item"], &format!("{}/{}", g.table, g.index)) else { return };
         row[overlays::marker_key(g.table)] = json!([q(v[0]), q(v[1]), q(v[2])]);
         self.commit(proj);
     }
+
+    /// The markers the view can pick: the item's points, and (for an opened mod's mesh) the ram pins, which are part origins.
+    fn marker_list(&self) -> Vec<overlays::Marker> {
+        let mut mk = overlays::markers(&self.project()["item"], &self.show);
+        if self.project()["source"]["kind"] == "mesh" && self.show.rams {
+            let xf = self.pin_xf();
+            for (i, (name, at)) in self.ram_pin_list().into_iter().enumerate() {
+                let at = match self.project()["pins"][name.as_str()].as_array().filter(|a| a.len() == 3) { Some(a) => { let raw = [0, 1, 2].map(|k| a[k].as_f64().unwrap_or(0.0) as f32); xf.map_or(raw, |t| t.point(raw)) } None => at };
+                mk.push(overlays::Marker { table: "pin", index: i, at });
+            }
+        }
+        mk
+    }
+    /// The rig's ram pins, each part once, in the order the view numbers them.
+    fn ram_pin_list(&self) -> Vec<(String, viewport::V3)> {
+        let mut seen: Vec<(String, viewport::V3)> = vec![];
+        for (n, at) in overlays::ram_pins(&self.state["rig"], &self.scene.objects) { if !seen.iter().any(|s| s.0 == n) { seen.push((n, at)); } }
+        seen
+    }
+    fn pin_xf(&self) -> Option<viewport::Xf> { viewport::Xf::from_item(&self.project()["item"]) }
 
     /// A click on a marker in the view selects its row: its tab opens, the row opens and its overlay turns white.
     fn select_marker(&mut self, ctx: &egui::Context, m: overlays::Marker) {
@@ -1506,7 +1533,7 @@ impl App {
         if self.want_frame { self.want_frame = false; if let Some(b) = self.scene.bounds { self.cam.frame(b, self.view_aspect); } }
         // input
         // the move gizmo: arrows on the selected marker; dragging one moves the point along its axis
-        let mks = overlays::markers(&self.project()["item"], &self.show);
+        let mks = self.marker_list();
         let sel_ji = hl.as_ref().and_then(|(t, i)| overlays::joint_of(&self.project()["item"], t, *i));
         let sel_key: Option<(String, usize)> = match (&hl, sel_ji) { (Some((t, _)), Some(j)) if t != "joint" => Some(("joint".to_string(), j)), (Some((t, i)), _) => Some((t.clone(), *i)), _ => None };
         let sel_marker = sel_key.as_ref().filter(|_| !posed).and_then(|(t, i)| mks.iter().find(|m| m.table == t.as_str() && m.index == *i)).cloned();
@@ -1546,7 +1573,7 @@ impl App {
             if resp.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) { self.jh = None; }
         } else if let Some(g) = self.gz.clone() {
             if resp.dragged_by(egui::PointerButton::Primary) || resp.drag_stopped() { if let Some(p) = ui.input(|i| i.pointer.latest_pos()) { let snap = ui.input(|i| i.modifiers.shift); self.drag_gizmo(&g, p, rect, snap); } }
-            if resp.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) { self.gz = None; }
+            if resp.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) { if self.gz.as_ref().map_or(false, |g| g.table == "pin") { match self.api(Method::Post, "/api/rescene", &json!({})) { Ok(_) => { let keep = (self.prop_row.clone(), self.sel); self.reload_scene(false); self.prop_row = keep.0; self.sel = keep.1; } Err(e) => self.say(e, true) } } self.gz = None; }
         } else if let Some((a, _)) = self.marquee {
             if let Some(p) = ui.input(|i| i.pointer.latest_pos()) { self.marquee = Some((a, p)); }
             if resp.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) {
@@ -1581,7 +1608,7 @@ impl App {
             if let Some(p) = resp.interact_pointer_pos() {
                 if let Some(req) = self.pick.take() { self.apply_pick(req, p, rect); }
                 else if let Some((b, si)) = (if posed || !self.show.boxes { None } else { self.prop_row.as_ref().filter(|(t, _)| t == "body").map(|(_, b)| *b).and_then(|b| shapes::shape_at(&self.project()["item"], b, &self.cam, rect, p, 7.0)) }) { self.shape_sel = Some((b, si)); }
-                else if let Some(m) = (if posed { None } else { overlays::marker_at(&overlays::markers(&self.project()["item"], &self.show), &self.cam, rect, p, 14.0) })  { self.select_marker(&ctx, m); }
+                else if let Some(m) = (if posed { None } else { overlays::marker_at(&self.marker_list(), &self.cam, rect, p, 14.0) })  { self.select_marker(&ctx, m); }
                 else if let Some(ji) = (if self.show.rams && !posed { overlays::arc_hit(&self.project()["item"], &self.cam, rect, p, 8.0) } else { None }) { self.select_marker(&ctx, overlays::Marker { table: "joint", index: ji, at: [0.0; 3] }); }
                 else {
                     let (o, d) = self.cam.ray(p, rect);

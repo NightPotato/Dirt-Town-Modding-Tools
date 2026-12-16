@@ -129,6 +129,8 @@ impl Xf {
     pub fn axes(&self) -> [V3; 3] { [norm(self.ax[0]), norm(self.ax[1]), norm(self.ax[2])] }
     pub fn lin(&self, p: V3) -> V3 { [0, 1, 2].map(|c| p[0] * self.ax[0][c] + p[1] * self.ax[1][c] + p[2] * self.ax[2][c]) }
     pub fn point(&self, p: V3) -> V3 { add(self.lin(p), self.off) }
+    /// The model's own point that lands on `p` in the item's frame (the axes are turns and flips, so each is its own inverse direction).
+    pub fn unpoint(&self, p: V3) -> V3 { let q = sub(p, self.off); [0, 1, 2].map(|k| { let a = self.ax[k]; dot(q, a) / dot(a, a).max(1e-12) }) }
     /// A mirroring axes choice turns triangles inside out: their normals must flip.
     pub fn mirrors(&self) -> bool { dot(cross(self.ax[0], self.ax[1]), self.ax[2]) < 0.0 }
 }

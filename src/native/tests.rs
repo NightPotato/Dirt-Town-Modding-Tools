@@ -501,3 +501,12 @@ fn the_cab_view_keeps_the_eye_where_it_is_while_the_head_turns() {
     c.pan(10.0, 5.0, 800.0, true);
     assert!(c.head.is_none(), "panning leaves the cab");
 }
+
+#[test]
+fn a_model_point_survives_the_trip_through_the_items_frame_and_back() {
+    let item = json!({"model": {"axes": ["left", "forward", "up"], "offset": [0.5, -1.0, 2.0]}});
+    let xf = super::viewport::Xf::from_item(&item).expect("a turned model has a transform");
+    let p = [1.25, -3.5, 0.75];
+    let back = xf.unpoint(xf.point(p));
+    assert!((0..3).all(|i| (back[i] - p[i]).abs() < 1e-5), "{:?} vs {:?}", back, p);
+}
