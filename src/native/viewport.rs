@@ -205,6 +205,12 @@ impl Scene {
             let len = { let l = &o["lbox"]; let lz = l[1][2].as_f64().zip(l[0][2].as_f64()).map(|(h, lo)| (h - lo) as f32).filter(|v| v.is_finite() && *v > 0.0 && *v < 1e6); lz.unwrap_or_else(|| (0..3).map(|i| aim[i].abs() * (bb[1][i] - bb[0][i])).sum()) };
             out.objects.push(Obj { name: o["name"].as_str().unwrap_or("").to_string(), parent: o["parent"].as_str().map(|s| s.to_string()), first, count, bbox: bb, origin, aim, len });
         }
+        // a .blend's empty nodes: parts with no geometry, so they show as dots and can be clicked like a built mod's marks
+        for e in scene["empties"].as_array().into_iter().flatten().filter(|e| e["hidden"] != true) {
+            let Some(loc) = v3_of(&e["loc"]) else { continue };
+            let p = xf.map_or(loc, |t| t.point(loc));
+            out.objects.push(Obj { name: e["name"].as_str().unwrap_or("").to_string(), parent: e["parent"].as_str().map(|s| s.to_string()), first: out.soup.len() / 9, count: 0, bbox: [p, p], origin: p, aim: [0.0, 0.0, 1.0], len: 0.0 });
+        }
         if lo[0] < hi[0] { out.bounds = Some([lo, hi]); }
         out
     }

@@ -564,3 +564,11 @@ fn a_planes_point_is_a_marker_so_it_can_be_picked_and_dragged() {
     assert_eq!((ms[0].table, ms[0].index, ms[0].at), ("plane", 0, [0.0, 2.0, 1.0]));
     assert_eq!(super::overlays::marker_key("plane"), "at");
 }
+
+#[test]
+fn a_blends_empty_nodes_become_parts_with_no_geometry_so_they_can_be_clicked() {
+    let scene = json!({"frame": "game", "objects": [], "materials": [], "empties": [{"name": "tag_lamp", "parent": null, "loc": [1.0, 2.0, 3.0], "hidden": false}, {"name": "gone", "loc": [0, 0, 0], "hidden": true}]});
+    let sc = super::viewport::Scene::build(&scene, &[], 1);
+    assert_eq!(sc.objects.len(), 1);
+    assert_eq!((sc.objects[0].name.as_str(), sc.objects[0].count, sc.objects[0].origin), ("tag_lamp", 0, [1.0, 2.0, 3.0]));
+}
