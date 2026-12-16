@@ -81,6 +81,8 @@ struct App {
     sel: Option<usize>,
     msel: std::collections::BTreeSet<usize>,
     notes: Vec<String>,
+    script_find: String,
+    script_hit: Option<(usize, usize)>,
     color_mode: usize,
     last_color_mode: usize,
     shape_sel: Option<(usize, usize)>,
@@ -161,7 +163,7 @@ impl App {
         }
         let st = Arc::new(Mutex::new(crate::new_state()));
         let state = call(&st, Method::Get, "/api/state", &Value::Null).unwrap_or(Value::Null);
-        App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, msel: Default::default(), notes: vec![], color_mode: 0, last_color_mode: 0, shape_sel: None, shape_mode: 0, shape_drag: None, marquee: None, driver_open: false, driver_notes: vec![], upd: updates::State::default(), pending_version: String::new(), show_left: true, show_right: true, show_left_out: false, auto_dlg: None, conv_open: false, new_item: None, confirm: None, open_mode: dialogs::OpenMode::Normal, doc_dirty: HashMap::new(), new_vehicle: None, library_open: false, out_open: HashSet::new(), out_closed: HashSet::new(), out_init: String::new(), out_reveal: None, new_body: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: true,
+        App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, msel: Default::default(), notes: vec![], script_find: String::new(), script_hit: None, color_mode: 0, last_color_mode: 0, shape_sel: None, shape_mode: 0, shape_drag: None, marquee: None, driver_open: false, driver_notes: vec![], upd: updates::State::default(), pending_version: String::new(), show_left: true, show_right: true, show_left_out: false, auto_dlg: None, conv_open: false, new_item: None, confirm: None, open_mode: dialogs::OpenMode::Normal, doc_dirty: HashMap::new(), new_vehicle: None, library_open: false, out_open: HashSet::new(), out_closed: HashSet::new(), out_init: String::new(), out_reveal: None, new_body: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: true,
               dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), aud: audio::State::new(), ctl_open: false, ctl_cap: None, ctl_auto: true, scripts_open: false, script_cur: None, script_disk: HashMap::new(), stat_closed: Default::default(), sound_cache: None, posed_mats: vec![], right_w: 0.0, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
     }
 
@@ -968,6 +970,7 @@ impl App {
         let mut text = file.as_ref().map(|f| self.script_text(f)).unwrap_or_default();
         let (mut pick, mut add, mut revert, mut remove): (Option<String>, Option<&str>, bool, bool) = (None, None, false, false);
         let mut changed_text = false;
+        let mut find_go: Option<bool> = None;
         egui::Window::new("Scripts").id(egui::Id::new("scripts-win")).open(&mut open).default_size([760.0, 520.0]).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 for (k, f) in &slots { if ui.selectable_label(cur.as_deref() == Some(k.as_str()), format!("{}  ·  {}", k, f)).clicked() { pick = Some(k.clone()); } }
@@ -983,10 +986,66 @@ impl App {
                 });
             });
             ui.add_space(2.0);
+            // find: Ctrl+F focuses the box, Enter or Next goes to the next match (Shift+Enter or Prev, the one before)
+            let (find_id, edit_id) = (egui::Id::new("script-find"), egui::Id::new("script-edit"));
+            if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::F)) { ui.ctx().memory_mut(|m| m.request_focus(find_id)); }
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Find").size(11.0).color(DIM));
+                let fr = ui.add(egui::TextEdit::singleline(&mut self.script_find).desired_width(170.0).id(find_id));
+                if fr.changed() { self.script_hit = None; }
+                if fr.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) { find_go = Some(!ui.input(|i| i.modifiers.shift)); fr.request_focus(); }
+                if ui.small_button("Next").clicked() { find_go = Some(true); }
+                if ui.small_button("Prev").clicked() { find_go = Some(false); }
+                if !self.script_find.is_empty() { let n = scripts::count_matches(&text, &self.script_find); ui.label(RichText::new(if n == 0 { "no match".to_string() } else { format!("{} match{}", n, if n == 1 { "" } else { "es" }) }).size(11.0).color(if n == 0 { ERR } else { DIM })); }
+            });
+            ui.add_space(2.0);
             egui::ScrollArea::both().id_salt("scriptbody").auto_shrink([false, false]).show(ui, |ui| {
-                let mut lay = |ui: &egui::Ui, t: &dyn egui::TextBuffer, w: f32| luau::layouter(ui, t, w);
-                let r = ui.add(egui::TextEdit::multiline(&mut text).code_editor().desired_width(f32::INFINITY).desired_rows(26).layouter(&mut lay));
-                if r.changed() { changed_text = true; }
+                ui.horizontal_top(|ui| {
+                    // the line numbers: one per line, in the editor's own font so they stay level with it
+                    let lines = text.split('\n').count().max(1);
+                    let nums: String = (1..=lines).map(|n| n.to_string()).collect::<Vec<_>>().join("\n");
+                    ui.allocate_ui_with_layout(egui::vec2(34.0, 0.0), Layout::top_down(Align::Max), |ui| { ui.add(egui::Label::new(RichText::new(nums).font(egui::FontId::monospace(12.5)).color(DIM)).wrap_mode(egui::TextWrapMode::Extend)); });
+                    let mut lay = |ui: &egui::Ui, t: &dyn egui::TextBuffer, _w: f32| luau::layouter(ui, t, f32::INFINITY);
+                    // Enter keeps the line's indent, and goes one level in after a block opens: taken before the editor sees the key, so it works however fast it is typed
+                    if ui.ctx().memory(|m| m.has_focus(edit_id)) {
+                        let st = egui::TextEdit::load_state(ui.ctx(), edit_id).unwrap_or_default();
+                        if let Some(r) = st.cursor.char_range() {
+                            if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
+                                let (p, s): (usize, usize) = (r.primary.index.into(), r.secondary.index.into());
+                                let (a, b) = (p.min(s), p.max(s));
+                                let byte = |ci: usize| text.char_indices().nth(ci).map_or(text.len(), |(bi, _)| bi);
+                                let before: String = text.chars().take(a).collect();
+                                let ins = format!("\n{}", scripts::auto_indent(&before));
+                                text.replace_range(byte(a)..byte(b), &ins);
+                                let mut st = st;
+                                st.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(a + ins.chars().count()))));
+                                st.store(ui.ctx(), edit_id);
+                                changed_text = true;
+                            }
+                        }
+                    }
+                    let out = egui::TextEdit::multiline(&mut text).id(edit_id).code_editor().desired_width(f32::INFINITY).desired_rows(26).layouter(&mut lay).show(ui);
+                    if out.response.changed() { changed_text = true; }
+                    if let Some(fwd) = find_go.take() {
+                        // from the last match, else from where the cursor is
+                        let cur: usize = out.cursor_range.map_or(0, |r| { let (p, s): (usize, usize) = (r.primary.index.into(), r.secondary.index.into()); if fwd { p.max(s) } else { p.min(s) } });
+                        let from = match self.script_hit { Some((a, b)) => if fwd { b } else { a }, None => cur };
+                        self.script_hit = scripts::find(&text, &self.script_find, from, fwd);
+                        if let Some((a, _)) = self.script_hit {
+                            // bring the match into view; the Find box keeps the keyboard, so Enter goes on to the next one
+                            let r = out.galley.pos_from_cursor(egui::text::CCursor::new(a));
+                            ui.scroll_to_rect(egui::Rect::from_min_size(out.galley_pos + r.min.to_vec2() - egui::vec2(0.0, 40.0), egui::vec2(10.0, r.height() + 80.0)), None);
+                        }
+                    }
+                    // the current match, drawn over its text
+                    if let Some((a, b)) = self.script_hit.filter(|(_, b)| *b <= text.chars().count()) {
+                        let (ra, rb) = (out.galley.pos_from_cursor(egui::text::CCursor::new(a)), out.galley.pos_from_cursor(egui::text::CCursor::new(b)));
+                        if (ra.min.y - rb.min.y).abs() < 1.0 {
+                            let r = egui::Rect::from_min_max(out.galley_pos + ra.min.to_vec2(), out.galley_pos + egui::vec2(rb.min.x, ra.max.y));
+                            ui.painter().rect_filled(r.expand(1.0), 2.0, egui::Color32::from_rgba_unmultiplied(240, 184, 64, 90));
+                        }
+                    }
+                });
             });
         });
         if !open { self.scripts_open = false; }

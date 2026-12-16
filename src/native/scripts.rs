@@ -77,3 +77,68 @@ mod tests {
         assert_eq!(template("other"), "");
     }
 }
+
+// ---- the editor's helpers: indent after Enter, find ----
+
+fn ends_word(t: &str, w: &str) -> bool { t == w || t.ends_with(&format!(" {}", w)) || t.ends_with(&format!("\t{}", w)) || t.ends_with(&format!("){}", w)) }
+
+/// The whitespace a new line starts with, given the text before the Enter: the previous line's own indent, one more level when that line opens a block
+/// (`then`, `do`, `else`, `repeat`, `function (...)`, `{`). The level is a tab unless the file indents with spaces.
+pub fn auto_indent(before: &str) -> String {
+    let line = before.rsplit('\n').next().unwrap_or("");
+    let base: String = line.chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+    let t = line.trim_end();
+    let code = t.split("--").next().unwrap_or("").trim_end();
+    let opens = ["then", "do", "else", "repeat"].iter().any(|w| ends_word(code, w)) || code.ends_with('{') || code.ends_with('(') || (code.ends_with(')') && (code.contains("function ") || code.contains("function(")));
+    let unit = if before.contains("\n    ") && !before.contains("\n\t") && !before.starts_with('\t') { "    " } else { "\t" };
+    format!("{}{}", base, if opens { unit } else { "" })
+}
+
+/// The next (or previous) match of `needle` from a character position, ignoring case: (start, end) in characters, wrapping round the text.
+pub fn find(text: &str, needle: &str, from: usize, forward: bool) -> Option<(usize, usize)> {
+    if needle.is_empty() { return None; }
+    let (t, n): (Vec<char>, Vec<char>) = (text.to_lowercase().chars().collect(), needle.to_lowercase().chars().collect());
+    if n.len() > t.len() { return None; }
+    let hits: Vec<usize> = (0..=t.len() - n.len()).filter(|&i| t[i..i + n.len()] == n[..]).collect();
+    if hits.is_empty() { return None; }
+    let pick = if forward { hits.iter().find(|&&i| i >= from).or(hits.first()) } else { hits.iter().rev().find(|&&i| i + n.len() <= from).or(hits.last()) };
+    pick.map(|&i| (i, i + n.len()))
+}
+
+pub fn count_matches(text: &str, needle: &str) -> usize {
+    if needle.is_empty() { return 0; }
+    let (t, n) = (text.to_lowercase(), needle.to_lowercase());
+    t.matches(&n).count()
+}
+
+#[cfg(test)]
+mod editor_tests {
+    use super::*;
+
+    #[test]
+    fn a_new_line_keeps_the_indent_and_goes_in_after_a_block_opens() {
+        assert_eq!(auto_indent("local x = 1"), "");
+        assert_eq!(auto_indent("\tif a then"), "\t\t");
+        assert_eq!(auto_indent("\t\tx = 1"), "\t\t");
+        assert_eq!(auto_indent("for i = 1, 3 do"), "\t");
+        assert_eq!(auto_indent("local function step(dt)"), "\t");
+        assert_eq!(auto_indent("\tfoo(function(x)"), "\t\t");
+        assert_eq!(auto_indent("\telse -- otherwise"), "\t\t", "a comment after the keyword does not hide it");
+        assert_eq!(auto_indent("a\n    if b then"), "        ", "a file that indents with spaces gets spaces");
+        assert_eq!(auto_indent("\tlocal t = {"), "\t\t");
+        assert_eq!(auto_indent("\tlocal thenx = 2"), "\t", "a name that ends like a keyword is not one");
+    }
+
+    #[test]
+    fn find_walks_the_matches_forward_and_back_and_wraps() {
+        let t = "Foo bar foo\nFOO";
+        assert_eq!(find(t, "foo", 0, true), Some((0, 3)));
+        assert_eq!(find(t, "foo", 1, true), Some((8, 11)));
+        assert_eq!(find(t, "foo", 12, true), Some((12, 15)));
+        assert_eq!(find(t, "foo", 16, true), Some((0, 3)), "after the last one it wraps to the first");
+        assert_eq!(find(t, "foo", 8, false), Some((0, 3)));
+        assert_eq!(find(t, "foo", 0, false), Some((12, 15)), "before the first it wraps to the last");
+        assert_eq!(find(t, "zzz", 0, true), None);
+        assert_eq!(count_matches(t, "foo"), 3);
+    }
+}
