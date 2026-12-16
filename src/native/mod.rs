@@ -1502,7 +1502,7 @@ impl App {
         let painter = ui.painter_at(rect);
         self.view_aspect = rect.width() / rect.height().max(1.0);
         // the pose: where each body stands, each part's matrix, and the parts' origins as posed (the ram pins follow them)
-        { let p = self.project(); let ex: HashSet<usize> = if p["source"]["kind"] == "blend" && !self.show_left_out { (0..self.scene.objects.len()).filter(|&i| outliner::assign_of(p, &self.scene.objects[i].name).1).collect() } else { HashSet::new() }; if ex != self.scene.excluded { self.scene.excluded = ex; } }
+        { let p = self.project(); let ex: HashSet<usize> = if p["source"]["kind"] == "blend" { if self.show_left_out { HashSet::new() } else { (0..self.scene.objects.len()).filter(|&i| outliner::assign_of(p, &self.scene.objects[i].name).1).collect() } } else { outliner::model_left_out(p, &self.scene.objects) }; if ex != self.scene.excluded { self.scene.excluded = ex; } }
         let posed = pose::is_posed(&self.pose);
         // the rig's rockers and rams are laid from the bodies at rest too: their parts are modelled off to one side and belong between their pins
         let rigged = ["rocker_link", "pinned_ram", "cylinder", "tp_linkage", "driveshaft", "telescope"].iter().any(|k| self.state["rig"][*k].as_array().map_or(false, |a| !a.is_empty()));

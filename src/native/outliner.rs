@@ -7,7 +7,7 @@ use super::viewport::{Obj, V3};
 use super::{forms, overlays, pose, App};
 use eframe::egui::{self, Align, Color32, Layout, RichText, Sense};
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 // ------------------------------------------------------------------------------------------------------------------------------ edits
 
@@ -149,6 +149,26 @@ fn unit_rows(item: &Value, schema: &Value) -> Vec<(String, usize, String)> {
     out
 }
 
+/// The parts an item's `[model]` never draws: each `leave_out` entry begins a part's name, each `leave_out_named` entry is a whole name; the part and everything
+/// hanging from it goes, except what one of the item's bodies draws (its `part`, and what hangs from that).
+pub fn model_left_out(proj: &Value, objs: &[Obj]) -> HashSet<usize> {
+    let m = &proj["item"]["model"];
+    let strs = |k: &str| -> Vec<String> { m[k].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect() };
+    let (pre, whole) = (strs("leave_out"), strs("leave_out_named"));
+    if pre.is_empty() && whole.is_empty() { return HashSet::new(); }
+    let idx: HashMap<&str, usize> = objs.iter().enumerate().map(|(i, o)| (o.name.as_str(), i)).collect();
+    // is part `i` at or below a part that satisfies `root`?
+    let below = |i: usize, root: &dyn Fn(&str) -> bool| -> bool {
+        let mut cur = Some(i); let mut guard = 0;
+        while let Some(c) = cur { if root(&objs[c].name) { return true; } cur = objs[c].parent.as_deref().and_then(|p| idx.get(p).copied()); guard += 1; if guard > 4096 { break; } }
+        false
+    };
+    let drawn: Vec<String> = proj["item"]["body"].as_array().into_iter().flatten().filter_map(|b| b["part"].as_str().map(String::from)).collect();
+    let gone = |n: &str| pre.iter().any(|p| n.starts_with(p.as_str())) || whole.iter().any(|w| w == n);
+    let kept = |n: &str| drawn.iter().any(|d| d == n);
+    (0..objs.len()).filter(|&i| below(i, &gone) && !below(i, &kept)).collect()
+}
+
 pub struct NewBody { pub name: String, pub parent: String, pub kind: usize, pub from_sel: bool, /// Also make a control and a ram on the first pump, wired to the new joint.
     pub wired: bool }
 
@@ -220,10 +240,11 @@ impl App {
         let mut rows: Vec<Row> = vec![];
         let closed_b = self.out_closed.contains("bodies") && f.is_empty();
         rows.push(Row::Group { key: "bodies", label: "Bodies".into(), n: bodies.len(), open: !closed_b });
-        let left: Vec<usize> = (0..objs.len()).filter(|&i| bind[i].is_none()).collect();
+        let gone = if blend { HashSet::new() } else { model_left_out(&proj, &objs) };
+        let left: Vec<usize> = (0..objs.len()).filter(|&i| bind[i].is_none() && !gone.contains(&i)).collect();
         if !closed_b {
             for (bi, b) in bodies.iter().enumerate() {
-                let mine: Vec<usize> = (0..objs.len()).filter(|&i| bind[i] == Some(bi)).collect();
+                let mine: Vec<usize> = (0..objs.len()).filter(|&i| bind[i] == Some(bi) && !gone.contains(&i)).collect();
                 let open = self.out_open.contains(&format!("b:{}", b)) || (!f.is_empty() && mine.iter().any(|&i| matches(i)));
                 rows.push(Row::Body { i: bi, open, n: mine.len() });
                 if open {

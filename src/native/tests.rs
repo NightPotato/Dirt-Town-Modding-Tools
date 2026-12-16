@@ -520,3 +520,38 @@ fn a_box_edge_is_found_on_any_body_when_no_body_is_named() {
     assert_eq!(super::shapes::shape_at(&item, usize::MAX, &cam, rect, corner, 6.0), Some((1, 0)));
     assert_eq!(super::shapes::shape_at(&item, 0, &cam, rect, corner, 6.0), None, "named, only that body counts");
 }
+
+#[test]
+fn a_models_rot_deg_turns_it_after_its_axes_and_leave_out_drops_parts_with_what_hangs_from_them() {
+    let item = json!({"model": {"rot_deg": [0.0, 0.0, 180.0], "offset": [1.0, 0.0, 0.0]}});
+    let xf = super::viewport::Xf::from_item(&item).expect("a turned model has a transform");
+    let p = xf.point([1.0, 2.0, 3.0]);
+    assert!((p[0] - 0.0).abs() < 1e-4 && (p[1] + 2.0).abs() < 1e-4 && (p[2] - 3.0).abs() < 1e-4, "{:?}", p);
+    let back = xf.unpoint(p);
+    assert!((0..3).all(|i| (back[i] - [1.0, 2.0, 3.0][i]).abs() < 1e-4));
+
+    let mk = |n: &str, parent: Option<&str>| super::viewport::Obj { name: n.into(), parent: parent.map(String::from), first: 0, count: 0, bbox: [[0.0; 3]; 2], origin: [0.0; 3], aim: [0.0, 0.0, 1.0], len: 0.0 };
+    let objs = vec![mk("base", None), mk("arm", Some("base")), mk("coupler", Some("arm")), mk("bucket", Some("coupler")), mk("bucket_rod", Some("bucket")), mk("tag", None)];
+    let proj = json!({"item": {"model": {"leave_out": ["base"]}, "body": [{"name": "b", "part": "bucket"}]}});
+    let gone = super::outliner::model_left_out(&proj, &objs);
+    // the base, the arm and the coupler go; the bucket the body draws stays, with what hangs from it, and the unrelated tag
+    assert_eq!(gone, [0usize, 1, 2].into_iter().collect());
+    let proj2 = json!({"item": {"model": {"leave_out_named": ["bucket"]}}});
+    assert_eq!(super::outliner::model_left_out(&proj2, &objs), [3usize, 4].into_iter().collect());
+    assert!(super::outliner::model_left_out(&json!({"item": {}}), &objs).is_empty());
+}
+
+/// The staged crawler excavator (two items on one mesh; the bucket turns the model by rot_deg and leaves most of it out): only runs where that folder is.
+#[test]
+fn the_digging_bucket_item_draws_only_its_bucket_and_stands_it_where_its_shapes_are() {
+    let Some(dir) = ["/home/devon/.claude/jobs/5d17cd4e/tmp/exc/src"].iter().find(|d| std::path::Path::new(d).join("bucket.toml").exists()) else { return };
+    let st = std::sync::Mutex::new(crate::new_state());
+    let _ = super::call(&st, super::Method::Post, "/api/open", &json!({"path": dir}));
+    let s = super::call(&st, super::Method::Post, "/api/item/switch", &json!({"index": 1})).unwrap();
+    assert_eq!(s["project"]["itemId"], "crawler_excavator_bucket");
+    let g = st.lock().unwrap();
+    let sc = super::viewport::Scene::build_xf(&g.scene, &g.geom, 1, super::viewport::Xf::for_scene(&g.scene, &g.project));
+    let gone = super::outliner::model_left_out(&g.project, &sc.objects);
+    let shown = sc.objects.len() - gone.len();
+    assert!(shown > 0 && shown < sc.objects.len() / 2, "{} of {} parts shown", shown, sc.objects.len());
+}

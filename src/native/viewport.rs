@@ -109,7 +109,10 @@ impl Xf {
             _ => [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
         };
         let off = match m["offset"].as_array() { Some(a) if a.len() == 3 => [0, 1, 2].map(|i| a[i].as_f64().unwrap_or(0.0) as f32), _ => [0.0; 3] };
-        if ax == [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]] && off == [0.0; 3] { None } else { Some(Xf { ax, off }) }
+        // `rot_deg` turns the model further about the item's axes, after `axes` (a box's rot_deg order)
+        let rot = match m["rot_deg"].as_array() { Some(a) if a.len() == 3 => [0, 1, 2].map(|i| a[i].as_f64().unwrap_or(0.0) as f32), _ => [0.0; 3] };
+        let ax = if rot == [0.0; 3] { ax } else { ax.map(|v| super::overlays::rot_xyz(v, rot)) };
+        if ax.iter().zip([[1.0f32, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]).all(|(a, b)| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-6)) && off == [0.0; 3] { None } else { Some(Xf { ax, off }) }
     }
     /// The transform a scene needs to stand in the item's frame: the Blender-to-game step first when the scene came from a .blend (its forward axis, scale and
     /// shift), then `[model] axes/offset`.
