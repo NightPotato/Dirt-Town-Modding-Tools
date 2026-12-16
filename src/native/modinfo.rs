@@ -534,12 +534,16 @@ impl App {
             if ui.checkbox(&mut v, label).changed() { p2["export"][key] = json!(v); *changed = true; }
             ui.label(RichText::new(help).size(10.5).color(DIM));
         };
-        if tools.is_some() && uv.is_some() {
-            tick(ui, "walk", "Make the walk surface (mod_walk.py)", "Lets a player on foot stand on the machine.", &mut p2, &mut changed);
-            tick(ui, "coarse", "Make the far copy (mod_coarse.py)", "A cheaper model for distance. Made again whenever the mesh changes.", &mut p2, &mut changed);
-        } else {
-            ui.label(RichText::new("Optional extras, not available here: the walk surface and the far copy come from the developers' tools (and `uv`). The mod loads without them.").size(10.5).color(DIM));
+        // both are made by the editor itself (`walkfit.rs`, `farcopy.rs`): no developers' tools, uv or Python
+        tick(ui, "walk", "Make the walk surface", "Lets a player on foot stand on the machine. Needs `walk = \"<name>.walk.toml\"` in the item's [model].", &mut p2, &mut changed);
+        if ex["walk"].as_bool().unwrap_or(false) {
+            for (key, label, hint) in [("walk_skip", "Leave out parts (|-separated names; ^start, end$)", "cab_|^mirror"), ("walk_drawn", "Bodies held to their drawn shape (comma separated: a bucket, a boom)", "bucket, stick")] {
+                let mut t = ex[key].as_str().unwrap_or("").to_string();
+                ui.label(RichText::new(label).size(10.5).color(DIM));
+                if ui.add(egui::TextEdit::singleline(&mut t).hint_text(hint).desired_width(f32::INFINITY)).changed() { p2["export"][key] = json!(t); changed = true; }
+            }
         }
+        tick(ui, "coarse", "Make the far copy", "A cheaper model for distance. Made again whenever the mesh changes.", &mut p2, &mut changed);
         if blend && using_official { tick(ui, "keep_glb", "Keep the GLB beside the mesh", "The GLB is the input to the developers' packer.", &mut p2, &mut changed); }
         ui.add_space(6.0);
         if changed { self.commit(p2); }

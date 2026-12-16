@@ -2,14 +2,14 @@
 #[cfg(feature = "native")]
 mod native;
 mod update; mod audio; mod mcp;
-mod snippets; mod repo; mod farcopy;
+mod snippets; mod repo; mod farcopy; mod hull; mod walkfit;
 mod convert; mod auto; mod blender; mod check; mod official; mod mesh; mod project; mod server; mod settings; mod tomlw;
 
 use serde_json::Value;
 use std::path::PathBuf;
 
 fn usage() {
-    println!("Dirt Town Mod Suite {}\n\nusage:\n  dt-studio [FILE]                               open the desktop editor (FILE: .blend, .dtproj or a mod folder)\n  dt-studio far <mod folder>                     make each item's far copy (.coarse) of its packed .mesh (no uv or Python needed)\n  dt-studio repo [--listen ADDR] [--data DIR] [--token T]   serve the script-template repository (default 127.0.0.1:8787)\n  dt-studio check <mod folder>                   check an installed/exported mod against the game's rules\n  dt-studio export <project.dtproj> <out folder> write the mod folder without the editor\n  dt-studio blender                              show the Blender that will be used\n  dt-studio mcp                                  serve the checker and schema to AI agents over MCP (stdio)", env!("CARGO_PKG_VERSION"));
+    println!("Dirt Town Mod Suite {}\n\nusage:\n  dt-studio [FILE]                               open the desktop editor (FILE: .blend, .dtproj or a mod folder)\n  dt-studio far <mod folder>                     make each item's far copy (.coarse) of its packed .mesh (no uv or Python needed)\n  dt-studio walk <mod folder> [--skip PATTERN]    fit each item's walk surface (the convex hulls a player on foot stands on) to its packed .mesh\n  dt-studio repo [--listen ADDR] [--data DIR] [--token T]   serve the script-template repository (default 127.0.0.1:8787)\n  dt-studio check <mod folder>                   check an installed/exported mod against the game's rules\n  dt-studio export <project.dtproj> <out folder> write the mod folder without the editor\n  dt-studio blender                              show the Blender that will be used\n  dt-studio mcp                                  serve the checker and schema to AI agents over MCP (stdio)", env!("CARGO_PKG_VERSION"));
 }
 
 pub fn new_state() -> server::State {
@@ -61,6 +61,15 @@ fn main() {
             std::process::exit(bad as i32);
         }
         Some("mcp") => { mcp::run(); return; }
+        Some("walk") => {
+            let Some(dir) = args.get(1) else { return usage() };
+            let skip = args.iter().position(|a| a == "--skip").and_then(|i| args.get(i + 1)).cloned();
+            let drawn: Vec<String> = args.iter().position(|a| a == "--drawn").map(|i| args[i + 1..].iter().take_while(|a| !a.starts_with("--")).cloned().collect()).unwrap_or_default();
+            match walkfit::make_for_mod(&PathBuf::from(dir), skip.as_deref(), &drawn) {
+                Ok(m) => { for n in &m.notes { println!("{}", n); } for (_, line) in &m.files { println!("{}", line); } return; }
+                Err(e) => { eprintln!("walk: {}", e); std::process::exit(2); }
+            }
+        }
         Some("far") => {
             let Some(dir) = args.get(1) else { return usage() };
             match farcopy::make_for_mod(&PathBuf::from(dir)) {

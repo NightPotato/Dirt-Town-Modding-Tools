@@ -358,25 +358,15 @@ pub fn export(p: &Value, schema: &Value, blender_bin: Option<&Path>, outdir: &Pa
                 }
             }
             if want_walk {
-                match (&env.tools, &env.uv) {
-                    (Some(t), Some(uv)) => {
-                        let mesh_file = format!("{}.mesh", mesh_name);
-                        let stem = mesh_file.trim_end_matches(".mesh").to_string();
-                        let mut changed = false;
-                        if want_walk {
-                            let mut extra: Vec<String> = vec![];
-                            if let Some(sk) = opts["walk_skip"].as_str().filter(|s| !s.is_empty()) { extra.push("--skip".into()); extra.push(sk.into()); }
-                            let r = official::run_uv(uv, t, "mod_walk.py", outdir, &extra);
-                            for l in r.text.lines().filter(|l| !l.trim().is_empty()) { log.push(format!("mod_walk: {}", l.trim())); }
-                            let f = format!("{}.walk.toml", stem);
-                            if r.ok && outdir.join(&f).is_file() { item["model"]["walk"] = json!(f.clone()); files.push(f); changed = true; }
-                            else { log.push("Warning: the walk surface was not made: a player on foot has nothing to stand on (the mod still loads)".into()); }
-                        }
-                        if changed { std::fs::write(outdir.join(format!("{}.toml", id)), tomlw::emit(&item, schema, &comment)).map_err(|e| e.to_string())?; }
-                    }
-                    _ => log.push(format!("Warning: {} skipped: they need uv and the developers' tools (uv is {}, the tools are {}). Once available, run `uv run <tools>/mod_walk.py <mod folder>` and `uv run <tools>/mod_coarse.py <mod folder>`, then name the files in [model]",
-                        "the walk surface was",
-                        if env.uv.is_some() { "found" } else { "not found" }, if env.tools.is_some() { "found" } else { "not found" })),
+                // the editor's own walk fit (`walkfit.rs`): no uv, Python or developers' tools needed
+                let skip = opts["walk_skip"].as_str().filter(|s| !s.trim().is_empty());
+                let drawn: Vec<String> = opts["walk_drawn"].as_str().unwrap_or("").split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+                let stem = format!("{}", mesh_name);
+                let f = format!("{}.walk.toml", stem);
+                if item["model"]["walk"].as_str().is_none() { item["model"]["walk"] = json!(f.clone()); std::fs::write(outdir.join(format!("{}.toml", id)), tomlw::emit(&item, schema, &comment)).map_err(|e| e.to_string())?; }
+                match crate::walkfit::make_for_mod(outdir, skip, &drawn) {
+                    Ok(m) => { for n in &m.notes { log.push(n.clone()); } for (file, line) in &m.files { log.push(format!("walk surface: {}", line)); if !files.contains(file) { files.push(file.clone()); } } }
+                    Err(e) => log.push(format!("Warning: the walk surface was not made ({}): a player on foot has nothing to stand on (the mod still loads)", e)),
                 }
             }
         }
