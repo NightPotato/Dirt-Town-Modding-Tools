@@ -20,6 +20,8 @@ fn with<R>(f: impl FnOnce(&mut Info) -> R) -> R { let mut g = INFO.lock().unwrap
 
 /// The release asset this build updates from: dt-studio[-cli]-<linux|windows>-x86_64[.exe]
 pub fn want_asset() -> String {
+    // run from an AppImage the program is that one file: it updates from the AppImage asset
+    if !cfg!(windows) && std::env::var_os("APPIMAGE").is_some() { return "dt-studio-linux-x86_64.AppImage".into(); }
     let os = if cfg!(windows) { "windows" } else { "linux" };
     format!("dt-studio-{}{}-x86_64{}", if cfg!(any(feature = "gui", feature = "native")) { "" } else { "cli-" }, os, if cfg!(windows) { ".exe" } else { "" })
 }
@@ -93,7 +95,12 @@ pub fn sha256(data: &[u8]) -> String {
 }
 
 /// The file an update replaces: the running program (DT_UPDATE_TARGET points it elsewhere, for tests).
-pub fn target() -> Result<PathBuf, String> { match std::env::var_os("DT_UPDATE_TARGET") { Some(p) => Ok(p.into()), None => std::env::current_exe().map_err(|e| e.to_string()) } }
+pub fn target() -> Result<PathBuf, String> {
+    if let Some(p) = std::env::var_os("DT_UPDATE_TARGET") { return Ok(p.into()); }
+    // an AppImage is replaced as a whole (the running program is inside its read-only mount)
+    if !cfg!(windows) { if let Some(p) = std::env::var_os("APPIMAGE").filter(|p| std::path::Path::new(p).is_file()) { return Ok(p.into()); } }
+    std::env::current_exe().map_err(|e| e.to_string())
+}
 /// Download, verify against the published checksum, and put the new program where the old one is. The old one is kept beside it as `.old` on Windows.
 pub fn install() -> Result<String, String> {
     let rel = with(|i| i.release.clone()).ok_or("no newer release is known")?;

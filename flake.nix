@@ -27,6 +27,8 @@
       packages.${system} = let
         mk = p: p.rustPlatform.buildRustPackage { pname = "dt-studio"; version = "0.2.0"; src = ./.; cargoLock.lockFile = ./Cargo.lock; doCheck = false; buildNoDefaultFeatures = true; };
       in { windows-cli = mk pkgs.pkgsCross.mingwW64; linux-static-cli = mk pkgs.pkgsStatic;
-        windows-gui = (pkgs.pkgsCross.mingwW64.rustPlatform.buildRustPackage { pname = "dt-studio-gui"; version = "0.2.0"; src = ./.; cargoLock.lockFile = ./Cargo.lock; doCheck = false; }); };
+        windows-gui = (pkgs.pkgsCross.mingwW64.rustPlatform.buildRustPackage { pname = "dt-studio-gui"; version = "0.2.0"; src = ./.; cargoLock.lockFile = ./Cargo.lock; doCheck = false; });
+        # the egui desktop program for Windows: no WebView2 and no DLL beside it, OpenGL comes with Windows
+        windows-native = pkgs.pkgsCross.mingwW64.rustPlatform.buildRustPackage { pname = "dt-studio-native"; version = "0.2.1"; src = ./.; cargoLock.lockFile = ./Cargo.lock; doCheck = false; buildNoDefaultFeatures = true; buildFeatures = [ "native" ]; }; };
     };
 }

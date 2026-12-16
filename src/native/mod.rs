@@ -4,6 +4,7 @@
 mod dialogs;
 mod audio;
 mod controls;
+mod driver;
 mod updates;
 mod modinfo;
 mod outliner;
@@ -79,6 +80,8 @@ struct App {
     sel: Option<usize>,
     msel: std::collections::BTreeSet<usize>,
     notes: Vec<String>,
+    driver_open: bool,
+    driver_notes: Vec<String>,
     upd: updates::State,
     pending_version: String,
     show_left: bool,
@@ -151,7 +154,7 @@ impl App {
         }
         let st = Arc::new(Mutex::new(crate::new_state()));
         let state = call(&st, Method::Get, "/api/state", &Value::Null).unwrap_or(Value::Null);
-        App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, msel: Default::default(), notes: vec![], upd: updates::State::default(), pending_version: String::new(), show_left: true, show_right: true, show_left_out: false, auto_dlg: None, conv_open: false, new_item: None, confirm: None, open_mode: dialogs::OpenMode::Normal, doc_dirty: HashMap::new(), new_vehicle: None, library_open: false, out_open: HashSet::new(), out_closed: HashSet::new(), out_init: String::new(), out_reveal: None, new_body: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: true,
+        App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, msel: Default::default(), notes: vec![], driver_open: false, driver_notes: vec![], upd: updates::State::default(), pending_version: String::new(), show_left: true, show_right: true, show_left_out: false, auto_dlg: None, conv_open: false, new_item: None, confirm: None, open_mode: dialogs::OpenMode::Normal, doc_dirty: HashMap::new(), new_vehicle: None, library_open: false, out_open: HashSet::new(), out_closed: HashSet::new(), out_init: String::new(), out_reveal: None, new_body: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: true,
               dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), aud: audio::State::new(), ctl_open: false, ctl_cap: None, ctl_auto: true, scripts_open: false, script_cur: None, script_disk: HashMap::new(), stat_closed: Default::default(), sound_cache: None, posed_mats: vec![], right_w: 0.0, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
     }
 
@@ -318,6 +321,7 @@ impl eframe::App for App {
         let ctx = &root.ctx().clone();
         self.poll_job(ctx);
         self.updates_tick(ctx);
+        self.driver_window(ctx);
         self.keys(ctx);
         self.window_edges(ctx);
         self.header(root, ctx);
@@ -580,6 +584,7 @@ impl App {
         ui.menu_button("Tools", |ui| {
             if ui.button("Scripts…").on_hover_text("Edit the item's step, render and cab scripts").clicked() { ui.close(); self.scripts_open = true; }
             if ui.button("Controls…").on_hover_text("Set the keys, gamepad and joystick inputs of each control").clicked() { ui.close(); self.ctl_open = true; }
+            if ui.button("Driver rigging…").on_hover_text("Where the driver's hands and feet go: hands, feet, wheel").clicked() { ui.close(); self.driver_open = true; }
         });
     }
 

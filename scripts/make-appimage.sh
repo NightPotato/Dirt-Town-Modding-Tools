@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Pack the Linux program into an AppImage: one file to download, mark executable and run.
+#   scripts/make-appimage.sh PROGRAM OUTPUT      e.g. scripts/make-appimage.sh target/release/dt-studio dt-studio-linux-x86_64.AppImage
+# The window libraries (X11, Wayland, OpenGL) are the system's: the program loads them when it starts. Needs appimagetool on PATH or APPIMAGETOOL set.
+set -euo pipefail
+prog="$1"; out="$2"
+here="$(cd "$(dirname "$0")/.." && pwd)"
+dir="$(mktemp -d)/DirtTown.AppDir"
+mkdir -p "$dir/usr/bin"
+cp "$prog" "$dir/usr/bin/dt-studio"; chmod 755 "$dir/usr/bin/dt-studio"
+cp "$here/icons/128x128.png" "$dir/dt-studio.png"
+cat > "$dir/dt-studio.desktop" <<'DESK'
+[Desktop Entry]
+Type=Application
+Name=Dirt Town Mod Suite
+Comment=Turn a Blender model into a Dirt Town machine mod
+Exec=dt-studio --native
+Icon=dt-studio
+Categories=Development;Graphics;
+Terminal=false
+DESK
+cat > "$dir/AppRun" <<'RUN'
+#!/bin/sh
+here="$(dirname "$(readlink -f "$0")")"
+exec "$here/usr/bin/dt-studio" --native "$@"
+RUN
+chmod 755 "$dir/AppRun"
+tool="${APPIMAGETOOL:-appimagetool}"
+ARCH=x86_64 "$tool" --appimage-extract-and-run "$dir" "$out" 2>/dev/null || ARCH=x86_64 "$tool" "$dir" "$out"
+chmod 755 "$out"
+echo "$out"
