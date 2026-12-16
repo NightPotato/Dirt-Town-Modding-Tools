@@ -534,6 +534,24 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
             pen.label([ear, bar[1], bar[2]], "hook ear", hex(0xc58cff), egui::vec2(6.0, -4.0));
         }
     }
+    // wipers: the model's parts named `wiper...` (not `..._axis`), each swept about its own origin through `sweep_deg`
+    if show.points && item["wipers"].is_object() {
+        pen.xf.set(IDENT);
+        let sweep = item["wipers"]["sweep_deg"].as_f64().unwrap_or(90.0);
+        for o in cx.objs.iter().filter(|o| o.name.starts_with("wiper") && !o.name.ends_with("_axis")) {
+            let axis = cx.objs.iter().find(|x| x.name == format!("{}_axis", o.name)).map(|x| norm(sub(x.origin, o.origin))).filter(|a| a.iter().all(|c| c.is_finite())).unwrap_or([0.0, 0.0, 1.0]);
+            let len = if o.count > 0 { (0..3).map(|i| o.bbox[1][i] - o.bbox[0][i]).fold(0.0f32, f32::max) } else { 0.4 }.max(0.1);
+            let c = [0, 1, 2].map(|i| (o.bbox[0][i] + o.bbox[1][i]) / 2.0);
+            let rest = sub(c, o.origin);
+            let rest = norm(sub(rest, mul(axis, dot(rest, axis))));
+            if !rest.iter().all(|v| v.is_finite()) { continue; }
+            let col = hex(0x9ad2ff);
+            let arc: Vec<V3> = (0..=24).map(|k| add(o.origin, rot_about(mul(rest, len), axis, (-sweep / 2.0 + sweep * k as f64 / 24.0) as f32))).collect();
+            pen.poly(&arc, alpha(col, 200), 1.5);
+            for e in [0usize, 24] { pen.line(o.origin, arc[e], alpha(col, 120), 1.0); }
+            pen.label(arc[12], &format!("wiper {}°", sweep), alpha(col, 220), egui::vec2(4.0, -2.0));
+        }
+    }
     // joints: the pivot, and the line a hinge turns about or a slider runs along
     let rams = item["ram"].as_array().cloned().unwrap_or_default();
     let driven = |key: &str| rams.iter().any(|r| r["joint"] == key);
@@ -643,6 +661,15 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
         pen.xf.set(if lift != 0.0 { crate::native::pose::mat_mul(&bm(a["body"].as_str().unwrap_or("")), &crate::native::pose::translation([0.0, -lift, 0.0])) } else { bm(a["body"].as_str().unwrap_or("")) });
         let tr = a["track"].as_f64().unwrap_or(2.0) as f32 / 2.0;
         for sx in [1.0f32, -1.0] { pen.wheel([sx * tr, a["y"].as_f64().unwrap_or(0.5) as f32, a["z"].as_f64().unwrap_or(0.0) as f32], wr, ww, hex(0x4fb89a)); }
+        // a tyre mount: the hub is fixed and the tyre gives; its spring sinks the wheel by g / (2 pi f)^2 under the machine's own weight
+        if a["mount"].as_str() == Some("tyre") {
+            let f = a["tyre_freq"].as_f64().or(wh["tyre_freq"].as_f64()).unwrap_or(2.0).max(0.1) as f32;
+            let sag = 9.81 / (std::f32::consts::TAU * f).powi(2);
+            let (ay, az) = (a["y"].as_f64().unwrap_or(0.5) as f32, a["z"].as_f64().unwrap_or(0.0) as f32);
+            pen.xf.set(bm(a["body"].as_str().unwrap_or("")));
+            for sx in [1.0f32, -1.0] { pen.wheel([sx * tr, ay + sag, az], wr, ww, alpha(hex(0xe0a84f), 110)); }
+            pen.label([tr, ay + sag + wr, az], &format!("tyre gives {:.1} cm", sag * 100.0), alpha(hex(0xe0a84f), 220), egui::vec2(6.0, -4.0));
+        }
         // a strut: the wheel's two ends of travel as ghosts, with the line the strut slides along
         if a["mount"].as_str().unwrap_or("strut") == "strut" {
             let (lo, hi, drop) = crate::native::pose::strut_travel(item, a);
@@ -791,6 +818,8 @@ mod tests {
         let bog = json!({"body": [{"name": "x"}], "axle": [{"name": "m", "body": "x", "track": 2.0, "y": 0.5, "z": 0.0}, {"name": "r", "body": "x", "track": 2.0, "y": 0.5, "z": -1.4}], "bogie": [{"name": "t", "axles": ["m", "r"], "pitch_max_deg": 20}]});
         assert!(count(bog.clone(), Show::default()) > count(json!({"body": [{"name": "x"}], "axle": bog["axle"].clone()}), Show::default()) + 3, "a bogie draws its beams");
         let mk = |n: &str, o: V3| Obj { name: n.into(), parent: None, first: 0, count: 0, bbox: [o, o], origin: o, aim: [0.0, 0.0, 1.0], len: 0.0 };
+        let tyre = |mount: &str| json!({"body": [{"name": "x"}], "wheels": {"radius": 0.5, "width": 0.3}, "axle": [{"name": "f", "body": "x", "track": 2.0, "y": 0.5, "z": 1.0, "mount": mount}]});
+        assert!(count(tyre("tyre"), Show::default()) > count(tyre("fixed"), Show::default()) + 10, "a tyre mount draws its give");
         let objs = [mk("a", [0.0, 1.0, 0.0]), mk("b", [1.0, 2.0, 0.0])];
         let hosed = json!({"body": [{"name": "x"}], "hose": [{"from": "a", "at": [0, 0, 0], "out": [0, 1, 0], "to": "b", "to_at": [0, 0, 0], "to_out": [0, 1, 0]}]});
         let mut o2 = ctx.run_ui(egui::RawInput { screen_rect: Some(rect), ..Default::default() }, |ui| { let p = ui.painter().clone(); draw(&p, &cam, rect, &hosed, &Show::default(), &Cx { susp: &HashMap::new(), rig: &Value::Null, objs: &objs, hl: None, hot_handle: None, bodies: &HashMap::new(), posed: false }); });
