@@ -368,7 +368,7 @@ impl App {
                     let mut p = self.project().clone();
                     match delete_body(&mut p, i) { Ok(m) => { self.prop_row = None; self.commit(p); self.say(m, false); } Err(e) => self.say(e, true) }
                 }
-                Act::NewItem(list) => { self.msel = list.iter().copied().collect(); self.sel = list.first().copied(); self.say("New item from parts: use Mod Info > Items.", false); }
+                Act::NewItem(list) => { let names: Vec<String> = list.iter().filter_map(|&i| objs.get(i).map(|o| o.name.clone())).collect(); self.begin_new_item(names, false); }
             }
         }
     }

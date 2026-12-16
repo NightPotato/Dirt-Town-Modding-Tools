@@ -4,6 +4,7 @@
 mod dialogs;
 mod audio;
 mod controls;
+mod modinfo;
 mod outliner;
 mod forms;
 mod graph;
@@ -66,7 +67,7 @@ pub fn call(st: &Mutex<server::State>, m: Method, url: &str, body: &Value) -> Re
 }
 
 /// Work that can take a while (Blender, the packer) runs on a thread; its answer comes back through a channel.
-enum JobKind { Open, Export }
+enum JobKind { Open, Export, State, Rescan }
 struct Job { kind: JobKind, rx: mpsc::Receiver<Result<Value, String>>, label: String }
 
 struct App {
@@ -76,6 +77,15 @@ struct App {
     cam: Camera,
     sel: Option<usize>,
     msel: std::collections::BTreeSet<usize>,
+    notes: Vec<String>,
+    auto_dlg: Option<modinfo::AutoDlg>,
+    conv_open: bool,
+    new_item: Option<modinfo::NewItem>,
+    confirm: Option<modinfo::Confirm>,
+    open_mode: dialogs::OpenMode,
+    doc_dirty: HashMap<usize, bool>,
+    new_vehicle: Option<(u8, usize)>,
+    library_open: bool,
     out_open: HashSet<String>,
     out_closed: HashSet<String>,
     out_init: String,
@@ -135,7 +145,7 @@ impl App {
         }
         let st = Arc::new(Mutex::new(crate::new_state()));
         let state = call(&st, Method::Get, "/api/state", &Value::Null).unwrap_or(Value::Null);
-        App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, msel: Default::default(), out_open: HashSet::new(), out_closed: HashSet::new(), out_init: String::new(), out_reveal: None, new_body: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: true,
+        App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, msel: Default::default(), notes: vec![], auto_dlg: None, conv_open: false, new_item: None, confirm: None, open_mode: dialogs::OpenMode::Normal, doc_dirty: HashMap::new(), new_vehicle: None, library_open: false, out_open: HashSet::new(), out_closed: HashSet::new(), out_init: String::new(), out_reveal: None, new_body: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: true,
               dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), aud: audio::State::new(), ctl_open: false, ctl_cap: None, ctl_auto: true, scripts_open: false, script_cur: None, script_disk: HashMap::new(), stat_closed: Default::default(), sound_cache: None, posed_mats: vec![], right_w: 0.0, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
     }
 
@@ -170,7 +180,9 @@ impl App {
     }
 
     fn loaded(&mut self, state: Value) {
+        if let Some(n) = state["notes"].as_array() { self.notes = n.iter().filter_map(|x| x.as_str().map(String::from)).collect(); } else { self.notes.clear(); }
         self.state = state;
+        self.conv_open = self.state["project"]["conversion"].is_object();
         self.dirty = false;
         self.undo.clear();
         self.redo.clear();
@@ -198,12 +210,22 @@ impl App {
         self.job = Some(Job { kind, rx, label: label.to_string() });
     }
 
-    fn start_open(&mut self, ctx: &egui::Context, path: &str) { self.start(ctx, JobKind::Open, "/api/open", json!({"path": path}), "Opening…"); }
+    fn start_open(&mut self, ctx: &egui::Context, path: &str) {
+        let mode = std::mem::take(&mut self.open_mode);
+        if matches!(mode, dialogs::OpenMode::AddItem | dialogs::OpenMode::AddMod) { self.start(ctx, JobKind::State, "/api/item/add", json!({"path": path}), "Adding the item…"); return; }
+        let mut body = json!({"path": path});
+        // a project is already open: this one opens beside it, as another document
+        if self.project()["source"]["kind"].as_str().map_or(false, |k| k != "none") || self.path().is_some() { body["newDoc"] = json!(true); }
+        if let dialogs::OpenMode::Vehicle(b) | dialogs::OpenMode::Mod(b) = &mode { body["branch"] = json!(b); }
+        let prev = self.state["doc"].as_u64().unwrap_or(0) as usize;
+        self.doc_dirty.insert(prev, self.dirty);
+        self.start(ctx, JobKind::Open, "/api/open", body, "Opening…");
+    }
 
     fn poll_job(&mut self, ctx: &egui::Context) {
         let Some(job) = &self.job else { return };
         let Ok(res) = job.rx.try_recv() else { ctx.request_repaint_after(Duration::from_millis(120)); return };
-        let kind = match job.kind { JobKind::Open => 0, JobKind::Export => 1 };
+        let kind = match job.kind { JobKind::Open => 0, JobKind::Export => 1, JobKind::State => 2, JobKind::Rescan => 3 };
         self.job = None;
         match (kind, res) {
             (0, Ok(v)) => self.loaded(v),
@@ -213,6 +235,8 @@ impl App {
                 self.say(if v["ok"] == true { "Exported." } else { "The export stopped: see the report." }, v["ok"] != true);
                 self.export_report = Some(v);
             }
+            (2, Ok(v)) => { self.rtab = 1; self.adopt(v, Some("Added the item.".into())); if self.project()["conversion"].is_object() { self.conv_open = true; } }
+            (3, Ok(_)) => { self.refresh(); self.reload_scene(false); self.say("Re-read the .blend.", false); }
             (_, Err(e)) => self.say(e, true),
             _ => {}
         }
@@ -233,6 +257,7 @@ impl App {
         let old = self.project().clone();
         if old == new { return; }
         let old_model = old["item"]["model"].clone();
+        let old_source = old["source"].clone();
         match self.api(Method::Post, "/api/project", &new) {
             Ok(v) => {
                 let burst = self.last_commit.elapsed() < Duration::from_millis(600) && !self.undo.is_empty();
@@ -241,7 +266,7 @@ impl App {
                 let cap = self.state["settings"]["undoSteps"].as_u64().unwrap_or(50) as usize;
                 if self.undo.len() > cap { self.undo.remove(0); }
                 self.redo.clear();
-                let model_changed = old_model != new["item"]["model"];
+                let model_changed = old_model != new["item"]["model"] || old_source != new["source"];
                 self.state["project"] = new;
                 if let Some(f) = v.get("findings") { self.state["findings"] = f.clone(); }
                 self.dirty = true;
@@ -317,11 +342,7 @@ impl eframe::App for App {
         // ---- centre: tab strip + the 3D view ----
         egui::CentralPanel::default().frame(egui::Frame::new().fill(BG0)).show(root, |ui| {
             egui::Panel::top("vtabs").exact_size(28.0).frame(egui::Frame::new().fill(BG2).stroke(Stroke::new(1.0, LINE))).show(ui, |ui| {
-                ui.horizontal_centered(|ui| {
-                    ui.add_space(12.0);
-                    ui.label(self.name());
-                    if self.dirty { ui.label(RichText::new("●").size(8.0).color(ACC)); }
-                });
+                self.doc_tabs(ui);
             });
             let rect = ui.available_rect_before_wrap();
             let resp = ui.allocate_rect(rect, Sense::click_and_drag());
@@ -334,6 +355,12 @@ impl eframe::App for App {
         self.scripts_window(ctx);
         self.controls_window(ctx);
         self.new_body_window(ctx);
+        self.auto_window(ctx);
+        self.new_item_window(ctx);
+        self.confirm_window(ctx);
+        self.conversion_window(ctx);
+        self.new_vehicle_window(ctx);
+        self.library_window(ctx);
         self.toast(ctx);
     }
 }
@@ -504,6 +531,10 @@ impl App {
     fn menus(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let busy = self.job.is_some();
         ui.menu_button("File", |ui| {
+            if ui.button("Project library…").clicked() { ui.close(); self.library_open = true; }
+            ui.separator();
+            if ui.add_enabled(!busy, egui::Button::new("New vehicle from .blend…")).clicked() { ui.close(); self.new_vehicle = Some((0, 0)); }
+            if ui.add_enabled(!busy, egui::Button::new("Open a built mod (.zip / folder)…")).clicked() { ui.close(); self.new_vehicle = Some((2, 0)); }
             if ui.add_enabled(!busy, egui::Button::new("Open…").shortcut_text("Ctrl+O")).clicked() { ui.close(); self.open_dialog(dialogs::Kind::Open); }
             let recent: Vec<Value> = self.state["settings"]["recent"].as_array().cloned().unwrap_or_default();
             ui.add_enabled_ui(!recent.is_empty() && !busy, |ui| ui.menu_button("Open recent", |ui| {
@@ -513,6 +544,7 @@ impl App {
                 }
             }));
             ui.separator();
+            if self.state["docs"].as_array().map_or(0, |d| d.len()) > 1 && ui.button("Close this project").clicked() { ui.close(); let d = self.state["doc"].as_u64().unwrap_or(0) as usize; self.ask_close_doc(d); }
             if ui.add_enabled(!busy, egui::Button::new("Save project").shortcut_text("Ctrl+S")).clicked() { ui.close(); self.save_or_ask(); }
             if ui.add_enabled(!busy, egui::Button::new("Save project as…").shortcut_text("Ctrl+Shift+S")).clicked() { ui.close(); self.open_dialog(dialogs::Kind::SaveAs); }
             if ui.add_enabled(!busy, egui::Button::new("Export mod…")).clicked() { ui.close(); self.open_dialog(dialogs::Kind::ExportDir); }
@@ -598,7 +630,7 @@ impl App {
             egui::ScrollArea::vertical().id_salt("props").auto_shrink([false, false]).show(ui, |ui| {
                 if self.rtab == 2 { egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 0)).show(ui, |ui| { ui.add_space(6.0); self.export_tab(ui); }); return; }
                 if self.rtab == 0 && self.prop_row.is_some() { egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 4)).show(ui, |ui| { self.prop_row_panel(ui); ui.add_space(12.0); }); return; }
-                if self.rtab == 1 { egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 0)).show(ui, |ui| { ui.add_space(6.0); for (h, t) in [("Model", "model"), ("Scripts", "scripts"), ("Tuning", "tune")] { section_bar(ui, h); self.edit_tables(ui, &[t]); } }); return; }
+                if self.rtab == 1 { self.mod_info_tab(ui); return; }
                 ui.add_space(4.0);
                 ui.indent("p", |ui| {
                     match (self.rtab, self.sel.and_then(|i| self.scene.objects.get(i))) {
