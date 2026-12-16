@@ -387,6 +387,26 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
             pen.label([0.0, ty, rz], &format!("load: {}", c["name"].as_str().unwrap_or("container")), alpha(col, 220), egui::vec2(6.0, -4.0));
         }
     }
+    // a plane (an excavator's boom, stick and bucket stay in it): a square through its point, square to its normal, carried by the parent body
+    if show.joints {
+        for (pi, pl) in item["plane"].as_array().into_iter().flatten().enumerate() {
+            let (Some(at), Some(n)) = (v3(&pl["at"]), v3(&pl["normal"])) else { continue };
+            if dot(n, n) < 1e-9 { continue; }
+            let n = norm(n);
+            let u = perp_to(n);
+            let w = norm(cross(n, u));
+            pen.xf.set(bm(pl["parent"].as_str().unwrap_or("")));
+            let col = if cx.is("plane", pi) { white } else { hex(0x4fd1c5) };
+            let h = 1.6;
+            let c = |a: f32, b: f32| add(at, add(mul(u, a), mul(w, b)));
+            pen.poly(&[c(-h, -h), c(h, -h), c(h, h), c(-h, h), c(-h, -h)], alpha(col, 200), 1.5);
+            pen.line(c(-h, 0.0), c(h, 0.0), alpha(col, 70), 1.0);
+            pen.line(c(0.0, -h), c(0.0, h), alpha(col, 70), 1.0);
+            pen.arrow(at, add(at, mul(n, 0.6)), col);
+            pen.line(at, add(at, mul(n, 0.6)), alpha(col, 200), 1.0);
+            pen.label(c(h, h), &format!("plane: {}", pl["name"].as_str().unwrap_or("")), alpha(col, 220), egui::vec2(4.0, -2.0));
+        }
+    }
     // joints: the pivot, and the line a hinge turns about or a slider runs along
     let rams = item["ram"].as_array().cloned().unwrap_or_default();
     let driven = |key: &str| rams.iter().any(|r| r["joint"] == key);
@@ -602,6 +622,8 @@ mod tests {
         let none = json!({"body": [{"name": "bed"}]});
         let with = json!({"body": [{"name": "bed"}], "container": [{"name": "load", "body": "bed", "box": {"half_width": 1.0, "floor_y": 1.0, "top_y": 2.0, "front_z": 2.0, "rear_z": -2.0}}]});
         assert!(count(with.clone(), Show::default()) > count(none, Show::default()) + 10);
+        let planed = json!({"body": [{"name": "house"}], "plane": [{"name": "arm", "parent": "house", "child": "house", "at": [0, 1, 0], "normal": [1, 0, 0]}]});
+        assert!(count(planed, Show::default()) > count(json!({"body": [{"name": "house"}]}), Show::default()) + 5, "a plane draws its square");
         let mut off = Show::default(); off.boxes = false;
         assert_eq!(count(with, off), count(json!({"body": [{"name": "bed"}]}), Show::default()) - 0);
     }
