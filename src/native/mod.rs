@@ -883,12 +883,12 @@ impl App {
             axes.retain(|a| a.key.starts_with("susp.") || joints.contains(&a.joint));
         }
         ui.add_space(4.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.add_space(8.0);
             ui.checkbox(&mut self.sim_on, "Simulate").on_hover_text("Drive the machine from the keyboard with its controls' keys: each ram moves its joint at its own rate (no physics, no scripts). Experimental.");
             { let mut on = picked_only; if ui.checkbox(&mut on, "Picked only").on_hover_text("With parts picked, show only the joints that move the bodies they ride").changed() { ui.data_mut(|d| d.insert_temp(only_id, on)); } }
             if ui.add_enabled(pose::is_posed(&self.pose), egui::Button::new("Rest pose").small()).on_hover_text("Put every joint back to 0").clicked() { self.pose.clear(); }
-            ui.label(RichText::new(if axes.is_empty() { "no joints yet" } else { "drag a slider to swing a joint" }).size(11.0).color(DIM));
+            if axes.is_empty() { ui.label(RichText::new("no joints yet").size(11.0).color(DIM)); }
         });
         egui::ScrollArea::vertical().id_salt("posebody").auto_shrink([false, false]).show(ui, |ui| {
             egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 4)).show(ui, |ui| {
@@ -905,7 +905,7 @@ impl App {
                 for a in &axes {
                     let mut v = self.pose.get(&a.key).copied().unwrap_or(0.0);
                     ui.label(RichText::new(&a.label).size(11.5).color(if v.abs() > 1e-9 { ACC } else { FG })).on_hover_text(format!("{} to {}{}", a.lo, a.hi, a.unit));
-                    ui.spacing_mut().slider_width = (ui.available_width() - 74.0).max(60.0);
+                    ui.spacing_mut().slider_width = (ui.available_width() - 108.0).max(60.0);
                     let r = ui.add(egui::Slider::new(&mut v, a.lo..=a.hi).suffix(a.unit).max_decimals(2).clamping(egui::SliderClamping::Always));
                     if r.changed() { if v.abs() < 1e-9 { self.pose.remove(&a.key); } else { self.pose.insert(a.key.clone(), v); } }
                     if r.double_clicked() { self.pose.remove(&a.key); }
