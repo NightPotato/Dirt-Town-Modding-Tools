@@ -22,6 +22,7 @@ mod rams;
 mod scripts;
 mod stats;
 mod complete;
+mod templates;
 mod sim;
 mod tune;
 mod theme;
@@ -148,6 +149,7 @@ struct App {
     gview: graph::View,
     pose: HashMap<String, f64>,
     sim_on: bool,
+    tpl: Option<templates::Tpl>,
     sim_state: sim::SimState,
     aud: audio::State,
     ctl_open: bool,
@@ -212,7 +214,7 @@ impl App {
         let state = call(&st, Method::Get, "/api/state", &Value::Null).unwrap_or(Value::Null);
         let lay = crate::settings::Layout::load();
         App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, msel: Default::default(), notes: vec![], pads: pads::Pads::new(), pads_key: None, script_find: String::new(), script_hit: None, color_mode: 0, last_color_mode: 0, shape_sel: None, shape_mode: 0, shape_drag: None, dock_tools: lay.dock_tools, view_rect: None, pick_mode: 0, shape_extra: vec![], shape_extra0: vec![], marquee: None, driver_open: false, driver_notes: vec![], upd: updates::State::default(), pending_version: String::new(), show_left: lay.left, show_right: lay.right, show_left_out: false, auto_dlg: None, conv_open: false, new_item: None, confirm: None, open_mode: dialogs::OpenMode::Normal, doc_dirty: HashMap::new(), new_vehicle: None, library_open: false, out_open: HashSet::new(), out_closed: HashSet::new(), out_init: String::new(), out_reveal: None, new_body: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: lay.dock,
-              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), sim_on: false, sim_state: Default::default(), aud: audio::State::new(), ctl_open: false, ctl_cap: None, ctl_auto: true, scripts_open: false, script_cur: None, script_disk: HashMap::new(), stat_closed: Default::default(), sound_cache: None, posed_mats: vec![], right_w: lay.right_w, left_w: lay.left_w, dock_h: lay.dock_h, layout_saved: lay, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
+              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), sim_on: false, tpl: None, sim_state: Default::default(), aud: audio::State::new(), ctl_open: false, ctl_cap: None, ctl_auto: true, scripts_open: false, script_cur: None, script_disk: HashMap::new(), stat_closed: Default::default(), sound_cache: None, posed_mats: vec![], right_w: lay.right_w, left_w: lay.left_w, dock_h: lay.dock_h, layout_saved: lay, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
     }
 
     // ---- state ----
@@ -501,6 +503,7 @@ impl eframe::App for App {
         self.dialogs(ctx);
         self.link_window(ctx);
         self.scripts_window(ctx);
+        self.template_window(ctx);
         self.controls_window(ctx);
         self.new_body_window(ctx);
         self.auto_window(ctx);
@@ -1130,6 +1133,7 @@ impl App {
         let (mut pick, mut add, mut revert, mut remove): (Option<String>, Option<&str>, bool, bool) = (None, None, false, false);
         let mut changed_text = false;
         let mut find_go: Option<bool> = None;
+        let mut want_templates = false;
         let tune_names: Vec<String> = self.project()["item"]["tune"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
         let win_key = egui::Id::new("scripts-win-bottom");
         let last_bottom: Option<f32> = ctx.data(|d| d.get_temp(win_key));
@@ -1137,6 +1141,7 @@ impl App {
             ui.horizontal(|ui| {
                 for (k, f) in &slots { if ui.selectable_label(cur.as_deref() == Some(k.as_str()), format!("{}  ·  {}", k, f)).clicked() { pick = Some(k.clone()); } }
                 for k in scripts::KEYS.iter().filter(|k| !slots.iter().any(|s| s.0 == **k)) { if ui.add(egui::Button::new(format!("+ {}", k)).small()).on_hover_text("Start a script for this with a template").clicked() { add = Some(*k); } }
+                if ui.add(egui::Button::new("Templates…").small()).on_hover_text("Start a script from a template (yours or the built-in ones), or save this one as a template").clicked() { want_templates = true; }
             });
             let Some(f) = &file else { ui.add_space(8.0); ui.label(RichText::new("No script yet. Add one with a + button above.").color(DIM)); return; };
             let edited = proj["scriptsText"][f.as_str()].is_string();
@@ -1261,6 +1266,7 @@ impl App {
         });
         if let Some(w) = &win { ctx.data_mut(|d| d.insert_temp(win_key, w.response.rect.bottom())); }
         if !open { self.scripts_open = false; }
+        if want_templates { self.tpl = Some(templates::Tpl { list: templates::all(), ..Default::default() }); }
         if let Some(k) = pick { self.script_cur = Some(k); }
         if let Some(k) = add { let mut p = self.project().clone(); scripts::add(&mut p, k); self.script_cur = Some(k.to_string()); self.commit(p); }
         if let (Some(f), true) = (&file, changed_text) { let mut p = self.project().clone(); if !p["scriptsText"].is_object() { p["scriptsText"] = json!({}); } p["scriptsText"][f.as_str()] = json!(text); self.commit(p); }
