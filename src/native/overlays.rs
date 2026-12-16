@@ -407,6 +407,23 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
             pen.label(c(h, h), &format!("plane: {}", pl["name"].as_str().unwrap_or("")), alpha(col, 220), egui::vec2(4.0, -2.0));
         }
     }
+    // hoses: drawn-only lines between two model parts; each fitting sits at its offset from the part's origin (the part's own turn is not known here), a curve leaves along `out`
+    if show.rams {
+        pen.xf.set(IDENT);
+        let origin = |name: &str| cx.objs.iter().find(|o| o.name == name).map(|o| o.origin);
+        for (hi, h) in item["hose"].as_array().into_iter().flatten().enumerate() {
+            let (Some(fo), Some(to)) = (origin(h["from"].as_str().unwrap_or("")), origin(h["to"].as_str().unwrap_or(""))) else { continue };
+            let (Some(a), Some(b)) = (v3(&h["at"]).map(|v| add(fo, v)), v3(&h["to_at"]).map(|v| add(to, v))) else { continue };
+            let k = dot(sub(b, a), sub(b, a)).sqrt() * 0.4;
+            let da = v3(&h["out"]).map(norm).unwrap_or([0.0, 1.0, 0.0]);
+            let db = v3(&h["to_out"]).map(norm).unwrap_or([0.0, 1.0, 0.0]);
+            let (c1, c2) = (add(a, mul(da, k)), add(b, mul(db, k)));
+            let pts: Vec<V3> = (0..=16).map(|s| { let t = s as f32 / 16.0; let u = 1.0 - t; let w = [u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t]; [0, 1, 2].map(|i| w[0] * a[i] + w[1] * c1[i] + w[2] * c2[i] + w[3] * b[i]) }).collect();
+            let col = if cx.is("hose", hi) { white } else { hex(0x8a8f98) };
+            pen.poly(&pts, col, 2.5);
+            pen.dot(a, 0.02, col); pen.dot(b, 0.02, col);
+        }
+    }
     // joints: the pivot, and the line a hinge turns about or a slider runs along
     let rams = item["ram"].as_array().cloned().unwrap_or_default();
     let driven = |key: &str| rams.iter().any(|r| r["joint"] == key);
@@ -624,6 +641,12 @@ mod tests {
         assert!(count(with.clone(), Show::default()) > count(none, Show::default()) + 10);
         let planed = json!({"body": [{"name": "house"}], "plane": [{"name": "arm", "parent": "house", "child": "house", "at": [0, 1, 0], "normal": [1, 0, 0]}]});
         assert!(count(planed, Show::default()) > count(json!({"body": [{"name": "house"}]}), Show::default()) + 5, "a plane draws its square");
+        let mk = |n: &str, o: V3| Obj { name: n.into(), parent: None, first: 0, count: 0, bbox: [o, o], origin: o, aim: [0.0, 0.0, 1.0], len: 0.0 };
+        let objs = [mk("a", [0.0, 1.0, 0.0]), mk("b", [1.0, 2.0, 0.0])];
+        let hosed = json!({"body": [{"name": "x"}], "hose": [{"from": "a", "at": [0, 0, 0], "out": [0, 1, 0], "to": "b", "to_at": [0, 0, 0], "to_out": [0, 1, 0]}]});
+        let mut o2 = ctx.run_ui(egui::RawInput { screen_rect: Some(rect), ..Default::default() }, |ui| { let p = ui.painter().clone(); draw(&p, &cam, rect, &hosed, &Show::default(), &Cx { susp: &HashMap::new(), rig: &Value::Null, objs: &objs, hl: None, hot_handle: None, bodies: &HashMap::new(), posed: false }); });
+        o2.textures_delta.clear();
+        assert!(o2.shapes.iter().map(|s| match &s.shape { egui::Shape::Vec(v) => v.len(), _ => 1 }).sum::<usize>() > 15, "a hose draws its curve");
         let mut off = Show::default(); off.boxes = false;
         assert_eq!(count(with, off), count(json!({"body": [{"name": "bed"}]}), Show::default()) - 0);
     }
