@@ -738,7 +738,7 @@ impl App {
     }
 
     fn left_panel(&mut self, root: &mut egui::Ui, frame: egui::Frame) {
-        let left_r = egui::Panel::left("left").default_size(if self.left_w > 1.0 { self.left_w } else { (root.available_width() * 0.2).clamp(190.0, 260.0) }).size_range(150.0..=(root.available_width() * 0.28).clamp(150.0, 520.0)).frame(frame).show(root, |ui| {
+        let left_r = egui::Panel::left("left").default_size(if self.left_w > 1.0 { self.left_w } else { (root.available_width() * 0.2).clamp(190.0, 260.0) }).size_range(210.0..=(root.available_width() * 0.28).clamp(150.0, 520.0)).frame(frame).show(root, |ui| {
             ui.set_min_width(ui.available_width());
             let h = ui.available_height();
             ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), h * 0.62), Layout::top_down(Align::Min), |ui| {
@@ -786,7 +786,7 @@ impl App {
 
     fn right_panel(&mut self, root: &mut egui::Ui, frame: egui::Frame) {
         if self.right_w < 1.0 { self.right_w = (root.available_width() * 0.27).clamp(250.0, 340.0); }
-        self.right_w = self.right_w.clamp(220.0, (root.available_width() * 0.5).max(220.0));
+        self.right_w = self.right_w.clamp(280.0, (root.available_width() * 0.5).max(280.0));
         egui::Panel::right("right").exact_size(self.right_w).frame(frame).show(root, |ui| {
             // the panel is as wide as `right_w` says (egui's own auto-sizing let it shrink under its content); its left edge drags
             let edge = egui::Rect::from_min_size(ui.max_rect().left_top(), egui::vec2( 8.0, ui.max_rect().height()));
@@ -794,7 +794,7 @@ impl App {
             ui.add_space(6.0);
             ui.horizontal(|ui| { ui.add_space(10.0); for (i, t) in RIGHT_TABS.iter().enumerate() { tab(ui, &mut self.rtab, i, t); } });
             ui.separator();
-            egui::ScrollArea::vertical().id_salt("props").auto_shrink([false, false]).show(ui, |ui| {
+            egui::ScrollArea::both().id_salt("props").auto_shrink([false, false]).show(ui, |ui| {
                 if self.rtab == 2 { egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 0)).show(ui, |ui| { ui.add_space(6.0); self.export_tab(ui); }); return; }
                 if self.rtab == 0 && self.prop_row.is_some() { egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 4)).show(ui, |ui| { self.prop_row_panel(ui); ui.add_space(12.0); }); return; }
                 if self.rtab == 1 { self.mod_info_tab(ui); return; }
