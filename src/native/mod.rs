@@ -21,6 +21,7 @@ mod pose;
 mod rams;
 mod scripts;
 mod stats;
+mod complete;
 mod sim;
 mod tune;
 mod theme;
@@ -1118,6 +1119,7 @@ impl App {
         let (mut pick, mut add, mut revert, mut remove): (Option<String>, Option<&str>, bool, bool) = (None, None, false, false);
         let mut changed_text = false;
         let mut find_go: Option<bool> = None;
+        let tune_names: Vec<String> = self.project()["item"]["tune"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
         let win_key = egui::Id::new("scripts-win-bottom");
         let last_bottom: Option<f32> = ctx.data(|d| d.get_temp(win_key));
         let win = egui::Window::new("Scripts").id(egui::Id::new("scripts-win")).open(&mut open).default_size([760.0, 520.0]).show(ctx, |ui| {
@@ -1160,6 +1162,37 @@ impl App {
                     let nums: String = (1..=lines).map(|n| n.to_string()).collect::<Vec<_>>().join("\n");
                     ui.allocate_ui_with_layout(egui::vec2(34.0, 0.0), Layout::top_down(Align::Max), |ui| { ui.add_space(3.0); ui.add(egui::Label::new(RichText::new(nums).font(egui::FontId::monospace(12.5)).color(DIM)).wrap_mode(egui::TextWrapMode::Extend)); });
                     let mut lay = |ui: &egui::Ui, t: &dyn egui::TextBuffer, _w: f32| luau::layouter(ui, t, f32::INFINITY);
+                    // auto-completion: the word being typed is matched against Luau, the game's calls, the tuning figures and the script's own words; Tab takes the chosen one,
+                    // Up and Down choose, Esc puts the list away until the word changes. Keys are taken before the editor sees them.
+                    let (comp_sel_id, comp_off_id) = (egui::Id::new("script-comp-sel"), egui::Id::new("script-comp-off"));
+                    let mut comp: Vec<String> = vec![];
+                    let mut comp_cur = 0usize;
+                    let mut comp_pick: Option<usize> = None;
+                    if ui.ctx().memory(|m| m.has_focus(edit_id)) {
+                        let st = egui::TextEdit::load_state(ui.ctx(), edit_id).unwrap_or_default();
+                        if let Some(r) = st.cursor.char_range().filter(|r| r.primary == r.secondary) {
+                            comp_cur = r.primary.index.into();
+                            let (_, pre) = complete::word_before(&text, comp_cur);
+                            let off: Option<String> = ui.ctx().data(|d| d.get_temp(comp_off_id));
+                            if off.as_deref() != Some(pre.as_str()) { comp = complete::candidates(&pre, &text, &tune_names, 8); }
+                            if !comp.is_empty() {
+                                let mut sel: usize = ui.ctx().data(|d| d.get_temp(comp_sel_id)).unwrap_or(0).min(comp.len() - 1);
+                                if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)) { sel = (sel + 1) % comp.len(); }
+                                if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)) { sel = (sel + comp.len() - 1) % comp.len(); }
+                                if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) { ui.ctx().data_mut(|d| d.insert_temp(comp_off_id, pre.clone())); comp.clear(); }
+                                if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Tab)) { comp_pick = Some(sel); }
+                                ui.ctx().data_mut(|d| d.insert_temp(comp_sel_id, sel));
+                            }
+                        }
+                    }
+                    if let Some(k) = comp_pick.take().filter(|k| *k < comp.len()) {
+                        let (nt, nc) = complete::accept(&text, comp_cur, &comp[k]);
+                        text = nt;
+                        let mut st = egui::TextEdit::load_state(ui.ctx(), edit_id).unwrap_or_default();
+                        st.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(nc))));
+                        st.store(ui.ctx(), edit_id);
+                        changed_text = true; comp.clear();
+                    }
                     // Enter keeps the line's indent, and goes one level in after a block opens: taken before the editor sees the key, so it works however fast it is typed
                     if ui.ctx().memory(|m| m.has_focus(edit_id)) {
                         let st = egui::TextEdit::load_state(ui.ctx(), edit_id).unwrap_or_default();
@@ -1190,6 +1223,19 @@ impl App {
                             let r = out.galley.pos_from_cursor(egui::text::CCursor::new(a));
                             ui.scroll_to_rect(egui::Rect::from_min_size(out.galley_pos + r.min.to_vec2() - egui::vec2(0.0, 40.0), egui::vec2(10.0, r.height() + 80.0)), None);
                         }
+                    }
+                    // the completion list, under the cursor; a click takes an entry
+                    if !comp.is_empty() {
+                        let at = out.galley_pos + out.galley.pos_from_cursor(egui::text::CCursor::new(comp_cur)).left_bottom().to_vec2() + egui::vec2(0.0, 2.0);
+                        let sel: usize = ui.ctx().data(|d| d.get_temp(comp_sel_id)).unwrap_or(0).min(comp.len() - 1);
+                        let mut clicked: Option<usize> = None;
+                        egui::Area::new(egui::Id::new("script-comp-popup")).order(egui::Order::Foreground).fixed_pos(at).show(ui.ctx(), |ui| {
+                            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                                for (k, c) in comp.iter().enumerate() { if ui.selectable_label(k == sel, RichText::new(c).monospace().size(12.0)).clicked() { clicked = Some(k); } }
+                                ui.label(RichText::new("Tab takes it, Esc closes").size(10.0).color(DIM));
+                            });
+                        });
+                        if let Some(k) = clicked { let (nt, nc) = complete::accept(&text, comp_cur, &comp[k]); text = nt; let mut st = egui::TextEdit::load_state(ui.ctx(), edit_id).unwrap_or_default(); st.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(nc)))); st.store(ui.ctx(), edit_id); changed_text = true; ui.ctx().memory_mut(|m| m.request_focus(edit_id)); }
                     }
                     // the current match, drawn over its text
                     if let Some((a, b)) = self.script_hit.filter(|(_, b)| *b <= text.chars().count()) {
