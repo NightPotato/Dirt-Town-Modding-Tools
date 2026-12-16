@@ -348,9 +348,11 @@ fn field_row(ui: &mut egui::Ui, f: &Value, obj: &mut Map<String, Value>, refs: &
             "any" => {
                 // data without a form (bindings, inertia, frames…): edited as JSON text that applies while it parses
                 let id = ui.id().with("json");
-                let mut text: String = ui.data_mut(|d| d.get_temp::<String>(id)).unwrap_or_else(|| cur.as_ref().map(|c| serde_json::to_string(c).unwrap_or_default()).unwrap_or_default());
+                let mut text: String = ui.data_mut(|d| d.get_temp::<String>(id)).unwrap_or_else(|| cur.as_ref().map(|c| json_text(c)).unwrap_or_default());
                 let bad = !text.trim().is_empty() && serde_json::from_str::<Value>(&text).is_err();
-                let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(wt).font(egui::TextStyle::Monospace));
+                // a short value is one line; a longer one is laid out over several, so a table of bindings or frames can be read and edited
+                let rows = text.lines().count().clamp(1, 12);
+                let r = if rows > 1 { ui.add(egui::TextEdit::multiline(&mut text).desired_width(wt).desired_rows(rows).font(egui::TextStyle::Monospace)) } else { ui.add(egui::TextEdit::singleline(&mut text).desired_width(wt).font(egui::TextStyle::Monospace)) };
                 if bad { mark_bad(ui, &r); }
                 if r.changed() {
                     if text.trim().is_empty() { set(obj, None, &mut out); } else if let Ok(v) = serde_json::from_str::<Value>(&text) { set(obj, Some(v), &mut out); }
@@ -366,6 +368,12 @@ fn field_row(ui: &mut egui::Ui, f: &Value, obj: &mut Map<String, Value>, refs: &
         if !req && cur.is_some() && icon_button(ui, Icon::Cross, egui::vec2(18.0, 18.0), BG3, true).on_hover_text(if f.get("default").is_some() { "Back to the default (removes this key)" } else { "Remove this key" }).clicked() { out = Row::Remove; }
     });
     out
+}
+
+/// A free-form value as JSON text: one line when it is short, else indented over several lines.
+pub fn json_text(v: &Value) -> String {
+    let one = serde_json::to_string(v).unwrap_or_default();
+    if one.len() <= 48 { one } else { serde_json::to_string_pretty(v).unwrap_or(one) }
 }
 
 /// A table of rows (array) or a single block, with its cards. True when anything changed.
@@ -522,4 +530,16 @@ pub fn row(ui: &mut egui::Ui, table: &str, idx: usize, item: &mut Value, schema:
     let mut changed = fields(ui, spec, r, refs, br, table, &format!("{}{}{}", salt, table, idx), &rowp);
     changed |= children(ui, table, spec, r, refs, br, &format!("{}{}{}", salt, table, idx), &rowp);
     changed
+}
+
+#[cfg(test)]
+mod json_text_tests {
+    use super::*;
+    #[test]
+    fn short_values_stay_on_one_line_and_long_ones_spread() {
+        assert_eq!(json_text(&json!({"a": 1})), "{\"a\":1}");
+        let long = json!({"first_binding": "keyboard W / S", "second_binding": "gamepad -LS y", "third": [1, 2, 3]});
+        assert!(json_text(&long).lines().count() > 3);
+        assert_eq!(serde_json::from_str::<Value>(&json_text(&long)).unwrap(), long);
+    }
 }
