@@ -35,6 +35,12 @@ fn openable(mode: &OpenMode, name: &str) -> bool {
     match mode { OpenMode::Vehicle(_) | OpenMode::AddItem => n.ends_with(".blend"), OpenMode::AddMod | OpenMode::Mod(_) => n.ends_with(".zip"), OpenMode::Normal => n.ends_with(".blend") || n.ends_with(".dtproj") || n.ends_with(".zip") }
 }
 
+/// The folder an export proposes, beside the project's file: its name in lower case with anything that is not a letter, digit, `_` or `-` as `_`, then `-DT`.
+pub(super) fn default_export_name(project_name: &str) -> String {
+    let slug: String = project_name.trim().to_lowercase().chars().map(|c| if c.is_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
+    format!("{}-DT", if slug.is_empty() { "mod".to_string() } else { slug })
+}
+
 fn join(dir: &str, name: &str) -> String { let sep = if dir.contains('\\') && !dir.contains('/') { '\\' } else { '/' }; format!("{}{}{}", dir.trim_end_matches(['/', '\\']), sep, name) }
 
 impl App {
@@ -42,7 +48,7 @@ impl App {
         if self.job.is_some() { return; }
         let start = self.path().and_then(|p| std::path::Path::new(&p).parent().map(|d| d.to_string_lossy().to_string()))
             .or_else(|| self.state["settings"]["lastDir"].as_str().map(|s| s.to_string())).unwrap_or_default();
-        let name = format!("{}.dtproj", self.name().to_lowercase().replace(' ', "_"));
+        let name = if kind == Kind::ExportDir { default_export_name(&self.name()) } else { format!("{}.dtproj", self.name().to_lowercase().replace(' ', "_")) };
         let mut b = Browser { kind, mode: self.open_mode.clone(), dir: String::new(), path_edit: String::new(), entries: vec![], parent: None, home: String::new(), roots: vec![], name, sel: None, err: String::new() };
         b.go(&self.st, &start);
         self.dialog = Some(b);
@@ -111,10 +117,11 @@ impl App {
                             });
                         }
                         Kind::ExportDir => {
-                            ui.label(RichText::new("Pick (or create outside) an empty folder for the mod.").size(11.5).color(DIM));
+                            ui.add(egui::TextEdit::singleline(&mut b.name).desired_width(200.0)).on_hover_text("The new folder's name, made in the folder shown above");
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 if ui.button("Cancel").clicked() { act = Some(Act::Close); }
-                                if primary(ui, "Export here").clicked() { act = Some(Act::Export(b.dir.clone())); }
+                                if ui.button("Export here").on_hover_text("Into the folder shown above, which should be empty").clicked() { act = Some(Act::Export(b.dir.clone())); }
+                                if ui.add_enabled(!b.name.trim().is_empty(), egui::Button::new(RichText::new("Export into new folder").color(egui::Color32::WHITE)).fill(ACC_D)).clicked() { act = Some(Act::Export(join(&b.dir, b.name.trim()))); }
                             });
                         }
                     }
@@ -144,6 +151,7 @@ impl App {
         let mut check = s["checkUpdates"].as_bool().unwrap_or(true);
         let mut hide = s["hideLeftOut"].as_bool().unwrap_or(false);
         let mut steps = s["undoSteps"].as_u64().unwrap_or(50) as u32;
+        let mut pan_by_dist = s["panByDistance"].as_bool().unwrap_or(true);
         let id = egui::Id::new("settings-fields");
         let mut blender: String = ctx.data_mut(|d| d.get_temp::<String>(id.with("b"))).unwrap_or_else(|| s["blender"].as_str().unwrap_or("").to_string());
         let mut tools: String = ctx.data_mut(|d| d.get_temp::<String>(id.with("t"))).unwrap_or_else(|| s["officialTools"].as_str().unwrap_or("").to_string());
@@ -159,9 +167,10 @@ impl App {
             ui.checkbox(&mut check, "Look for a newer release when the program starts");
             ui.checkbox(&mut hide, "Leave \"Left out of the model\" out of the outliner");
             ui.horizontal(|ui| { ui.label("Undo steps"); ui.add(egui::DragValue::new(&mut steps).range(0..=500)); });
+            ui.checkbox(&mut pan_by_dist, "Panning slows down as the camera gets closer").on_hover_text("Off: the view pans at one steady speed whatever the zoom");
             ui.add_space(8.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if primary(ui, "Save").clicked() { apply = Some(json!({"blender": blender.clone(), "officialTools": tools.clone(), "checkUpdates": check, "hideLeftOut": hide, "undoSteps": steps})); }
+                if primary(ui, "Save").clicked() { apply = Some(json!({"blender": blender.clone(), "officialTools": tools.clone(), "checkUpdates": check, "hideLeftOut": hide, "undoSteps": steps, "panByDistance": pan_by_dist})); }
             });
         });
         ctx.data_mut(|d| { d.insert_temp(id.with("b"), blender); d.insert_temp(id.with("t"), tools); });
@@ -210,4 +219,12 @@ impl Browser {
             Err(e) => self.err = e,
         }
     }
+}
+
+#[cfg(test)]
+mod export_name_tests {
+    use super::default_export_name;
+    #[test] fn the_export_folder_is_the_name_then_dt() { assert_eq!(default_export_name("My Dozer"), "my_dozer-DT"); }
+    #[test] fn odd_characters_become_underscores() { assert_eq!(default_export_name("Cat 308/E2 (v1)"), "cat_308_e2__v1_-DT"); }
+    #[test] fn a_blank_name_still_gets_a_folder() { assert_eq!(default_export_name("  "), "mod-DT"); }
 }

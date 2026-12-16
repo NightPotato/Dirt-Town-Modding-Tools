@@ -1493,7 +1493,7 @@ impl App {
                 }
             }
         } else if resp.dragged_by(egui::PointerButton::Primary) { let d = resp.drag_delta(); self.cam.orbit(d.x, d.y); }
-        if resp.dragged_by(egui::PointerButton::Secondary) || resp.dragged_by(egui::PointerButton::Middle) { let d = resp.drag_delta(); self.cam.pan(d.x, d.y, rect.height()); }
+        if resp.dragged_by(egui::PointerButton::Secondary) || resp.dragged_by(egui::PointerButton::Middle) { let d = resp.drag_delta(); self.cam.pan(d.x, d.y, rect.height(), self.state["settings"]["panByDistance"].as_bool().unwrap_or(true)); }
         if resp.hovered() {
             let s = ui.input(|i| i.smooth_scroll_delta.y);
             if s != 0.0 { self.cam.zoom(s); }
@@ -1621,7 +1621,8 @@ impl App {
         ui.checkbox(&mut self.show.joints, "Joints").on_hover_text("Pivots and the axis a hinge turns about or a slider runs along");
         ui.checkbox(&mut self.show.rams, "Joint travel and rams").on_hover_text("Each joint's range (green when a ram drives it, purple when it swings free) and the rig's cylinder pins");
         ui.checkbox(&mut self.show.wheels, "Wheels and tracks").on_hover_text("Axle wheels and the track pair's stations");
-        ui.checkbox(&mut self.show.points, "Seat eye and hitch").on_hover_text("The driver's eye point and the hitch pin");
+        ui.checkbox(&mut self.show.points, "Seat eye and marks").on_hover_text("The driver's eye point and the model's marks, parts with no shape of their own");
+        ui.checkbox(&mut self.show.hitch, "Hitch pin").on_hover_text("The pin a trailer couples to");
         ui.checkbox(&mut self.show.tow, "Tow points").on_hover_text("The recovery points: a ring the hook passes through, and the side it faces");
         ui.add_space(4.0);
         section_label(ui, "Helpers");
