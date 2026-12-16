@@ -1,23 +1,36 @@
 #!/usr/bin/env bash
-# Build the programs on this machine with Nix (a Windows cross-build) into dist/release/vX.Y.Z/ with SHA256SUMS. Releases are built and uploaded by hand: this makes the Windows program and the command-line programs;
+# One command to test, build and package a release for a manual GitHub upload:   scripts/release.sh
 #   dt-studio-windows-x86_64.exe       the desktop program for Windows (nothing else needs to sit beside it)
-#   dt-studio-cli-windows-x86_64.exe   Windows, no window: check, export and mcp on the command line
-#   dt-studio-cli-linux-x86_64         Linux, a static program that runs anywhere (the Linux desktop program is built by hand with cargo on a machine with an older glibc, then scripts/make-appimage.sh)
-# The names are the ones src/update.rs looks for. It builds and checks; it does not publish. SKIP_TESTS=1 skips the test run.
+#   dt-studio-cli-windows-x86_64.exe   Windows, no window: check, export, far, walk and mcp on the command line
+#   dt-studio-linux-x86_64             the desktop program for Linux (patched to run on the system's own loader; needs glibc no older than the one reported below)
+#   dt-studio-linux-x86_64.AppImage    the same, in one file (made when appimagetool can be fetched)
+#   dt-studio-cli-linux-x86_64         Linux, no window (patched like the desktop program, same glibc needs)
+#   SHA256SUMS                         every file's checksum (the in-program updater checks it)
+# Everything goes to dist/release/vX.Y.Z/. The names are the ones src/update.rs looks for. It builds and checks; it does not publish: the last line prints the gh command.
+# SKIP_TESTS=1 skips the test run. Needs Nix (the Windows programs cross-build in it; the Linux desktop program builds in the dev shell).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 VER=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 OUT="dist/release/v$VER"
-if [ -z "${SKIP_TESTS:-}" ]; then echo "== tests"; nix develop --command cargo test --release 2>&1 | grep -E "test result|FAILED|panicked"; fi
-git add -N . >/dev/null 2>&1 || true   # nix builds only from files git knows
+if [ -z "${SKIP_TESTS:-}" ]; then echo "== tests"; nix develop --command cargo test --release 2>&1 | tee dist/test.log | grep -E "test result|FAILED|panicked"; grep -q "test result: ok" dist/test.log && ! grep -q "FAILED" dist/test.log || { echo "tests failed"; exit 1; }; fi
+git add -N -- . ':!.claude' >/dev/null 2>&1 || true   # nix builds only from files git knows
 echo "== building v$VER"
 W=$(nix build .#windows-native --no-link --print-out-paths | tail -1)
 C=$(nix build .#windows-cli --no-link --print-out-paths | tail -1)
-L=$(nix build .#linux-static-cli --no-link --print-out-paths | tail -1)
+nix develop --command cargo build --release
+nix develop --command env CARGO_TARGET_DIR=target/cli cargo build --release --no-default-features   # the no-window program (the static musl build cannot link the far-copy simplifier's C++)
 mkdir -p "$OUT"; chmod -R u+w "$OUT"
 cp "$W/bin/dt-studio.exe" "$OUT/dt-studio-windows-x86_64.exe"
 cp "$C/bin/dt-studio.exe" "$OUT/dt-studio-cli-windows-x86_64.exe"
-cp "$L/bin/dt-studio" "$OUT/dt-studio-cli-linux-x86_64"; chmod 755 "$OUT/dt-studio-cli-linux-x86_64"
-( cd "$OUT" && sha256sum dt-studio-windows-x86_64.exe dt-studio-cli-windows-x86_64.exe dt-studio-cli-linux-x86_64 > SHA256SUMS && sha256sum -c SHA256SUMS )
+cp target/cli/release/dt-studio "$OUT/dt-studio-cli-linux-x86_64"; chmod 755 "$OUT/dt-studio-cli-linux-x86_64"
+# the Linux desktop program: built against Nix's glibc, so point it at the system's loader and drop the Nix library path (it opens X11, Wayland and OpenGL when it starts)
+cp target/release/dt-studio "$OUT/dt-studio-linux-x86_64"; chmod 755 "$OUT/dt-studio-linux-x86_64"
+nix shell nixpkgs#patchelf --command bash -c "patchelf --set-interpreter /lib64/ld-linux-x86-64.so.2 --remove-rpath '$OUT/dt-studio-linux-x86_64' '$OUT/dt-studio-cli-linux-x86_64'"
+GLIBC=$(nix shell nixpkgs#binutils --command bash -c "objdump -T '$OUT/dt-studio-linux-x86_64' | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1")
+echo "== the Linux desktop program needs ${GLIBC:-glibc}: a distribution older than that cannot run it (build on an older machine for those)"
+if nix shell nixpkgs#appimagetool --command true >/dev/null 2>&1; then
+  nix shell nixpkgs#appimagetool --command scripts/make-appimage.sh "$OUT/dt-studio-linux-x86_64" "$OUT/dt-studio-linux-x86_64.AppImage" >/dev/null || echo "(the AppImage was not made)"
+else echo "(appimagetool is not available: no AppImage)"; fi
+( cd "$OUT" && sha256sum dt-studio-* > SHA256SUMS && sha256sum -c SHA256SUMS )
 echo "== $OUT"; ls -la "$OUT"
 echo "Publish with: gh release create v$VER $OUT/dt-studio-* $OUT/SHA256SUMS --title \"Dirt Town Mod Suite $VER\" --generate-notes"
