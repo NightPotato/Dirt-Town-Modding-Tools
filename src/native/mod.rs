@@ -415,7 +415,7 @@ impl eframe::App for App {
 
         // ---- footer ----
         egui::Panel::bottom("foot").exact_size(22.0).frame(egui::Frame::new().fill(BG2).stroke(Stroke::new(1.0, LINE)).inner_margin(egui::Margin::symmetric(10, 3))).show(root, |ui| {
-            ui.label(RichText::new("Left-drag orbit · right-drag pan · wheel zoom · F frame · click a part or a point to select · drag its arrows to move it (Shift snaps)").size(11.0).color(DIM));
+            ui.label(RichText::new("Left-drag orbit · right-drag pan · wheel zoom · F frame · click a part, a point or a shape edge to select (Alt skips shapes) · drag its arrows to move it (Shift snaps)").size(11.0).color(DIM));
         });
 
         let panel_frame = egui::Frame::new().fill(BG2).stroke(Stroke::new(1.0, LINE));
@@ -1659,10 +1659,10 @@ impl App {
         if resp.clicked() {
             if let Some(p) = resp.interact_pointer_pos() {
                 if let Some(req) = self.pick.take() { self.apply_pick(req, p, rect); }
-                else if let Some((b, si)) = (if posed || !self.show.boxes || !ui.input(|i| i.modifiers.alt) { None } else { shapes::shape_at(&self.project()["item"], usize::MAX, &self.cam, rect, p, 7.0) }) { self.sel = None; self.msel.clear(); self.prop_row = Some(("body".into(), b)); self.shape_sel = Some((b, si)); }
                 else if let Some((b, si)) = (if posed || !self.show.boxes { None } else { self.prop_row.as_ref().filter(|(t, _)| t == "body").map(|(_, b)| *b).and_then(|b| shapes::shape_at(&self.project()["item"], b, &self.cam, rect, p, 7.0)) }) { self.shape_sel = Some((b, si)); }
                 else if let Some(m) = (if posed { None } else { overlays::marker_at(&self.marker_list(), &self.cam, rect, p, 14.0) })  { self.select_marker(&ctx, m); }
                 else if let Some(ji) = (if self.show.rams && !posed { overlays::arc_hit(&self.project()["item"], &self.cam, rect, p, 8.0) } else { None }) { self.select_marker(&ctx, overlays::Marker { table: "joint", index: ji, at: [0.0; 3] }); }
+                else if let Some((b, si)) = (if posed || !self.show.boxes || ui.input(|i| i.modifiers.alt) { None } else { shapes::shape_at(&self.project()["item"], usize::MAX, &self.cam, rect, p, 7.0) }) { self.sel = None; self.msel.clear(); self.prop_row = Some(("body".into(), b)); self.shape_sel = Some((b, si)); }
                 else {
                     let (o, d) = self.cam.ray(p, rect);
                     let mut hit = self.scene.pick_hit_posed(o, d, if lay { Some(&obj_m) } else { None }).map(|h| h.obj);
