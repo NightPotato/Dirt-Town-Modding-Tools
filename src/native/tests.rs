@@ -617,3 +617,22 @@ fn leaving_out_a_part_does_not_leave_out_the_machine_when_a_body_draws_a_part_ab
     let proj = json!({"item": {"model": {"leave_out_named": ["bucket"]}, "body": [{"name": "a", "part": "base"}, {"name": "b", "part": "arm"}]}});
     assert_eq!(super::outliner::model_left_out(&proj, &objs), [2usize, 3].into_iter().collect());
 }
+
+/// Undoing a ram-pin move puts the project's pins back and reads the mesh again: the part stands where it did (only runs where the staged excavator is).
+#[test]
+fn rescene_after_the_pins_go_back_puts_the_part_back() {
+    let Some(dir) = ["/home/devon/.claude/jobs/5d17cd4e/tmp/exc/src"].iter().find(|d| std::path::Path::new(d).join("crawler_excavator.toml").exists()) else { return };
+    let st = std::sync::Mutex::new(crate::new_state());
+    let _ = super::call(&st, super::Method::Post, "/api/open", &json!({"path": dir}));
+    let origin_of = |st: &std::sync::Mutex<crate::server::State>| { let g = st.lock().unwrap(); let sc = super::viewport::Scene::build(&g.scene, &g.geom, 1); sc.objects.iter().find(|o| o.name == "boom").map(|o| o.origin).unwrap() };
+    let before = origin_of(&st);
+    let base = st.lock().unwrap().project.clone();
+    let mut moved = base.clone();
+    moved["pins"] = json!({"boom": [before[0] + 0.5, before[1], before[2]]});
+    super::call(&st, super::Method::Post, "/api/project", &moved).unwrap();
+    super::call(&st, super::Method::Post, "/api/rescene", &json!({})).unwrap();
+    assert!((origin_of(&st)[0] - (before[0] + 0.5)).abs() < 1e-3, "the pin moved the part's origin");
+    super::call(&st, super::Method::Post, "/api/project", &base).unwrap();
+    super::call(&st, super::Method::Post, "/api/rescene", &json!({})).unwrap();
+    assert!((origin_of(&st)[0] - before[0]).abs() < 1e-3, "back where it was");
+}

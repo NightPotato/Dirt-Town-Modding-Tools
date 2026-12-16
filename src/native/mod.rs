@@ -320,8 +320,12 @@ impl App {
         let cur = self.project().clone();
         match self.api(Method::Post, "/api/project", &target) {
             Ok(v) => {
+                let (pins_changed, model_changed) = (cur["pins"] != target["pins"], cur["item"]["model"] != target["item"]["model"] || cur["source"] != target["source"]);
                 if back { self.redo.push(cur) } else { self.undo.push(cur) }
                 self.state["project"] = target;
+                // the mesh is read again when what undo or redo brought back changes where parts stand: a moved ram pin, the model's axes or offset
+                if pins_changed { if let Err(e) = self.api(Method::Post, "/api/rescene", &json!({})) { self.say(e, true); } }
+                if pins_changed || model_changed { let sel = self.sel; self.reload_scene(false); self.sel = sel; }
                 if let Some(f) = v.get("findings") { self.state["findings"] = f.clone(); }
                 self.dirty = true;
             }
