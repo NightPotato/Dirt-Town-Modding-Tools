@@ -62,7 +62,33 @@ pub fn store(item: &mut Value, b: usize, si: usize, new: Value) -> bool {
 /// A box shape's centre, half extents and Euler turn (degrees).
 pub fn geom(shape: &Value) -> Option<(V3, V3, V3)> {
     if let Some(b) = v3(&shape["box"]) { return Some((v3(&shape["at"]).unwrap_or([0.0; 3]), b, v3(&shape["rot_deg"]).unwrap_or([0.0; 3]))); }
-    profile_box(shape).map(|(at, half)| (at, half, [0.0; 3]))
+    profile_box(shape).or_else(|| hopper_box(shape)).map(|(at, half)| (at, half, [0.0; 3]))
+}
+
+/// A hopper (a bed's floor, walls, headboard and chute) as the box that holds it: its centre and half extents. The figures are all in the body's frame.
+pub fn hopper_box(shape: &Value) -> Option<(V3, V3)> {
+    let h = shape["hopper"].as_object()?;
+    let g = |k: &str| h.get(k).and_then(|v| v.as_f64()).map(|v| v as f32);
+    let (rhw, fy, ry, fz, lz) = (g("rail_half_width")?, g("floor_y")?, g("rail_y")?, g("front_z")?, g("lip_z")?);
+    Some(([0.0, (fy + ry) / 2.0, (fz + lz) / 2.0], [rhw.max(0.01), ((ry - fy) / 2.0).max(0.01), ((fz - lz).abs() / 2.0).max(0.01)]))
+}
+
+/// Put a box edit back into a hopper: widths scale with the box's half width, the heights and lengths between its ends scale with its height and length,
+/// and the box's centre moves them all.
+fn hopper_write_back(orig: &Value, edited: &Value) -> Value {
+    let (Some((c0, h0)), Some(h)) = (hopper_box(orig), orig["hopper"].as_object()) else { return orig.clone() };
+    let Some(at1) = v3(&edited["at"]) else { return orig.clone() };
+    let h1 = v3(&edited["box"]).unwrap_or(h0);
+    let g = |k: &str| h.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+    let r = |x: f32| (x as f64 * 1000.0).round() / 1000.0;
+    let (kx, ky, kz) = (h1[0] / h0[0], h1[1] / h0[1], h1[2] / h0[2]);
+    let mut s = orig.clone();
+    let o = s["hopper"].as_object_mut().unwrap();
+    for k in ["floor_half_width", "rail_half_width"] { o.insert(k.into(), json!(r(g(k) * kx))); }
+    for k in ["floor_y", "knee_y", "rail_y"] { o.insert(k.into(), json!(r(at1[1] + (g(k) - c0[1]) * ky))); }
+    for k in ["front_z", "chute_z", "lip_z"] { o.insert(k.into(), json!(r(at1[2] + (g(k) - c0[2]) * kz))); }
+    o.insert("lip_rise".into(), json!(r(g("lip_rise") * ky)));
+    s
 }
 
 /// A profile (a curved plate: [height, depth] points about `at`, `width` across) as the box that holds it: its centre and half extents.
@@ -83,6 +109,7 @@ fn profile_points(shape: &Value) -> Option<Vec<(f32, f32)>> {
 /// Put a box edit (the `box` and `at` a drag left on a copy of the shape) back into a profile: the width follows the box, the points are scaled about their
 /// middle and moved to the box's centre. A box shape comes back as it is.
 pub fn write_back(orig: &Value, edited: &Value) -> Value {
+    if orig["hopper"].is_object() { return hopper_write_back(orig, edited); }
     let (Some(pts), Some((c0, h0))) = (profile_points(orig), profile_box(orig)) else { return edited.clone() };
     let Some(at1) = v3(&edited["at"]) else { return orig.clone() };
     let h1 = v3(&edited["box"]).unwrap_or(h0);
@@ -365,5 +392,29 @@ mod load_box_tests {
         assert!(store(&mut it, 0, LOAD, json!({"box": [1.2, 0.5, 2.0], "at": [0.0, 1.8, 0.5]})));
         assert_eq!(it["container"][0]["box"], json!({"half_width": 1.2, "floor_y": 1.3, "top_y": 2.3, "front_z": 2.5, "rear_z": -1.5}));
         assert!(!has_load(&json!({"body": [{"name": "x"}]}), 0));
+    }
+}
+
+#[cfg(test)]
+mod hopper_tests {
+    use super::*;
+
+    fn bed() -> Value {
+        json!({"hopper": {"floor_half_width": 0.8, "rail_half_width": 1.2, "floor_y": 1.0, "knee_y": 1.4, "rail_y": 2.0, "front_z": 2.0, "chute_z": -1.0, "lip_z": -2.0, "lip_rise": 0.5, "front_lean_deg": 10.0, "thickness": 0.1}})
+    }
+
+    #[test]
+    fn a_hopper_has_the_box_that_holds_it_and_follows_its_edits() {
+        let (c, h) = hopper_box(&bed()).unwrap();
+        assert_eq!((c, h), ([0.0, 1.5, 0.0], [1.2, 0.5, 2.0]));
+        assert!(geom(&bed()).is_some());
+        // moved 1 m up and 0.5 m back
+        let m = write_back(&bed(), &json!({"at": [0.0, 2.5, -0.5]}));
+        assert_eq!((m["hopper"]["floor_y"].clone(), m["hopper"]["rail_y"].clone(), m["hopper"]["front_z"].clone(), m["hopper"]["lip_z"].clone()), (json!(2.0), json!(3.0), json!(1.5), json!(-2.5)));
+        // twice as wide and as high: widths double, heights spread about the middle
+        let big = write_back(&bed(), &json!({"at": [0.0, 1.5, 0.0], "box": [2.4, 1.0, 2.0]}));
+        assert_eq!((big["hopper"]["rail_half_width"].clone(), big["hopper"]["floor_half_width"].clone()), (json!(2.4), json!(1.6)));
+        assert_eq!((big["hopper"]["floor_y"].clone(), big["hopper"]["rail_y"].clone(), big["hopper"]["lip_rise"].clone()), (json!(0.5), json!(2.5), json!(1.0)));
+        assert_eq!(big["hopper"]["thickness"], json!(0.1));
     }
 }

@@ -370,6 +370,20 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
         pen.xf.set(bm(b["name"].as_str().unwrap_or("")));
         let col = if sel { white } else { hex(BODY_COLORS[bi % BODY_COLORS.len()]) };
         for sh in b["shape"].as_array().into_iter().flatten().filter(|_| show.boxes) {
+            if let Some(h) = sh["hopper"].as_object() {
+                let g = |k: &str| h.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+                let (fhw, rhw, fy, ky, ry, fz, cz, lz, rise) = (g("floor_half_width"), g("rail_half_width"), g("floor_y"), g("knee_y"), g("rail_y"), g("front_z"), g("chute_z"), g("lip_z"), g("lip_rise"));
+                let lean = g("front_lean_deg").to_radians().tan() * (ry - fy);
+                let w = if sel { 1.6 } else { 1.0 };
+                // the cross-section (floor, sloped sides, walls) at the headboard's foot and at the chute, joined along the length; the side profile on each wall
+                let section = |z: f32| vec![[-fhw, fy, z], [fhw, fy, z], [rhw, ky, z], [rhw, ry, z], [-rhw, ry, z], [-rhw, ky, z], [-fhw, fy, z]];
+                pen.poly(&section(fz), col, w); pen.poly(&section(cz), col, w);
+                for k in 0..6 { let (a, b) = (section(fz)[k], section(cz)[k]); pen.line(a, b, alpha(col, 160), w); }
+                for s in [-1.0f32, 1.0] { pen.poly(&[[s * rhw, ry, fz + lean], [s * rhw, ky, fz], [s * rhw, fy, fz], [s * rhw, fy, cz], [s * rhw, fy + rise, lz], [s * rhw, ry, lz]], col, w); }
+                pen.line([-rhw, ry, fz + lean], [rhw, ry, fz + lean], alpha(col, 200), w);
+                pen.line([-rhw, fy + rise, lz], [rhw, fy + rise, lz], alpha(col, 200), w);
+                continue;
+            }
             let at = v3(&sh["at"]).unwrap_or([0.0; 3]);
             // a profile (a curved blade face) is the box that holds it: width along x, its points along y and z
             let half = v3(&sh["box"]).or_else(|| {
@@ -398,6 +412,24 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
     // a container's load box (a bed's room for the load): its floor, walls and top, on the body that carries it
     if show.boxes {
         for (ci, c) in item["container"].as_array().into_iter().flatten().enumerate() {
+            if c["box"].is_null() {
+                // over a hopper: how high the load may heap (crown) and where its weight acts (load_rise), over the rails
+                let body = item["body"].as_array().and_then(|a| a.iter().find(|b| b["name"] == c["body"]));
+                let hop = body.and_then(|b| b["shape"].as_array()).and_then(|a| a.iter().find_map(|s| s["hopper"].as_object()));
+                if let Some(h) = hop {
+                    let g = |k: &str| h.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+                    pen.xf.set(bm(c["body"].as_str().unwrap_or("")));
+                    let col = if cx.is("container", ci) { white } else { hex(0xffa63c) };
+                    let (rhw, ry, fz, lz) = (g("rail_half_width"), g("rail_y"), g("front_z"), g("lip_z"));
+                    let crown = c["crown"].as_f64().unwrap_or(0.0) as f32;
+                    let rise = c["load_rise"].as_f64().unwrap_or(0.0) as f32;
+                    pen.poly(&[[-rhw, ry + crown, fz], [rhw, ry + crown, fz], [rhw, ry + crown, lz], [-rhw, ry + crown, lz], [-rhw, ry + crown, fz]], alpha(col, 120), 1.0);
+                    pen.dot([0.0, ry + rise, (fz + lz) / 2.0], 0.06, col);
+                    pen.label([rhw, ry + crown, fz], "heap crown", alpha(col, 220), egui::vec2(4.0, -2.0));
+                    pen.label([0.0, ry + rise, (fz + lz) / 2.0], "load point", alpha(col, 220), egui::vec2(6.0, -4.0));
+                }
+                continue;
+            }
             let Some(bx) = c["box"].as_object() else { continue };
             let g = |k: &str| bx.get(k).and_then(|v| v.as_f64()).map(|v| v as f32);
             let (Some(hw), Some(fy), Some(ty), Some(fz), Some(rz)) = (g("half_width"), g("floor_y"), g("top_y"), g("front_z"), g("rear_z")) else { continue };
@@ -738,6 +770,8 @@ mod tests {
         assert!(count(axle("strut"), Show::default()) > count(axle("fixed"), Show::default()) + 20, "a strut axle draws the ghosts at both ends of its travel");
         let scoop = json!({"body": [{"name": "b"}], "bucket": {"half_width": 1.0, "load_half_width": 0.9, "floor_y": 0.1, "wall_height": 0.6, "heap": 0.3, "back_z": 0.0, "lip_z": 1.0, "guard_back": [0.1, 0.7], "guard_front": [0.6, 0.8], "strike_lip": [1.1, 0.0]}, "hooks": {"bar": [0, 0.5, 0], "ear_x": 0.4, "seat_radius": 0.05}});
         assert!(count(scoop, Show::default()) > count(json!({"body": [{"name": "b"}]}), Show::default()) + 40, "a bucket draws its fill, edge and hook ears");
+        let hop = json!({"body": [{"name": "bed", "shape": [{"hopper": {"floor_half_width": 0.8, "rail_half_width": 1.2, "floor_y": 1.0, "knee_y": 1.4, "rail_y": 2.0, "front_z": 2.0, "chute_z": -1.0, "lip_z": -2.0, "lip_rise": 0.5, "front_lean_deg": 10.0, "thickness": 0.1}}]}], "container": [{"name": "load", "body": "bed", "crown": 1.0, "load_rise": 0.5}]});
+        assert!(count(hop, Show::default()) > count(json!({"body": [{"name": "bed"}]}), Show::default()) + 25, "a hopper and its heap draw");
         let mk = |n: &str, o: V3| Obj { name: n.into(), parent: None, first: 0, count: 0, bbox: [o, o], origin: o, aim: [0.0, 0.0, 1.0], len: 0.0 };
         let objs = [mk("a", [0.0, 1.0, 0.0]), mk("b", [1.0, 2.0, 0.0])];
         let hosed = json!({"body": [{"name": "x"}], "hose": [{"from": "a", "at": [0, 0, 0], "out": [0, 1, 0], "to": "b", "to_at": [0, 0, 0], "to_out": [0, 1, 0]}]});
