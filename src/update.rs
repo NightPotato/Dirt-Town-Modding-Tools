@@ -21,7 +21,7 @@ fn with<R>(f: impl FnOnce(&mut Info) -> R) -> R { let mut g = INFO.lock().unwrap
 /// The release asset this build updates from: dt-studio[-cli]-<linux|windows>-x86_64[.exe]
 pub fn want_asset() -> String {
     let os = if cfg!(windows) { "windows" } else { "linux" };
-    format!("dt-studio-{}{}-x86_64{}", if cfg!(feature = "gui") { "" } else { "cli-" }, os, if cfg!(windows) { ".exe" } else { "" })
+    format!("dt-studio-{}{}-x86_64{}", if cfg!(any(feature = "gui", feature = "native")) { "" } else { "cli-" }, os, if cfg!(windows) { ".exe" } else { "" })
 }
 /// Is `a` a newer version than `b`? Dotted numbers, a leading v ignored; anything after a - (a pre-release) counts as older than the plain version.
 pub fn newer(a: &str, b: &str) -> bool {

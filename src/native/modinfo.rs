@@ -3,7 +3,7 @@
 use super::theme::*;
 use super::ui::*;
 use super::{outliner, App, JobKind};
-use eframe::egui::{self, Align, Layout, RichText, Sense};
+use eframe::egui::{self, RichText, Sense};
 use serde_json::{json, Value};
 use tiny_http::Method;
 
@@ -245,7 +245,7 @@ impl App {
                 }
             });
             ui.add_space(6.0);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            button_row(ui, |ui| {
                 if primary(ui, "Build it").clicked() { go = true; }
                 if ui.button("Cancel").clicked() { cancel = true; }
             });
@@ -272,7 +272,7 @@ impl App {
             ui.add_space(4.0);
             if blend { ui.checkbox(&mut d.leave_out, "leave these parts out of the current item"); } else { ui.label(RichText::new("This item's model is a packed mesh, so the parts stay in it; the new item draws the selected ones.").size(10.5).color(DIM)); }
             ui.add_space(8.0);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| { if primary(ui, "Make the item").clicked() { go = true; } if ui.button("Cancel").clicked() { cancel = true; } });
+            button_row(ui, |ui| { if primary(ui, "Make the item").clicked() { go = true; } if ui.button("Cancel").clicked() { cancel = true; } });
         });
         if go { self.make_item(&d); return; }
         if open && !cancel { self.new_item = Some(d); }
@@ -322,7 +322,7 @@ impl App {
             ui.set_width(360.0);
             ui.label(text);
             ui.add_space(8.0);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| { if primary(ui, button).clicked() { yes = true; } if ui.button("Cancel").clicked() { no = true; } });
+            button_row(ui, |ui| { if primary(ui, button).clicked() { yes = true; } if ui.button("Cancel").clicked() { no = true; } });
         });
         if yes {
             match c {
@@ -461,7 +461,7 @@ impl App {
             ui.add_space(6.0);
             for (i, l) in builds.iter().enumerate() { ui.radio_value(&mut b, i, l.as_str()); }
             ui.add_space(8.0);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| { if primary(ui, if kind == 0 { "Choose the Blender file…" } else { "Choose the mod…" }).clicked() { go = true; } if ui.button("Cancel").clicked() { cancel = true; } });
+            button_row(ui, |ui| { if primary(ui, if kind == 0 { "Choose the Blender file…" } else { "Choose the mod…" }).clicked() { go = true; } if ui.button("Cancel").clicked() { cancel = true; } });
         });
         if go { self.new_vehicle = None; go_with(self, b); return; }
         self.new_vehicle = if open && !cancel { Some((kind, b)) } else { None };
@@ -474,7 +474,7 @@ impl App {
         let mut open = true;
         let (mut pick, mut remove, mut browse): (Option<String>, Option<String>, bool) = (None, None, false);
         egui::Window::new("Project library").id(egui::Id::new("library")).open(&mut open).collapsible(false).resizable(true).default_size([560.0, 420.0]).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
-            ui.horizontal(|ui| { ui.label(RichText::new("Everything you opened lately. Click one to open it.").size(11.5).color(DIM)); ui.with_layout(Layout::right_to_left(Align::Center), |ui| { if ui.button("Open a file…").clicked() { browse = true; } }); });
+            ui.horizontal(|ui| { ui.label(RichText::new("Everything you opened lately. Click one to open it.").size(11.5).color(DIM)); button_row(ui, |ui| { if ui.button("Open a file…").clicked() { browse = true; } }); });
             ui.add_space(4.0);
             if recent.is_empty() { ui.label(RichText::new("Nothing opened yet.").color(DIM)); }
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {

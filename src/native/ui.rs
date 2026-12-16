@@ -78,3 +78,8 @@ pub fn section_bar(ui: &mut egui::Ui, title: &str) {
     ui.painter().text(egui::pos2(r.left() + 12.0, r.center().y), egui::Align2::LEFT_CENTER, title, egui::FontId::proportional(12.5), FG);
     ui.add_space(4.0);
 }
+
+/// A row of buttons laid out from the right edge, one button tall (a bare right-to-left layout takes all the height it is given and stretches a window).
+pub fn button_row(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 28.0), egui::Layout::right_to_left(egui::Align::Center), add);
+}

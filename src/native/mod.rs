@@ -4,6 +4,7 @@
 mod dialogs;
 mod audio;
 mod controls;
+mod updates;
 mod modinfo;
 mod outliner;
 mod forms;
@@ -67,7 +68,7 @@ pub fn call(st: &Mutex<server::State>, m: Method, url: &str, body: &Value) -> Re
 }
 
 /// Work that can take a while (Blender, the packer) runs on a thread; its answer comes back through a channel.
-enum JobKind { Open, Export, State, Rescan }
+enum JobKind { Open, Export, State, Rescan, Install }
 struct Job { kind: JobKind, rx: mpsc::Receiver<Result<Value, String>>, label: String }
 
 struct App {
@@ -78,6 +79,8 @@ struct App {
     sel: Option<usize>,
     msel: std::collections::BTreeSet<usize>,
     notes: Vec<String>,
+    upd: updates::State,
+    pending_version: String,
     show_left: bool,
     show_right: bool,
     show_left_out: bool,
@@ -148,7 +151,7 @@ impl App {
         }
         let st = Arc::new(Mutex::new(crate::new_state()));
         let state = call(&st, Method::Get, "/api/state", &Value::Null).unwrap_or(Value::Null);
-        App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, msel: Default::default(), notes: vec![], show_left: true, show_right: true, show_left_out: false, auto_dlg: None, conv_open: false, new_item: None, confirm: None, open_mode: dialogs::OpenMode::Normal, doc_dirty: HashMap::new(), new_vehicle: None, library_open: false, out_open: HashSet::new(), out_closed: HashSet::new(), out_init: String::new(), out_reveal: None, new_body: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: true,
+        App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, msel: Default::default(), notes: vec![], upd: updates::State::default(), pending_version: String::new(), show_left: true, show_right: true, show_left_out: false, auto_dlg: None, conv_open: false, new_item: None, confirm: None, open_mode: dialogs::OpenMode::Normal, doc_dirty: HashMap::new(), new_vehicle: None, library_open: false, out_open: HashSet::new(), out_closed: HashSet::new(), out_init: String::new(), out_reveal: None, new_body: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: true,
               dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), aud: audio::State::new(), ctl_open: false, ctl_cap: None, ctl_auto: true, scripts_open: false, script_cur: None, script_disk: HashMap::new(), stat_closed: Default::default(), sound_cache: None, posed_mats: vec![], right_w: 0.0, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
     }
 
@@ -228,7 +231,7 @@ impl App {
     fn poll_job(&mut self, ctx: &egui::Context) {
         let Some(job) = &self.job else { return };
         let Ok(res) = job.rx.try_recv() else { ctx.request_repaint_after(Duration::from_millis(120)); return };
-        let kind = match job.kind { JobKind::Open => 0, JobKind::Export => 1, JobKind::State => 2, JobKind::Rescan => 3 };
+        let kind = match job.kind { JobKind::Open => 0, JobKind::Export => 1, JobKind::State => 2, JobKind::Rescan => 3, JobKind::Install => 4 };
         self.job = None;
         match (kind, res) {
             (0, Ok(v)) => self.loaded(v),
@@ -239,6 +242,7 @@ impl App {
                 self.export_report = Some(v);
             }
             (2, Ok(v)) => { self.rtab = 1; self.adopt(v, Some("Added the item.".into())); if self.project()["conversion"].is_object() { self.conv_open = true; } }
+            (4, Ok(_)) => { self.upd.stage = updates::Stage::Installed(std::mem::take(&mut self.pending_version)); }
             (3, Ok(_)) => { self.refresh(); self.reload_scene(false); self.say("Re-read the .blend.", false); }
             (_, Err(e)) => self.say(e, true),
             _ => {}
@@ -313,6 +317,7 @@ impl eframe::App for App {
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = &root.ctx().clone();
         self.poll_job(ctx);
+        self.updates_tick(ctx);
         self.keys(ctx);
         self.window_edges(ctx);
         self.header(root, ctx);
@@ -552,6 +557,7 @@ impl App {
             if ui.add_enabled(!busy, egui::Button::new("Save project as…").shortcut_text("Ctrl+Shift+S")).clicked() { ui.close(); self.open_dialog(dialogs::Kind::SaveAs); }
             if ui.add_enabled(!busy, egui::Button::new("Export mod…")).clicked() { ui.close(); self.open_dialog(dialogs::Kind::ExportDir); }
             ui.separator();
+            if ui.button("Check for updates…").clicked() { ui.close(); self.check_updates(true); }
             if ui.button("Settings…").clicked() { ui.close(); self.settings_open = true; }
             if ui.button("Quit").clicked() { ctx.send_viewport_cmd(ViewportCommand::Close); }
         });
