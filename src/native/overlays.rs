@@ -371,6 +371,17 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
             if let Some(h) = half { pen.box_(at, h, v3(&sh["rot_deg"]), col, if sel { 1.6 } else { 1.0 }); }
         }
         if let Some(c) = v3(&b["center_of_mass"]).filter(|_| show.boxes) { pen.dot(c, 0.12, hex(0xff4fa0)); }
+        // a soil tool's cut face (the plane the ground meets): width across x, height up y, thickness along z, centred on `at`
+        if let (true, Some(f)) = (show.boxes, b["cut"]["face"].as_object()) {
+            let g = |k: &str| f.get(k).and_then(|v| v.as_f64()).map(|v| v as f32);
+            if let (Some(w), Some(h), Some(t)) = (g("width"), g("height"), g("thickness")) {
+                let at = f.get("at").and_then(v3).unwrap_or([0.0; 3]);
+                let c = hex(0x4fd1c5);
+                pen.box_(at, [w / 2.0, h / 2.0, (t / 2.0).max(0.005)], None, alpha(c, 230), 1.2);
+                pen.line([at[0] - w / 2.0, at[1] - h / 2.0, at[2]], [at[0] + w / 2.0, at[1] - h / 2.0, at[2]], c, 3.0); // the cutting edge: the face's lower line
+                pen.label([at[0] + w / 2.0, at[1] + h / 2.0, at[2]], "cut face", alpha(c, 220), egui::vec2(4.0, -2.0));
+            }
+        }
     }
     pen.xf.set(IDENT);
     let sel_ji = cx.hl.and_then(|(t, i)| joint_of(item, t, i));
@@ -661,6 +672,8 @@ mod tests {
         assert!(count(with.clone(), Show::default()) > count(none, Show::default()) + 10);
         let planed = json!({"body": [{"name": "house"}], "plane": [{"name": "arm", "parent": "house", "child": "house", "at": [0, 1, 0], "normal": [1, 0, 0]}]});
         assert!(count(planed, Show::default()) > count(json!({"body": [{"name": "house"}]}), Show::default()) + 5, "a plane draws its square");
+        let cutter = json!({"body": [{"name": "bucket", "cut": {"sharpness": 0.02, "face": {"width": 2.0, "height": 1.0, "thickness": 0.1, "at": [0, 0, 1]}}}]});
+        assert!(count(cutter, Show::default()) > count(json!({"body": [{"name": "bucket"}]}), Show::default()) + 10, "a cut face draws");
         let mk = |n: &str, o: V3| Obj { name: n.into(), parent: None, first: 0, count: 0, bbox: [o, o], origin: o, aim: [0.0, 0.0, 1.0], len: 0.0 };
         let objs = [mk("a", [0.0, 1.0, 0.0]), mk("b", [1.0, 2.0, 0.0])];
         let hosed = json!({"body": [{"name": "x"}], "hose": [{"from": "a", "at": [0, 0, 0], "out": [0, 1, 0], "to": "b", "to_at": [0, 0, 0], "to_out": [0, 1, 0]}]});
