@@ -115,6 +115,8 @@ impl Xf {
         let blend = Xf { ax: [[lx * k, 0.0, fx * k], [ly * k, 0.0, fy * k], [0.0, k, 0.0]], off: sh };
         Some(match item { None => blend, Some(t) => Xf { ax: [t.lin(blend.ax[0]), t.lin(blend.ax[1]), t.lin(blend.ax[2])], off: t.point(sh) } })
     }
+    /// The model's own x, y and z as unit directions in the item's frame.
+    pub fn axes(&self) -> [V3; 3] { [norm(self.ax[0]), norm(self.ax[1]), norm(self.ax[2])] }
     pub fn lin(&self, p: V3) -> V3 { [0, 1, 2].map(|c| p[0] * self.ax[0][c] + p[1] * self.ax[1][c] + p[2] * self.ax[2][c]) }
     pub fn point(&self, p: V3) -> V3 { add(self.lin(p), self.off) }
     /// A mirroring axes choice turns triangles inside out: their normals must flip.

@@ -1208,7 +1208,7 @@ impl App {
     fn apply_pick(&mut self, req: forms::PickReq, p: egui::Pos2, rect: egui::Rect) {
         let (o, d) = self.cam.ray(p, rect);
         // posed, the click lands on the part as it stands now; the point is stored in the model's rest frame (the part's matrix undone)
-        let mats = if pose::is_posed(&self.pose) { Some(self.posed_mats.clone()) } else { None };
+        let mats = if !self.posed_mats.is_empty() { Some(self.posed_mats.clone()) } else { None };
         let Some(mut h) = self.scene.pick_hit_posed(o, d, mats.as_deref()) else { self.say("No part under that click: click on the model.", true); self.pick = Some(req); return; };
         let mut pt = viewport::add(o, viewport::mul(d, h.t));
         if let Some(m) = mats.as_ref().and_then(|ms| ms.get(h.obj)) { let inv = pose::inverse_rigid(m); pt = pose::point(&inv, pt); h.normal = pose::dir(&inv, h.normal); }
@@ -1229,10 +1229,15 @@ impl App {
         self.view_aspect = rect.width() / rect.height().max(1.0);
         // the pose: where each body stands, each part's matrix, and the parts' origins as posed (the ram pins follow them)
         let posed = pose::is_posed(&self.pose);
-        let (body_m, obj_m, posed_objs): (HashMap<String, pose::Mat>, Vec<pose::Mat>, Vec<viewport::Obj>) = if posed {
+        // the rig's rockers and rams are laid from the bodies at rest too: their parts are modelled off to one side and belong between their pins
+        let rigged = ["rocker_link", "pinned_ram"].iter().any(|k| self.state["rig"][*k].as_array().map_or(false, |a| !a.is_empty()));
+        let lay = posed || rigged;
+        let (body_m, obj_m, posed_objs): (HashMap<String, pose::Mat>, Vec<pose::Mat>, Vec<viewport::Obj>) = if lay {
             let item = &self.project()["item"];
             let b = pose::body_mats(item, &self.pose);
-            let om = pose::object_mats(item, &self.project()["bind"], &self.scene.objects, &b);
+            let mut om = pose::object_mats(item, &self.project()["bind"], &self.scene.objects, &b);
+            let axes = viewport::Xf::from_item(item).map_or([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], |t| t.axes());
+            pose::rig_mats(item, &self.state["rig"], &self.project()["bind"], &self.scene.objects, &b, &mut om, axes);
             let po = self.scene.objects.iter().enumerate().map(|(i, o)| viewport::Obj { origin: pose::point(&om[i], o.origin), aim: pose::dir(&om[i], o.aim), ..o.clone() }).collect();
             (b, om, po)
         } else { (HashMap::new(), vec![], vec![]) };
@@ -1288,7 +1293,7 @@ impl App {
                 if let Some(req) = self.pick.take() { self.apply_pick(req, p, rect); }
                 else if let Some(m) = (if posed { None } else { overlays::marker_at(&overlays::markers(&self.project()["item"], &self.show), &self.cam, rect, p, 14.0) })  { self.select_marker(&ctx, m); }
                 else if let Some(ji) = (if self.show.rams && !posed { overlays::arc_hit(&self.project()["item"], &self.cam, rect, p, 8.0) } else { None }) { self.select_marker(&ctx, overlays::Marker { table: "joint", index: ji, at: [0.0; 3] }); }
-                else { let (o, d) = self.cam.ray(p, rect); self.sel = self.scene.pick_hit_posed(o, d, if posed { Some(&obj_m) } else { None }).map(|h| h.obj); if self.sel.is_some() { self.prop_row = None; } }
+                else { let (o, d) = self.cam.ray(p, rect); self.sel = self.scene.pick_hit_posed(o, d, if lay { Some(&obj_m) } else { None }).map(|h| h.obj); if self.sel.is_some() { self.prop_row = None; } }
             }
         }
         // the scene
@@ -1297,7 +1302,7 @@ impl App {
         let light = viewport::add(viewport::sub(viewport::mul(r, 0.5), f), viewport::mul(u, 0.9));
         let upload = if self.uploaded != self.scene.generation { self.uploaded = self.scene.generation; Some(self.scene.soup.clone()) } else { None };
         let hi = self.sel.and_then(|i| self.scene.objects.get(i)).map(|o| (o.first, o.count));
-        painter.add(viewport::callback(rect, self.gl.clone(), viewport::Draw { vp: self.cam.view_proj(rect.width() / rect.height().max(1.0)), light, hi, hi_model: self.sel.and_then(|i| obj_m.get(i).copied()).unwrap_or(pose::IDENT), upload, models: if posed { Some(obj_m.clone()) } else if !self.scene.hidden.is_empty() { Some(vec![pose::IDENT; self.scene.objects.len()]) } else { None }, ranges: self.scene.objects.iter().enumerate().map(|(i, o)| (o.first, if self.scene.hidden.contains(&i) { 0 } else { o.count })).collect() }));
+        painter.add(viewport::callback(rect, self.gl.clone(), viewport::Draw { vp: self.cam.view_proj(rect.width() / rect.height().max(1.0)), light, hi, hi_model: self.sel.and_then(|i| obj_m.get(i).copied()).unwrap_or(pose::IDENT), upload, models: if lay { Some(obj_m.clone()) } else if !self.scene.hidden.is_empty() { Some(vec![pose::IDENT; self.scene.objects.len()]) } else { None }, ranges: self.scene.objects.iter().enumerate().map(|(i, o)| (o.first, if self.scene.hidden.contains(&i) { 0 } else { o.count })).collect() }));
         // ground grid and the axes through the origin
         let line = |a: viewport::V3, b: viewport::V3, c: Color32, w: f32| if let (Some(p), Some(q)) = (self.cam.project(a, rect), self.cam.project(b, rect)) { painter.line_segment([p, q], Stroke::new(w, c)); };
         if self.show.grid {
@@ -1310,7 +1315,7 @@ impl App {
         line([0.0; 3], [0.0, 1.5, 0.0], hex(0x5599ff), 2.0);
         line([0.0; 3], [0.0, 0.0, 1.5], hex(0x55dd66), 2.0);
         }
-        { let cx = overlays::Cx { rig: &self.state["rig"], objs: if posed { &posed_objs } else { &self.scene.objects }, bodies: &body_m, posed, hl: hl.as_ref().map(|(t, i)| (t.as_str(), *i)), hot_handle: self.hot_handle };
+        { let cx = overlays::Cx { rig: &self.state["rig"], objs: if lay { &posed_objs } else { &self.scene.objects }, bodies: &body_m, posed, hl: hl.as_ref().map(|(t, i)| (t.as_str(), *i)), hot_handle: self.hot_handle };
           overlays::draw(&painter, &self.cam, rect, &self.project()["item"], &self.show, &cx); }
         if let Some(m) = &sel_marker { overlays::draw_gizmo(&painter, &self.cam, rect, m.at, self.gz.as_ref().map(|g| g.axis).or(hover_axis)); }
         if let Some(req) = &self.pick {
