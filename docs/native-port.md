@@ -89,3 +89,10 @@ Look: `src/native/theme.rs` holds the colour and spacing tokens (they match the 
 - **New body** has "also add a control and a ram" (`outliner::wire_ram`). **Mod Info > Tuning** is a table with the figures scripts read (`tune.rs`). **Properties** lists a unit's connections. Free-form JSON fields spread long values over lines.
 - **Simulate** (Pose tab, `sim.rs`): keyboard controls move each ram's joint at the ram's rate. Experimental; no physics or scripts.
 - Not tried against the real desktop: all of the above was built and unit-tested, not driven with the mouse here.
+
+## Added in the section 2 round
+- **Items drawn by part of a shared mesh** stand where their shapes are: `[model] rot_deg` turns the model after `axes` (`Xf::from_item`), and `leave_out` / `leave_out_named` drop parts and what hangs from them (`outliner::model_left_out`; a part one of the item's bodies draws stays) from the view, the outliner, picking and the parts line.
+- **Panels**: nothing in Mod Info is wider than the right panel any more (a wide child pushed the whole panel aside); long paths wrap anywhere (`ui::wrap_any`); the Scripts window's editor follows the window's own last size.
+- **Drawings**: strut ghost wheels at both ends of travel, a bucket's load box, heap, guard and cutting edge, hook ears, a bracket's shaft.
+- **Shapes**: a profile and a cutting body's cut face have move and size handles (the cut face is `shapes::CUT`, one more shape of its body); a plane's point can be dragged; the Paint tab assigns the picked parts' materials to an area or takes them out of every area; the Drive tab opens with a wiring view; Shift, Ctrl, Alt, Super and Caps Lock are captured live in Controls.
+- Still open (see `todo.md`): a hopper's heap and handles, a profile's own points, adding a shape by clicking, wipers, key fobs and the driver's hand and foot targets, multi-selection for shapes and the Pose tab, empty nodes of a `.blend`.
