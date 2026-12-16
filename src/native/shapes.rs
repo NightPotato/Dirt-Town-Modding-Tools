@@ -16,10 +16,25 @@ pub const MODES: [&str; 3] = ["Move", "Size", "Rotate"];
 
 /// The index that stands for a cutting body's cut face among its shapes (the face edits like a box: width, height and thickness are twice its half extents).
 pub const CUT: usize = 1_000_000;
+/// The index that stands for a body's container load box (half_width, floor_y, top_y, front_z, rear_z).
+pub const LOAD: usize = 1_000_001;
+
+pub fn has_load(item: &Value, b: usize) -> bool { container_of(item, b).is_some() }
+
+fn container_of<'a>(item: &'a Value, b: usize) -> Option<usize> {
+    let name = item["body"][b]["name"].as_str()?;
+    item["container"].as_array()?.iter().position(|c| c["body"] == name && c["box"].is_object())
+}
 
 /// A body's shape `si` as the editor handles it: the shape itself, or for `CUT` the cut face as a box.
 pub fn value_of(item: &Value, b: usize, si: usize) -> Option<Value> {
     let body = &item["body"][b];
+    if si == LOAD {
+        let c = &item["container"][container_of(item, b)?]["box"];
+        let g = |k: &str| c[k].as_f64();
+        let (hw, fy, ty, fz, rz) = (g("half_width")?, g("floor_y")?, g("top_y")?, g("front_z")?, g("rear_z")?);
+        return Some(json!({"box": [hw, (ty - fy) / 2.0, (fz - rz) / 2.0], "at": [0.0, (fy + ty) / 2.0, (fz + rz) / 2.0]}));
+    }
     if si != CUT { return body["shape"].get(si).cloned(); }
     let f = body["cut"]["face"].as_object()?;
     let g = |k: &str| f.get(k).and_then(|v| v.as_f64());
@@ -28,6 +43,12 @@ pub fn value_of(item: &Value, b: usize, si: usize) -> Option<Value> {
 
 /// Put an edited shape back (`CUT` writes the face's width, height, thickness and point). False when there is nothing to put it in.
 pub fn store(item: &mut Value, b: usize, si: usize, new: Value) -> bool {
+    if si == LOAD {
+        let (Some(bx), Some(at), Some(ci)) = (v3(&new["box"]), v3(&new["at"]), container_of(item, b)) else { return false };
+        let r = |x: f32| (x as f64 * 1000.0).round() / 1000.0;
+        item["container"][ci]["box"] = json!({"half_width": r(bx[0]), "floor_y": r(at[1] - bx[1]), "top_y": r(at[1] + bx[1]), "front_z": r(at[2] + bx[2]), "rear_z": r(at[2] - bx[2])});
+        return true;
+    }
     if si != CUT { return match item["body"][b]["shape"].get_mut(si) { Some(slot) => { *slot = new; true } None => false }; }
     let (Some(bx), Some(face)) = (v3(&new["box"]), item["body"][b]["cut"]["face"].as_object_mut()) else { return false };
     let r = |x: f32| (x as f64 * 1000.0).round() / 1000.0;
@@ -117,7 +138,8 @@ pub fn shape_at(item: &Value, only: usize, cam: &Camera, rect: Rect, p: Pos2, re
         if only != usize::MAX && bi != only { continue; }
         // the cut face counts as one more shape of the body
         let face = value_of(item, bi, CUT);
-        let shapes: Vec<(usize, &Value)> = b["shape"].as_array().into_iter().flatten().enumerate().chain(face.as_ref().map(|f| (CUT, f))).collect();
+        let load = value_of(item, bi, LOAD);
+        let shapes: Vec<(usize, &Value)> = b["shape"].as_array().into_iter().flatten().enumerate().chain(face.as_ref().map(|f| (CUT, f))).chain(load.as_ref().map(|f| (LOAD, f))).collect();
         for (si, sh) in shapes {
             let Some((at, h, rot)) = geom(sh) else { continue };
             let corner = |i: usize| { let o = [if i & 1 == 0 { -h[0] } else { h[0] }, if i & 2 == 0 { -h[1] } else { h[1] }, if i & 4 == 0 { -h[2] } else { h[2] }]; add(at, rot_xyz(o, rot)) };
@@ -327,5 +349,21 @@ mod cut_face_tests {
         let mut cam = Camera::new(); cam.frame([[-2.0, 0.0, -2.0], [2.0, 2.0, 3.0]], 1.6);
         let corner = cam.project([1.0, 1.0, 1.05], rect).unwrap();
         assert_eq!(shape_at(&it, 0, &cam, rect, corner, 5.0), Some((0, CUT)));
+    }
+}
+
+#[cfg(test)]
+mod load_box_tests {
+    use super::*;
+
+    #[test]
+    fn a_containers_load_box_edits_as_a_box_on_its_body() {
+        let mut it = json!({"body": [{"name": "bed"}], "container": [{"name": "load", "body": "bed", "box": {"half_width": 1.0, "floor_y": 1.0, "top_y": 2.0, "front_z": 2.0, "rear_z": -2.0}}]});
+        assert!(has_load(&it, 0));
+        let v = value_of(&it, 0, LOAD).unwrap();
+        assert_eq!((v["box"].clone(), v["at"].clone()), (json!([1.0, 0.5, 2.0]), json!([0.0, 1.5, 0.0])));
+        assert!(store(&mut it, 0, LOAD, json!({"box": [1.2, 0.5, 2.0], "at": [0.0, 1.8, 0.5]})));
+        assert_eq!(it["container"][0]["box"], json!({"half_width": 1.2, "floor_y": 1.3, "top_y": 2.3, "front_z": 2.5, "rear_z": -1.5}));
+        assert!(!has_load(&json!({"body": [{"name": "x"}]}), 0));
     }
 }

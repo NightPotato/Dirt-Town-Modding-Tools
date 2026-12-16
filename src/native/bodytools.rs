@@ -105,7 +105,7 @@ impl App {
             // the selected shape
             if let Some((b, si)) = self.shape_sel.filter(|(b, _)| *b == idx) {
                 ui.add_space(4.0);
-                ui.label(RichText::new(if si == super::shapes::CUT { format!("Cut face of {}", bname) } else { format!("Shape {} of {}", si + 1, bname) }).size(11.5).color(DIM));
+                ui.label(RichText::new(if si == super::shapes::CUT { format!("Cut face of {}", bname) } else if si == super::shapes::LOAD { format!("Load box of {}", bname) } else { format!("Shape {} of {}", si + 1, bname) }).size(11.5).color(DIM));
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Duplicate").clicked() {
                         let n_shapes = p2["item"]["body"][b]["shape"].as_array().map_or(0, |a| a.len());
@@ -117,7 +117,7 @@ impl App {
                         }
                     }
                     if ui.button("Remove").clicked() {
-                        if si == super::shapes::CUT { say = Some(("The cut face is the body's cut key: remove that to take it away.".into(), true)); } else {
+                        if si >= super::shapes::CUT { say = Some(("The cut face is the body's cut key: remove that to take it away.".into(), true)); } else {
                         let n_shapes = p2["item"]["body"][b]["shape"].as_array().map_or(0, |a| a.len());
                         if n_shapes <= 1 { say = Some(("A body needs at least one shape.".into(), true)); }
                         else { p2["item"]["body"][b]["shape"].as_array_mut().unwrap().remove(si); self.shape_sel = None; changed = true; }

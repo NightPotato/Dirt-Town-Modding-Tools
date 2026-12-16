@@ -349,7 +349,7 @@ impl App {
     /// W / E / R pick the shape tool and Delete removes the selected shape (only while a shape is selected). True when the key was used.
     fn shape_key(&mut self, k: egui::Key) -> bool {
         let Some((b, si)) = self.shape_sel else { return false };
-        if si == shapes::CUT && matches!(k, egui::Key::Delete | egui::Key::Backspace) { self.say("The cut face belongs to the body: remove its cut key to take it away.", true); return true; }
+        if si >= shapes::CUT && matches!(k, egui::Key::Delete | egui::Key::Backspace) { self.say("The cut face and the load box belong to the body: remove the cut key or the container to take them away.", true); return true; }
         match k {
             egui::Key::W => { self.shape_mode = 0; true }
             egui::Key::E => { self.shape_mode = 1; true }
@@ -367,7 +367,7 @@ impl App {
     /// Ctrl+D copies the selected shape (moved 0.2 m along x), as the Duplicate button does.
     fn shape_key_dup(&mut self) -> bool {
         let Some((b, si)) = self.shape_sel else { return false };
-        if si == shapes::CUT { return true; }
+        if si >= shapes::CUT { return true; }
         let mut p = self.project().clone();
         let n = p["item"]["body"][b]["shape"].as_array().map_or(0, |a| a.len());
         if n >= 32 { self.say("A body holds at most 32 shapes.", true); return true; }
