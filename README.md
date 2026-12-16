@@ -71,7 +71,7 @@ A release is only installed from inside the program when it carries the right do
 - The file names are fixed: `dt-studio-linux-x86_64`, `dt-studio-linux-x86_64.AppImage`, `dt-studio-windows-x86_64.exe` (the desktop programs), `dt-studio-cli-windows-x86_64.exe`, `dt-studio-cli-linux-x86_64` (window-less) and `SHA256SUMS`.
 - A download is installed only after it matches its checksum (an uploaded file's own digest, a `<name>.sha256` file or `SHA256SUMS`).
 
-Without a matching download or a checksum the release is still announced, with a link to its page, but it is not installed for you. `tests/update.sh` runs the whole flow against a local stand-in for GitHub.
+Without a matching download or a checksum the release is still announced, with a link to its page, but it is not installed for you. A Rust test (`update::flow_tests`) runs the whole flow against a local stand-in for GitHub.
 
 ## Files
 

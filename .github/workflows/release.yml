@@ -1,4 +1,5 @@
 # Builds and publishes a release, but only when a commit is merged into main with [ci-build] in its message. Every other push and pull request builds nothing.
+# It runs on YOUR machine (a self-hosted runner: see docs/ci-runner.md), so GitHub's build minutes are not used.
 # The version is Cargo.toml's; the release is tagged vX.Y.Z (a later [ci-build] with the same version replaces that release's files).
 # The names of the files are the ones the in-program updater looks for (src/update.rs); SHA256SUMS lets it verify a download.
 name: release
@@ -12,22 +13,37 @@ env:
 jobs:
   linux:
     if: contains(github.event.head_commit.message, '[ci-build]')
-    runs-on: ubuntu-22.04
+    runs-on: [self-hosted, linux, x64]
+    # the Linux program is built inside Ubuntu 22.04 so that it links against an old, common glibc and runs on most distributions
+    container:
+      image: ubuntu:22.04
+      volumes:
+        - dt-ci-cargo:/root/.cargo
+        - dt-ci-rustup:/root/.rustup
+    env:
+      CARGO_TARGET_DIR: /root/.cargo/target-linux
+      DEBIAN_FRONTEND: noninteractive
     steps:
+      - name: tools and the window's libraries
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git build-essential pkg-config file fuse libfuse2 \
+            libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libxcb1-dev libgl1-mesa-dev libegl1-mesa-dev libudev-dev
+      - name: Rust
+        run: |
+          export PATH="/root/.cargo/bin:$PATH"
+          command -v cargo >/dev/null || curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "/root/.cargo/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: system libraries for the window
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libxcb1-dev libgl1-mesa-dev libegl1-mesa-dev libudev-dev
       - name: tests
         run: cargo test --release
       - name: build the desktop program and the command-line one
         run: |
           cargo build --release
           mkdir -p out
-          cp target/release/dt-studio out/dt-studio-linux-x86_64
+          cp "$CARGO_TARGET_DIR/release/dt-studio" out/dt-studio-linux-x86_64
           cargo build --release --no-default-features
-          cp target/release/dt-studio out/dt-studio-cli-linux-x86_64
+          cp "$CARGO_TARGET_DIR/release/dt-studio" out/dt-studio-cli-linux-x86_64
           strip out/dt-studio-linux-x86_64 out/dt-studio-cli-linux-x86_64
       - name: AppImage
         run: |
@@ -38,26 +54,22 @@ jobs:
         with: { name: linux, path: out/* }
   windows:
     if: contains(github.event.head_commit.message, '[ci-build]')
-    runs-on: windows-latest
+    # a cross-build with Nix on the same machine (no Windows machine needed); the tests run in the linux job
+    runs-on: [self-hosted, linux, x64]
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: tests
-        run: cargo test --release
       - name: build the desktop program and the command-line one
-        shell: bash
         run: |
-          cargo build --release
           mkdir -p out
-          cp target/release/dt-studio.exe out/dt-studio-windows-x86_64.exe
-          cargo build --release --no-default-features
-          cp target/release/dt-studio.exe out/dt-studio-cli-windows-x86_64.exe
+          W=$(nix build .#windows-native --no-link --print-out-paths | tail -1)
+          C=$(nix build .#windows-cli --no-link --print-out-paths | tail -1)
+          cp "$W/bin/dt-studio.exe" out/dt-studio-windows-x86_64.exe
+          cp "$C/bin/dt-studio.exe" out/dt-studio-cli-windows-x86_64.exe
       - uses: actions/upload-artifact@v4
         with: { name: windows, path: out/* }
   publish:
     needs: [linux, windows]
-    runs-on: ubuntu-22.04
+    runs-on: [self-hosted, linux, x64]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -73,6 +85,7 @@ jobs:
           sha256sum dt-studio-* > SHA256SUMS
           cat SHA256SUMS
           cd ..
+          gh() { nix shell nixpkgs#gh --command gh "$@"; }
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" out/* --clobber
           else
