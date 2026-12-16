@@ -503,3 +503,44 @@ impl App {
 
 fn dialogs_mode_vehicle(b: String) -> super::dialogs::OpenMode { super::dialogs::OpenMode::Vehicle(b) }
 fn dialogs_mode_mod(b: String) -> super::dialogs::OpenMode { super::dialogs::OpenMode::Mod(b) }
+
+// ---- the export options ----
+
+impl App {
+    /// How the mesh is packed and the optional extras (kept in the project's `export`): the packer, the walk surface, the far copy, the GLB.
+    pub(super) fn export_options(&mut self, ui: &mut egui::Ui) {
+        let proj = self.project().clone();
+        if proj["item"].is_null() { return; }
+        let mut p2 = proj.clone();
+        let ex = &proj["export"];
+        let (tools, uv) = (self.state["official"]["tools"].as_str().map(String::from), self.state["official"]["uv"].as_str().map(String::from));
+        let blend = proj["source"]["kind"] == "blend";
+        let packer = ex["packer"].as_str().map(String::from).unwrap_or_else(|| if ex["official"] == false { "builtin".into() } else { "auto".into() });
+        let using_official = packer == "official" || (packer == "auto" && tools.is_some());
+        let mut changed = false;
+        if !p2["export"].is_object() { p2["export"] = json!({}); }
+        if blend {
+            ui.label(RichText::new("Mesh packer").size(11.5).color(DIM));
+            let names = [("auto", if tools.is_some() { "Automatic (the developers' tools are here, so they are used)" } else { "Automatic (built-in writer)" }), ("builtin", "Built-in writer"), ("official", "Developers' tools (mod_build.py)")];
+            egui::ComboBox::from_id_salt("packer").selected_text(names.iter().find(|(k, _)| *k == packer).map_or("", |(_, l)| *l)).width(250.0).show_ui(ui, |ui| {
+                for (k, l) in names { if k == "official" && tools.is_none() { continue; } if ui.selectable_label(packer == k, l).clicked() { p2["export"]["packer"] = json!(k); p2["export"].as_object_mut().map(|o| o.remove("official")); changed = true; } }
+            });
+            ui.label(RichText::new(if using_official { format!("Using the developers' packer ({}): the model goes out as a GLB and their tool makes the .mesh, with the checks the game makes.", tools.clone().unwrap_or_default()) } else { "Using this program's own writer: it makes the .mesh itself and checks it against the game's limits.".to_string() }).size(10.5).color(DIM));
+            ui.add_space(4.0);
+        }
+        let mut tick = |ui: &mut egui::Ui, key: &str, label: &str, help: &str, p2: &mut Value, changed: &mut bool| {
+            let mut v = ex[key].as_bool().unwrap_or(false);
+            if ui.checkbox(&mut v, label).changed() { p2["export"][key] = json!(v); *changed = true; }
+            ui.label(RichText::new(help).size(10.5).color(DIM));
+        };
+        if tools.is_some() && uv.is_some() {
+            tick(ui, "walk", "Make the walk surface (mod_walk.py)", "Lets a player on foot stand on the machine.", &mut p2, &mut changed);
+            tick(ui, "coarse", "Make the far copy (mod_coarse.py)", "A cheaper model for distance. Made again whenever the mesh changes.", &mut p2, &mut changed);
+        } else {
+            ui.label(RichText::new("Optional extras, not available here: the walk surface and the far copy come from the developers' tools (and `uv`). The mod loads without them.").size(10.5).color(DIM));
+        }
+        if blend && using_official { tick(ui, "keep_glb", "Keep the GLB beside the mesh", "The GLB is the input to the developers' packer.", &mut p2, &mut changed); }
+        ui.add_space(6.0);
+        if changed { self.commit(p2); }
+    }
+}

@@ -452,6 +452,7 @@ impl App {
         else { ui.label(RichText::new(format!("{} problems must be fixed first (see the Checks list).", e)).color(ERR)); }
         if w > 0 { ui.label(RichText::new(format!("{} warnings", w)).color(WARN)); }
         ui.add_space(8.0);
+        self.export_options(ui);
         ui.horizontal(|ui| {
             if ui.add_enabled(self.job.is_none(), egui::Button::new(RichText::new("Export mod…").color(Color32::WHITE)).fill(ACC_D)).clicked() { self.open_dialog(dialogs::Kind::ExportDir); }
             if ui.button("Check again").clicked() { self.refresh(); }

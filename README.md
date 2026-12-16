@@ -35,7 +35,7 @@ Turn a Blender model into a **Dirt Town** machine mod, and edit it visually: bod
 | **Linux** | Download `dt-studio-linux-x86_64.AppImage` from the [releases](https://github.com/NightPotato/Dirt-Town-Modding-Tools/releases), `chmod +x` it and run it (or run the plain `dt-studio-linux-x86_64`). It needs a normal desktop: X11 or Wayland and OpenGL. |
 | **Windows** | Run `dt-studio-windows-x86_64.exe`. Nothing else has to be installed. |
 | **From source** | `cargo run --release` (a Rust toolchain; on Linux also the libraries listed in `.github/workflows/release.yml`, or `nix develop` provides them). |
-| **Command line / browser** | The window-less builds (`dt-studio-cli-*`, or `cargo build --no-default-features`): `dt-studio check`, `dt-studio export`, and `dt-studio --serve`, which serves the old browser editor in `web/` (frozen: it is not developed any more). |
+| **Command line** | The window-less builds (`dt-studio-cli-*`, or `cargo build --no-default-features`): `dt-studio check`, `dt-studio export` and `dt-studio mcp`, for scripts and AI agents. |
 
 ### What you need
 
@@ -46,9 +46,8 @@ Turn a Blender model into a **Dirt Town** machine mod, and edit it visually: bod
 ### Command line
 
 ```
-dt-studio                       open the desktop editor
+dt-studio [file]                open the desktop editor (a .blend, .dtproj, .zip or mod folder)
 dt-studio model.blend           open it with a file
-dt-studio --serve [file]        the old browser editor, frozen (127.0.0.1 only; window-less builds)
 dt-studio check <mod folder>    check a mod (every item in it) against the game's rules; exit code 1 on errors
 dt-studio export p.dtproj out   write the mod folder without the editor
 dt-studio blender               show which Blender will be used
@@ -56,7 +55,7 @@ dt-studio blender               show which Blender will be used
 
 ## Status
 
-**Checked here:** the checker passes the developers' example mods and 34 tests that break an example in one way and expect the matching error; the writer round-trips real items; a `.blend` goes through auto-setup, packing (the built-in writer and, when present, the developers' packer, which give identical meshes for the test model) and the checker (`tests/e2e.sh`); several items in one mod open, switch, save and export together (`tests/multi_item.sh`); the interface runs every tab, menu and window without a script error.
+**Checked here:** the checker passes the developers' example mods and 34 tests that break an example in one way and expect the matching error; the writer round-trips real items; a `.blend` goes through auto-setup, packing (the built-in writer and, when present, the developers' packer, which give identical meshes for the test model) and the checker, run by hand with a real Blender (there is no scripted end-to-end test of that yet); the window's tests draw every table of the schema without a window and check the editing logic (outliner, pose, shapes, audio, controls); the update flow is tested against a local stand-in for GitHub.
 
 **Not checked:** nothing has been run in Dirt Town itself (the game cannot be started from the development machine), and the Windows build has been cross-compiled but not run on Windows. Treat the first export of any machine as a first draft.
 
@@ -83,19 +82,17 @@ Without a matching download or a checksum the release is still announced, with a
 ## Build from source
 
 ```
-cargo build --release              # a Rust toolchain; the UI and the Blender scripts are embedded
+cargo build --release              # a Rust toolchain; the Blender scripts are embedded
 nix develop                        # a shell with cargo, the window libraries, Blender, uv and the compilers
 nix build .#windows-native         # the Windows desktop program (cross-built)
 nix build .#windows-cli .#linux-static-cli
-cargo test --release               # the checker and writer tests
-tests/e2e.sh model.blend out/      # .blend -> export -> check through the real HTTP API (needs jq)
-tests/multi_item.sh                # multi-item mods through the HTTP API
-tests/update.sh                    # the updater against a mock release server
+cargo test --release               # the checker, writer, updater (against a local stand-in for GitHub, needs curl) and window tests
+scripts/shots.sh <examples_f2 folder>   # remakes docs/images from the developers' examples (a virtual display)
 scripts/release.sh                # a local Windows + static Linux CLI build with checksums (the CI does the real release)
 node scripts/audit_clean.js <reference.md> <paths>   # no copied sentences from the reference, no paths from the author's machine, in files and in built programs
 ```
 
-Layout: `src/` (`native/` is the window, the rest is the API, the checker, the TOML writer, the `.mesh` reader, project logic, auto-setup), `blender/` (the scripts run inside headless Blender: scan, export, pack), `web/` (the old browser interface, frozen), `schema.json` (every table, key and range of the format), `docs/` (the guide).
+Layout: `src/` (`native/` is the window, the rest is the API, the checker, the TOML writer, the `.mesh` reader, project logic, auto-setup), `blender/` (the scripts run inside headless Blender: scan, export, pack), `schema.json` (every table, key and range of the format), `docs/` (the guide).
 
 ## Branches
 

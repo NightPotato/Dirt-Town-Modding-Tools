@@ -40,28 +40,29 @@ Your model should already be built as parts you can name (a hull, an arm, a buck
 
 ## 2. Start the program and set it up
 
-**Linux (with nix):** from the project folder run `./dt-studio.sh` (add a file to open it straight away: `./dt-studio.sh my_machine.blend`).
-**Windows:** run `dt-studio-windows-x86_64.exe`.
+**Linux:** download `dt-studio-linux-x86_64.AppImage` (or the plain `dt-studio-linux-x86_64`) from the releases page, `chmod +x` it and run it. Add a file to open it straight away: `./dt-studio-linux-x86_64.AppImage my_machine.blend`. From source: `cargo run --release -- my_machine.blend`.
+**Windows:** run `dt-studio-windows-x86_64.exe`. Nothing else has to be installed.
 
 The first time, open **Settings** (the gear at the top right) and check:
 
 * **Blender**: left empty it is found on its own; if the program says it cannot find Blender, enter the path to the `blender` program.
 * **Developers' tools** (optional): the folder that holds `mod_build.py`. The Export tab tells you what it found.
+* **Updates**: the program asks GitHub for a newer version a moment after it starts; the same setting turns that off. **File → Check for updates…** asks on demand.
 
-![The start screen: new vehicle, open a built mod, open a project, recent list](images/01-start.png)
+![The start screen: open a file, and the list of what you opened lately](images/01-start.png)
 
-The start screen is the project library: **New vehicle** (from a Blender file), **Open a built mod** (a `.zip` or a mod folder), **Open a project** (a `.dtproj` you saved), and a **Recent** list you can pin.
+The start screen has **Open…** (a `.blend`, a `.dtproj` project, a `.zip` or a mod folder) and a **Recent** list. The **File** menu also has **Project library…** (the same list in a window), **New vehicle from .blend…** and **Open a built mod…**, which ask which game build the vehicle is for first. You can drop a `.blend`, `.dtproj`, `.zip` or mod folder onto the window to open it; a second project opens beside the first, as another tab above the viewport.
 
 ## 3. Open your Blender file
 
-**New vehicle** (start screen, or File → New vehicle from .blend…) first asks which **game build** the vehicle is for, then which Blender file:
+**File → New vehicle from .blend…** first asks which **game build** the vehicle is for, then which Blender file:
 
 * **staging2**: the newest build. Everything the developers' latest README describes, the excavator drop included: `[[plane]]`, the S70 `[coupler]` and its `[s_pins]` tools, `[[hose]]`s, hinges that `turns`, the pump's shared `power`.
 * **stable**: the public build. It lacks what only the newest README added, so the editor refuses those keys and tables and does not offer them.
 
 ### A mod written for format 1, or a mod loader's package
 
-**Open a built mod** (File menu, or the start screen) asks which game build the mod is for, then the mod: a `.zip`, a folder, or a **mod loader's package**. A loader's package keeps its own `mod.toml` (name, version, loader) on top and the real mod in a folder below it (`official/<id>/`); the program finds the real one by itself, whether you pick the zip, the outer folder or the inner one, so its model, scripts and sounds come with it.
+**Open a built mod** (File menu) asks which game build the mod is for, then the mod: a `.zip`, a folder, or a **mod loader's package**. A loader's package keeps its own `mod.toml` (name, version, loader) on top and the real mod in a folder below it (`official/<id>/`); the program finds the real one by itself, whether you pick the zip, the outer folder or the inner one, so its model, scripts and sounds come with it.
 
 A mod written for format 1 is opened like that too. The program **converts it to format 2 as it reads it** and shows a report, which stays available under **Mod Info → Conversion report…**. Nothing is saved or exported until you do it. The report has four parts:
 
@@ -72,7 +73,7 @@ A mod written for format 1 is opened like that too. The program **converts it to
 
 The dialog also says whether the checker finds problems with the result. Of the developers' seven format 1 examples, the skid pallet, skid steer, tip and flat trailers, backhoe and snow blower convert into mods the format 2 checker accepts and that export. Passing the checker is not the same as keeping what the machine was: a trailer's *mounts* cannot be converted (format 2 has none), so what is left is a machine that no longer attaches to anything, and the report says so. The helicopter does not pass and needs rebuilding by hand (a seat with no tracks or wheels is not a format 2 machine). A conversion is a starting point: whether the machine *behaves* as it did is only known in the game.
 
-You can change your mind about the game build any time under **Mod Info → Game build**; every item of the mod follows. The choice is saved with the project and shows beside the name at the top ("Flatbed truck · stable"). `dt-studio check <mod> --branch stable` checks a mod for the public build.
+You can change your mind about the game build any time under **Mod Info → Game build**; every item of the mod follows. `dt-studio check <mod> --branch stable` checks a mod for the public build.
 
 **To follow along without a Blender file**, use **Open a built mod** and pick one of the developers' examples (for example `examples/flatbed_truck`): its model, rig, scripts and sounds come with it, and every form in this guide is filled in.
 
@@ -88,18 +89,18 @@ If the machine is the wrong kind (it built tracks for a wheeled truck), pick ano
 
 | Area | What it is |
 |---|---|
-| **Outliner** (left) | The bodies, with the joints, collision boxes and model parts that belong to each, then the machine's other units (controls, rams, engine ...). Click to select; right-click for actions; drag parts onto a body. The **Bodies** and **Units** headings fold away and unfold exactly as they were. |
-| **Checks / Pose / Stats** (bottom left) | The findings of the checker; one slider per joint; and one statistic per line against the game's limits (mesh size, parts, shapes, mass, sounds). |
-| **Viewport** (centre) | Orbit with the left mouse button, pan with the right (or Shift + left), zoom with the wheel. **F** frames the selection. At the top right: the camera (**Front, Back, Side, Top, Frame**), **Rest pose**, and the **View ▾** menu, which holds every switch (colours, boxes, joints & rams, cutting edge, fill, tow points, hitch, suspension, rigging, snapping, grid). At the bottom left: the **Move / Scale / Rotate** palette for whatever is selected. |
-| **Bottom panel** | Tabs: **Signals** (the graph), **Audio**, **Paint**, **Joints & rams**, **Drive**, **Controls**, **Extras**. Collapse it with the arrow in its header. |
+| **Outliner** (left) | **Bodies**, each with its joints, collision boxes and the model parts that ride it; **Left out of the model** (a `.blend`'s objects that are not in the machine); then **Units** (controls, rams, engine ...). Click to select; **Ctrl+click** adds; right-click for actions; drag parts onto a body. The **Bodies** and **Units** headings fold away. The filter box narrows the parts. |
+| **Checks / Pose / Stats** (bottom left) | The findings of the checker (click one to jump to it); one slider per joint axis and per strut axle; and one statistic per line against the game's limits (mesh size, parts, shapes, sounds). |
+| **Viewport** (centre) | Orbit with the left mouse button, pan with the right (or middle), zoom with the wheel. **F** frames everything. **Shift + drag** draws a selection rectangle (with Ctrl it adds). The bar at the top right has the camera (**Front, Back, Side, Top, Frame**) and a **View** menu with what the view shows. |
+| **Bottom panel** | Tabs: **Signals** (the graph), **Audio**, **Paint**, **Joints**, **Drive**, **Controls**, **Extras**. Collapse it with the arrow at its right. |
 | **Properties / Mod Info / Export** (right) | **Properties** edits whatever you selected. **Mod Info** holds the mod's details, its items and the model's source. **Export** is the checker and the exporter. |
-| **File / View / Tools** | File: library, open, save, export. View: hide any panel or reset the layout. Tools: the **Controls** window and the **Scripts** window. |
+| **File / Edit / View / Tools** | File: open, library, new vehicle, save, export, settings, updates. Edit: undo and redo. View: show or hide the Outliner, Properties and Bottom panel, **Reset layout**, and the view switches below. Tools: the **Scripts**, **Controls** and **Driver rigging** windows. |
 
-![The View menu open over the crawler dozer, with the cut face selected and the Move, Scale and Rotate palette at the bottom left](images/17-view-menu.png)
+![The View menu open over the crawler dozer](images/17-view-menu.png)
 
-Drag the thin bars between panels to resize them; double-click a bar to reset it. The layout is remembered.
+The **View** switches decide what is drawn over the model: **collision shapes**, **joints**, **joint travel and rams**, **wheels and tracks**, **seat eye and hitch** (also the marks, the empty nodes of the model, as purple dots), **tow points**, the **grid**, and the model's **colours**: *Painted* (what the mod will have), *Original* (the Blender colours) or *By body* (each part in the colour of the body it rides). A `.blend`'s left-out objects are hidden unless you switch them on.
 
-The coloured letters at the top of the viewport (`x left`, `y up`, `z front`) are the game's axes in the colours Blender uses: **red X, blue up, green front**. Positions you type into a form use the game's own frame, in metres: +x towards the machine's left, +y up, +z to its front.
+Drag the edge of the right or the left panel to resize it. The coloured letters at the top of the viewport (`x left`, `y up`, `z front`) are the game's axes in the colours Blender uses: **red X, blue up, green front**. Positions you type into a form use the game's own frame, in metres: +x towards the machine's left, +y up, +z to its front.
 
 ## 5. Check the model is facing the right way
 
@@ -117,56 +118,53 @@ A **body** is a rigid piece the physics moves as one: a hull, an arm, a bucket. 
 
 **Put parts on a body, the quick way**
 
-1. Select parts. Click one in the viewport (Ctrl+click adds), **Ctrl + drag** a box around whole parts (Shift adds), or click names in the Outliner. A bar appears over the viewport showing how many are selected.
-2. Press **Assign to body ▾** and pick the body. Or right-click the selection and choose *Assign to <body>*. Or drag them onto a body in the Outliner.
+1. Select parts. Click one in the viewport (Ctrl+click adds), **Shift + drag** a rectangle round several, or click their names in the Outliner (Ctrl+click adds).
+2. Pick the body: in **Properties** use **Ride a body** and **Bind selected**; or right-click a selected part and choose **Move to <body>**; or drag the parts onto a body in the Outliner.
 
-![Four parts selected, with the selection bar](images/03-select-parts.png)
+![Several parts selected, with their list and what they ride](images/03-select-parts.png)
 
-Other helpers on the selection bar and in the right-click menu: **Hide** (or press **H**; **Shift+H** isolates; **Alt+H** shows all), *Select all "name…"* to pick every part that starts the same way, *Select everything on this body*, and for a `.blend` project **Leave out** (leave an object out of the exported model).
+The Properties panel lists what is selected and which body each part rides. For a `.blend` project it also has **Model part**: **Assign to part** puts the objects in one of the model's parts, **Leave out** takes them out of the exported model. The right-click menu also has *Select all with a similar name*, **Hide** (the **H** key hides the selection, **Shift+H** isolates it, **Alt+H** shows everything) and **New body / New item from these parts…**.
 
-**Make a new body**: press **+** at the top of the Outliner, or right-click in it, or use **New body** on the selection bar. Give it a name, say which body it hangs from, and how it moves (hinge or slider). If parts are selected, the boxes and the pivot are fitted to them: the pivot goes at the end of the parts nearest the parent. A body can also come with a control and a ram in one go (**Signals → + Moving body…**).
+**Make a new body**: right-click **Bodies** (or an empty place in the Outliner), or use **New body from these parts…** in Properties. Give it a name, say which body it hangs from and how it moves (hinge or slider). If parts are selected, a box is fitted to them and the pivot is put at the end of the parts nearest the parent, and the parts move onto the new body. Without a body to hang from it is the root body.
 
-To remove a body, right-click it in the Outliner → **Delete body** (its joint and rams go with it).
+To remove a body, right-click it in the Outliner → **Delete body** (its joints and the rams on them go with it).
+
+Parts that come out of a mod already built are on the bodies the mod's own files name (the rig file decides for the parts it lays out), so you will usually only need this for a `.blend`.
 
 ## 7. Collision shapes
 
-A body collides as a set of boxes, not as your mesh. Select a body in the Outliner to edit it in **Properties**.
+A body collides as a set of boxes, not as your mesh. Click a body in the Outliner to edit it in **Properties**.
 
 ![A body's properties](images/04-body-properties.png)
 
-* **Fit boxes to its parts**: replaces the body's boxes with boxes fitted to the parts that ride it. Choose how many (an arm bent in the middle wants two or three) and which axis the arm bends about (x for a side view).
-* **Move / Scale / Rotate** (the palette at the viewport's bottom left, or **W / E / R**) give you handles on the selected box: arrows to move it, a cube on each face to resize it (the opposite face stays put), a ring per axis to turn it. A tool is dimmed when the selection cannot do it: a joint can be moved and rotated (a ring turns its axis; Shift snaps to 15°), the cut face of a blade or bucket can be moved and scaled (its width, height and thickness), any other point can be moved.
-* Click a box in the viewport or in the Outliner's list under the body. **Ctrl+D** duplicates it and **Delete** removes it.
+* **Fit boxes** (under *Shape tools* at the bottom of the body's form) replaces the body's boxes with boxes fitted to the parts that ride it. Choose how many (an arm bent in the middle wants two or three) and which axis the arm bends about (x for a side view).
+* Click a box's row in the Outliner, or its edge in the viewport (with the body selected), and the toolbar **Move / Size / Rotate** appears: arrows to move it, a handle on each face to resize it (the opposite face stays put), a ring per axis to turn it. **Shift** snaps. In Properties, **Duplicate** and **Remove** act on it, and **Shape ← selected parts** sets it to the box round the selected parts.
+* The fields of every box (size, position, turn, and the other shape kinds the game has) are in the body's form above the tools.
 * Overlapping boxes are allowed (up to 32 on a body) but they count twice towards the body's mass and centre of mass. Set `center_of_mass` and `inertia` yourself if that matters.
 
 ## 8. Joints, rams and trying them out
 
-Select a joint in the Outliner (under its child body) or click its point in the viewport.
+Select a joint in the Outliner (under its child body), in the signal graph, or by clicking its point in the viewport.
 
 ![A joint's properties](images/05-joint-properties.png)
 
-* **Pick the pivot on the model** then click the model where the pin is; **Pivot ← selection** puts it in the middle of the selected parts. You can also drag the arrows.
-* **axis**: the X / Y / Z buttons set the direction the joint turns about (or slides along); *flip* turns it the other way.
-* **Try it** moves the joint in the viewport so you can see the arc. The **Pose** tab (bottom left) has a slider for every joint and a suspension slider for each strut axle (with **full bump**, **mid-travel** and **full droop** buttons) that moves the wheels and their colliders through the strut's travel; **Rest pose** puts everything back. Bodies, their parts, their boxes and tow points all swing.
-![The wheel loader posed: the front half steered 30 degrees and the arm raised, with its colliders, rams and linkage following](images/12-pose.png)
+* **Pick the pivot on the model**: the target button beside the *At* field, then click the model where the pin is. **Pivot ← selected parts** puts it in the middle of the selected parts. You can also drag the arrows (select the joint, then drag one).
+* **Axis**: the X / −X / Y / −Y / Z / −Z buttons set the direction the joint turns about (or slides along); *flip* turns it the other way. The selected joint also shows a handle at the tip of its axis and one at each end of its travel: drag them.
+* Set `min_deg` / `max_deg` (a hinge's stops) in the form, or drag the two end handles. Zero is the pose your model is in.
+* **Try it**: the **Pose** tab (bottom left) has a slider for every joint axis and for each strut axle's suspension (with **Full bump**, **Mid-travel** and **Full droop** buttons); **Rest pose** puts everything back. Bodies, their parts, their boxes, the rams, rocker links and driveshafts of the rig file and the tow points all follow. Double-click a slider to zero it.
 
-* **Viewport modes** (the **View ▾** menu at the top right): **boxes** (shapes, wheels, tracks, the seat eye), **joints & rams** (pivots, axes, stops and the rig cylinders' pins), **cutting edge** (a cutting body's edge line and its cut face, a bucket's lip), **fill** (a container's room, heap and load point; a bucket's load box, lip and spill-guard points), **tow points**, **hitch**, **suspension** and **rigging** each switch on and off by themselves. Every point they draw can be clicked and moved with the arrows; points win the click over the boxes around them.
-* **Rigging** (View menu) is a preview of where everything is rigged: a labelled mark for each lamp (with an arrow for the way it shines), the exhaust mouth, wipers, seat eyes, key fobs, a bracket's shaft, an attachment's hook ears and the rig's cylinder pins, carried with the pose. Switch the boxes off to see only these.
-![The rigging preview on the wheel loader: labelled marks for lamps, exhaust, wipers, seat and the rig's pins](images/13-rigging.png)
+![The wheel loader posed: the front half steered and the arm raised, with its colliders, rams and linkage following](images/12-pose.png)
 
-* Set `min_deg` / `max_deg` (a hinge's stops) in the form above. Zero is the pose your model is in.
-* **Suspension** (the switch in the View menu; it also shows for an axle you select): for each **strut** axle, where the strut is fixed (the axle's `y`), the strut down to its longest, and ghost wheels at both ends of its travel (`suspension_min` to `suspension_max`); for each **tyre-mounted** axle, the tyre and the rim circle inside it, which is how far the tyre can give; for each **bogie**, the pivot between its two axles, the beam at rest and at either stop (`pitch_max_deg`). A few lines at the top of the viewport say the figures. It is drawn from the README's rule that a strut axle's `y` is where the strut is fixed to the body and the wheel hangs below it; where in that range the wheel rests is the game's spring, so the view shows the range, not the rest height.
-* The **ram** that drives this joint is under it: its `rate_deg` is the joint's speed at a full lever, `relief` is the hydraulic pressure limit.
-
-The **Joints & rams** tab at the bottom lists every ram with the time it takes to travel its whole stroke.
+* The **ram** that drives a joint is its own row: its `rate_deg` is the joint's speed at a full lever, `relief` is the hydraulic pressure limit. Each ram is drawn between its two pins with its barrel and rod; the **Joints** tab lists them with the time each takes to travel its whole stroke.
+* The **View** menu's switches show or hide the drawings; the model's marks (the empty nodes named like `<part>_grip`) are the purple dots, drawn with *Seat eye and hitch*. Click one to see its place.
 
 ## 9. Drive, controls and the signal graph
 
 Everything the machine does is a chain of units that read each other's outputs as **signals** named `unit.output`: a control (`lift.value`) feeds a ram's `ask`; a mix (`travel_mix.left`) feeds the drive; the drive moves the tracks.
 
-Select any unit and look at **Connections** in Properties: what it **reads** and what **feeds** from it. Click a name to jump to that unit; ✕ disconnects an input. A required input that is empty is flagged.
+Click a unit in the graph (or under **Units** in the Outliner) and its fields appear in **Properties**; **Advanced** opens the row in its bottom tab, **Duplicate** and **Delete** do what they say. A required input that is empty is flagged by the checker.
 
-The **Drive** tab opens with *How the drive is wired*: the seat, engine, drive and tracks (or axles) with their connections, so a missing link is easy to spot.
+The **Drive** tab holds the seat, engine, drive, tracks and axles, steering and the towing rows as forms, grouped under headings.
 
 ![The drive tab](images/07-drive.png)
 
@@ -174,48 +172,47 @@ The **Drive** tab opens with *How the drive is wired*: the seat, engine, drive a
 
 ![The articulated hauler's signal graph](images/14-signals.png)
 
-
-* drag a node to move it (it snaps to a grid; the **snap** switch turns that off; **Auto layout** forgets your arrangement);
-* **right-click the background, or press Space** over the graph, to add a unit (control, engine, ram, hitch ...);
+* drag a node to move it; **Fit** shows everything, **Auto layout** forgets your arrangement;
+* **right-click the background** to add a unit (control, engine, ram, hitch ...);
 * **drag from the dot on one node's edge onto another node** to link them; a menu lists the inputs of the target that take it (for example `ask ← lift.value`);
-* right-click a line to disconnect it, or a node to edit or delete it.
+* right-click a line to disconnect it, or a node to select, put it back or delete it (the **Delete** key deletes the selected node).
 
 ### Trucks and other road machines
 
 A machine on wheels has two kinds of drive. The **wheel drive** is the loader's and hauler's: an engine turns the axles through gears it picks itself. The **road drive** (Drive tab → *Road drive* → **+ Add**) is the game truck's: the *first* axle steers (both wheels at one angle, up to `steer_max_deg`), the axles behind it are driven, and the gear is chosen off the speed. A machine has one drive, never two.
 
-* A road drive reads the **axles in the file's order**: the steered one first, then the driven ones. They must be the machine's first axles (body by body, each body's axles in the order they are listed); **+ Add** fills them in for you.
-* Its engine has **no `power` and no governor**: the push is the road drive's own `engine_torque` through the `gear_ratios`. Adding a road drive removes those two keys from the engine, and the check refuses them if you put them back.
+* A road drive reads the **axles in the file's order**: the steered one first, then the driven ones. They must be the machine's first axles (body by body, each body's axles in the order they are listed).
+* Its engine has **no `power` and no governor**: the push is the road drive's own `engine_torque` through the `gear_ratios`. The check refuses those two keys on such an engine.
 * Wire its inputs like any unit: `throttle` from the drive control, `brake`, `park` (the handbrake) and `steer`. It publishes `speed`, `load`, `brake` and `pedal`.
 * A driver on a steering wheel (**Extras → Driver → + Steering wheel rim**) needs a road drive: the wheel turns with its steer and the hands go over it. A shift lever can be given to the right hand.
 
 ![The Extras tab of the wheel loader: its bracket, and the other single-table extras](images/16-extras.png)
 
-Other rows the truck uses, all under **Drive** and **Extras**: **Passenger seats** (up to 32, one by the window with `sill`), a **Winch** (a drum on the first body, worked by a control's value), a **Deck** that carries a loose dirt bike, **Tow rings** on recovery points that name a ring part, and up to eight things hanging in the cab (a key fob, shoulder belts). The seat also takes the chase-camera keys (`chase_set`, `chase_speed_full` ...). The ranges and rules are the developers'; every one is checked, so the **Checks** list tells you what a row still needs.
+Other rows the truck uses, all under **Drive** and **Extras**: **Passenger seats** (up to 32, one by the window with `sill`), a **Winch** (a drum on the first body, worked by a control's value), a **Deck** that carries a loose dirt bike, **Tow rings** on recovery points that name a ring part, and up to eight things hanging in the cab (a key fob, shoulder belts). The seat also takes the chase-camera keys (`chase_set`, `chase_speed_full` ...). The ranges and rules are the developers'; every one is checked, so the **Checks** list says what to change.
 
 ### Controls: what the player presses
 
-**Tools → Controls…** opens the Controls window: one row per control with its keyboard & mouse, gamepad and joystick/wheel bindings.
+**Tools → Controls…** opens the Controls window: one row per control with its keyboard & mouse, gamepad and joystick/wheel bindings. The table follows the window's size.
 
 ![The Controls window](images/08-controls-window.png)
 
-*Click a binding and press what should drive it.* You are prompted step by step:
+*Click a binding and give the input.* You are prompted step by step:
 
 * a **lever** (axis) asks for the key for its positive end, then its negative end, and writes `"plus / minus"` (for example `PageUp / PageDown`); on a gamepad push a stick or trigger toward the positive end and it writes `RS y` or `-RS y` (a `-` turns the direction round);
 * a **hold**, **press** or **toggle** takes one input;
-* on the keyboard you can hold Shift, Ctrl or Alt first for a combination (`Left Shift + W`); click the dashed box to bind a mouse button;
-* for a joystick or wheel, pick the device (left, right, wheel, pedals ...) in the prompt, then move the axis or press the button;
-* you can also type a binding instead.
+* press a key, or click the box in the prompt with a mouse button; a lone Shift, Ctrl or Alt cannot be caught, so use the **Left Shift** button or type it (`Left Shift + W`);
+* gamepads, joysticks and wheels are read from the device itself: move the axis or press the button. For a joystick or wheel pick the device (left, right, wheel, pedals ...) first. Or pick the input from the list in the prompt, or type it.
 
-With **keep prompting for the next input** on, it moves on to the next empty binding by itself; **Esc** or **Cancel** stops. Press a button on a gamepad once so the browser notices it. Rows can be reordered (the order is the control channel order, 32 at most), renamed and given new ends. Binding texts follow the game's README, and a text the game cannot read leaves that device unbound.
+With **keep prompting for the next input** on, it moves on to the next empty binding by itself; **Esc** or **Cancel** stops. Rows can be reordered (the order is the control channel order, 32 at most), renamed and given new ends. Binding texts follow the game's README, and a text the game cannot read leaves that device unbound.
 
 ### Rigging the driver
 
 **Tools → Driver rigging…** sets up the figure the game draws in the seat. It needs a model and a seat. A hand or foot is sent to a **mark**: an empty node of the model named `<part>_<mark>` (the steering wheel's `cab_wheel_grip_l`, a pedal's `cab_pedal_brake_pad`). The window has:
 
-* **Detect from the model** (or *Create the driver from the model* when there is none): finds the usual marks by their names, the wheel's `grip_l` / `grip_r` (or its `knob`), levers and sticks with a `grip` or `knob`, pedals with a `pad`, a shifter, and picks the clip from the drive the machine has. Run on the developers' three examples (dozer, hauler, truck) it rebuilds their hand-written drivers exactly, apart from the rim's figures, which are tuned by hand.
-* **The figure**: seat, clip, and the part it sits on. **Hands**: a part and a mark each, *spinner* and *ball*, and the right hand's **shift lever**. **Feet**: resting on the floor, or a pedal and a mark, with an optional crossing to a second pedal. **Steering wheel rim**: both hands on the rim, with the main figures (**All the rim's figures…** opens the rest). **Joint turns**: the figure's own joints (an arm, a thumb), degrees about x, y, z.
-* **What the model has**: every target with a tick or the reason it fails (no such part, or no such mark and the node to add), and each one drawn as a coloured dot in the viewport while the window is open (left hand blue, right hand cyan, feet green and yellow, a crossing orange, the shift lever purple; switch it off in the window).
+* **Create the driver from the model** (or **Detect again**): finds the usual marks by their names, the wheel's `grip_l` / `grip_r` (or its `knob`), levers and sticks with a `grip` or `knob`, pedals with a `pad`, a shifter, and picks the clip from the drive the machine has. Run on the developers' three examples (dozer, hauler, truck) it rebuilds their hand-written drivers, apart from the rim's figures, which are tuned by hand.
+* **What the model has**: every hand and foot target with a tick, or a cross when the model lacks the node, and below it the `driver` row's form (seat, clip, the part it sits on, hands, feet, the rim).
+
+![The Driver rigging window on the flatbed truck](images/13-driver-rigging.png)
 
 The checker makes the same test: a hand or foot whose part or mark the model lacks is an error naming the node to add.
 
@@ -223,8 +220,8 @@ The checker makes the same test: a hand or foot whose part or mark the model lac
 
 The game has no textures. Every material is in a **slot** (paint, trim, rubber, steel ...), and a **paint area** is a colour the player can repaint. Materials in the same area change together.
 
-* Select parts and press **Paint area ▾** on the selection bar: pick an area, or **New area…**. The materials those parts use go in that area (and are made paint-slot materials). A note tells you how many other parts share those materials. *Not paintable* takes them out of the area again.
-* The **Paint** tab lists the areas with their colours and every material with its slot and area. The **Colour under slots** setting decides which materials keep their Blender colour as vertex colour.
+* The **Paint** tab lists the areas with their colours (click a colour to change it: the model recolours at once) and every material with its slot and its area, each a drop-down. **+ Add** makes a new area (a `.blend` project); ✕ removes one and its materials leave it. A material in no area keeps its Blender colour.
+* The **Colour under slots** setting decides which materials keep their Blender colour as vertex colour.
 * A model has at most 32 areas.
 
 ![The Paint tab](images/06-paint.png)
@@ -242,18 +239,11 @@ The game takes **mono, 16-bit PCM WAV, 8 to 96 kHz, 0.05 to 30 s, up to 4 MB a f
 
 ## 12. Scripts
 
-**Tools → Scripts…** opens the script editor: three tabs for the three entry points (**Step**, **Cab**, **Render**). Each tab shows the file, a plain text editor with line numbers, the cursor position and the size against the 64 KB limit, and a hint when the file lacks its function (a step script needs `function step(dt)`, and so on).
+**Tools → Scripts…** opens the script editor: one tab for each of the item's scripts (**step**, **render**, **cab**), and a **+ step / + render / + cab** button to start one from a template. The editor shows line numbers, colours the text as Luau (comments, strings, numbers, keywords, built-ins such as `machine`, and function names), indents the next line when you press Enter (a tab, or spaces if the file uses spaces) and has **Find** (Ctrl+F, Enter for the next match, Shift+Enter for the one before; the match is highlighted).
 
 ![The Scripts window](images/09-scripts-window.png)
 
-The text is coloured as Luau (comments, strings, numbers, keywords, built-ins such as `machine`, and function names), and dragging the window is smooth because it moves as one layer.
-
-The window has two more tabs beside the three scripts:
-
-* **Tune**: the item's tuning figures, the numbers a script reads as `tune.<name>`. Each is a row of *name, value, min, max* (min and max are what a tuning slider would span; the value must lie between them). Under the table, **What the scripts read** lists every `tune.<name>` your scripts use and flags one the item does not declare: the game stops a script at the first read of a figure that is not there. **Add the missing figures** declares them in one click. In the Step, Cab and Render editors a declared figure is coloured and an undeclared one is underlined in red, with an **Add … to Tune** button under the editor.
-* **Data**: every field that holds JSON (a governor, a seat's spring, a driver's hands, a drive's gears, the whole tuning table ...) opened in the same kind of editor, with line numbers and JSON colouring. Pick the field at the top. What you type is applied as soon as it is valid JSON; while it is not, the status says where it stops (line and column) and the item keeps its last good value. **Format** lays it out neatly, **Remove key** drops it, and **+ add a JSON field…** adds one that is not there yet. The same editor opens from the **⤢** button beside any such field in the panels.
-
-*Create the … script* makes the file from a small template. Your edits live in the project and are written into the exported mod; the original file is never changed. **Reload from file** drops your edits; **Remove** stops using the script.
+Your edits live in the project and are written into the exported mod; the original file is never changed. **Revert to the file** drops your edits; **Stop using** takes the script out of the item. The tuning figures a script reads as `tune.<name>` are a table in **Mod Info → Tuning**: each is a row of *name, value, min, max*, and the checker says when a script reads one that is not declared.
 
 ## 13. Mod details and more than one item
 
@@ -262,9 +252,10 @@ The **Mod Info** tab (right) has everything about the mod itself and about the s
 ![Mod Info](images/10-mod-info.png)
 
 * **Mod**: id, name, author, version. Shared by every item in the mod.
-* **Items**: one mod can hold several machines. **+ Add item** adds a blank item, one made **from the selected parts** (the same model with just those parts as one body; also in the Outliner's right-click menu and the selection bar's **New item**), a Blender file, or all the items of another built mod; click an item to edit it (its model is kept in memory so switching is instant); ✕ removes one. Every item needs its own id. Export writes all of them and one `mod.toml` that lists them.
+* **Game build**: stable or staging2, for the whole mod.
+* **Items**: one mod can hold several machines. **+ Add item** adds a blank item, one made **from the selected parts** (the same model with just those parts as one body; also in the Outliner's right-click menu), an **attachment** from the selected parts, a Blender file, or all the items of another built mod; click an item to edit it; ✕ removes one. Every item needs its own id. Export writes all of them and one `mod.toml` that lists them.
 * **This item**: its name (shown at the station), its id (the files are named after it), and its **Model** settings (the mesh file name, the paint colours, the rig, walk and far-copy files).
-* **Model source**: the front axis, scale, shift, *Re-read .blend* and *Auto-setup…* from section 5.
+* **Model source**: the front axis, scale, shift, *Re-read .blend* and *Auto-setup…* from section 5, and the ram pins you moved. Below are the item's **Scripts** and **Tuning** tables.
 
 ## 14. Check and export
 
@@ -272,7 +263,7 @@ Open the **Export** tab (right). The top shows the checker: **all checks pass**,
 
 ![The Export tab](images/11-export.png)
 
-Pick the folder to write the mod into (it defaults to `<name>-DT` beside your `.blend`) and the options:
+Set the options below, then press **Export mod…** and pick the folder to write the mod into (an empty or new one):
 
 | Option | What it does |
 |---|---|
@@ -281,7 +272,7 @@ Pick the folder to write the mod into (it defaults to `<name>-DT` beside your `.
 | **Make the far copy** | Only offered when the developers' tools and `uv` are present. Runs `mod_coarse.py`: a cheaper model for distance. Needs `uv` and a C++ compiler. It is made again whenever the mesh changes, because the game refuses a far copy made from another mesh. |
 | **Keep the GLB** | Leaves the intermediate `.glb` beside the mesh. |
 
-Press **Export mod**. The log lists what was written: `mod.toml`, the item's `.toml`, the `.mesh`, any sounds, scripts and extra files. Check the log for warnings.
+The report lists what was written: `mod.toml`, the item's `.toml`, the `.mesh`, any sounds, scripts and extra files. Check the log for warnings.
 
 You can also check a finished folder from the command line: `dt-studio check <mod folder>`. An AI coding agent can do the same, and look up the schema, through `dt-studio mcp` (see [Using the Mod Suite from AI coding agents](agents-and-mcp.md)).
 
@@ -297,17 +288,16 @@ Copy the exported folder into the game's mods folder and start the game. If the 
 
 | Keys | Does |
 |---|---|
-| `Ctrl+S` / `Ctrl+Shift+S` / `Ctrl+O` | Save / save as / open the library |
-| `F` | Frame the selection (or everything) |
-| `Esc` | Clear the selection |
-| **Ctrl + drag** in the viewport | Box select (Shift adds) |
-| `H` / `Shift+H` / `Alt+H` | Hide the selection / isolate it / show everything |
-| `W` `E` `R` | Move, scale, rotate handles on the selected box, cut face or joint |
-| `Delete` / `Ctrl+D` | Delete / duplicate the selected box |
+| `Ctrl+S` / `Ctrl+Shift+S` / `Ctrl+O` | Save / save as / open |
 | `Ctrl+Z` / `Ctrl+Shift+Z` (or `Ctrl+Y`) | Undo / redo (Edit menu). Inside a text box they undo typing instead. |
-| `Space` over the graph | Add a unit where the mouse is |
-| `↑` `↓` `Home` `End` in the Outliner | Move the selection; `←` `→` close and open a body |
-| Right-click | Context menus in the viewport, Outliner and graph |
+| `F` over the viewport | Frame everything |
+| **Ctrl+click** | Add to or take from the selection (viewport and Outliner) |
+| **Shift + drag** in the viewport | Select the parts inside a rectangle (with Ctrl, add them) |
+| `H` / `Shift+H` / `Alt+H` | Hide the selected part / isolate it / show everything |
+| `Esc` | Cancel a "click the model" pick or a binding prompt |
+| `Delete` over the graph | Delete the selected unit |
+| `Ctrl+F` in the Scripts window | Go to Find |
+| Right-click | Context menus in the Outliner and the graph |
 
 ## 18. When something goes wrong
 
@@ -317,8 +307,8 @@ Copy the exported folder into the game's mods folder and start the game. If the 
 | "You chose the developers' packer, but their tools were not found" | Set the folder that holds `mod_build.py` under Settings, or set **Mesh packer** to Automatic or Built-in writer under Export. |
 | The machine is backwards or sideways | Section 5: change **front faces**. |
 | The packer says a piece is wound inside out | It is turned round automatically; if it still complains, the piece has flipped faces inside the same object: fix the normals in Blender. |
-| A body's parts do not move with its joint in the Pose tab | They ride another body: select them and **Assign to body**. |
-| Parts missing from the Outliner | A `.blend` object hidden in Blender starts out *left out*: look under "Left out of the model" and drag it onto a body. |
+| A body's parts do not move with its joint in the Pose tab | They ride another body: select them and use **Ride a body → Bind selected** in Properties, or drag them onto the body. |
+| Parts missing from the Outliner | A `.blend` object hidden in Blender starts out *left out*: look under "Left out of the model" and drag it onto a body (View → *Show parts left out of the model* draws them). |
 | The mesh is over 16 MB | The export log shows its size (the Stats tab shows it for a mod you opened). Remove parts you do not need, or lower detail in Blender. |
 | A mistake you cannot find | **Edit → Undo** steps back through your edits (how many it keeps is **Settings → Undo steps**). |
 | A long parts list is slow to scroll | It is drawn a window at a time, so thousands of parts are fine. **Settings → Outliner** can hide the *Left out of the model* section entirely. |

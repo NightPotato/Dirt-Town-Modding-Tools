@@ -2,7 +2,7 @@
 
 The program is an all-Rust window (egui + OpenGL) that calls the backend (`server`, `check`, `project`, `mesh`) in-process through `server::handle` (the JSON
 API the old web UI used). It was `egui-port`; it becomes `main`. The earlier Tauri program is the branch `legacy-tauri` (and the tags `v0.2.1`, `option-a-tauri`):
-reference only, not built or developed. `web/` stays only because `dt-studio --serve` (the window-less builds) still serves it.
+reference only, not built or developed.
 
 ## Branches and releases
 - Work happens on branches and is merged into `main`. CI (`.github/workflows/release.yml`) does nothing on any other push; on a push to `main` whose head commit
@@ -21,7 +21,7 @@ Looking at it without opening a window on the desktop (the host is Wayland; thes
     scripts/native_shot.sh out.png [FILE]
     scripts/native_click.sh OUTDIR [FILE] -- wait 7 focus click X Y type TEXT key ctrl+z shot NAME   # real xdotool events
 
-Look: `src/native/theme.rs` holds the tokens of `web/app.css`; Inter is embedded (`assets/fonts`, OFL). Web screenshots: `docs/images/`.
+Look: `src/native/theme.rs` holds the colour and spacing tokens (they match the old web interface's look); Inter is embedded (`assets/fonts`, OFL). Screenshots: `scripts/shots.sh` makes `docs/images/` from the developers' examples.
 
 ## Layout of src/native
 - `mod.rs`: app core (state, open/save/export jobs on threads, undo/redo, keys), header, menus, panels, welcome card, viewport.
