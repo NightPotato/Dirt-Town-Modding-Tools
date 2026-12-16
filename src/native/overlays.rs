@@ -455,6 +455,31 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
             pen.label(at, label.trim(), alpha(col, 220), egui::vec2(6.0, -4.0));
         }
     }
+    // a bucket's fill (an attachment's one body): the load box between the side plates and its heap, the spill guard's underside, and the cutting edge
+    if show.boxes && item["bucket"].is_object() {
+        let b = &item["bucket"];
+        let g = |k: &str| b[k].as_f64().map(|v| v as f32);
+        let pair = |k: &str| b[k].as_array().filter(|a| a.len() == 2).map(|a| (a[0].as_f64().unwrap_or(0.0) as f32, a[1].as_f64().unwrap_or(0.0) as f32));
+        pen.xf.set(bm(item["body"][0]["name"].as_str().unwrap_or("")));
+        let col = hex(0xffa63c);
+        if let (Some(hw), Some(fy), Some(wall), Some(bz), Some(lz)) = (g("load_half_width"), g("floor_y"), g("wall_height"), g("back_z"), g("lip_z")) {
+            pen.box_([0.0, fy + wall / 2.0, (bz + lz) / 2.0], [hw, wall / 2.0, (lz - bz).abs() / 2.0], None, alpha(col, 220), 1.2);
+            if let Some(heap) = g("heap").filter(|h| *h > 0.0) { pen.box_([0.0, fy + wall + heap / 2.0, (bz + lz) / 2.0], [hw, heap / 2.0, (lz - bz).abs() / 2.0], None, alpha(col, 90), 1.0); }
+            pen.label([0.0, fy + wall, lz], "load", alpha(col, 220), egui::vec2(4.0, -2.0));
+            if let (Some(gb), Some(gf)) = (pair("guard_back"), pair("guard_front")) { for s in [-hw, hw] { pen.line([s, gb.1, gb.0], [s, gf.1, gf.0], alpha(col, 200), 2.0); } pen.label([hw, gf.1, gf.0], "guard", alpha(col, 200), egui::vec2(4.0, -2.0)); }
+        }
+        if let (Some(w), Some(sl)) = (g("half_width"), pair("strike_lip")) { pen.line([-w, sl.1, sl.0], [w, sl.1, sl.0], hex(0x4fd1c5), 3.0); pen.label([w, sl.1, sl.0], "cutting edge", hex(0x4fd1c5), egui::vec2(4.0, -2.0)); }
+    }
+    // an attachment's hook ears: a ring at each ear on the shaft the hooks were built for
+    if show.points && item["hooks"].is_object() {
+        let h = &item["hooks"];
+        if let (Some(bar), Some(ear)) = (v3(&h["bar"]), h["ear_x"].as_f64().map(|v| v as f32)) {
+            pen.xf.set(bm(item["body"][0]["name"].as_str().unwrap_or("")));
+            let r = h["seat_radius"].as_f64().unwrap_or(0.05) as f32;
+            for s in [-ear, ear] { pen.ring([s, bar[1], bar[2]], [1.0, 0.0, 0.0], r.max(0.02), hex(0xc58cff), 1.5); }
+            pen.label([ear, bar[1], bar[2]], "hook ear", hex(0xc58cff), egui::vec2(6.0, -4.0));
+        }
+    }
     // joints: the pivot, and the line a hinge turns about or a slider runs along
     let rams = item["ram"].as_array().cloned().unwrap_or_default();
     let driven = |key: &str| rams.iter().any(|r| r["joint"] == key);
@@ -688,6 +713,8 @@ mod tests {
         assert!(count(cutter, Show::default()) > count(json!({"body": [{"name": "bucket"}]}), Show::default()) + 10, "a cut face draws");
         let axle = |mount: &str| json!({"body": [{"name": "x"}], "wheels": {"radius": 0.5, "width": 0.3, "suspension_min": 0.05, "suspension_max": 0.35}, "axle": [{"name": "f", "body": "x", "track": 2.0, "y": 0.5, "z": 1.0, "mount": mount}]});
         assert!(count(axle("strut"), Show::default()) > count(axle("fixed"), Show::default()) + 20, "a strut axle draws the ghosts at both ends of its travel");
+        let scoop = json!({"body": [{"name": "b"}], "bucket": {"half_width": 1.0, "load_half_width": 0.9, "floor_y": 0.1, "wall_height": 0.6, "heap": 0.3, "back_z": 0.0, "lip_z": 1.0, "guard_back": [0.1, 0.7], "guard_front": [0.6, 0.8], "strike_lip": [1.1, 0.0]}, "hooks": {"bar": [0, 0.5, 0], "ear_x": 0.4, "seat_radius": 0.05}});
+        assert!(count(scoop, Show::default()) > count(json!({"body": [{"name": "b"}]}), Show::default()) + 40, "a bucket draws its fill, edge and hook ears");
         let mk = |n: &str, o: V3| Obj { name: n.into(), parent: None, first: 0, count: 0, bbox: [o, o], origin: o, aim: [0.0, 0.0, 1.0], len: 0.0 };
         let objs = [mk("a", [0.0, 1.0, 0.0]), mk("b", [1.0, 2.0, 0.0])];
         let hosed = json!({"body": [{"name": "x"}], "hose": [{"from": "a", "at": [0, 0, 0], "out": [0, 1, 0], "to": "b", "to_at": [0, 0, 0], "to_out": [0, 1, 0]}]});
