@@ -470,6 +470,18 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
         }
         if let (Some(w), Some(sl)) = (g("half_width"), pair("strike_lip")) { pen.line([-w, sl.1, sl.0], [w, sl.1, sl.0], hex(0x4fd1c5), 3.0); pen.label([w, sl.1, sl.0], "cutting edge", hex(0x4fd1c5), egui::vec2(4.0, -2.0)); }
     }
+    // a wheel loader's bracket: the shaft the hooks seat on, across the machine at the bar's point
+    if show.points && item["bracket"].is_object() {
+        let br = &item["bracket"];
+        if let Some(bar) = v3(&br["bar"]) {
+            pen.xf.set(bm(br["body"].as_str().unwrap_or("")));
+            let c = hex(0xc58cff);
+            let half = item["hooks"]["ear_x"].as_f64().unwrap_or(0.6) as f32;
+            pen.line([-half, bar[1], bar[2]], [half, bar[1], bar[2]], c, 3.0);
+            pen.dot([0.0, bar[1], bar[2]], 0.04, c);
+            pen.label([half, bar[1], bar[2]], "bracket shaft", c, egui::vec2(4.0, -2.0));
+        }
+    }
     // an attachment's hook ears: a ring at each ear on the shaft the hooks were built for
     if show.points && item["hooks"].is_object() {
         let h = &item["hooks"];
