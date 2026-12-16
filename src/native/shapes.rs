@@ -7,7 +7,7 @@ use eframe::egui::{self, Color32, Pos2, Rect, Stroke};
 use serde_json::{json, Value};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Handle { Move(usize), Size(usize, i8), Rot(usize), Pt(usize) }
+pub enum Handle { Move(usize), Size(usize, i8), Rot(usize), Pt(usize), Key(usize) }
 
 #[derive(Clone, Debug)]
 pub struct Drag { pub body: usize, pub si: usize, pub handle: Handle, pub shape0: Value, pub t0: f32, pub p0: Pos2 }
@@ -89,6 +89,15 @@ fn hopper_write_back(orig: &Value, edited: &Value) -> Value {
     for k in ["front_z", "chute_z", "lip_z"] { o.insert(k.into(), json!(r(at1[2] + (g(k) - c0[2]) * kz))); }
     o.insert("lip_rise".into(), json!(r(g("lip_rise") * ky)));
     s
+}
+
+/// A hopper's own figures as grab points: (key, where it stands, the axis it moves along). Half widths move along x, heights along y, lengths along z.
+pub fn hopper_keys(shape: &Value) -> Vec<(&'static str, V3, usize)> {
+    let Some(h) = shape["hopper"].as_object() else { return vec![] };
+    let g = |k: &str| h.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+    let (fhw, rhw, fy, ky, ry, fz, cz, lz, rise) = (g("floor_half_width"), g("rail_half_width"), g("floor_y"), g("knee_y"), g("rail_y"), g("front_z"), g("chute_z"), g("lip_z"), g("lip_rise"));
+    vec![("floor_half_width", [fhw, fy, (fz + cz) / 2.0], 0), ("rail_half_width", [rhw, ry, fz], 0), ("floor_y", [0.0, fy, (fz + cz) / 2.0], 1), ("knee_y", [rhw, ky, fz], 1), ("rail_y", [0.0, ry, fz], 1),
+         ("front_z", [0.0, fy, fz], 2), ("chute_z", [0.0, fy, cz], 2), ("lip_z", [0.0, fy + rise, lz], 2)]
 }
 
 /// A profile's points in the body's frame (x of its `at`, then height and depth about it).
@@ -188,6 +197,7 @@ pub fn shape_at(item: &Value, only: usize, cam: &Camera, rect: Rect, p: Pos2, re
 /// The handle under a screen point for the mode (0 move, 1 size, 2 rotate).
 pub fn handle_at(shape: &Value, mode: usize, cam: &Camera, rect: Rect, p: Pos2) -> Option<Handle> {
     let (at, h, rot) = geom(shape)?;
+    for (i, (_, q, _)) in hopper_keys(shape).iter().enumerate() { if let Some(s) = cam.project(*q, rect) { if s.distance(p) <= 9.0 { return Some(Handle::Key(i)); } } }
     if let Some(pts) = profile_world(shape) {
         if let Some((_, i)) = pts.iter().enumerate().filter_map(|(i, q)| { let s = cam.project(*q, rect)?; let d = s.distance(p); (d <= 9.0).then_some((d, i)) }).min_by(|a, b| a.0.partial_cmp(&b.0).unwrap()) { return Some(Handle::Pt(i)); }
     }
@@ -209,6 +219,7 @@ pub fn handle_at(shape: &Value, mode: usize, cam: &Camera, rect: Rect, p: Pos2) 
 /// Draw the handles of the selected shape.
 pub fn draw(painter: &egui::Painter, cam: &Camera, rect: Rect, shape: &Value, mode: usize, hot: Option<Handle>) {
     let Some((at, h, rot)) = geom(shape) else { return };
+    for (i, (k, q, _)) in hopper_keys(shape).iter().enumerate() { if let Some(s) = cam.project(*q, rect) { let on = hot == Some(Handle::Key(i)); painter.rect_filled(Rect::from_center_size(s, egui::vec2(if on { 11.0 } else { 8.0 }, if on { 11.0 } else { 8.0 })), 1.5, if on { Color32::WHITE } else { hex(0x4fd1c5) }); painter.text(s + egui::vec2(8.0, -6.0), egui::Align2::LEFT_BOTTOM, k, egui::FontId::proportional(10.0), alpha(hex(0x4fd1c5), 220)); } }
     if let Some(pts) = profile_world(shape) {
         for (i, q) in pts.iter().enumerate() { if let Some(s) = cam.project(*q, rect) { let on = hot == Some(Handle::Pt(i)); painter.circle_filled(s, if on { 6.0 } else { 4.5 }, if on { Color32::WHITE } else { hex(0x4fd1c5) }); painter.circle_stroke(s, 4.5, Stroke::new(1.0, Color32::BLACK)); } }
     }
@@ -250,6 +261,7 @@ pub fn begin(shape: &Value, handle: Handle, body: usize, si: usize, cam: &Camera
     let (o, d) = cam.ray(p, rect);
     let t0 = match handle {
         Handle::Pt(_) => 0.0,
+        Handle::Key(i) => { let (_, q, ax) = *hopper_keys(shape).get(i)?; closest_on_axis(o, d, q, AXES[ax])? }
         Handle::Move(a) => closest_on_axis(o, d, at, AXES[a])?,
         Handle::Size(a, s) => closest_on_axis(o, d, face_point(at, h, rot, a, s), local_axes(rot)[a])?,
         Handle::Rot(_) => 0.0,
@@ -273,8 +285,16 @@ pub fn apply(d: &Drag, cam: &Camera, rect: Rect, p: Pos2, snap: bool) -> Option<
         s["profile"][i] = json!([round3(hit[1] - a[1], Some(step)), round3(hit[2] - a[2], Some(step))]);
         return Some(s);
     }
+    if let Handle::Key(i) = d.handle {
+        let (k, q, ax) = *hopper_keys(&d.shape0).get(i)?;
+        let t = closest_on_axis(o, ray, q, AXES[ax])?;
+        let v = q[ax] + (t - d.t0);
+        let step = if snap { 0.05 } else { 0.01 };
+        s["hopper"][k] = json!(round3(v, Some(step)));
+        return Some(s);
+    }
     match d.handle {
-        Handle::Pt(_) => {}
+        Handle::Pt(_) | Handle::Key(_) => {}
         Handle::Move(a) => {
             let t = closest_on_axis(o, ray, at0, AXES[a])?;
             let mut at = at0; at[a] += t - d.t0;
@@ -463,5 +483,28 @@ mod profile_point_tests {
         let moved = out["profile"][1].as_array().unwrap();
         assert!((moved[0].as_f64().unwrap() - 0.8).abs() < 0.03 && (moved[1].as_f64().unwrap() - 0.4).abs() < 0.03, "{:?}", moved);
         assert_eq!(out["profile"][0], shape["profile"][0], "the other points stay");
+    }
+}
+
+#[cfg(test)]
+mod hopper_key_tests {
+    use super::*;
+
+    #[test]
+    fn each_hopper_figure_is_a_handle_that_moves_along_its_own_axis() {
+        let shape = json!({"hopper": {"floor_half_width": 0.8, "rail_half_width": 1.2, "floor_y": 1.0, "knee_y": 1.4, "rail_y": 2.0, "front_z": 2.0, "chute_z": -1.0, "lip_z": -2.0, "lip_rise": 0.5, "front_lean_deg": 0.0, "thickness": 0.1}});
+        let keys = hopper_keys(&shape);
+        assert_eq!(keys.len(), 8);
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 500.0));
+        let mut cam = Camera::new(); cam.yaw = 0.7; cam.pitch = 0.3; cam.frame([[-2.0, 0.0, -3.0], [2.0, 3.0, 3.0]], 1.6);
+        let (name, pos, ax) = keys[3];
+        assert_eq!((name, ax), ("knee_y", 1));
+        let s = cam.project(pos, rect).unwrap();
+        assert_eq!(handle_at(&shape, 0, &cam, rect, s), Some(Handle::Key(3)));
+        let d = begin(&shape, Handle::Key(3), 0, 0, &cam, rect, s).unwrap();
+        let target = cam.project([pos[0], pos[1] + 0.2, pos[2]], rect).unwrap();
+        let out = apply(&d, &cam, rect, target, false).unwrap();
+        assert!((out["hopper"]["knee_y"].as_f64().unwrap() - 1.6).abs() < 0.03, "{}", out["hopper"]["knee_y"]);
+        assert_eq!(out["hopper"]["rail_y"], shape["hopper"]["rail_y"], "the others stay");
     }
 }
