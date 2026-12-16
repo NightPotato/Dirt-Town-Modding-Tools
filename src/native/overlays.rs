@@ -468,7 +468,11 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
             let n = norm(n);
             let u = perp_to(n);
             let w = norm(cross(n, u));
-            pen.xf.set(bm(pl["parent"].as_str().unwrap_or("")));
+            // the plane stands square to its normal in the parent's frame, and passes through a pin on the child: the square follows that pin as the child moves
+            let pm = bm(pl["parent"].as_str().unwrap_or(""));
+            let cm = bm(pl["child"].as_str().unwrap_or(""));
+            let at = if crate::native::pose::is_identity(&cm) { at } else { crate::native::pose::point(&crate::native::pose::inverse_rigid(&pm), crate::native::pose::point(&cm, at)) };
+            pen.xf.set(pm);
             let col = if cx.is("plane", pi) { white } else { hex(0x4fd1c5) };
             let h = 0.9;
             let c = |a: f32, b: f32| add(at, add(mul(u, a), mul(w, b)));
@@ -993,6 +997,24 @@ mod plane_pose_tests {
         });
         out.textures_delta.clear();
         format!("{:?}", out.shapes)
+    }
+
+    fn shapes_of(item: &Value, pose: &HashMap<String, f64>) -> Vec<String> {
+        let s = drawn(item, pose);
+        s.split("ClippedShape").map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn a_plane_follows_the_pin_on_its_child_when_the_child_moves() {
+        let with = json!({"body": [{"name": "house"}, {"name": "stick"}],
+            "joint": [{"name": "stk", "kind": "hinge", "parent": "house", "child": "stick", "at": [0, 1, 2], "axis": [1, 0, 0], "min_deg": -40, "max_deg": 40}],
+            "plane": [{"name": "p", "parent": "house", "child": "stick", "at": [0.0, 1.0, 4.0], "normal": [1, 0, 0]}]});
+        let mut without = with.clone(); without.as_object_mut().unwrap().remove("plane");
+        let posed: HashMap<String, f64> = [("stk".to_string(), 30.0)].into_iter().collect();
+        let only_plane = |pose: &HashMap<String, f64>| -> Vec<String> { let w = shapes_of(&without, pose); shapes_of(&with, pose).into_iter().filter(|s| !w.contains(s)).collect() };
+        let (a, b) = (only_plane(&HashMap::new()), only_plane(&posed));
+        assert!(!a.is_empty() && !b.is_empty());
+        assert_ne!(a, b, "the square's centre follows the stick's pin");
     }
 
     #[test]
