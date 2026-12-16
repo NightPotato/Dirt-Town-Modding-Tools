@@ -345,7 +345,19 @@ pub fn export(p: &Value, schema: &Value, blender_bin: Option<&Path>, outdir: &Pa
         {
             let opts = &p["export"];
             let (want_walk, want_coarse) = (opts["walk"] == true, opts["coarse"] == true || stale_coarse);
-            if want_walk || want_coarse {
+            if want_coarse {
+                // the editor's own far copy maker (`farcopy.rs`): no uv, Python or compiler needed
+                let stem = format!("{}", mesh_name);
+                match crate::farcopy::make_for_mod(outdir) {
+                    Ok(m) => {
+                        for (f, tris, kept, bytes) in &m.files { log.push(format!("far copy {}: {} triangles, level 1 {}, level 2 {}, {} bytes", f, tris, kept[0], kept[1], bytes)); }
+                        let f = m.files.iter().map(|x| x.0.clone()).find(|f| f.trim_end_matches(".coarse") == stem).or_else(|| m.files.first().map(|x| x.0.clone()));
+                        if let Some(f) = f { item["model"]["coarse"] = json!(f.clone()); if !files.contains(&f) { files.push(f); } std::fs::write(outdir.join(format!("{}.toml", id)), tomlw::emit(&item, schema, &comment)).map_err(|e| e.to_string())?; }
+                    }
+                    Err(e) => log.push(format!("Warning: no far copy was made ({}), so the game will draw the full model at every distance (the mod still loads)", e)),
+                }
+            }
+            if want_walk {
                 match (&env.tools, &env.uv) {
                     (Some(t), Some(uv)) => {
                         let mesh_file = format!("{}.mesh", mesh_name);
@@ -360,17 +372,10 @@ pub fn export(p: &Value, schema: &Value, blender_bin: Option<&Path>, outdir: &Pa
                             if r.ok && outdir.join(&f).is_file() { item["model"]["walk"] = json!(f.clone()); files.push(f); changed = true; }
                             else { log.push("Warning: the walk surface was not made: a player on foot has nothing to stand on (the mod still loads)".into()); }
                         }
-                        if want_coarse {
-                            let r = official::run_uv(uv, t, "mod_coarse.py", outdir, &[]);
-                            for l in r.text.lines().filter(|l| !l.trim().is_empty()).take(12) { log.push(format!("mod_coarse: {}", l.trim())); }
-                            let f = format!("{}.coarse", stem);
-                            if r.ok && outdir.join(&f).is_file() { item["model"]["coarse"] = json!(f.clone()); files.push(f); changed = true; }
-                            else { log.push("Warning: no far copy was made, so the game will draw the full model at every distance (the mod still loads)".into()); }
-                        }
                         if changed { std::fs::write(outdir.join(format!("{}.toml", id)), tomlw::emit(&item, schema, &comment)).map_err(|e| e.to_string())?; }
                     }
                     _ => log.push(format!("Warning: {} skipped: they need uv and the developers' tools (uv is {}, the tools are {}). Once available, run `uv run <tools>/mod_walk.py <mod folder>` and `uv run <tools>/mod_coarse.py <mod folder>`, then name the files in [model]",
-                        if want_walk && want_coarse { "the walk surface and far copy were" } else if want_walk { "the walk surface was" } else { "the far copy was" },
+                        "the walk surface was",
                         if env.uv.is_some() { "found" } else { "not found" }, if env.tools.is_some() { "found" } else { "not found" })),
                 }
             }

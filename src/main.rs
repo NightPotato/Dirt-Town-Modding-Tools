@@ -2,14 +2,14 @@
 #[cfg(feature = "native")]
 mod native;
 mod update; mod audio; mod mcp;
-mod snippets; mod repo;
+mod snippets; mod repo; mod farcopy;
 mod convert; mod auto; mod blender; mod check; mod official; mod mesh; mod project; mod server; mod settings; mod tomlw;
 
 use serde_json::Value;
 use std::path::PathBuf;
 
 fn usage() {
-    println!("Dirt Town Mod Suite {}\n\nusage:\n  dt-studio [FILE]                               open the desktop editor (FILE: .blend, .dtproj or a mod folder)\n  dt-studio check <mod folder>                   check an installed/exported mod against the game's rules\n  dt-studio export <project.dtproj> <out folder> write the mod folder without the editor\n  dt-studio blender                              show the Blender that will be used\n  dt-studio mcp                                  serve the checker and schema to AI agents over MCP (stdio)", env!("CARGO_PKG_VERSION"));
+    println!("Dirt Town Mod Suite {}\n\nusage:\n  dt-studio [FILE]                               open the desktop editor (FILE: .blend, .dtproj or a mod folder)\n  dt-studio far <mod folder>                     make each item's far copy (.coarse) of its packed .mesh (no uv or Python needed)\n  dt-studio repo [--listen ADDR] [--data DIR] [--token T]   serve the script-template repository (default 127.0.0.1:8787)\n  dt-studio check <mod folder>                   check an installed/exported mod against the game's rules\n  dt-studio export <project.dtproj> <out folder> write the mod folder without the editor\n  dt-studio blender                              show the Blender that will be used\n  dt-studio mcp                                  serve the checker and schema to AI agents over MCP (stdio)", env!("CARGO_PKG_VERSION"));
 }
 
 pub fn new_state() -> server::State {
@@ -61,6 +61,13 @@ fn main() {
             std::process::exit(bad as i32);
         }
         Some("mcp") => { mcp::run(); return; }
+        Some("far") => {
+            let Some(dir) = args.get(1) else { return usage() };
+            match farcopy::make_for_mod(&PathBuf::from(dir)) {
+                Ok(m) => { for (f, tris, kept, bytes) in &m.files { println!("{}: {} triangles, level 1 {}, level 2 {}, {} bytes", f, tris, kept[0], kept[1], bytes); } for n in &m.notes { println!("{}", n); } println!("Make the far copies again whenever a .mesh is packed again: the game refuses a far copy made from another mesh."); return; }
+                Err(e) => { eprintln!("far: {}", e); std::process::exit(2); }
+            }
+        }
         Some("repo") => {
             let arg = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).cloned();
             let listen = arg("--listen").unwrap_or_else(|| "127.0.0.1:8787".into());
