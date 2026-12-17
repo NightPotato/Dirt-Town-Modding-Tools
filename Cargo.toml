@@ -21,6 +21,8 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 eframe = { version = "0.38.0", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"], optional = true }
 # gamepads, joysticks and wheels for the Controls window (reads the devices; on Linux it needs libudev to build)
 gilrs = { version = "0.11", optional = true }
+tracing = { version = "0.1.45", default-features = false }
+tracing-subscriber = { version = "0.3.24", default-features = false, features = ["registry"] }
 
 [profile.release]
 opt-level = 3

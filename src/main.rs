@@ -2,7 +2,7 @@
 #[cfg(feature = "native")]
 mod native;
 mod update; mod audio; mod mcp;
-mod snippets; mod repo; mod farcopy; mod hull; mod walkfit;
+mod log; mod snippets; mod repo; mod farcopy; mod hull; mod walkfit;
 mod convert; mod auto; mod blender; mod check; mod official; mod mesh; mod project; mod server; mod settings; mod tomlw;
 
 use serde_json::Value;
@@ -29,6 +29,7 @@ fn print_findings(f: &[Value]) -> bool {
 }
 
 fn main() {
+    log::init();
     update::cleanup();
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(|s| s.as_str()) {

@@ -47,9 +47,11 @@ pub fn run(blender: &Path, blend: Option<&Path>, script: &str, args: &[String], 
     c.arg("-b").arg("--factory-startup");
     if let Some(b) = blend { c.arg(b); }
     c.arg("--python-exit-code").arg("1").arg("--python").arg(&sp).arg("--").args(args);
-    let out = c.output().map_err(|e| format!("could not start Blender ({}): {}", blender.display(), e))?;
+    tracing::info!(target: "blender", "{} {} {}", blender.display(), script, args.join(" "));
+    let out = c.output().map_err(|e| { tracing::error!(target: "blender", "could not start {}: {}", blender.display(), e); format!("could not start Blender ({}): {}", blender.display(), e) })?;
     let log = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     let result = log.lines().rev().find_map(|l| l.strip_prefix("DTRESULT ")).and_then(|j| serde_json::from_str(j).ok());
+    if !(out.status.success() && result.is_some()) { tracing::error!(target: "blender", "{} failed ({}); the end of its output:\n{}", script, out.status, tail(&log, 25)); }
     Ok(Run { ok: out.status.success() && result.is_some(), log, result })
 }
 

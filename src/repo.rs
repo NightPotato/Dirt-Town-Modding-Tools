@@ -111,7 +111,7 @@ fn curl(args: &[&str], stdin: Option<&[u8]>) -> Result<Vec<u8>, String> {
     let mut child = c.spawn().map_err(|e| format!("could not run curl ({}): the repository needs it", e))?;
     if let (Some(data), Some(mut si)) = (stdin, child.stdin.take()) { use std::io::Write; let _ = si.write_all(data); }
     let o = child.wait_with_output().map_err(|e| e.to_string())?;
-    if !o.status.success() { return Err(format!("the repository did not answer: {}", String::from_utf8_lossy(&o.stderr).trim())); }
+    if !o.status.success() { let e = format!("the repository did not answer: {}", String::from_utf8_lossy(&o.stderr).trim()); tracing::warn!(target: "repo", "{}", e); return Err(e); }
     Ok(o.stdout)
 }
 

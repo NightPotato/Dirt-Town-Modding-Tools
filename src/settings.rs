@@ -24,6 +24,8 @@ pub struct Settings {
 
 /// Where your own script templates live: beside the settings.
 pub fn templates_dir() -> PathBuf { file().with_file_name("templates") }
+/// Where the Console window saves the log: beside the settings.
+pub fn log_file() -> PathBuf { file().with_file_name("dt-studio-log.txt") }
 
 pub fn home() -> PathBuf {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))

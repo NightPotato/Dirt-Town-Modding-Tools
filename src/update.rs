@@ -40,7 +40,7 @@ fn curl(url: &str) -> Result<Vec<u8>, String> {
     { use std::os::windows::process::CommandExt; c.creation_flags(0x0800_0000); }
     c.args(["-fsSL", "--max-time", "600", "--connect-timeout", "10", "-H", "Accept: application/vnd.github+json", "-H", "User-Agent: dirt-town-mod-suite", url]);
     let o = c.output().map_err(|e| format!("could not run curl ({}): updates need it", e))?;
-    if !o.status.success() { return Err(format!("{} ({})", String::from_utf8_lossy(&o.stderr).trim().lines().last().unwrap_or("the request failed"), url)); }
+    if !o.status.success() { let e = format!("{} ({})", String::from_utf8_lossy(&o.stderr).trim().lines().last().unwrap_or("the request failed"), url); tracing::warn!(target: "update", "{}", e); return Err(e); }
     Ok(o.stdout)
 }
 /// Ask for the latest release: Ok(None) when this version is current.

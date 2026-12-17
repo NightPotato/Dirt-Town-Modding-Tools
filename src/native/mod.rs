@@ -22,6 +22,7 @@ mod rams;
 mod scripts;
 mod stats;
 mod complete;
+mod console;
 mod templates;
 mod sim;
 mod tune;
@@ -72,7 +73,8 @@ pub fn call(st: &Mutex<server::State>, m: Method, url: &str, body: &Value) -> Re
     let bytes = if body.is_null() { vec![] } else { serde_json::to_vec(body).unwrap_or_default() };
     let (code, _, out) = server::handle(st, &m, url, &bytes);
     let v: Value = serde_json::from_slice(&out).unwrap_or(Value::Null);
-    if code >= 400 { Err(v["error"].as_str().unwrap_or("the request failed").to_string()) } else { Ok(v) }
+    tracing::debug!(target: "api", "{:?} {} -> {}", m, url, code);
+    if code >= 400 { let e = v["error"].as_str().unwrap_or("the request failed").to_string(); tracing::warn!(target: "api", "{} failed ({}): {}", url, code, e); Err(e) } else { Ok(v) }
 }
 
 /// Work that can take a while (Blender, the packer) runs on a thread; its answer comes back through a channel.
@@ -106,6 +108,7 @@ struct App {
     shape_extra0: Vec<((usize, usize), Value)>,
     marquee: Option<(egui::Pos2, egui::Pos2)>,
     driver_open: bool,
+    console: console::State,
     driver_notes: Vec<String>,
     upd: updates::State,
     pending_version: String,
@@ -219,12 +222,12 @@ impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> App {
         let gl: SharedGl = Default::default();
         if let Some(g) = &cc.gl {
-            match viewport::Gl::new(g.clone()) { Ok(v) => *gl.lock().unwrap() = Some(v), Err(e) => eprintln!("viewport: {}", e) }
+            match viewport::Gl::new(g.clone()) { Ok(v) => *gl.lock().unwrap() = Some(v), Err(e) => tracing::error!(target: "viewport", "{}", e) }
         }
         let st = Arc::new(Mutex::new(crate::new_state()));
         let state = call(&st, Method::Get, "/api/state", &Value::Null).unwrap_or(Value::Null);
         let lay = crate::settings::Layout::load();
-        App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, msel: Default::default(), notes: vec![], pads: pads::Pads::new(), pads_key: None, script_find: String::new(), script_hit: None, color_mode: 0, last_color_mode: 0, shape_sel: None, shape_mode: 0, shape_drag: None, dock_tools: lay.dock_tools, view_rect: None, pick_mode: 0, shape_extra: vec![], shape_extra0: vec![], marquee: None, driver_open: false, driver_notes: vec![], upd: updates::State::default(), pending_version: String::new(), show_left: lay.left, show_right: lay.right, show_left_out: false, auto_dlg: None, conv_open: false, new_item: None, confirm: None, open_mode: dialogs::OpenMode::Normal, doc_dirty: HashMap::new(), new_vehicle: None, library_open: false, out_open: HashSet::new(), out_closed: HashSet::new(), out_init: String::new(), out_reveal: None, new_body: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: lay.dock,
+        App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, msel: Default::default(), notes: vec![], pads: pads::Pads::new(), pads_key: None, script_find: String::new(), script_hit: None, color_mode: 0, last_color_mode: 0, shape_sel: None, shape_mode: 0, shape_drag: None, dock_tools: lay.dock_tools, view_rect: None, pick_mode: 0, shape_extra: vec![], shape_extra0: vec![], marquee: None, driver_open: false, console: Default::default(), driver_notes: vec![], upd: updates::State::default(), pending_version: String::new(), show_left: lay.left, show_right: lay.right, show_left_out: false, auto_dlg: None, conv_open: false, new_item: None, confirm: None, open_mode: dialogs::OpenMode::Normal, doc_dirty: HashMap::new(), new_vehicle: None, library_open: false, out_open: HashSet::new(), out_closed: HashSet::new(), out_init: String::new(), out_reveal: None, new_body: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: lay.dock,
               dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), sim_on: false, pose_cache: None, outl_cache: None, prof_acc: Default::default(), prof_n: 0, tpl: None, sim_state: Default::default(), aud: audio::State::new(), ctl_open: false, ctl_cap: None, ctl_auto: true, scripts_open: false, script_cur: None, script_disk: HashMap::new(), stat_closed: Default::default(), sound_cache: None, posed_mats: vec![], right_w: lay.right_w, left_w: lay.left_w, dock_h: lay.dock_h, layout_saved: lay, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
     }
 
@@ -236,7 +239,7 @@ impl App {
         let p = self.project();
         [&p["item"]["name"], &p["name"]].iter().filter_map(|v| v.as_str()).find(|s| !s.is_empty()).unwrap_or("Untitled").to_string()
     }
-    fn say(&mut self, msg: impl Into<String>, error: bool) { self.notice = Some((msg.into(), error, Instant::now())); }
+    fn say(&mut self, msg: impl Into<String>, error: bool) { let msg = msg.into(); if error { tracing::warn!(target: "ui", "{}", msg) } else { tracing::info!(target: "ui", "{}", msg) } self.notice = Some((msg, error, Instant::now())); }
     fn counts(&self) -> (usize, usize) {
         let f = self.state["findings"].as_array().map(|a| a.as_slice()).unwrap_or(&[]);
         let e = f.iter().filter(|x| x["level"] == "error").count();
@@ -461,6 +464,7 @@ impl eframe::App for App {
         for p in dropped { self.dropped_file(ctx, &p); }
         self.updates_tick(ctx);
         self.driver_window(ctx);
+        self.console_window(ctx);
         self.keys(ctx);
         if self.sim_on && !ctx.egui_wants_keyboard_input() {
             let down = sim::keys_down(ctx);
@@ -745,6 +749,7 @@ impl App {
             if ui.button("Scripts…").on_hover_text("Edit the item's step, render and cab scripts").clicked() { ui.close(); self.scripts_open = true; }
             if ui.button("Controls…").on_hover_text("Set the keys, gamepad and joystick inputs of each control").clicked() { ui.close(); self.ctl_open = true; }
             if ui.button("Driver rigging…").on_hover_text("Where the driver's hands and feet go: hands, feet, wheel").clicked() { ui.close(); self.driver_open = true; }
+            if ui.button("Console…").on_hover_text("The program's log: warnings and errors to copy into a bug report").clicked() { ui.close(); self.console.open = true; }
             ui.separator();
             ui.checkbox(&mut self.dock_tools, "Dock tools in the view").on_hover_text("Open these windows in the 3D view's slot instead of floating over it");
         });
