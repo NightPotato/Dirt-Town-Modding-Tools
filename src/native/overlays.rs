@@ -382,6 +382,19 @@ impl Pen<'_> {
     }
 }
 
+/// A wiper's sweep as 25 points: the part turns about its own origin, about the line to its `_axis` part (the +z axis without one), from half the sweep
+/// one side of its rest direction to half the other. `pose` is the part's matrix when the machine is posed: it carries the whole arc, so a wiper on a
+/// slewing cab swings with the cab. None when the part has no direction to sweep along.
+pub fn wiper_arc(o: &Obj, axis_obj: Option<&Obj>, sweep_deg: f64, pose: Option<&Mat>) -> Option<Vec<V3>> {
+    let axis = axis_obj.map(|x| norm(sub(x.origin, o.origin))).filter(|a| a.iter().all(|c| c.is_finite())).unwrap_or([0.0, 0.0, 1.0]);
+    let len = if o.count > 0 { (0..3).map(|i| o.bbox[1][i] - o.bbox[0][i]).fold(0.0f32, f32::max) } else { 0.4 }.max(0.1);
+    let c = [0, 1, 2].map(|i| (o.bbox[0][i] + o.bbox[1][i]) / 2.0);
+    let rest = sub(c, o.origin);
+    let rest = norm(sub(rest, mul(axis, dot(rest, axis))));
+    if !rest.iter().all(|v| v.is_finite()) { return None; }
+    Some((0..=24).map(|k| { let p = add(o.origin, rot_about(mul(rest, len), axis, (-sweep_deg / 2.0 + sweep_deg * k as f64 / 24.0) as f32)); pose.map_or(p, |m| pose::point(m, p)) }).collect())
+}
+
 pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Show, cx: &Cx) {
     let pen = Pen { p, cam, rect, xf: std::cell::Cell::new(IDENT) };
     let white = Color32::WHITE;
@@ -489,7 +502,7 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
     if show.hoses {
         pen.xf.set(IDENT);
         // a fitting's offset is in its part's frame: it turns with the part's matrix when the machine is posed
-        let place = |name: &str, off: V3| -> Option<V3> { let i = cx.objs.iter().position(|o| o.name == name)?; let o = cx.objs[i].origin; Some(add(o, cx.mats.get(i).map_or(off, |m| pose::dir(m, off)))) };
+        let place = |name: &str, off: V3| -> Option<V3> { let i = cx.objs.iter().position(|o| o.name == name)?; let p = add(cx.objs[i].origin, off); Some(cx.mats.get(i).map_or(p, |m| pose::point(m, p))) };
         let turn = |name: &str, v: V3| -> V3 { cx.objs.iter().position(|o| o.name == name).and_then(|i| cx.mats.get(i)).map_or(v, |m| pose::dir(m, v)) };
         for (hi, h) in item["hose"].as_array().into_iter().flatten().enumerate() {
             let (Some(a), Some(b)) = (v3(&h["at"]).and_then(|v| place(h["from"].as_str().unwrap_or(""), v)), v3(&h["to_at"]).and_then(|v| place(h["to"].as_str().unwrap_or(""), v))) else { continue };
@@ -515,7 +528,7 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
         for (label, r, table, base, i) in rays {
             let part = r["part"].as_str().unwrap_or("");
             let Some(po) = idx(part).map(|i| cx.objs[i].origin) else { continue };
-            let Some(at) = v3(&r["at"]).map(|v| add(po, turn(part, v))) else { continue };
+            let Some(at) = v3(&r["at"]).map(|v| { let p = add(po, v); idx(part).and_then(|i| cx.mats.get(i)).map_or(p, |m| pose::point(m, p)) }) else { continue };
             let col = if cx.is(table, i) { white } else { base };
             pen.dot(at, 0.05, col);
             if let Some(aim) = v3(&r["aim"]).filter(|a| dot(*a, *a) > 1e-9) {
@@ -567,17 +580,13 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
     if show.points && item["wipers"].is_object() {
         pen.xf.set(IDENT);
         let sweep = item["wipers"]["sweep_deg"].as_f64().unwrap_or(90.0);
-        for o in cx.objs.iter().filter(|o| o.name.starts_with("wiper") && !o.name.ends_with("_axis")) {
-            let axis = cx.objs.iter().find(|x| x.name == format!("{}_axis", o.name)).map(|x| norm(sub(x.origin, o.origin))).filter(|a| a.iter().all(|c| c.is_finite())).unwrap_or([0.0, 0.0, 1.0]);
-            let len = if o.count > 0 { (0..3).map(|i| o.bbox[1][i] - o.bbox[0][i]).fold(0.0f32, f32::max) } else { 0.4 }.max(0.1);
-            let c = [0, 1, 2].map(|i| (o.bbox[0][i] + o.bbox[1][i]) / 2.0);
-            let rest = sub(c, o.origin);
-            let rest = norm(sub(rest, mul(axis, dot(rest, axis))));
-            if !rest.iter().all(|v| v.is_finite()) { continue; }
+        for (wi, o) in cx.objs.iter().enumerate().filter(|(_, o)| o.name.starts_with("wiper") && !o.name.ends_with("_axis")) {
+            let axis_obj = cx.objs.iter().find(|x| x.name == format!("{}_axis", o.name));
+            let Some(arc) = wiper_arc(o, axis_obj, sweep, cx.mats.get(wi)) else { continue };
             let col = hex(0x9ad2ff);
-            let arc: Vec<V3> = (0..=24).map(|k| add(o.origin, rot_about(mul(rest, len), axis, (-sweep / 2.0 + sweep * k as f64 / 24.0) as f32))).collect();
             pen.poly(&arc, alpha(col, 200), 1.5);
-            for e in [0usize, 24] { pen.line(o.origin, arc[e], alpha(col, 120), 1.0); }
+            let pivot = cx.mats.get(wi).map_or(o.origin, |m| pose::point(m, o.origin));
+            for e in [0usize, 24] { pen.line(pivot, arc[e], alpha(col, 120), 1.0); }
             pen.label(arc[12], &format!("wiper {}°", sweep), alpha(col, 220), egui::vec2(4.0, -2.0));
         }
     }
@@ -802,6 +811,31 @@ mod tests {
         let s = cam.project(target.at, rect).unwrap();
         assert_eq!(marker_at(&ms, &cam, rect, s + egui::vec2(3.0, 2.0), 14.0), Some(target));
         assert!(marker_at(&ms, &cam, rect, Pos2::new(2.0, 2.0), 14.0).is_none());
+    }
+
+    /// A wiper on a slewing cab: its arc turns with the part's pose matrix about the slew axis, not left where the part rests.
+    #[test]
+    fn a_wipers_arc_follows_the_pose() {
+        let part = |name: &str, origin: V3, bbox: [V3; 2]| Obj { name: name.into(), parent: None, first: 0, count: 3, bbox, origin, aim: [0.0, 0.0, 1.0], len: 1.0 };
+        // the blade rests 0.5 m along +x from its pivot at (2, 1, 0), and sweeps about the +z axis
+        let w = part("wiper", [2.0, 1.0, 0.0], [[2.0, 1.0, 0.0], [2.5, 1.0, 0.1]]);
+        let ax = part("wiper_axis", [2.0, 1.0, 1.0], [[2.0, 1.0, 1.0]; 2]);
+        let rest = wiper_arc(&w, Some(&ax), 90.0, None).unwrap();
+        assert_eq!(rest.len(), 25);
+        // the middle of the arc is the rest direction, one blade length (0.5) from the pivot
+        let mid = rest[12];
+        assert!((mid[0] - 2.5).abs() < 1e-4 && (mid[1] - 1.0).abs() < 1e-4, "{:?}", mid);
+        // the cab slews 90 degrees about the vertical (y) through the world origin: the pivot (2, 1, 0) goes to (0, 1, -2) and the arc with it
+        let m = pose::rotate_about([0.0, 1.0, 0.0], 90.0, [0.0; 3]);
+        let turned = wiper_arc(&w, Some(&ax), 90.0, Some(&m)).unwrap();
+        let (p0, p1) = (pose::point(&m, rest[0]), turned[0]);
+        assert!((0..3).all(|i| (p0[i] - p1[i]).abs() < 1e-4), "{:?} vs {:?}", p0, p1);
+        assert!(turned.iter().zip(&rest).all(|(a, b)| a != b), "no point stays where the part rests");
+        let pivot = pose::point(&m, w.origin);
+        assert!((pivot[0].abs() < 1e-4) && (pivot[2] + 2.0).abs() < 1e-4, "{:?}", pivot);
+        // every point stays the same distance from the (moved) pivot
+        let d = |p: V3, c: V3| dot(sub(p, c), sub(p, c)).sqrt();
+        assert!(turned.iter().all(|p| (d(*p, pivot) - d(rest[0], w.origin)).abs() < 1e-4));
     }
 
     /// A posed hinge and slider draw their swept angle and offset (the painter gets the extra lines and two text labels).
