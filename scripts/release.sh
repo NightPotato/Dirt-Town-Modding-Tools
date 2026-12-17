@@ -28,8 +28,11 @@ cp target/release/dt-studio "$OUT/dt-studio-linux-x86_64"; chmod 755 "$OUT/dt-st
 nix shell nixpkgs#patchelf --command bash -c "patchelf --set-interpreter /lib64/ld-linux-x86-64.so.2 --remove-rpath '$OUT/dt-studio-linux-x86_64' '$OUT/dt-studio-cli-linux-x86_64'"
 GLIBC=$(nix shell nixpkgs#binutils --command bash -c "objdump -T '$OUT/dt-studio-linux-x86_64' | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1")
 echo "== the Linux desktop program needs ${GLIBC:-glibc}: a distribution older than that cannot run it (build on an older machine for those)"
+rm -f "$OUT/dt-studio-linux-x86_64.AppImage"
+LIBS=$(nix develop --command ldd target/release/dt-studio | awk '/=> \/nix\/store/ && $1 !~ /^(\/|libc\.|libm\.|libdl\.|libpthread\.|librt\.)/ {print $3}' | tr '\n' ' ')
+echo "== bundled into the AppImage: $LIBS"
 if nix shell nixpkgs#appimagetool --command true >/dev/null 2>&1; then
-  nix shell nixpkgs#appimagetool --command scripts/make-appimage.sh "$OUT/dt-studio-linux-x86_64" "$OUT/dt-studio-linux-x86_64.AppImage" >/dev/null || echo "(the AppImage was not made)"
+  BUNDLE_LIBS="$LIBS" nix shell nixpkgs#appimagetool nixpkgs#patchelf --command scripts/make-appimage.sh "$OUT/dt-studio-linux-x86_64" "$OUT/dt-studio-linux-x86_64.AppImage" >/dev/null || echo "(the AppImage was not made)"
 else echo "(appimagetool is not available: no AppImage)"; fi
 ( cd "$OUT" && sha256sum dt-studio-* > SHA256SUMS && sha256sum -c SHA256SUMS )
 echo "== $OUT"; ls -la "$OUT"
