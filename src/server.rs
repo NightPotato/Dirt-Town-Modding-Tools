@@ -592,6 +592,36 @@ mod end_to_end_tests {
         for it in t["item"].as_array().unwrap() { let f = it["file"].as_str().unwrap(); assert!(out.join(f).is_file(), "{} is written", f); }
         let _ = std::fs::remove_dir_all(&out);
     }
+    /// A model made in Blender: opened (Blender scans it), set up by the auto-setup, exported and read back. Needs Blender and the example .blend, so it does nothing without them.
+    #[test] fn a_blend_goes_through_auto_setup_export_and_check() {
+        let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let Some(blend) = ["../../SM_Projects/trencher/trencher.blend", "../../../../../SM_Projects/trencher/trencher.blend"].iter().map(|r| here.join(r)).find(|p| p.is_file()) else { return };
+        if crate::blender::find(None).is_none() { return; }
+        let st = Mutex::new(crate::new_state());
+        let call = |url: &str, body: Value| -> (u16, Value) {
+            let (code, _, b) = handle(&st, &Method::Post, url, body.to_string().as_bytes());
+            (code, serde_json::from_slice(&b).unwrap_or(Value::Null))
+        };
+        let (code, opened) = call("/api/open", json!({"path": blend.to_string_lossy()}));
+        assert_eq!(code, 200, "opening the .blend: {}", opened);
+        assert_eq!(opened["project"]["source"]["kind"], "blend");
+        assert!(st.lock().unwrap().scene["objects"].as_array().map_or(0, |o| o.len()) > 1, "Blender's scan found the model's parts");
+        let (code, auto) = call("/api/auto", json!({"template": "tracked"}));
+        assert_eq!(code, 200, "auto-setup: {}", auto);
+        assert!(auto["project"]["item"]["body"].as_array().map_or(false, |b| !b.is_empty()), "auto-setup made bodies");
+        let out = temp("blend");
+        let (code, reply) = call("/api/export", json!({"outdir": out.to_string_lossy(), "force": true}));
+        assert_eq!(code, 200, "export: {}", reply);
+        assert_eq!(reply["ok"], true, "the export did not finish: {}", reply);
+        assert!(out.join("mod.toml").is_file(), "mod.toml is written");
+        let mesh = std::fs::read_dir(&out).unwrap().flatten().any(|f| f.path().extension().map_or(false, |x| x == "mesh"));
+        assert!(mesh, "the packed mesh is written");
+        // what came out opens again, and the checker finds no mesh error
+        let mut again = crate::new_state();
+        load_mod_dir(&mut again, &out).expect("the exported folder opens again");
+        for (id, _, mesh_err) in all_findings(&again) { assert!(mesh_err.is_none(), "{}: mesh: {:?}", id, mesh_err); }
+        let _ = std::fs::remove_dir_all(&out);
+    }
     #[test] fn a_failing_check_stops_an_export_until_it_is_forced() {
         let Some(src) = example("wheel_loader") else { return };
         let st = Mutex::new(crate::new_state());
