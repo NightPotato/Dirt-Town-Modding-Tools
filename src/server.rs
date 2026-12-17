@@ -338,7 +338,7 @@ fn state_json(st: &State) -> Value {
            "mesh": st.mesh_info, "rig": st.rig, "hasScene": st.scene["objects"].as_array().map(|a| !a.is_empty()).unwrap_or(false),
            "blender": blender::find(st.settings.blender.as_deref()).map(|p| p.to_string_lossy().to_string()),
            "official": {"tools": official::find_tools(st.settings.official_tools.as_deref()).map(|p| p.to_string_lossy().to_string()), "uv": official::find_uv().map(|p| p.to_string_lossy().to_string())},
-           "settings": {"checkUpdates": st.settings.check_updates.unwrap_or(true), "hideLeftOut": st.settings.hide_left_out.unwrap_or(false), "undoSteps": st.settings.undo_steps.unwrap_or(50), "panByDistance": st.settings.pan_by_distance.unwrap_or(true), "repoUrl": st.settings.repo_url.clone().unwrap_or_else(|| "http://127.0.0.1:8787".into()), "repoToken": st.settings.repo_token.clone().unwrap_or_default(), "blender": st.settings.blender, "lastDir": st.settings.last_dir, "officialTools": st.settings.official_tools,
+           "settings": {"checkUpdates": st.settings.check_updates.unwrap_or(true), "hideLeftOut": st.settings.hide_left_out.unwrap_or(false), "undoSteps": st.settings.undo_steps.unwrap_or(50), "panByDistance": st.settings.pan_by_distance.unwrap_or(true), "repoUrl": st.settings.repo_url.clone().unwrap_or_else(|| "http://127.0.0.1:8787".into()), "blender": st.settings.blender, "lastDir": st.settings.last_dir, "officialTools": st.settings.official_tools,
                          "recent": st.settings.recent.iter().map(|r| { let mut r = r.clone(); r["exists"] = json!(r["path"].as_str().map(|p| Path::new(p).exists()).unwrap_or(false)); r }).collect::<Vec<_>>()}})
 }
 
@@ -424,7 +424,6 @@ pub fn handle(st: &Mutex<State>, method: &Method, url: &str, body: &[u8]) -> Rep
             if let Some(n) = b["undoSteps"].as_u64() { s.settings.undo_steps = Some(n.min(500) as u32); }
             if let Some(c) = b["panByDistance"].as_bool() { s.settings.pan_by_distance = Some(c); }
             if let Some(u) = b["repoUrl"].as_str() { s.settings.repo_url = Some(u.trim().to_string()).filter(|u| !u.is_empty()); }
-            if let Some(t) = b["repoToken"].as_str() { s.settings.repo_token = Some(t.trim().to_string()).filter(|t| !t.is_empty()); }
             s.settings.save();
             json_reply(state_json(&s))
         }

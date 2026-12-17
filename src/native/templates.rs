@@ -106,7 +106,7 @@ pub struct Tpl { pub sel: usize, pub values: Vec<String>, pub save_name: String,
 
 /// A repository request running on its own thread; its answer lands here and the window picks it up.
 pub type Pending = std::sync::Arc<std::sync::Mutex<Option<Reply>>>;
-pub enum Reply { List(Result<Vec<crate::repo::Entry>, String>), Fetched(Result<String, String>), Uploaded(Result<String, String>) }
+pub enum Reply { List(Result<Vec<crate::repo::Entry>, String>), Fetched(Result<String, String>) }
 
 fn ask(f: impl FnOnce() -> Reply + Send + 'static) -> Pending {
     let p: Pending = Default::default();
@@ -119,10 +119,9 @@ impl super::App {
     pub(super) fn template_window(&mut self, ctx: &egui::Context) {
         let Some(mut st) = self.tpl.take() else { return };
         let repo_url = self.state["settings"]["repoUrl"].as_str().unwrap_or("http://127.0.0.1:8787").to_string();
-        let repo_token = self.state["settings"]["repoToken"].as_str().unwrap_or("").to_string();
         let mut open = true;
         let (mut apply, mut save) = (false, false);
-        let (mut refresh, mut share, mut get): (bool, bool, Option<String>) = (false, false, None);
+        let (mut refresh, mut get): (bool, Option<String>) = (false, None);
         // an answer from the repository
         let done = st.pending.as_ref().and_then(|p| p.lock().unwrap().take());
         if let Some(r) = done {
@@ -131,8 +130,7 @@ impl super::App {
                 Reply::List(Ok(l)) => { st.status = format!("{} template{} on {}", l.len(), if l.len() == 1 { "" } else { "s" }, repo_url); st.online = l; }
                 Reply::List(Err(e)) => { st.status = e; st.online.clear(); }
                 Reply::Fetched(Ok(text)) => match save_user(&text) { Ok(_) => { st.list = all(); st.status = "Added to your templates.".into(); } Err(e) => st.status = e },
-                Reply::Fetched(Err(e)) | Reply::Uploaded(Err(e)) => st.status = e,
-                Reply::Uploaded(Ok(id)) => st.status = format!("Shared as {}.", id),
+                Reply::Fetched(Err(e)) => st.status = e,
             }
         }
         if st.pending.is_some() { ctx.request_repaint_after(std::time::Duration::from_millis(100)); }
@@ -175,7 +173,6 @@ impl super::App {
                     }
                     ui.add_space(8.0);
                     if primary(ui, &format!("Use in the {} script", t.slot)).on_hover_text("Replaces that script's text (Ctrl+Z brings it back)").clicked() { apply = true; }
-                    if ui.add_enabled(st.pending.is_none() && !t.builtin, egui::Button::new("Share it online")).on_hover_text(if t.builtin { "The built-in templates are already everywhere" } else { "Upload it to the repository in Settings" }).clicked() { share = true; }
                 });
             }));
             ui.separator();
@@ -187,9 +184,6 @@ impl super::App {
         });
         if refresh { let u = repo_url.clone(); st.status = "Asking…".into(); st.pending = Some(ask(move || Reply::List(crate::repo::list(&u)))); }
         if let Some(id) = get { let u = repo_url.clone(); st.pending = Some(ask(move || Reply::Fetched(crate::repo::fetch(&u, &id)))); st.status = "Downloading…".into(); }
-        if share {
-            if let Some(t) = st.list.get(st.sel).cloned() { let (u, tok, text) = (repo_url.clone(), repo_token.clone(), crate::snippets::to_text(&t)); st.pending = Some(ask(move || Reply::Uploaded(crate::repo::upload(&u, Some(&tok), &text)))); st.status = "Uploading…".into(); }
-        }
         if apply {
             if let Some(t) = st.list.get(st.sel).cloned() {
                 let vals: Vec<(String, String)> = t.params.iter().zip(st.values.iter()).map(|((n, _, _), v)| (n.clone(), v.clone())).collect();

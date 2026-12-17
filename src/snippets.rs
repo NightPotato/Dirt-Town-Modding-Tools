@@ -1,5 +1,5 @@
 //! Script templates, the part that needs no window: what a template is, how its header is read and how its parameters are filled. The window's use of them
-//! is in `native/templates.rs`; the repository server (`repo.rs`) reads the same format to index and check what is uploaded.
+//! is in `native/templates.rs`; the repository server (`repo.rs`) reads the same format to index what is in its folder.
 //!
 //! ```text
 //! -- template: Wheel spin
