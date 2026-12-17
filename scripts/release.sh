@@ -3,7 +3,7 @@
 #   dt-studio-windows-x86_64.exe       the desktop program for Windows (nothing else needs to sit beside it)
 #   dt-studio-cli-windows-x86_64.exe   Windows, no window: check, export, far, walk and mcp on the command line
 #   dt-studio-linux-x86_64             the desktop program for Linux (patched to run on the system's own loader; needs glibc no older than the one reported below)
-#   dt-studio-linux-x86_64.AppImage    the same, in one file (made when appimagetool can be fetched)
+#   dt-studio-linux-x86_64.AppImage    the same, in one file (made when $APPIMAGETOOL or appimagetool on PATH is found)
 #   dt-studio-cli-linux-x86_64         Linux, no window (patched like the desktop program, same glibc needs)
 #   SHA256SUMS                         every file's checksum (the in-program updater checks it)
 # Everything goes to dist/release/vX.Y.Z/. The names are the ones src/update.rs looks for. It builds and checks; it does not publish: the last line prints the gh command.
@@ -31,9 +31,11 @@ echo "== the Linux desktop program needs ${GLIBC:-glibc}: a distribution older t
 rm -f "$OUT/dt-studio-linux-x86_64.AppImage"
 LIBS=$(nix develop --command ldd target/release/dt-studio | awk '/=> \/nix\/store/ && $1 !~ /^(\/|libc\.|libm\.|libdl\.|libpthread\.|librt\.)/ {print $3}' | tr '\n' ' ')
 echo "== bundled into the AppImage: $LIBS"
-if nix shell nixpkgs#appimagetool --command true >/dev/null 2>&1; then
-  BUNDLE_LIBS="$LIBS" nix shell nixpkgs#appimagetool nixpkgs#patchelf --command scripts/make-appimage.sh "$OUT/dt-studio-linux-x86_64" "$OUT/dt-studio-linux-x86_64.AppImage" >/dev/null || echo "(the AppImage was not made)"
-else echo "(appimagetool is not available: no AppImage)"; fi
+# appimagetool is not in nixpkgs any more: use $APPIMAGETOOL, or a copy on PATH (https://github.com/AppImage/appimagetool/releases, the x86_64 AppImage, made executable)
+TOOL="${APPIMAGETOOL:-$(command -v appimagetool || true)}"
+if [ -n "$TOOL" ] && [ -x "$TOOL" ]; then
+  APPIMAGETOOL="$TOOL" BUNDLE_LIBS="$LIBS" nix shell nixpkgs#patchelf --command scripts/make-appimage.sh "$OUT/dt-studio-linux-x86_64" "$OUT/dt-studio-linux-x86_64.AppImage" >/dev/null || echo "(the AppImage was not made)"
+else echo "(no AppImage: set APPIMAGETOOL to the appimagetool program, or put it on PATH)"; fi
 ( cd "$OUT" && sha256sum dt-studio-* > SHA256SUMS && sha256sum -c SHA256SUMS )
 echo "== $OUT"; ls -la "$OUT"
 echo "Publish with: gh release create v$VER $OUT/dt-studio-* $OUT/SHA256SUMS --title \"Dirt Town Mod Suite $VER\" --generate-notes"
