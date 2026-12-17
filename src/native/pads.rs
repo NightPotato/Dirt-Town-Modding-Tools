@@ -41,7 +41,10 @@ pub struct Pads {
 }
 
 impl Pads {
-    pub fn new() -> Pads { Pads { g: Gilrs::new().ok(), live: HashMap::new(), raw_order: vec![], rest: HashMap::new() } }
+    pub fn new() -> Pads {
+        let g = match Gilrs::new() { Ok(g) => { for (_, p) in g.gamepads() { tracing::info!(target: "pads", "device: {} ({:?})", p.name(), p.mapping_source()); } Some(g) } Err(e) => { tracing::warn!(target: "pads", "no gamepad support: {}", e); None } };
+        Pads { g, live: HashMap::new(), raw_order: vec![], rest: HashMap::new() }
+    }
 
     /// How many devices are connected.
     pub fn count(&self) -> usize { self.g.as_ref().map_or(0, |g| g.gamepads().count()) }
@@ -64,6 +67,8 @@ impl Pads {
                 EventType::ButtonChanged(b, v, _) if mapped => { if let Some(n) = pad_button_name(b) { self.live.insert(n.into(), v); } }
                 EventType::ButtonPressed(b, _) if mapped => { if let Some(n) = pad_button_name(b) { self.live.insert(n.into(), 1.0); } }
                 EventType::ButtonReleased(b, _) if mapped => { if let Some(n) = pad_button_name(b) { self.live.insert(n.into(), 0.0); } }
+                EventType::Connected => tracing::info!(target: "pads", "connected: {}", g.connected_gamepad(ev.id).map_or("a device".to_string(), |p| p.name().to_string())),
+                EventType::Disconnected => tracing::info!(target: "pads", "a device was disconnected"),
                 _ => {}
             }
         }
