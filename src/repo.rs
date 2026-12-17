@@ -74,6 +74,28 @@ pub fn handle(c: &Config, method: &str, path: &str, token: Option<&str>, body: &
     }
 }
 
+/// Put every `.luau` template in `from` into the repository (its id from the name), leaving any the repository already has. Returns how many were added,
+/// how many were already there, and a line for each file that is no template or too big (nothing is stored for those).
+pub fn seed(c: &Config, from: &Path) -> Result<(usize, usize, Vec<String>), String> {
+    let rd = std::fs::read_dir(from).map_err(|e| format!("cannot read {}: {}", from.display(), e))?;
+    let mut files: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().map_or(false, |x| x == "luau")).collect();
+    files.sort();
+    let (mut added, mut kept, mut refused) = (0, 0, vec![]);
+    for f in files {
+        let name = f.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        let Ok(text) = std::fs::read_to_string(&f) else { refused.push(format!("{}: not UTF-8 text", name)); continue };
+        let Some(t) = snippets::parse(&text, false) else { refused.push(format!("{}: not a template (it starts with `-- template: name` and `-- slot: step|render|cab`)", name)); continue };
+        let id = snippets::id_of(&t.name);
+        if !id_ok(&id) { refused.push(format!("{}: the name gives no id", name)); continue; }
+        if text.len() > MAX_BYTES { refused.push(format!("{}: over 64 KB", name)); continue; }
+        let dest = tdir(c).join(format!("{}.luau", id));
+        if dest.exists() { kept += 1; continue; }
+        std::fs::create_dir_all(tdir(c)).and_then(|_| std::fs::write(&dest, &text)).map_err(|e| format!("could not store {}: {}", id, e))?;
+        added += 1;
+    }
+    Ok((added, kept, refused))
+}
+
 /// Serve until the process ends.
 pub fn serve(listen: &str, c: Config) -> Result<(), String> {
     let server = tiny_http::Server::http(listen).map_err(|e| format!("cannot listen on {}: {}", listen, e))?;
@@ -152,9 +174,6 @@ pub fn upload(base: &str, token: Option<&str>, text: &str) -> Result<String, Str
     v["id"].as_str().map(String::from).ok_or_else(|| server_error(&out))
 }
 
-#[allow(dead_code)]
-fn _unused(_: &Path) {}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -192,6 +211,46 @@ mod tests {
         assert_eq!(handle(&c, "GET", "/api/v1/templates/..%2Fetc", None, b"").0, 400);
         assert_eq!(handle(&c, "GET", "/api/v1/templates/Bad", None, b"").0, 400);
         assert_eq!(handle(&c, "GET", "/api/v1/nothing", None, b"").0, 404);
+        let _ = std::fs::remove_dir_all(&c.dir);
+    }
+
+    #[test]
+    fn seeding_adds_new_templates_keeps_existing_ones_and_reports_what_is_no_template() {
+        let c = cfg("seed", None);
+        let from = c.dir.join("from");
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::write(from.join("a.luau"), T).unwrap();
+        std::fs::write(from.join("junk.luau"), "local x = 1\n").unwrap();
+        std::fs::write(from.join("readme.txt"), "ignored").unwrap();
+        let (added, kept, refused) = seed(&c, &from).unwrap();
+        assert_eq!((added, kept, refused.len()), (1, 0, 1));
+        assert!(refused[0].starts_with("junk.luau"));
+        // a second run changes nothing, and a template edited on the server is not overwritten
+        std::fs::write(tdir(&c).join("wheel_spin.luau"), format!("{}-- edited\n", T)).unwrap();
+        assert_eq!(seed(&c, &from).unwrap().0, 0);
+        assert!(std::fs::read_to_string(tdir(&c).join("wheel_spin.luau")).unwrap().ends_with("-- edited\n"));
+        assert!(seed(&c, &c.dir.join("missing")).is_err());
+        let _ = std::fs::remove_dir_all(&c.dir);
+    }
+
+    /// The curated set in tools/script-repo/templates must be what the server would accept and index, each with its parameters declared.
+    #[test]
+    fn the_curated_templates_in_script_repo_are_valid() {
+        let dir = Path::new("../script-repo/templates");
+        if !dir.is_dir() { eprintln!("script-repo not found, skipped"); return; }
+        let c = cfg("curated", None);
+        let (added, _, refused) = seed(&c, dir).unwrap();
+        assert!(refused.is_empty(), "{:?}", refused);
+        assert!(added >= 6, "{} templates", added);
+        let list = json_of(&handle(&c, "GET", "/api/v1/templates", None, b""));
+        for t in list.as_array().unwrap() {
+            let text = String::from_utf8(handle(&c, "GET", &format!("/api/v1/templates/{}", t["id"].as_str().unwrap()), None, b"").2).unwrap();
+            let tpl = snippets::parse(&text, false).unwrap();
+            assert!(!tpl.describe.is_empty() && !tpl.author.is_empty(), "{} needs a describe and an author", tpl.name);
+            let filled = snippets::fill(&tpl, &[]);
+            assert!(!filled.contains("{{"), "{} uses a parameter it does not declare", tpl.name);
+            for (n, _, _) in &tpl.tune { assert!(filled.contains(&format!("tune.{}", n)), "{} declares tune {} and never reads it", tpl.name, n); }
+        }
         let _ = std::fs::remove_dir_all(&c.dir);
     }
 
