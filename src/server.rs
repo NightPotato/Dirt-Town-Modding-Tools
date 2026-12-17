@@ -391,6 +391,7 @@ pub fn handle(st: &Mutex<State>, method: &Method, url: &str, body: &[u8]) -> Rep
             let br = b["branch"].as_str().and_then(project::norm_branch);
             let n = match open_path(&mut s, b["path"].as_str().unwrap_or(""), b["item"].as_str(), br.unwrap_or("staging")) { Ok(n) => n, Err(e) => { if new_doc { doc_abort(&mut s); } return Err(e); } };
             if let Some(br) = br { set_branch(&mut s, br); }
+            tracing::info!(target: "project", "opened {} (source {}, build {}, {} item{}, {} notes)", b["path"].as_str().unwrap_or(""), s.project["source"]["kind"].as_str().unwrap_or("none"), s.project["branch"].as_str().unwrap_or("staging"), s.slots.len().max(1), if s.slots.len() > 1 { "s" } else { "" }, n["notes"].as_array().map_or(0, |a| a.len()));
             let mut v = state_json(&s);
             v["notes"] = n["notes"].clone();
             json_reply(v)
@@ -412,6 +413,7 @@ pub fn handle(st: &Mutex<State>, method: &Method, url: &str, body: &[u8]) -> Rep
         (Method::Post, "/api/auto") => {
             let (p, notes) = auto::auto_setup(&s.scene, &s.project, b["template"].as_str().unwrap_or(""));
             s.project = p;
+            tracing::info!(target: "project", "auto-setup with the \"{}\" template: {} bodies, {} notes", b["template"].as_str().unwrap_or(""), s.project["item"]["body"].as_array().map_or(0, |a| a.len()), notes.len());
             let mut v = state_json(&s);
             v["notes"] = json!(notes);
             json_reply(v)
@@ -487,6 +489,7 @@ pub fn handle(st: &Mutex<State>, method: &Method, url: &str, body: &[u8]) -> Rep
             let nm = s.project["item"]["name"].as_str().unwrap_or("").to_string();
             s.settings.add_recent(&target.to_string_lossy(), &nm, "project");
             s.settings.save();
+            tracing::info!(target: "project", "saved {} ({} item{})", target.display(), s.slots.len().max(1), if s.slots.len() > 1 { "s" } else { "" });
             json_reply(json!({"path": target.to_string_lossy(), "settings": state_json(&s)["settings"]}))
         }
         (Method::Post, "/api/export") => {
@@ -497,7 +500,11 @@ pub fn handle(st: &Mutex<State>, method: &Method, url: &str, body: &[u8]) -> Rep
             let mut f = findings(&s);
             for (i, sl) in s.slots.iter().enumerate() { if i != s.active { let mut x = findings_of(&sl.project, &sl.mesh_info); for m in x.iter_mut() { m["where"] = json!(format!("{}: {}", id_of(&sl.project), m["where"].as_str().unwrap_or(""))); } f.extend(x); } }
             let errs: Vec<&Value> = f.iter().filter(|x| x["level"] == "error").collect();
-            if !errs.is_empty() && b["force"] != true { return Ok(json_reply(json!({"ok": false, "log": [format!("{} problems must be fixed first (see Check)", errs.len())], "findings": f}))); }
+            if !errs.is_empty() && b["force"] != true {
+                tracing::warn!(target: "export", "export to {} stopped: {} problem{} to fix first (first: {})", out.display(), errs.len(), if errs.len() == 1 { "" } else { "s" }, errs[0]["msg"].as_str().unwrap_or(""));
+                return Ok(json_reply(json!({"ok": false, "log": [format!("{} problems must be fixed first (see Check)", errs.len())], "findings": f})));
+            }
+            tracing::info!(target: "export", "exporting {} item{} to {}{}", projects.len(), if multi { "s" } else { "" }, out.display(), if errs.is_empty() { "" } else { " (forced past the problems)" });
             let bb = blender::find(s.settings.blender.as_deref());
             let env = project::Env { tools: official::find_tools(s.settings.official_tools.as_deref()), uv: official::find_uv(), items: project::item_list(&projects) };
             let (mut ok, mut log, mut files) = (true, vec![], vec![]);
@@ -507,6 +514,8 @@ pub fn handle(st: &Mutex<State>, method: &Method, url: &str, body: &[u8]) -> Rep
                 for l in &r.log { log.push(format!("{}{}", tag, l)); }
                 for fl in &r.files { if !files.contains(fl) { files.push(fl.clone()); } }
                 ok &= r.ok;
+                for l in r.log.iter().filter(|l| l.starts_with("Warning") || l.starts_with("Error") || l.contains("failed")) { tracing::warn!(target: "export", "{}{}", tag, l); }
+                tracing::info!(target: "export", "{}{} ({} files)", tag, if r.ok { "written" } else { "did not finish" }, r.files.len());
                 if r.ok { if i == s.active { s.project["item"] = r.item.clone(); } else { s.slots[i].project["item"] = r.item.clone(); } }
             }
             json_reply(json!({"ok": ok, "log": log, "files": files, "findings": findings(&s), "project": s.project}))

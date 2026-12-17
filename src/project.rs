@@ -354,7 +354,7 @@ pub fn export(p: &Value, schema: &Value, blender_bin: Option<&Path>, outdir: &Pa
                         let f = m.files.iter().map(|x| x.0.clone()).find(|f| f.trim_end_matches(".coarse") == stem).or_else(|| m.files.first().map(|x| x.0.clone()));
                         if let Some(f) = f { item["model"]["coarse"] = json!(f.clone()); if !files.contains(&f) { files.push(f); } std::fs::write(outdir.join(format!("{}.toml", id)), tomlw::emit(&item, schema, &comment)).map_err(|e| e.to_string())?; }
                     }
-                    Err(e) => log.push(format!("Warning: no far copy was made ({}), so the game will draw the full model at every distance (the mod still loads)", e)),
+                    Err(e) => { tracing::warn!(target: "export", "no far copy for {}: {}", id, e); log.push(format!("Warning: no far copy was made ({}), so the game will draw the full model at every distance (the mod still loads)", e)); }
                 }
             }
             if want_walk {
@@ -366,7 +366,7 @@ pub fn export(p: &Value, schema: &Value, blender_bin: Option<&Path>, outdir: &Pa
                 if item["model"]["walk"].as_str().is_none() { item["model"]["walk"] = json!(f.clone()); std::fs::write(outdir.join(format!("{}.toml", id)), tomlw::emit(&item, schema, &comment)).map_err(|e| e.to_string())?; }
                 match crate::walkfit::make_for_mod(outdir, skip, &drawn) {
                     Ok(m) => { for n in &m.notes { log.push(n.clone()); } for (file, line) in &m.files { log.push(format!("walk surface: {}", line)); if !files.contains(file) { files.push(file.clone()); } } }
-                    Err(e) => log.push(format!("Warning: the walk surface was not made ({}): a player on foot has nothing to stand on (the mod still loads)", e)),
+                    Err(e) => { tracing::warn!(target: "export", "no walk surface for {}: {}", id, e); log.push(format!("Warning: the walk surface was not made ({}): a player on foot has nothing to stand on (the mod still loads)", e)); }
                 }
             }
         }
