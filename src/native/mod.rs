@@ -109,6 +109,8 @@ struct App {
     marquee: Option<(egui::Pos2, egui::Pos2)>,
     driver_open: bool,
     console: console::State,
+    /// Draw the parts the item leaves out for a tool its coupler or bracket pins (the excavator's bucket), so Pose shows the tool on the machine.
+    show_tool: bool,
     driver_notes: Vec<String>,
     upd: updates::State,
     pending_version: String,
@@ -229,7 +231,7 @@ impl App {
         let st = Arc::new(Mutex::new(crate::new_state()));
         let state = call(&st, Method::Get, "/api/state", &Value::Null).unwrap_or(Value::Null);
         let lay = crate::settings::Layout::load();
-        App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, msel: Default::default(), notes: vec![], pads: pads::Pads::new(), pads_key: None, script_find: String::new(), script_hit: None, color_mode: 0, last_color_mode: 0, shape_sel: None, shape_mode: 0, shape_drag: None, dock_tools: lay.dock_tools, view_rect: None, pick_mode: 0, shape_extra: vec![], shape_extra0: vec![], marquee: None, driver_open: false, console: Default::default(), driver_notes: vec![], upd: updates::State::default(), pending_version: String::new(), show_left: lay.left, show_right: lay.right, show_left_out: false, auto_dlg: None, conv_open: false, new_item: None, confirm: None, open_mode: dialogs::OpenMode::Normal, doc_dirty: HashMap::new(), new_vehicle: None, library_open: false, out_open: HashSet::new(), out_closed: HashSet::new(), out_init: String::new(), out_reveal: None, new_body: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: lay.dock,
+        App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, msel: Default::default(), notes: vec![], pads: pads::Pads::new(), pads_key: None, script_find: String::new(), script_hit: None, color_mode: 0, last_color_mode: 0, shape_sel: None, shape_mode: 0, shape_drag: None, dock_tools: lay.dock_tools, view_rect: None, pick_mode: 0, shape_extra: vec![], shape_extra0: vec![], marquee: None, driver_open: false, console: Default::default(), show_tool: false, driver_notes: vec![], upd: updates::State::default(), pending_version: String::new(), show_left: lay.left, show_right: lay.right, show_left_out: false, auto_dlg: None, conv_open: false, new_item: None, confirm: None, open_mode: dialogs::OpenMode::Normal, doc_dirty: HashMap::new(), new_vehicle: None, library_open: false, out_open: HashSet::new(), out_closed: HashSet::new(), out_init: String::new(), out_reveal: None, new_body: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: lay.dock,
               dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), sim_on: false, pose_cache: None, outl_cache: None, prof_acc: Default::default(), prof_n: 0, tpl: None, sim_state: Default::default(), aud: audio::State::new(), ctl_open: false, ctl_cap: None, ctl_auto: true, scripts_open: false, script_cur: None, script_disk: HashMap::new(), stat_closed: Default::default(), sound_cache: None, posed_mats: vec![], right_w: lay.right_w, left_w: lay.left_w, dock_h: lay.dock_h, layout_saved: lay, layout_epoch: 0, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
     }
 
@@ -1769,7 +1771,7 @@ impl App {
         let painter = ui.painter_at(rect);
         self.view_aspect = rect.width() / rect.height().max(1.0);
         // the pose: where each body stands, each part's matrix, and the parts' origins as posed (the ram pins follow them)
-        { let p = self.project(); let ex: HashSet<usize> = if p["source"]["kind"] == "blend" { if self.show_left_out { HashSet::new() } else { (0..self.scene.objects.len()).filter(|&i| outliner::assign_of(p, &self.scene.objects[i].name).1).collect() } } else { outliner::model_left_out(p, &self.scene.objects) }; if ex != self.scene.excluded { self.scene.excluded = ex; } }
+        { let p = self.project(); let ex: HashSet<usize> = if p["source"]["kind"] == "blend" { if self.show_left_out { HashSet::new() } else { (0..self.scene.objects.len()).filter(|&i| outliner::assign_of(p, &self.scene.objects[i].name).1).collect() } } else if self.show_tool && has_tool_mount(&p["item"]) { HashSet::new() } else { outliner::model_left_out(p, &self.scene.objects) }; if ex != self.scene.excluded { self.scene.excluded = ex; } }
         let posed = pose::is_posed(&self.pose);
         // the rig's rockers and rams are laid from the bodies at rest too: their parts are modelled off to one side and belong between their pins
         let rigged = ["rocker_link", "pinned_ram", "cylinder", "tp_linkage", "driveshaft", "telescope"].iter().any(|k| self.state["rig"][*k].as_array().map_or(false, |a| !a.is_empty()));
@@ -2036,6 +2038,9 @@ impl App {
         ui.checkbox(&mut self.show.hitch, "Hitch pin").on_hover_text("The pin a trailer couples to");
         ui.checkbox(&mut self.show.tow, "Tow points").on_hover_text("The recovery points: a ring the hook passes through, and the side it faces");
         ui.checkbox(&mut self.show.hoses, "Hoses").on_hover_text("The model's drawn-only hoses and their fittings (click a fitting to move it)");
+        if has_tool_mount(&self.project()["item"]) {
+            if ui.checkbox(&mut self.show_tool, "Attached tool").on_hover_text("Draw the parts this item leaves out for the tool its coupler or bracket pins (the excavator's bucket): it stands where the tool hangs and follows the pose").changed() { self.outl_cache = None; }
+        }
         ui.add_space(4.0);
         section_label(ui, "Helpers");
         ui.checkbox(&mut self.show.grid, "Grid");
@@ -2049,3 +2054,6 @@ impl App {
 
 #[cfg(test)]
 pub(crate) fn mode_takes_marker_for_tests(mode: usize, table: &str) -> bool { mode_takes_marker(mode, table) }
+
+/// An item whose coupler or bracket pins a tool another item draws: the model carries that tool's part, left out of this item's own drawing.
+fn has_tool_mount(item: &Value) -> bool { item["coupler"].is_object() || item["bracket"].is_object() }

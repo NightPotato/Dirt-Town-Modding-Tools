@@ -237,7 +237,7 @@ impl App {
             let rm = pose::rig_map(&proj, &self.state["rig"], &objs);
             let bodies = names(&proj["item"], "body");
             let bind: Vec<Option<usize>> = (0..objs.len()).map(|i| pose::bind_of_project(&proj, &rm, &objs, i).and_then(|b| bodies.iter().position(|x| *x == b))).collect();
-            let gone = if proj["source"]["kind"] == "blend" { HashSet::new() } else { model_left_out(&proj, &objs) };
+            let gone = if proj["source"]["kind"] == "blend" || (self.show_tool && super::has_tool_mount(&proj["item"])) { HashSet::new() } else { model_left_out(&proj, &objs) };
             self.outl_cache = Some(OutlCache { gen: self.scene.generation, rig: self.state["rig"].clone(), proj: std::sync::Arc::new(proj), objs: std::sync::Arc::new(objs), bind: std::sync::Arc::new(bind), gone: std::sync::Arc::new(gone), bodies });
         }
         let c = self.outl_cache.as_ref().unwrap();
