@@ -313,12 +313,14 @@ impl App {
         let Some(job) = &self.job else { return };
         let Ok(res) = job.rx.try_recv() else { ctx.request_repaint_after(Duration::from_millis(120)); return };
         let kind = match job.kind { JobKind::Open => 0, JobKind::Export => 1, JobKind::State => 2, JobKind::Rescan => 3, JobKind::Install => 4 };
+        { let what = ["open", "export", "add item", "rescan", "update install"][kind]; match &res { Ok(_) => tracing::info!(target: "job", "{} finished", what), Err(e) => tracing::warn!(target: "job", "{} failed: {}", what, e) } }
         self.job = None;
         match (kind, res) {
             (0, Ok(v)) => self.loaded(v),
             (1, Ok(v)) => {
                 if let Some(p) = v.get("project").filter(|p| !p.is_null()) { self.state["project"] = p.clone(); }
                 if let Some(f) = v.get("findings") { self.state["findings"] = f.clone(); }
+                { let errs = v["findings"].as_array().map_or(0, |f| f.iter().filter(|x| x["level"] == "error").count()); tracing::info!(target: "export", "report shown: {}, {} checker error{}", if v["ok"] == true { "exported" } else { "stopped" }, errs, if errs == 1 { "" } else { "s" }); }
                 self.say(if v["ok"] == true { "Exported." } else { "The export stopped: see the report." }, v["ok"] != true);
                 self.export_report = Some(v);
             }
