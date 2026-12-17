@@ -172,6 +172,8 @@ struct App {
     left_w: f32,
     dock_h: f32,
     layout_saved: crate::settings::Layout,
+    /// Raised by Reset layout: the side and bottom panels get new ids, so egui forgets the sizes it kept for them.
+    layout_epoch: u32,
     prop_row: Option<(String, usize)>,
     pending_link: Option<PendingLink>,
     gz: Option<Gz>,
@@ -228,7 +230,7 @@ impl App {
         let state = call(&st, Method::Get, "/api/state", &Value::Null).unwrap_or(Value::Null);
         let lay = crate::settings::Layout::load();
         App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, msel: Default::default(), notes: vec![], pads: pads::Pads::new(), pads_key: None, script_find: String::new(), script_hit: None, color_mode: 0, last_color_mode: 0, shape_sel: None, shape_mode: 0, shape_drag: None, dock_tools: lay.dock_tools, view_rect: None, pick_mode: 0, shape_extra: vec![], shape_extra0: vec![], marquee: None, driver_open: false, console: Default::default(), driver_notes: vec![], upd: updates::State::default(), pending_version: String::new(), show_left: lay.left, show_right: lay.right, show_left_out: false, auto_dlg: None, conv_open: false, new_item: None, confirm: None, open_mode: dialogs::OpenMode::Normal, doc_dirty: HashMap::new(), new_vehicle: None, library_open: false, out_open: HashSet::new(), out_closed: HashSet::new(), out_init: String::new(), out_reveal: None, new_body: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: lay.dock,
-              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), sim_on: false, pose_cache: None, outl_cache: None, prof_acc: Default::default(), prof_n: 0, tpl: None, sim_state: Default::default(), aud: audio::State::new(), ctl_open: false, ctl_cap: None, ctl_auto: true, scripts_open: false, script_cur: None, script_disk: HashMap::new(), stat_closed: Default::default(), sound_cache: None, posed_mats: vec![], right_w: lay.right_w, left_w: lay.left_w, dock_h: lay.dock_h, layout_saved: lay, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
+              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), sim_on: false, pose_cache: None, outl_cache: None, prof_acc: Default::default(), prof_n: 0, tpl: None, sim_state: Default::default(), aud: audio::State::new(), ctl_open: false, ctl_cap: None, ctl_auto: true, scripts_open: false, script_cur: None, script_disk: HashMap::new(), stat_closed: Default::default(), sound_cache: None, posed_mats: vec![], right_w: lay.right_w, left_w: lay.left_w, dock_h: lay.dock_h, layout_saved: lay, layout_epoch: 0, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
     }
 
     // ---- state ----
@@ -493,7 +495,7 @@ impl eframe::App for App {
         self.prof("right panel", t);
 
         // ---- bottom dock ----
-        let dock = egui::Panel::bottom("dock");
+        let dock = egui::Panel::bottom(egui::Id::new(("dock", self.layout_epoch)));
         let dock = if self.dock_open { dock.resizable(true).default_size(if self.dock_h > 1.0 { self.dock_h } else { (root.available_height() * 0.44).clamp(260.0, 640.0) }).size_range((root.available_height() * 0.36).clamp(220.0, 420.0)..=(root.available_height() * 0.7).clamp(260.0, 760.0)) } else { dock.resizable(false).exact_size(30.0) };
         let dock_r = dock.frame(panel_frame).show(root, |ui| {
             ui.add_space(6.0);
@@ -741,7 +743,7 @@ impl App {
             ui.checkbox(&mut self.show_right, "Properties");
             ui.checkbox(&mut self.dock_open, "Bottom panel");
             if self.project()["source"]["kind"] == "blend" { ui.checkbox(&mut self.show_left_out, "Show parts left out of the model"); }
-            if ui.button("Reset layout").clicked() { ui.close(); self.show_left = true; self.show_right = true; self.dock_open = true; self.right_w = 0.0; self.left_w = 0.0; self.dock_h = 0.0; }
+            if ui.button("Reset layout").clicked() { ui.close(); self.show_left = true; self.show_right = true; self.dock_open = true; self.right_w = 0.0; self.left_w = 0.0; self.dock_h = 0.0; self.layout_epoch += 1; }
             ui.separator();
             self.view_switches(ui);
         });
@@ -779,7 +781,7 @@ impl App {
     }
 
     fn left_panel(&mut self, root: &mut egui::Ui, frame: egui::Frame) {
-        let left_r = egui::Panel::left("left").default_size(if self.left_w > 1.0 { self.left_w } else { (root.available_width() * 0.2).clamp(190.0, 260.0) }).size_range(210.0..=(root.available_width() * 0.28).clamp(150.0, 520.0)).frame(frame).show(root, |ui| {
+        let left_r = egui::Panel::left(egui::Id::new(("left", self.layout_epoch))).default_size(if self.left_w > 1.0 { self.left_w } else { (root.available_width() * 0.2).clamp(190.0, 260.0) }).size_range(210.0..=(root.available_width() * 0.28).clamp(150.0, 520.0)).frame(frame).show(root, |ui| {
             ui.set_min_width(ui.available_width());
             let h = ui.available_height();
             ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), h * 0.62), Layout::top_down(Align::Min), |ui| {
