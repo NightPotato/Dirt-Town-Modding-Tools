@@ -64,7 +64,31 @@ pub fn body_mats(item: &Value, pose: &HashMap<String, f64>) -> HashMap<String, M
         }
         mats.insert(child.to_string(), mat_mul(&pm, &m));
     }
+    // the body the driver sits on stays put when the root is only a steering axle: turn the axle, not the machine behind it
+    if let Some(a) = anchor_body(item).and_then(|a| mats.get(&a).copied()).filter(|a| !is_identity(a)) {
+        let inv = inverse_rigid(&a);
+        for m in mats.values_mut() { *m = mat_mul(&inv, m); }
+    }
     mats
+}
+
+/// The body the pose holds still. Normally the first body (a base, a hull). When the seat is on another body and the only joints between the two are
+/// articulations (a front axle that steers, a hauler's hitch), the seat's body: the preview then turns the axle or the trailing half, as a driver sees it.
+pub fn anchor_body(item: &Value) -> Option<String> {
+    let bodies = item["body"].as_array()?;
+    let root = bodies.first()?["name"].as_str()?;
+    let seat = item["seat"].as_array().and_then(|s| s.iter().find_map(|x| x["body"].as_str()))
+        .or_else(|| item["seat"]["body"].as_str())?;
+    if seat == root { return None; }
+    let joints = item["joint"].as_array()?;
+    let mut cur = seat;
+    for _ in 0..64 {
+        if cur == root { return Some(seat.to_string()); }
+        let j = joints.iter().find(|j| j["child"] == cur)?;
+        if j["kind"] != "articulation" { return None; }
+        cur = j["parent"].as_str()?;
+    }
+    None
 }
 
 /// Which body a model part rides: a manual choice (`bind`), a body drawing the part (or an ancestor of it), a gimbal axis naming the part (its joint's
@@ -250,6 +274,32 @@ mod tests {
         assert!(!body_mats(&odd, &HashMap::new()).contains_key("c"));
     }
 
+
+    #[test]
+    fn a_steering_axle_turns_under_the_frame_the_seat_is_on() {
+        // the grader: the root is the front axle, the frame (with the seat) hangs from it on an articulation
+        let item = json!({"body": [{"name": "axle"}, {"name": "frame"}], "seat": [{"name": "cab", "body": "frame"}],
+            "joint": [{"name": "pivot", "kind": "articulation", "parent": "axle", "child": "frame", "at": [0, 0, 0], "axes": [{"name": "yaw", "axis": [0, 1, 0]}]}]});
+        assert_eq!(anchor_body(&item).as_deref(), Some("frame"));
+        let m = body_mats(&item, &HashMap::from([("pivot.yaw".to_string(), 90.0)]));
+        assert!(is_identity(&m["frame"]), "the frame the driver sits on stays put");
+        // the axle turns the other way about the pivot: its +x end goes to +z (a 90 degree turn about y, undone)
+        assert!(close(point(&m["axle"], [1.0, 0.0, 0.0]), [0.0, 0.0, 1.0]), "{:?}", point(&m["axle"], [1.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn a_hinge_between_the_root_and_the_seat_keeps_the_root_fixed() {
+        // an excavator: the house (with the seat) slews on a hinge; the undercarriage stays and the house turns
+        let item = json!({"body": [{"name": "base"}, {"name": "house"}], "seat": [{"name": "cab", "body": "house"}],
+            "joint": [{"name": "slew", "kind": "hinge", "parent": "base", "child": "house", "at": [0, 0, 0], "axis": [0, 1, 0]}]});
+        assert_eq!(anchor_body(&item), None);
+        let m = body_mats(&item, &HashMap::from([("slew".to_string(), 90.0)]));
+        assert!(is_identity(&m["base"]));
+        // a seat on the root, or none, changes nothing either
+        let on_root = json!({"body": [{"name": "a"}, {"name": "b"}], "seat": [{"name": "cab", "body": "a"}], "joint": [{"name": "j", "kind": "articulation", "parent": "a", "child": "b", "at": [0, 0, 0], "axes": []}]});
+        assert_eq!(anchor_body(&on_root), None);
+        assert_eq!(anchor_body(&json!({"body": [{"name": "a"}]})), None);
+    }
     #[test]
     fn gimbal_axes_turn_in_turn_and_a_scripted_axis_reads_another() {
         let item = json!({"body": [{"name": "a"}, {"name": "b"}], "joint": [{"name": "hip", "kind": "gimbal", "parent": "a", "child": "b", "at": [0, 0, 0], "axes": [
