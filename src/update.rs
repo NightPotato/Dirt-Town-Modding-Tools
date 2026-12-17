@@ -112,6 +112,7 @@ pub fn install() -> Result<String, String> {
                 if n == Some(rel.asset.as_str()) || (n.is_none() && t.lines().count() == 1) { Some(h.to_lowercase()) } else { None } }).next().ok_or_else(|| format!("the checksum file does not list {}", rel.asset))? }
         _ => return Err(format!("release {} publishes no SHA-256 checksum for {}, so it will not be installed from here: download it yourself from {}", rel.tag, rel.asset, rel.page)),
     };
+    tracing::info!(target: "update", "installing {} ({} bytes expected)", rel.tag, rel.size);
     let bytes = curl(&rel.url)?;
     if bytes.len() < 1024 { return Err("the download is too small to be a program".into()); }
     let got = sha256(&bytes);
@@ -126,6 +127,7 @@ pub fn install() -> Result<String, String> {
         std::fs::rename(&target, &old).map_err(|e| format!("could not move the running program aside: {}", e))?;
         if let Err(e) = std::fs::rename(&new, &target) { let _ = std::fs::rename(&old, &target); return Err(format!("could not put the new program in place: {}", e)); }
     } else { std::fs::rename(&new, &target).map_err(|e| format!("could not replace {}: {}", target.display(), e))?; }
+    tracing::info!(target: "update", "installed {} at {}", rel.version, target.display());
     with(|i| i.installed = Some(rel.version.clone()));
     Ok(rel.version)
 }
