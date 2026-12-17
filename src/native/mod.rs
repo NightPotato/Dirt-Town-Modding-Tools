@@ -1909,7 +1909,7 @@ impl App {
                     let mut hit = self.scene.pick_hit_posed(o, d, if lay { Some(&obj_m) } else { None }).map(|h| h.obj);
                     // a part with no geometry (a mark such as <part>_grip) is picked by its origin, a few pixels round it
                     if self.show.points {
-                        let near = (0..self.scene.objects.len()).filter(|i| self.scene.objects[*i].count == 0 && !self.scene.hidden.contains(i))
+                        let near = (0..self.scene.objects.len()).filter(|i| self.scene.objects[*i].count == 0 && !self.scene.hidden.contains(i) && !self.scene.excluded.contains(i))
                             .filter_map(|i| { let og = self.scene.objects[i].origin; let og = obj_m.get(i).filter(|_| lay).map_or(og, |m| pose::point(m, og)); self.cam.project(og, rect).map(|s| (s.distance(p), i)) })
                             .filter(|(dist, _)| *dist <= 9.0).min_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
                         if let Some((_, i)) = near { hit = Some(i); }
@@ -1963,7 +1963,7 @@ impl App {
         if self.show.points {
             let picked: std::collections::HashSet<usize> = self.selection().into_iter().collect();
             let tints = overlays::rig_marks(&self.project()["item"]);
-            for (i, o) in self.scene.objects.iter().enumerate().filter(|(i, o)| o.count == 0 && !self.scene.hidden.contains(i)) {
+            for (i, o) in self.scene.objects.iter().enumerate().filter(|(i, o)| o.count == 0 && !self.scene.hidden.contains(i) && !self.scene.excluded.contains(i)) {
                 let og = obj_m.get(i).filter(|_| lay).map_or(o.origin, |m| pose::point(m, o.origin));
                 let Some(s) = self.cam.project(og, rect) else { continue };
                 if !rect.contains(s) { continue; }
@@ -1998,27 +1998,28 @@ impl App {
             x += w + 10.0;
         }
         // the view bar, top right: camera presets, Frame, and the View menu with what the view shows
-        // as wide as its buttons: each is its text plus 8 px of padding a side, 3 px apart, inside a 4 px margin
-        let bar_w = ["Front", "Back", "Side", "Top", "Cab", "Frame", "View"].iter().map(|t| painter.layout_no_wrap(t.to_string(), egui::FontId::proportional(11.5), FG).size().x + 16.0).sum::<f32>() + 3.0 * 6.0 + 8.0 + 6.0 + 108.0;
-        let bar = egui::Rect::from_min_size(egui::pos2((rect.right() - bar_w - 8.0).max(rect.left() + 180.0), rect.top() + 6.0), egui::vec2(bar_w, 28.0));
-        if bar.right() <= rect.right() {
-            painter.rect_filled(bar, 6.0, BG2.gamma_multiply(0.86));
-            painter.rect_stroke(bar, 6.0, Stroke::new(1.0, LINE), egui::StrokeKind::Inside);
-            ui.scope_builder(egui::UiBuilder::new().max_rect(bar.shrink2(egui::vec2(4.0, 2.0))).layout(Layout::left_to_right(Align::Center)), |ui| {
+        // laid out from the right edge, leftwards, and the backing drawn to the size the buttons really took: no width to guess, so nothing is clipped or crowded
+        if rect.width() > 420.0 {
+            let backing = painter.add(egui::Shape::Noop);
+            let area = egui::Rect::from_min_max(egui::pos2(rect.left() + 180.0, rect.top() + 6.0), egui::pos2(rect.right() - 12.0, rect.top() + 34.0));
+            let used = ui.scope_builder(egui::UiBuilder::new().max_rect(area).layout(Layout::right_to_left(Align::Center)), |ui| {
                 ui.spacing_mut().item_spacing.x = 3.0;
                 ui.spacing_mut().button_padding = egui::vec2(8.0, 2.0);
                 ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+                stay_open_menu(ui, RichText::new("View").size(11.5).into(), |ui| { ui.set_min_width(210.0); self.view_switches(ui); });
+                if ui.add(egui::Button::new(RichText::new("Frame").size(11.5))).on_hover_text("Fit the model in view (F)").clicked() { if let Some(b) = self.scene.bounds { self.cam.frame(b, self.view_aspect); } }
+                let eye = self.project()["item"]["seat"].as_array().and_then(|a| a.iter().find_map(|s| overlays::v3(&s["eye"])));
+                if ui.add_enabled(eye.is_some(), egui::Button::new(RichText::new("Cab").size(11.5))).on_hover_text("Look out from the driver's eye (the seat's eye point); drag to turn your head").on_disabled_hover_text("The item has no seat with an eye point").clicked() { if let Some(e) = eye { self.cam.cab(e); } }
+                for (name, yaw, pitch) in [("Top", 0.0f32, 1.5f32), ("Side", std::f32::consts::FRAC_PI_2, 0.1), ("Back", std::f32::consts::PI, 0.15), ("Front", 0.0, 0.15)] {
+                    if ui.add(egui::Button::new(RichText::new(name).size(11.5))).on_hover_text(format!("{} view", name)).clicked() { self.cam.yaw = yaw; self.cam.pitch = pitch; if let Some(b) = self.scene.bounds { self.cam.frame(b, self.view_aspect); } }
+                }
                 egui::ComboBox::from_id_salt("pickmode").selected_text(RichText::new(format!("Pick: {}", PICK_MODES[self.pick_mode])).size(11.5)).width(100.0).show_ui(ui, |ui| {
                     for (i, m) in PICK_MODES.iter().enumerate() { if ui.selectable_label(self.pick_mode == i, *m).clicked() { self.pick_mode = i; } }
                 }).response.on_hover_text("What a click in the view picks: everything, or only parts, shapes, joints, rams, hoses, planes or points");
-                for (name, yaw, pitch) in [("Front", 0.0f32, 0.15f32), ("Back", std::f32::consts::PI, 0.15), ("Side", std::f32::consts::FRAC_PI_2, 0.1), ("Top", 0.0, 1.5)] {
-                    if ui.add(egui::Button::new(RichText::new(name).size(11.5))).on_hover_text(format!("{} view", name)).clicked() { self.cam.yaw = yaw; self.cam.pitch = pitch; if let Some(b) = self.scene.bounds { self.cam.frame(b, self.view_aspect); } }
-                }
-                let eye = self.project()["item"]["seat"].as_array().and_then(|a| a.iter().find_map(|s| overlays::v3(&s["eye"])));
-                if ui.add_enabled(eye.is_some(), egui::Button::new(RichText::new("Cab").size(11.5))).on_hover_text("Look out from the driver's eye (the seat's eye point); drag to turn your head").on_disabled_hover_text("The item has no seat with an eye point").clicked() { if let Some(e) = eye { self.cam.cab(e); } }
-                if ui.add(egui::Button::new(RichText::new("Frame").size(11.5))).on_hover_text("Fit the model in view (F)").clicked() { if let Some(b) = self.scene.bounds { self.cam.frame(b, self.view_aspect); } }
-                stay_open_menu(ui, RichText::new("View").size(11.5).into(), |ui| { ui.set_min_width(210.0); self.view_switches(ui); });
-            });
+            }).response.rect;
+            let bar = used.expand2(egui::vec2(5.0, 3.0));
+            painter.set(backing, egui::Shape::rect_filled(bar, 6.0, BG2.gamma_multiply(0.86)));
+            painter.add(egui::Shape::rect_stroke(bar, 6.0, Stroke::new(1.0, LINE), egui::StrokeKind::Inside));
         }
     }
 

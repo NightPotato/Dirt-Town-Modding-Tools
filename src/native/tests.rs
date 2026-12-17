@@ -649,3 +649,27 @@ fn a_pick_mode_takes_only_its_own_kind_of_marker() {
     assert!(!m(1, "joint") && !m(2, "hose"), "parts and shapes modes take no markers");
 }
 
+
+/// The official digging bucket item (`[model] rot_deg = [2.83, 0, 180]` and an `offset`) draws one part of the excavator's model: with the game's turn order
+/// (x, then z) that part stands on the body's own shapes; turned z first it stood a metre below them. Only runs where the official examples are.
+#[test]
+fn the_official_digging_buckets_model_stands_on_its_shapes() {
+    let dir = "../../Ref/official/examples_f2/crawler_excavator";
+    if !std::path::Path::new(dir).join("bucket.toml").exists() { eprintln!("official excavator example not found, skipped"); return; }
+    let st = std::sync::Mutex::new(crate::new_state());
+    let _ = super::call(&st, super::Method::Post, "/api/open", &json!({"path": dir}));
+    let s = super::call(&st, super::Method::Post, "/api/item/switch", &json!({"index": 1})).unwrap();
+    assert_eq!(s["project"]["itemId"], "crawler_excavator_bucket");
+    let g = st.lock().unwrap();
+    let sc = super::viewport::Scene::build_xf(&g.scene, &g.geom, 1, super::viewport::Xf::for_scene(&g.scene, &g.project));
+    let gone = super::outliner::model_left_out(&g.project, &sc.objects);
+    let bucket = sc.objects.iter().enumerate().find(|(i, o)| o.name == "bucket" && !gone.contains(i)).map(|(_, o)| o.clone()).expect("the bucket part is drawn");
+    let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+    for sh in g.project["item"]["body"][0]["shape"].as_array().unwrap() {
+        let (Some(b), at) = (sh["box"].as_array(), sh["at"].as_array()) else { continue };
+        for k in 0..3 { let c = at.map_or(0.0, |a| a[k].as_f64().unwrap()); let h = b[k].as_f64().unwrap(); lo[k] = lo[k].min(c - h); hi[k] = hi[k].max(c + h); }
+    }
+    // the part's origin lands on the body's origin plane x = 0 and near z = 0, and its box sits inside the shapes' (a little over for the teeth)
+    assert!(bucket.origin[0].abs() < 0.01 && bucket.origin[2].abs() < 0.05, "origin {:?}", bucket.origin);
+    for k in 0..3 { assert!(bucket.bbox[0][k] as f64 > lo[k] - 0.2 && (bucket.bbox[1][k] as f64) < hi[k] + 0.2, "axis {}: part {:?}..{:?} against shapes {}..{}", k, bucket.bbox[0][k], bucket.bbox[1][k], lo[k], hi[k]); }
+}

@@ -197,7 +197,11 @@ impl Scene {
             let count = out.soup.len() / 9 - first;
             let b = &o["bbox"];
             let mut bb = [[0, 1, 2].map(|a| b[0][a].as_f64().unwrap_or(0.0) as f32), [0, 1, 2].map(|a| b[1][a].as_f64().unwrap_or(0.0) as f32)];
-            if let Some(t) = &xf { let (p, q) = (t.point(bb[0]), t.point(bb[1])); bb = [[0, 1, 2].map(|a| p[a].min(q[a])), [0, 1, 2].map(|a| p[a].max(q[a]))]; }
+            if let Some(t) = &xf {
+                // all eight corners: a turned box's extent is not the two opposite corners'
+                let cs: Vec<V3> = (0..8).map(|i| t.point([if i & 1 == 0 { bb[0][0] } else { bb[1][0] }, if i & 2 == 0 { bb[0][1] } else { bb[1][1] }, if i & 4 == 0 { bb[0][2] } else { bb[1][2] }])).collect();
+                bb = [[0, 1, 2].map(|a| cs.iter().map(|c| c[a]).fold(f32::MAX, f32::min)), [0, 1, 2].map(|a| cs.iter().map(|c| c[a]).fold(f32::MIN, f32::max))];
+            }
             if count > 0 { for a in 0..3 { lo[a] = lo[a].min(bb[0][a]); hi[a] = hi[a].max(bb[1][a]); } }
             let origin = v3_of(&o["origin"]).map(|p| xf.map_or(p, |t| t.point(p))).unwrap_or([(bb[0][0] + bb[1][0]) / 2.0, (bb[0][1] + bb[1][1]) / 2.0, (bb[0][2] + bb[1][2]) / 2.0]);
             // the way the game aims a part is its own +z, turned by the part's rotation; its length is its extent along that

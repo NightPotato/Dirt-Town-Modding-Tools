@@ -144,10 +144,10 @@ pub fn write_back(orig: &Value, edited: &Value) -> Value {
 /// The shape's own axes in the body's frame (what its x, y and z point along).
 pub fn local_axes(rot: V3) -> [V3; 3] { [rot_xyz(AXES[0], rot), rot_xyz(AXES[1], rot), rot_xyz(AXES[2], rot)] }
 
-/// The axes the three turns act about: x about the parent's x, y about what x leaves of y, z about the shape's own z (`rot_deg` is applied Z, then Y, then X).
+/// The axes the three turns act about: `rot_deg` is applied x, then y, then z about the parent's fixed axes, so z turns about the parent's z, y about what z leaves of
+/// y, and x about what y and z leave of x.
 pub fn ring_axes(rot: V3) -> [V3; 3] {
-    let rx = |v: V3| rot_xyz(v, [rot[0], 0.0, 0.0]);
-    [AXES[0], rx(AXES[1]), rot_xyz(AXES[2], rot)]
+    [rot_xyz(AXES[0], [0.0, rot[1], rot[2]]), rot_xyz(AXES[1], [0.0, 0.0, rot[2]]), AXES[2]]
 }
 
 /// Where a face handle stands.
@@ -346,9 +346,10 @@ mod tests {
     fn the_rings_turn_about_the_axes_rot_deg_acts_about() {
         let ax = ring_axes([0.0, 0.0, 0.0]);
         assert_eq!(ax, AXES);
-        let ax = ring_axes([90.0, 0.0, 0.0]);
-        assert!((ax[1][2] - 1.0).abs() < 1e-5 || (ax[1][2] + 1.0).abs() < 1e-5, "y turned by x is along z: {:?}", ax[1]);
-        assert_eq!(ax[0], AXES[0], "the x turn is about the parent's x whatever the others are");
+        let ax = ring_axes([0.0, 0.0, 90.0]);
+        assert!((ax[1][0] + 1.0).abs() < 1e-5, "y turned by z is along -x: {:?}", ax[1]);
+        assert!((ax[0][1] - 1.0).abs() < 1e-5, "x turned by z is along y: {:?}", ax[0]);
+        assert_eq!(ax[2], AXES[2], "the z turn is about the parent's z whatever the others are");
     }
 
     #[test]

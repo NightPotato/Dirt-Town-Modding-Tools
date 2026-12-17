@@ -16,15 +16,17 @@ const TOW_COLOR: u32 = 0xff9f43;
 pub fn v3(x: &Value) -> Option<V3> { let a = x.as_array()?; if a.len() != 3 { return None; } Some([a[0].as_f64()? as f32, a[1].as_f64()? as f32, a[2].as_f64()? as f32]) }
 pub fn alpha(c: Color32, a: u8) -> Color32 { Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a) }
 
-/// Euler turn in degrees as three.js applies it by default (X, then Y, then Z in the local frame): v' = Rx Ry Rz v.
+/// A `rot_deg` turn in degrees, as the game applies it: about x, then about y, then about z, each about the item's fixed axes: v' = Rz Ry Rx v. (The official
+/// README says "a turn about x, then y, then z", and the digging bucket's `[2.8313038, 0, 180]` and the wheel loader's `[-90, 7.07, 0]` lip boxes only make
+/// sense in this order; the editor used to turn z first, which put the digging bucket's model a metre below its shapes.)
 pub fn rot_xyz(v: V3, deg: V3) -> V3 {
     let r = |d: f32| d.to_radians();
-    let (sz, cz) = r(deg[2]).sin_cos();
-    let v = [v[0] * cz - v[1] * sz, v[0] * sz + v[1] * cz, v[2]];
+    let (sx, cx) = r(deg[0]).sin_cos();
+    let v = [v[0], v[1] * cx - v[2] * sx, v[1] * sx + v[2] * cx];
     let (sy, cy) = r(deg[1]).sin_cos();
     let v = [v[0] * cy + v[2] * sy, v[1], -v[0] * sy + v[2] * cy];
-    let (sx, cx) = r(deg[0]).sin_cos();
-    [v[0], v[1] * cx - v[2] * sx, v[1] * sx + v[2] * cx]
+    let (sz, cz) = r(deg[2]).sin_cos();
+    [v[0] * cz - v[1] * sz, v[0] * sz + v[1] * cz, v[2]]
 }
 
 /// Turn `v` about the unit `axis` by `deg` (right-handed, Rodrigues).
@@ -758,13 +760,13 @@ mod tests {
 
     fn close(a: V3, b: V3) -> bool { (0..3).all(|i| (a[i] - b[i]).abs() < 1e-5) }
 
-    /// A turn about z carries x to y; the order of the three turns is three.js's (Rx Ry Rz applied to the vector).
+    /// A turn about z carries x to y; the three turns are x, then y, then z (Rz Ry Rx applied to the vector), as the game applies them.
     #[test]
-    fn rotation_order_matches_three_js() {
+    fn rotation_order_is_x_then_y_then_z() {
         assert!(close(rot_xyz([1.0, 0.0, 0.0], [0.0, 0.0, 90.0]), [0.0, 1.0, 0.0]));
         assert!(close(rot_xyz([0.0, 1.0, 0.0], [90.0, 0.0, 0.0]), [0.0, 0.0, 1.0]));
-        // the order itself: z is turned about z first (no change), then about x (to -y); the reverse order would end on +x
-        assert!(close(rot_xyz([0.0, 0.0, 1.0], [90.0, 0.0, 90.0]), [0.0, -1.0, 0.0]));
+        // the order itself: z is turned about x first (to -y), then about z (to +x); the reverse order would end on -y
+        assert!(close(rot_xyz([0.0, 0.0, 1.0], [90.0, 0.0, 90.0]), [1.0, 0.0, 0.0]));
     }
 
     #[test]

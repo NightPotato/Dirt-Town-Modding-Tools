@@ -23,9 +23,9 @@
       packages.${system} = let
         # the far copy's simplifier is C++: link the C++ runtime into the program so a Windows machine needs no libstdc++-6.dll beside it
         static = '' export CXXSTDLIB="static=stdc++"; export RUSTFLAGS="$RUSTFLAGS -L native=${pkgs.pkgsCross.mingwW64.stdenv.cc.cc}/x86_64-w64-mingw32/lib -C link-arg=${pkgs.pkgsCross.mingwW64.windows.mcfgthreads}/lib/libmcfgthread.a -C link-arg=-lntdll -C link-arg=-lkernel32 -C link-arg=-lssp -C link-arg=-ladvapi32 -C link-arg=-lmsvcrt"; export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="$CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS -L native=${pkgs.pkgsCross.mingwW64.stdenv.cc.cc}/x86_64-w64-mingw32/lib -C link-arg=${pkgs.pkgsCross.mingwW64.windows.mcfgthreads}/lib/libmcfgthread.a -C link-arg=-lntdll -C link-arg=-lkernel32 -C link-arg=-lssp -C link-arg=-ladvapi32 -C link-arg=-lmsvcrt" '';
-        mk = p: p.rustPlatform.buildRustPackage { pname = "dt-studio-cli"; version = "0.3.0"; src = ./.; cargoLock.lockFile = ./Cargo.lock; doCheck = false; buildNoDefaultFeatures = true; preBuild = static;
+        mk = p: p.rustPlatform.buildRustPackage { pname = "dt-studio-cli"; version = "0.3.1"; src = ./.; cargoLock.lockFile = ./Cargo.lock; doCheck = false; buildNoDefaultFeatures = true; preBuild = static;
       };
       in { windows-cli = mk pkgs.pkgsCross.mingwW64; linux-static-cli = mk pkgs.pkgsStatic;
-        windows-native = pkgs.pkgsCross.mingwW64.rustPlatform.buildRustPackage { pname = "dt-studio"; version = "0.3.0"; src = ./.; cargoLock.lockFile = ./Cargo.lock; doCheck = false; preBuild = static; }; };
+        windows-native = pkgs.pkgsCross.mingwW64.rustPlatform.buildRustPackage { pname = "dt-studio"; version = "0.3.1"; src = ./.; cargoLock.lockFile = ./Cargo.lock; doCheck = false; preBuild = static; }; };
     };
 }
