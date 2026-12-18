@@ -593,6 +593,24 @@ mod end_to_end_tests {
         }
         if example("crawler_dozer").is_some() { assert_eq!(ran, 6, "every example that is there was exported"); }
     }
+    #[test] fn the_rock_claw_survives_an_export() {
+        let Some((out, items, reply)) = export("crawler_excavator") else { return };
+        assert_eq!(reply["ok"], true, "{}", reply["log"]);
+        assert_eq!(items.len(), 3, "the excavator, its bucket and its rock claw: {:?}", items);
+        let id = items.iter().find(|i| i.ends_with("claw")).expect("the claw is an item").clone();
+        let claw = std::fs::read_to_string(out.join(format!("{}.toml", id))).expect("the claw's item file is written");
+        let t: toml::Value = claw.parse().expect("and reads as TOML");
+        assert!(t.get("catch").is_some(), "[catch] is written");
+        assert_eq!(t["catch"]["on"].as_str(), Some("rotor"));
+        assert_eq!(t["catch"]["jaws"].as_array().map(|a| a.len()), Some(2));
+        assert_eq!(t["s_pins"]["stand_deg"].as_float().or_else(|| t["s_pins"]["stand_deg"].as_integer().map(|i| i as f64)), Some(90.0));
+        let likes: Vec<&str> = t["control"].as_array().unwrap().iter().filter_map(|c| c["like"].as_str()).collect();
+        assert_eq!(likes.len(), 2, "both controls keep their like: {:?}", likes);
+        assert_eq!(t["body"].as_array().map(|b| b.len()), Some(4), "four bodies");
+        assert!(out.join("rock_claw_rig.toml").is_file() && out.join("rock_claw.mesh").is_file(), "the claw's rig and mesh are copied");
+        assert!(errors_of(&out).is_empty(), "it reads back clean: {:?}", errors_of(&out));
+        let _ = std::fs::remove_dir_all(&out);
+    }
     #[test] fn several_items_go_into_one_mod() {
         let Some((out, items, _)) = export("wheel_loader") else { return };
         assert_eq!(items.len(), 2, "the loader and its bucket are one mod: {:?}", items);
