@@ -1026,6 +1026,7 @@ impl App {
         let (mut mv, mut del, mut add): (Option<(usize, i32)>, Option<usize>, Option<&str>) = (None, None, None);
         let prompt = self.ctl_cap.as_ref().map(|c| self.cap_prompt(c, &proj["item"]));
         let n_pads = self.pads.count();
+        let newest_build = proj["branch"] != "stable";
         // a live key or mouse capture reads this frame's events
         if let Some(c) = &self.ctl_cap { if c.dev == 0 {
             let wants = ctx.egui_wants_keyboard_input();
@@ -1109,12 +1110,29 @@ impl App {
                             cell(ui, 2 + d, &mut |ui| {
                                 ui.horizontal_wrapped(|ui| {
                                     if is_sel { ui.label(RichText::new("—").color(DIM)); return; }
+                                    // a control that follows one of the game's own (`like`): its bindings are that control's, and the player's rebinding of it
+                                    if let Some(l) = c.get("like") {
+                                        match d {
+                                            0 => {
+                                                ui.label(RichText::new("follows").size(11.0).color(DIM));
+                                                let mut t = l.as_str().unwrap_or("").to_string();
+                                                if ui.add(egui::TextEdit::singleline(&mut t).desired_width((w(2) - 66.0).max(60.0)).hint_text("game control id, e.g. excavator.thumb")).on_hover_text("The id of one of the game's own controls: this control takes that control's keys, buttons and axes, and the player's rebinding of it, while it applies. Same kind only; never machines.drive or machines.steer.").changed() { p2["item"]["control"][i]["like"] = json!(t); changed = true; }
+                                            }
+                                            1 => { ui.label(RichText::new("(its bindings)").size(11.0).color(DIM)); }
+                                            _ => { if ui.add(egui::Button::new(RichText::new("bind myself").size(11.0)).small()).on_hover_text("Stop following the game's control and give this control its own keys").clicked() { if let Some(o) = p2["item"]["control"][i].as_object_mut() { o.remove("like"); } changed = true; } }
+                                        }
+                                        return;
+                                    }
                                     let cur = controls::binding_list(c, dev);
                                     for (si, t) in cur.iter().enumerate() {
                                         if ui.add(egui::Button::new(RichText::new(t).size(11.5)).small()).on_hover_text("Click to set again").clicked() { start = Some((i, d, si)); }
                                         if icon_button(ui, Icon::Cross, egui::vec2(16.0, 16.0), BG3, true).on_hover_text("Clear").clicked() { controls::set_binding(&mut p2["item"]["control"][i], dev, si, None); changed = true; }
                                     }
                                     if cur.len() < 2 && ui.add(egui::Button::new(RichText::new(if cur.is_empty() { "click to set" } else { "+" }).size(11.0).color(DIM)).small()).clicked() { start = Some((i, d, cur.len())); }
+                                    if d == 2 && newest_build && ui.add(egui::Button::new(RichText::new("follow a game control").size(10.5).color(DIM)).small()).on_hover_text("Take a game control's bindings (staging build): this control then has no keys, buttons or axes of its own").clicked() {
+                                        if let Some(o) = p2["item"]["control"][i].as_object_mut() { for k in ["key", "pad", "stick"] { o.remove(k); } o.insert("like".into(), json!("")); }
+                                        changed = true;
+                                    }
                                 });
                             });
                         }
