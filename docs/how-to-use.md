@@ -100,6 +100,8 @@ If the machine is the wrong kind (it built tracks for a wheeled truck), pick ano
 
 The **View** switches decide what is drawn over the model: **collision shapes**, **joints**, **joint travel and rams**, **wheels and tracks**, **seat eye and hitch** (also the marks, the empty nodes of the model, as purple dots), **tow points**, the **grid**, and the model's **colours**: *Painted* (what the mod will have), *Original* (the Blender colours) or *By body* (each part in the colour of the body it rides). A `.blend`'s left-out objects are hidden unless you switch them on.
 
+**Tool on the machine** (View menu, for a machine with an S70 `[coupler]` or a loader `[bracket]`): pick another item of the same mod, such as the excavator's digging bucket or its rock claw, and it is drawn pinned on the machine with its own model. It moves with the machine's pose, and the **Pose** tab gets a "Tool: <name>" group at the bottom with sliders for the tool's own joints (the claw's jaws and rotor, and its let-go turn). A tool is placed by its `[s_pins]` on the S70 seats (the bucket lands where the excavator's own model draws it), an attachment by its `[hooks]` on the bracket's shaft. **Attached tool** is the older switch: it draws the parts the machine's own model leaves out for its bucket.
+
 Drag the edge of the right or the left panel to resize it. The coloured letters at the top of the viewport (`x left`, `y up`, `z front`) are the game's axes in the colours Blender uses: **red X, blue up, green front**. Positions you type into a form use the game's own frame, in metres: +x towards the machine's left, +y up, +z to its front.
 
 ## 5. Check the model is facing the right way
