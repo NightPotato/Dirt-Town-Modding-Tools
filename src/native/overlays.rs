@@ -49,8 +49,10 @@ pub fn side_vec(side: &str) -> V3 { match side { "rear" => [0.0, 0.0, -1.0], "le
 /// What the view shows over the model (the View menu's switches).
 #[derive(Clone, Copy)]
 pub struct Show { pub boxes: bool, pub joints: bool, pub rams: bool, pub wheels: bool, pub points: bool, pub hitch: bool, pub tow: bool, pub grid: bool, /// The model's hoses (their own switch: they used to hide with the rams).
-    pub hoses: bool }
-impl Default for Show { fn default() -> Self { Show { boxes: true, joints: true, rams: true, wheels: true, points: true, hitch: true, tow: true, grid: true, hoses: true } } }
+    pub hoses: bool,
+    /// A claw's catch: each jaw's pin, belly and tip, and the basket between the jaws.
+    pub catch: bool }
+impl Default for Show { fn default() -> Self { Show { boxes: true, joints: true, rams: true, wheels: true, points: true, hitch: true, tow: true, grid: true, hoses: true, catch: true } } }
 
 /// What the drawing needs beside the item: the rig file (cylinders), the scene's parts (their origins are the cylinders' pins) and the row
 /// the user has selected in a form, drawn white.
@@ -397,6 +399,61 @@ pub fn wiper_arc(o: &Obj, axis_obj: Option<&Obj>, sweep_deg: f64, pose: Option<&
     Some((0..=24).map(|k| { let p = add(o.origin, rot_about(mul(rest, len), axis, (-sweep_deg / 2.0 + sweep_deg * k as f64 / 24.0) as f32)); pose.map_or(p, |m| pose::point(m, p)) }).collect())
 }
 
+/// One jaw of a claw as the game reads it off the rows: its pin (its hinge's `at`), its tip (the corner of its boxes farthest from the pin) and its belly (the
+/// box centre farthest off the line from the pin to the tip). All in the jaw body's own frame (a body's boxes are written in the model's).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClawJaw { pub body: String, pub pin: V3, pub tip: V3, pub belly: V3 }
+
+/// The two jaws of `[catch]`, or none when a jaw has no hinge or no box.
+pub fn claw_jaws(item: &Value) -> Option<[ClawJaw; 2]> {
+    let names: Vec<&str> = item["catch"]["jaws"].as_array()?.iter().filter_map(|x| x.as_str()).collect();
+    if names.len() != 2 { return None; }
+    let jaw = |name: &str| -> Option<ClawJaw> {
+        let pin = item["joint"].as_array()?.iter().find(|j| j["child"] == name).and_then(|j| v3(&j["at"]))?;
+        let body = item["body"].as_array()?.iter().find(|b| b["name"] == name)?;
+        let mut corners: Vec<V3> = vec![];
+        let mut centres: Vec<V3> = vec![];
+        for sh in body["shape"].as_array()? {
+            let (Some(h), at) = (v3(&sh["box"]), v3(&sh["at"]).unwrap_or([0.0; 3])) else { continue };
+            let rot = v3(&sh["rot_deg"]).unwrap_or([0.0; 3]);
+            centres.push(at);
+            for sx in [-1.0f32, 1.0] { for sy in [-1.0f32, 1.0] { for sz in [-1.0f32, 1.0] {
+                let c = rot_xyz([h[0] * sx, h[1] * sy, h[2] * sz], rot);
+                corners.push([at[0] + c[0], at[1] + c[1], at[2] + c[2]]);
+            } } }
+        }
+        let far = |a: V3, b: V3| -> f32 { let d = sub(a, b); dot(d, d) };
+        let tip = corners.iter().copied().max_by(|a, b| far(*a, pin).partial_cmp(&far(*b, pin)).unwrap())?;
+        let line = norm(sub(tip, pin));
+        let off = |c: V3| -> f32 { let d = sub(c, pin); let along = dot(d, line); far(d, mul(line, along)) };
+        let belly = centres.iter().copied().max_by(|a, b| off(*a).partial_cmp(&off(*b)).unwrap())?;
+        Some(ClawJaw { body: name.to_string(), pin, tip, belly })
+    };
+    Some([jaw(names[0])?, jaw(names[1])?])
+}
+
+/// A claw's catch: each jaw drawn pin, belly, tip, the line between the tips, and the carrier body's weld point between the pins. The jaws follow their poses.
+fn draw_catch(pen: &Pen, item: &Value, cx: &Cx) {
+    let Some(jaws) = claw_jaws(item) else { return };
+    let col = hex(0xffd23f);
+    let bm = |b: &str| cx.bodies.get(b).copied().unwrap_or(IDENT);
+    let posed: Vec<[V3; 3]> = jaws.iter().map(|j| { let m = bm(&j.body); [pose::point(&m, j.pin), pose::point(&m, j.belly), pose::point(&m, j.tip)] }).collect();
+    pen.xf.set(IDENT);
+    for (k, j) in posed.iter().enumerate() {
+        pen.poly(&[j[0], j[1], j[2]], col, 1.6);
+        pen.dot(j[1], 0.04, alpha(col, 220));
+        pen.dot(j[2], 0.05, col);
+        pen.label(j[2], if k == 0 { "jaw a tip" } else { "jaw b tip" }, alpha(col, 230), egui::vec2(4.0, -2.0));
+    }
+    // the basket: out round each belly to its tip and the line between the tips, back along the line between the pins
+    pen.line(posed[0][2], posed[1][2], alpha(col, 200), 1.2);
+    pen.line(posed[0][0], posed[1][0], alpha(col, 120), 1.0);
+    let mid = mul(add(posed[0][0], posed[1][0]), 0.5);
+    let on = item["catch"]["on"].as_str().unwrap_or("");
+    pen.dot(mid, 0.06, hex(0xff4fa0));
+    pen.label(mid, &format!("catch: rock welded to {}", on), alpha(col, 230), egui::vec2(6.0, 12.0));
+}
+
 pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Show, cx: &Cx) {
     let pen = Pen { p, cam, rect, xf: std::cell::Cell::new(IDENT) };
     let white = Color32::WHITE;
@@ -500,6 +557,7 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
             pen.label(c(h, h), &format!("plane: {}", pl["name"].as_str().unwrap_or("")), alpha(col, 220), egui::vec2(4.0, -2.0));
         }
     }
+    if show.catch && item["catch"].is_object() { draw_catch(&pen, item, cx); }
     // hoses: drawn-only lines between two model parts; each fitting sits at its offset from the part's origin (turned with the part when posed), a curve leaves along `out`
     if show.hoses {
         pen.xf.set(IDENT);
@@ -1069,5 +1127,57 @@ mod plane_pose_tests {
         let rest = drawn(&item, &HashMap::new());
         let slewed = drawn(&item, &[("slew".to_string(), 90.0)].into_iter().collect());
         assert_ne!(rest, slewed, "the plane's parent turned, so the plane must move");
+    }
+}
+
+#[cfg(test)]
+mod claw_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn claw() -> Value {
+        // a rotor with two jaws hinged at x = +-0.5: jaw a is a plate along -z and a short side box (the belly), jaw b one long box
+        json!({"body": [{"name": "rotor"},
+                        {"name": "jaw_a", "shape": [{"box": [0.05, 0.05, 0.5], "at": [0.5, 0.0, -0.5]}, {"box": [0.05, 0.05, 0.05], "at": [0.8, 0.0, -0.4]}]},
+                        {"name": "jaw_b", "shape": [{"box": [0.05, 0.05, 0.6], "at": [-0.5, 0.0, -0.6]}]}],
+               "joint": [{"name": "jaw_a", "kind": "hinge", "parent": "rotor", "child": "jaw_a", "at": [0.5, 0.0, 0.0], "axis": [0, 1, 0]},
+                         {"name": "jaw_b", "kind": "hinge", "parent": "rotor", "child": "jaw_b", "at": [-0.5, 0.0, 0.0], "axis": [0, -1, 0]}],
+               "catch": {"on": "rotor", "jaws": ["jaw_a", "jaw_b"]}})
+    }
+
+    #[test]
+    fn a_jaws_pin_is_its_hinge_its_tip_the_farthest_corner_and_its_belly_the_box_farthest_off_the_line() {
+        let [a, b] = claw_jaws(&claw()).expect("both jaws are read");
+        assert_eq!((a.body.as_str(), b.body.as_str()), ("jaw_a", "jaw_b"));
+        assert_eq!(a.pin, [0.5, 0.0, 0.0]);
+        assert_eq!(b.pin, [-0.5, 0.0, 0.0]);
+        // jaw a: the plate's far end is z = -1.0 at x 0.45 or 0.55: farther than the side box's corners
+        assert!((a.tip[2] + 1.0).abs() < 1e-5 && (a.tip[0] - 0.5).abs() < 0.06, "{:?}", a.tip);
+        // its belly is the side box's centre, the one farthest off the line from the pin to the tip
+        assert_eq!(a.belly, [0.8, 0.0, -0.4]);
+        // jaw b has one box: tip at its far end, belly its only centre
+        assert!((b.tip[2] + 1.2).abs() < 1e-5, "{:?}", b.tip);
+        assert_eq!(b.belly, [-0.5, 0.0, -0.6]);
+    }
+
+    #[test]
+    fn a_catch_without_a_hinge_or_a_box_draws_nothing() {
+        let mut item = claw(); item["joint"] = json!([]);
+        assert!(claw_jaws(&item).is_none());
+        let mut item = claw(); item["body"][2]["shape"] = json!([]);
+        assert!(claw_jaws(&item).is_none());
+        let mut item = claw(); item["catch"]["jaws"] = json!(["jaw_a"]);
+        assert!(claw_jaws(&item).is_none());
+    }
+
+    #[test]
+    fn the_real_rock_claws_jaws_are_found() {
+        let dir = std::path::Path::new("../../Ref/official/examples_f2/crawler_excavator");
+        let Ok(t) = std::fs::read_to_string(dir.join("rock_claw.toml")) else { return };
+        let item = serde_json::to_value(t.parse::<toml::Value>().unwrap()).unwrap();
+        let [a, b] = claw_jaws(&item).expect("the example's jaws");
+        assert!(a.tip != a.pin && b.tip != b.pin && a.belly != a.tip && b.belly != b.tip, "{:?} {:?}", a, b);
+        // the jaws hang on the rotor about two parallel lines along x, one each side of its middle: the pins differ only in y
+        assert!((a.pin[0] - b.pin[0]).abs() < 1e-4 && (a.pin[2] - b.pin[2]).abs() < 1e-4 && (a.pin[1] - b.pin[1]).abs() > 0.1, "{:?} {:?}", a.pin, b.pin);
     }
 }
