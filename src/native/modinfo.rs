@@ -90,7 +90,7 @@ impl App {
                         if ui.selectable_label(cur == b, label).clicked() && cur != b { acts.push(Do::Branch(if b == "stable" { "stable" } else { "staging" })); }
                     }
                 });
-                ui.label(RichText::new(if cur == "stable" { "Stable is the public build: it lacks some rows and keys, and Checks refuses them." } else { "Staging2 is the newest build and reads everything this editor knows. Choose stable to make a vehicle the public build can load." }).size(10.5).color(DIM));
+                ui.label(RichText::new(if cur == "stable" { "Stable is the public build: it lacks some rows and keys, and Checks refuses them." } else { "Staging is the newest build and reads everything this editor knows. Choose stable to make a vehicle the public build can load." }).size(10.5).color(DIM));
             }
             // ---- the items
             ui.add_space(8.0);

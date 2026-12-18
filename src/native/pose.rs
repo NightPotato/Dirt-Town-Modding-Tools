@@ -535,8 +535,14 @@ pub fn rig_mats(proj: &Value, rig: &Value, objs: &[Obj], bodies: &HashMap<String
             let body = item["model"]["frames"][r["frame"].as_str().unwrap_or("")]["body"].as_str().and_then(|b| bodies.get(b));
             match (body, rest) { (Some(bm), false) => norm(dir(bm, ax)), _ => ax }
         };
-        let (mut up, mut up0) = if across.is_some() { (up_y, up_y) } else { (frame_up(false), frame_up(true)) };
-        let (pa, pb) = (point(&m[a], objs[a].origin), point(&m[b], objs[b].origin));
+        // `along`: the ram's up is that axis of the barrel's parent itself (the game's claw rolls its jaw rams so); `rod_on`: the rod's pin rides that part
+        // (where the rod's own place stands on it as modelled) rather than the rod's parent
+        let along = r["along"].as_str().and_then(|s| ["x", "y", "z"].iter().position(|k| *k == s));
+        let rod_on = r["rod_on"].as_str().and_then(&idx).filter(|&j| j != a && j != b);
+        let (mut up, mut up0) = if across.is_some() || along.is_some() { (up_y, up_y) } else { (frame_up(false), frame_up(true)) };
+        let pa = point(&m[a], objs[a].origin);
+        let pb = point(&m[rod_on.unwrap_or(b)], objs[b].origin);
+        if let (Some(ai), None) = (along, across) { up = norm(dir(&body_mat(a), axes[ai])); up0 = axes[ai]; }
         let d = sub(pb, pa);
         let r0 = sub(objs[b].origin, objs[a].origin);
         if let Some(ai) = across {
@@ -579,6 +585,34 @@ mod rig_tests {
 
     fn obj(name: &str, parent: Option<&str>, origin: V3, aim: V3) -> Obj { Obj { name: name.into(), parent: parent.map(String::from), first: 0, count: 0, bbox: [origin, origin], origin, aim, len: 1.0 } }
 
+
+    #[test]
+    fn a_claws_ram_rod_rides_the_jaw_it_names_and_the_ram_rolls_with_its_parents_axis() {
+        // the claw: the model hangs both rods from the rotor (pa), but each rod's pin rides its jaw (pj)
+        let item = json!({"body": [{"name": "rotor", "part": "pa"}, {"name": "jaw", "part": "pj"}]});
+        let objs = vec![obj("pa", None, [0.0; 3], [0.0, 0.0, 1.0]), obj("pj", None, [0.0, 0.0, 1.0], [0.0, 0.0, 1.0]),
+                        obj("barrel", Some("pa"), [0.0; 3], [0.0, 0.0, 1.0]), obj("rod", Some("pa"), [0.0, 0.0, 1.0], [0.0, 0.0, -1.0])];
+        let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let mut bodies = HashMap::new();
+        bodies.insert("rotor".to_string(), IDENT);
+        bodies.insert("jaw".to_string(), translation([0.0, 1.0, 0.0]));
+        let base = vec![IDENT, translation([0.0, 1.0, 0.0]), IDENT, IDENT];
+        let lay = |row: Value| { let mut m = base.clone(); rig_mats(&json!({"item": item.clone()}), &json!({"pinned_ram": [row]}), &objs, &bodies, &mut m, axes); m };
+        // with rod_on the rod's pin is where the jaw carries its origin: one metre up
+        let m = lay(json!({"barrel": "barrel", "rod": "rod", "rod_on": "pj", "along": "x"}));
+        let q = point(&m[3], [0.0, 0.0, 1.0]);
+        assert!((q[1] - 1.0).abs() < 1e-5 && (q[2] - 1.0).abs() < 1e-5, "the rod's pin followed the jaw: {:?}", q);
+        // without it the rod stays on the rotor, at its own place
+        let m0 = lay(json!({"barrel": "barrel", "rod": "rod", "along": "x"}));
+        let q0 = point(&m0[3], [0.0, 0.0, 1.0]);
+        assert!(q0[1].abs() < 1e-5 && (q0[2] - 1.0).abs() < 1e-5, "{:?}", q0);
+        // `along` rolls the ram with the barrel's parent's own axis: turn the rotor a quarter about z and its y axis is the ram's up
+        bodies.insert("rotor".to_string(), rotate_about([0.0, 0.0, 1.0], 90.0, [0.0; 3]));
+        let mut m2 = vec![bodies["rotor"], translation([0.0, 1.0, 0.0]), bodies["rotor"], bodies["rotor"]];
+        rig_mats(&json!({"item": item.clone()}), &json!({"pinned_ram": [{"barrel": "barrel", "rod": "rod", "rod_on": "pj", "along": "y"}]}), &objs, &bodies, &mut m2, axes);
+        let up = dir(&m2[2], [0.0, 1.0, 0.0]);
+        assert!((up[0] + 1.0).abs() < 1e-3 && up[1].abs() < 1e-3, "the barrel's y follows the turned rotor's y (-x): {:?}", up);
+    }
     #[test]
     fn a_ram_is_laid_between_its_two_pins_as_the_bodies_move() {
         let item = json!({"body": [{"name": "a", "part": "pa"}, {"name": "b", "part": "pb"}]});
