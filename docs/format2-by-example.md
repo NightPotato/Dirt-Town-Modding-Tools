@@ -126,7 +126,21 @@ The hauler's tipping bed is a `container` on a joint with a hopper shape; its `t
 
 *Example: wheel_loader and wheel_loader_bucket.*
 
-A loader's **bracket** (`[bracket]`, **Drive** tab) names the bracket body, the curl ram, the lock switch signal, the hinge that lowers the arm and the shaft position; `takes` lists what the station may put on it. An **attachment** is its own item with `[hooks]` (where its ears hang) and, for a bucket, `[bucket]` (the load it carries); beside those it has only a name, one body, a model and recovery points. A loader's second item or a station may start with one pinned (`attachment`).
+A loader's **bracket** (`[bracket]`, **Drive** tab) names the bracket body, the curl ram, the lock switch signal, the hinge that lowers the arm and the shaft position; `takes` lists what the station may put on it. An **attachment** is its own item with `[hooks]` (where its ears hang) and, for a bucket, `[bucket]` (the load it carries); beside those it has only a name, a model, recovery points and its bodies. A loader's second item or a station may start with one pinned (`attachment`).
+
+On the **stable** build an attachment is one body. On **staging** (build `6b14b4017d86` on) its first body, the root, is the one the lock holds, and it may have **more bodies on joints** with their own `[[ram]]`, `[[control]]` and `[scripts]`. It has no seat, engine, pump, lamps or cab script of its own: the carrier's seat and pump work its parts while it is pinned, so its rams name **no pump**, its controls have no select, and its step script runs on the carrier's game.
+
+### A tool with parts on joints: the rock claw
+
+*Example: crawler_excavator's third item, `crawler_excavator_claw` (`rock_claw.toml`).*
+
+The claw is a tool of the S70 standard (`[s_pins]`, **Drive → Couplers and hooks**) of four bodies: the **frame** (the root, which carries the pins), the **rotor** that turns under it, and two **jaws** hinged on the rotor. Three joints (`turn`, `jaw_a`, `jaw_b`), three rams with no pump (the carrier's pump feeds them) and two controls make it move. In the editor:
+
+* **Pose** has a slider for each joint (the jaws from 0 open to 63.63° closed) and the rotor's turn. The jaw rams follow: the rig file's `[[pinned_ram]]` rows use `rod_on` (a rod's pin rides the jaw, not the rotor the model hangs it from) and `along` (the ram rolls about the rotor's own axis).
+* **Controls** (Tools → Controls…) shows each of its two controls as *follows* the game's own control (`like = "excavator.thumb"`, `like = "excavator.tiltrotator…"`): the claw then takes the keys, buttons and axes the player has for that game control, and their rebinding of it. **bind myself** gives it its own bindings instead. A control that follows a game control has no `key`, `pad` or `stick` of its own, and never follows a travel control (`machines.drive`, `machines.steer`).
+* **`[catch]`** (Drive → Couplers and hooks) is the game claw's grip: `on` is the body a caught rock is welded to (the rotor), `jaws` the two jaw bodies, each hung on `on` by a hinge with a ram, and the four figures (`grip_s`, `grip_lead`, `bridge_m`, `squeeze_share`) and `mass` say when a rock counts as held. **View → Claw catch** draws what the game reads from the rows: each jaw's pin (its hinge), its belly and its tip (the corner of its boxes farthest from the pin), the line between the tips, and the weld point.
+* **`stand_deg`** (`[s_pins]`): let go, the tool is turned this far about its frame's x before it stands on its lowest corner. The claw's 90 stands it upright on its teeth.
+* No `[bucket]` is needed: a claw carries no load.
 
 ## 16. Check, export and share
 
@@ -136,4 +150,4 @@ A loader's **bracket** (`[bracket]`, **Drive** tab) names the bracket body, the 
 
 ## Which game build
 
-New projects ask which game build they are for. **stable** is the public build; **staging** is the newest and also has planes, the S70 quick coupler and its tools, hoses, hinges that turn and the pump's shared power (the developers' excavator drop, example `crawler_excavator`), and towed trailers with a `[drawbar]`, a container's `box` and `gate`, and a road drive's `range_box` (the drawbar drop, example `tipping_trailer`). Mod Info → Game build changes the choice at any time.
+New projects ask which game build they are for. **stable** is the public build; **staging** is the newest and also has planes, the S70 quick coupler and its tools, hoses, hinges that turn and the pump's shared power (the developers' excavator drop, example `crawler_excavator`), and towed trailers with a `[drawbar]`, a container's `box` and `gate`, and a road drive's `range_box` (the drawbar drop, example `tipping_trailer`), and tools and attachments made of several bodies with their own joints, rams and controls, a claw's `[catch]`, `[s_pins] stand_deg`, a control's `like` and `[wheels] ride_damping` (the rock claw drop, build `6b14b4017d86`, example `crawler_excavator`'s claw). Mod Info → Game build changes the choice at any time.
