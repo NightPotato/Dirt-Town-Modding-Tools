@@ -606,13 +606,22 @@ impl App {
         egui::ScrollArea::vertical().id_salt("dockbody").auto_shrink([false, false]).show(ui, |ui| {
             egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 0)).show(ui, |ui| {
                 if self.dtab == 4 { self.drive_wiring(ui); }
+                let (item, stable) = (self.project()["item"].clone(), self.project()["branch"] == "stable");
+                let attachment = !item["hooks"].is_null() || !item["s_pins"].is_null();
+                let mut shown = 0;
                 for (heading, tables) in groups {
+                    // an attachment or a coupler's tool is offered only the tables it may have
+                    let tables: Vec<&str> = tables.iter().copied().filter(|t| groups::table_allowed(&item, stable, t)).collect();
+                    if tables.is_empty() { continue; }
+                    shown += 1;
+                    let tables = &tables[..];
                     // a bar that would only repeat the one table's own title is left out
                     let same = tables.len() == 1 && self.schema["tables"][tables[0]]["title"].as_str().map_or(false, |t| t.eq_ignore_ascii_case(heading));
                     if !same { section_bar(ui, heading); }
                     if self.dtab == 3 && *heading == "Hydraulics" { self.ram_overview(ui); }
                     self.edit_tables(ui, tables);
                 }
+                if attachment && shown == 0 { ui.add_space(6.0); ui.label(RichText::new("An attachment or a coupler's tool has no seat, engine, pump or drive of its own: the carrier's seat and pump work its rams and controls while it is pinned.").color(DIM)); }
                 ui.add_space(12.0);
             });
         });
@@ -1507,7 +1516,7 @@ impl App {
         }
         let build = if self.project()["branch"] == "stable" { "stable" } else { "staging" };
         let lacks = forms::Branch { profile: &self.schema["branches"][build] };
-        let addable: Vec<String> = graph::ADD.iter().flat_map(|(_, ts)| ts.iter()).filter(|t| !self.schema["tables"][**t].is_null() && !lacks.table_lacks(t)).map(|t| t.to_string()).collect();
+        let addable: Vec<String> = graph::ADD.iter().flat_map(|(_, ts)| ts.iter()).filter(|t| !self.schema["tables"][**t].is_null() && !lacks.table_lacks(t) && groups::table_allowed(&self.project()["item"], self.project()["branch"] == "stable", t)).map(|t| t.to_string()).collect();
         let acts = graph::show(ui, rect, &g, &pos, &mut self.gview, &addable);
         for a in acts { self.graph_act(&ctx, a); }
     }

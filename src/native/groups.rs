@@ -169,3 +169,28 @@ mod tests {
         } } }
     }
 }
+
+/// Whether a table may be offered for this item. An attachment or a coupler's tool (an item with `[hooks]` or `[s_pins]`) has no seat, engine, pump, lamps or
+/// drive of its own; on the newest build it may have bodies on joints, rams, controls and a `[catch]`, on stable one body with a model, a bucket and recovery points.
+pub fn table_allowed(item: &serde_json::Value, stable: bool, table: &str) -> bool {
+    if item["hooks"].is_null() && item["s_pins"].is_null() { return true; }
+    let base = ["hooks", "s_pins", "body", "model", "bucket", "recovery"];
+    base.contains(&table) || (!stable && ["joint", "ram", "control", "catch"].contains(&table))
+}
+
+#[cfg(test)]
+mod allowed_tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn a_machine_is_offered_everything_and_an_attachment_only_what_it_may_have() {
+        let machine = json!({"seat": [{"name": "cab"}]});
+        assert!(table_allowed(&machine, false, "seat") && table_allowed(&machine, true, "engine"));
+        let claw = json!({"s_pins": {"pins": []}});
+        for t in ["body", "joint", "ram", "control", "catch", "model", "bucket", "recovery", "s_pins", "hooks"] { assert!(table_allowed(&claw, false, t), "{}", t); }
+        for t in ["seat", "engine", "pump", "lamp", "wheels", "road_drive", "hitch", "tune"] { assert!(!table_allowed(&claw, false, t), "{}", t); }
+        // on stable an attachment is one body without joints, rams or controls
+        for t in ["joint", "ram", "control", "catch"] { assert!(!table_allowed(&claw, true, t), "{}", t); }
+        assert!(table_allowed(&claw, true, "body"));
+    }
+}
