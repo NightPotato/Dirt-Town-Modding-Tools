@@ -1972,7 +1972,7 @@ impl App {
         }
         self.prof("viewport: model draw call", t_gl);
         let t_ov = Instant::now();
-        { let cx = overlays::Cx { susp: &self.pose, rig: &self.state["rig"], objs: if lay { &posed_objs } else { &self.scene.objects }, bodies: &body_m, posed, hl: hl.as_ref().map(|(t, i)| (t.as_str(), *i)), hot_handle: self.hot_handle, mats: if lay { &obj_m } else { &[] } };
+        { let cx = overlays::Cx { susp: &self.pose, rig: &self.state["rig"], objs: if lay { &posed_objs } else { &self.scene.objects }, bodies: &body_m, posed, hl: hl.as_ref().map(|(t, i)| (t.as_str(), *i)), hot_handle: self.hot_handle, mats: if lay { &obj_m } else { &[] }, rest: &self.scene.objects };
           overlays::draw(&painter, &self.cam, rect, &self.project()["item"], &self.show, &cx); }
         self.prof("viewport: overlays", t_ov);
         let t_dots = Instant::now();
