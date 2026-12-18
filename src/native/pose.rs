@@ -69,6 +69,12 @@ pub fn body_mats(item: &Value, pose: &HashMap<String, f64>) -> HashMap<String, M
         let inv = inverse_rigid(&a);
         for m in mats.values_mut() { *m = mat_mul(&inv, m); }
     }
+    // let go, a coupler tool is turned `stand_deg` about its frame's x (the pose's `stand`, from 0 to that figure)
+    let stand = pose.get("stand").copied().unwrap_or(0.0) as f32;
+    if stand != 0.0 && item["s_pins"]["stand_deg"].is_number() {
+        let t = rotate_about([1.0, 0.0, 0.0], stand, [0.0; 3]);
+        for m in mats.values_mut() { *m = mat_mul(&t, m); }
+    }
     mats
 }
 
@@ -227,6 +233,10 @@ pub fn pose_axes(item: &Value) -> Vec<PoseAxis> {
             _ => {}
         }
     }
+    // a coupler tool let go is turned `stand_deg` about its frame's x before it stands on its lowest corner: a slider previews that turn (the claw's 90)
+    if let Some(deg) = item["s_pins"]["stand_deg"].as_f64().filter(|d| d.abs() > 1e-9) {
+        out.push(PoseAxis { key: "stand".into(), joint: "stand".into(), label: format!("let go (stand_deg {})", deg), lo: deg.min(0.0), hi: deg.max(0.0), unit: "°" });
+    }
     // the struts: each axle that hangs on a spring slides its wheels through the travel the game allows
     for a in item["axle"].as_array().into_iter().flatten().filter(|a| a["mount"].as_str().unwrap_or("strut") == "strut") {
         let name = a["name"].as_str().unwrap_or("").to_string();
@@ -274,6 +284,22 @@ mod tests {
         assert!(!body_mats(&odd, &HashMap::new()).contains_key("c"));
     }
 
+
+    #[test]
+    fn a_coupler_tool_let_go_turns_about_its_frames_x_by_up_to_its_stand_deg() {
+        let item = json!({"body": [{"name": "frame"}, {"name": "rotor"}], "s_pins": {"pins": [], "stand_deg": 90},
+            "joint": [{"name": "turn", "kind": "hinge", "parent": "frame", "child": "rotor", "at": [0, 0, 0], "axis": [0, 1, 0]}]});
+        let ax = pose_axes(&item);
+        let s = ax.iter().find(|a| a.key == "stand").expect("a stand slider");
+        assert_eq!((s.lo, s.hi), (0.0, 90.0));
+        // a point 1 m ahead of the frame (z = 1) goes to -y at 90 degrees about +x, and the whole tool turns with it
+        let m = body_mats(&item, &HashMap::from([("stand".to_string(), 90.0)]));
+        assert!(close(point(&m["frame"], [0.0, 0.0, 1.0]), [0.0, -1.0, 0.0]), "{:?}", point(&m["frame"], [0.0, 0.0, 1.0]));
+        assert!(close(point(&m["rotor"], [0.0, 0.0, 1.0]), [0.0, -1.0, 0.0]), "the rotor turns with the frame");
+        // a tool with no stand_deg has no slider, and nothing moves without the pose
+        assert!(!pose_axes(&json!({"body": [{"name": "frame"}], "s_pins": {"pins": []}})).iter().any(|a| a.key == "stand"));
+        assert!(is_identity(&body_mats(&item, &HashMap::new())["frame"]));
+    }
 
     #[test]
     fn a_steering_axle_turns_under_the_frame_the_seat_is_on() {
