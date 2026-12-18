@@ -536,7 +536,7 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
         if r.get("relief").is_some() && (r.get("force").is_some() || r.get("lever").is_some()) { o.err(&w, "relief is not beside force and lever".into()); }
         if r.get("force").is_some() != r.get("lever").is_some() { o.err(&w, "force and lever go together: the relief is their product".into()); }
         if let Some(p) = r["pump"].as_str() { if !pumps.iter().any(|x| s(x, "name") == p) { o.err(&w, format!("pump '{}' names no [[pump]]", p)); } }
-        if let Some(a) = r.get("ask") { if r.get("pump").is_none() { o.err(&w, "has an ask but no pump: the request reaches a ram through a pump".into()); } units.signal(&mut o, &w, "ask", a, -1.0, 1.0); }
+        if let Some(a) = r.get("ask") { if r.get("pump").is_none() && !(hooked && newest) { o.err(&w, "has an ask but no pump: the request reaches a ram through a pump".into()); } units.signal(&mut o, &w, "ask", a, -1.0, 1.0); }
     }
     for n in &ram_axis_names { if !ram_on.iter().any(|x| x == n) { o.err("ram", format!("gimbal axis '{}' is a ram axis and has no [[ram]]", n)); } }
     // ---- controls
@@ -558,6 +558,17 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
             }
         }
         if c.get("ends").is_some() && kind != "axis" { o.err(&w, "only an axis has ends".into()); }
+        if let Some(l) = c.get("like") {
+            if !newest { o.err(&w, gate.why("like")); }
+            match l.as_str() {
+                Some(t) if !t.is_empty() && t.len() <= 64 => {
+                    if ["machines.drive", "machines.steer"].contains(&t) { o.err(&w, format!("like = '{}' is a travel control: a control follows a lever, hold, press or toggle of the game, not the machine's travel", t)); }
+                }
+                _ => o.err(&w, "like is the id of one of the game's own controls, 1 to 64 bytes".into()),
+            }
+            if kind == "select" { o.err(&w, "a select cannot have like: it stands for the game's built-in speed range controls".into()); }
+            if ["key", "pad", "stick"].iter().any(|k| c.get(*k).is_some()) { o.err(&w, "like is in place of key, pad and stick: take them out or take like out".into()); }
+        }
         for k in ["key", "pad", "stick"] {
             if let Some(v) = c.get(k) {
                 let ok = v.as_str().map(|t| !t.is_empty() && t.len() <= 64).unwrap_or(false) || v.as_array().map(|a| a.len() == 2 && a.iter().all(|x| x.as_str().map(|t| !t.is_empty() && t.len() <= 64).unwrap_or(false))).unwrap_or(false);
@@ -594,7 +605,7 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
         }
     } else {
         if !engines.is_empty() { o.err("engine", "an engine needs the seat: it is cranked when a player takes it".into()); }
-        if !controls.is_empty() { o.err("control", "controls need a [[seat]]".into()); }
+        if !controls.is_empty() && !(hooked && newest) { o.err("control", "controls need a [[seat]]".into()); }
         if has("hitch") { o.err("hitch", "a hitch needs a seat".into()); }
         for t in ["engine_voice", "pump_voice", "track_voice", "klonk", "horn"] { if has(t) { o.err(t, format!("[[{}]] needs a seat: every voice row requires a seat", t)); } }
     }
@@ -1019,16 +1030,48 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
         for (i, t) in takes.iter().enumerate() { if !TAKES.contains(t) { o.err("bracket", format!("takes '{}' is none of {}", t, TAKES.join(", "))); } if takes[..i].contains(t) { o.err("bracket", format!("takes lists '{}' twice", t)); } }
         if let Some(st) = b["start"].as_str() { if !takes.contains(&st) { o.err("bracket", format!("start '{}' is one of takes", st)); } }
     }
-    if let Some(hk) = item.get("hooks") {
-        let _ = hk;
-        for t in top.keys() { if !["name", "hooks", "body", "model", "bucket", "recovery"].contains(&t.as_str()) { o.err("hooks", format!("an attachment has no [{}]: beside [hooks] an item has only name, one [[body]], [model], [bucket] and [[recovery]]", t)); } }
-        if bodies.len() != 1 { o.err("hooks", format!("an attachment is one body; this has {}", bodies.len())); }
+    // An attachment or a coupler's tool. The newest build lets it have several bodies on joints, rams the carrier's pump feeds, controls and scripts of its
+    // own and a [catch]; the older one keeps it one body with a model, a bucket and recovery points.
+    let (attach_tables, attach_words): (&[&str], &str) = if newest {
+        (&["name", "body", "joint", "ram", "control", "scripts", "model", "bucket", "catch", "recovery"], "name, [[body]], [[joint]], [[ram]], [[control]], [scripts], [model], [bucket], [catch] and [[recovery]]")
+    } else { (&["name", "body", "model", "bucket", "recovery"], "name, one [[body]], [model], [bucket] and [[recovery]]") };
+    if hooked {
+        let own = if item.get("hooks").is_some() { "hooks" } else { "s_pins" };
+        for t in top.keys() { if t != own && !attach_tables.contains(&t.as_str()) { o.err(own, format!("{} has no [{}]: beside [{}] an item has only {}", if own == "hooks" { "an attachment" } else { "a coupler tool" }, t, own, attach_words)); } }
+        if !newest && bodies.len() != 1 { o.err(own, format!("{} is one body; this has {}", if own == "hooks" { "an attachment" } else { "a coupler tool" }, bodies.len())); }
+        if newest {
+            // its parts on joints are worked by the carrier's seat and pump: the carrier's pump feeds its rams, and a select and a cab script are a seat's
+            for (i, r) in arr(item, "ram").iter().enumerate() { if r.get("pump").is_some() { o.err(&format!("ram[{}]", i + 1), "an attachment's rams name no pump: the carrier's pump feeds them".into()); } }
+            if controls.iter().any(|c| s(c, "kind") == "select") { o.err("control", "an attachment has no select: the speed range is a seat's".into()); }
+            if scripts.get("cab").is_some() { o.err("scripts", "an attachment has no cab script: it is a seat's".into()); }
+        }
+    }
+    if let Some(ct) = item.get("catch") {
+        if !hooked { o.err("catch", "[catch] belongs to a claw on an attachment or a coupler's tool: it needs [hooks] or [s_pins]".into()); }
+        let on = s(ct, "on");
+        if !bnames.contains(&on) { o.err("catch", format!("on '{}' names no [[body]]", on)); }
+        let jaws: Vec<&str> = ct["jaws"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect()).unwrap_or_default();
+        if jaws.len() != 2 { o.err("catch", "jaws is two bodies' names".into()); }
+        else {
+            if jaws[0] == jaws[1] { o.err("catch", "jaws are two different bodies".into()); }
+            for j in &jaws {
+                if !bnames.contains(j) { o.err("catch", format!("jaw '{}' names no [[body]]", j)); continue; }
+                if *j == on { o.err("catch", format!("jaw '{}' is the body 'on': a jaw hangs on it", j)); continue; }
+                // each jaw hangs on `on` by a hinge a ram works (the game reads the claw off these rows)
+                match joints.iter().find(|x| s(x, "child") == *j) {
+                    None => o.warn("catch", format!("jaw '{}' has no [[joint]]: it hangs on '{}' by a hinge", j, on)),
+                    Some(x) => {
+                        if s(x, "parent") != on { o.warn("catch", format!("jaw '{}' hangs on '{}', not on '{}'", j, s(x, "parent"), on)); }
+                        if s(x, "kind") != "hinge" { o.warn("catch", format!("jaw '{}' hangs on a {}: the game reads a hinge between its stops", j, s(x, "kind"))); }
+                        else if !arr(item, "ram").iter().any(|r| s(r, "joint") == s(x, "name")) { o.warn("catch", format!("jaw '{}' has no [[ram]] on joint '{}': a ram works each jaw's hinge", j, s(x, "name"))); }
+                    }
+                }
+            }
+        }
     }
     if let Some(sp) = item.get("s_pins") {
         if item.get("hooks").is_some() { o.err("s_pins", "an item is a bracket's attachment ([hooks]) or a coupler's tool ([s_pins]), not both".into()); }
-        for t in top.keys() { if !["name", "s_pins", "body", "model", "bucket", "recovery"].contains(&t.as_str()) { o.err("s_pins", format!("a coupler tool has no [{}]: beside [s_pins] an item has only name, one [[body]], [model], [bucket] and [[recovery]]", t)); } }
-        if bodies.len() != 1 { o.err("s_pins", format!("a coupler tool is one body; this has {}", bodies.len())); }
-        if item.get("bucket").is_none() { o.err("s_pins", "a coupler tool must have [bucket]: the coupler has no circuits for a breaker or a claw".into()); }
+        if !newest && item.get("bucket").is_none() { o.err("s_pins", "a coupler tool must have [bucket]: the coupler has no circuits for a breaker or a claw".into()); }
         match sp["pins"].as_array() {
             Some(p) if p.len() == 2 && p.iter().all(|q| nums(q).len() == 3 && nums(q)[0] == 0.0) => { let (a, b) = (nums(&p[0]), nums(&p[1])); let d = ((a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt(); if (d - 0.678).abs() > 0.005 { o.err("s_pins", format!("the two S pins stand {:.4} m apart: the S70's pitch is 0.678 m within 5 mm", d)); } }
             _ => o.err("s_pins", "pins is two points [x, y, z], each with x = 0".into()),
@@ -1629,9 +1672,14 @@ mod branch_tests {
     }
     fn has(e: &[String], n: &str) -> bool { e == ["SKIP"] || e.iter().any(|x| x.contains(n)) }
     #[test] fn the_dozer_is_fine_on_both() { for b in ["stable", "staging"] { let e = errs_on("crawler_dozer", b, |_| {}); assert!(e == ["SKIP"] || e.is_empty(), "{}: {:?}", b, e); } }
-    // 2026-12-14: the public build reads everything the newest README describes, so the stable profile lacks nothing
-    #[test] fn the_truck_is_fine_on_stable_too() { for b in ["stable", "staging"] { let e = errs_on("flatbed_truck", b, |_| {}); assert!(e == ["SKIP"] || e.is_empty(), "{}: {:?}", b, e); } }
-    #[test] fn the_hauler_is_fine_on_stable_too() { for b in ["stable", "staging"] { let e = errs_on("articulated_hauler", b, |_| {}); assert!(e == ["SKIP"] || e.is_empty(), "{}: {:?}", b, e); } }
+    // 2026-12-14: the public build read everything the newest README described, so the stable profile lacked nothing; it differs again since then
+    // the examples carry `[wheels] ride_damping` since the rock claw drop (2026-12-18), which stable does not read: take it out for stable
+    fn no_ride_damping(i: &mut Value) { if let Some(w) = i["wheels"].as_object_mut() { w.remove("ride_damping"); } }
+    #[test] fn the_truck_is_fine_on_stable_too() {
+        for b in ["stable", "staging"] { let e = errs_on("flatbed_truck", b, no_ride_damping); assert!(e == ["SKIP"] || e.is_empty(), "{}: {:?}", b, e); }
+        assert!(has(&errs_on("flatbed_truck", "stable", |_| {}), "ride_damping"), "as it comes, the truck is refused on stable for the new key");
+    }
+    #[test] fn the_hauler_is_fine_on_stable_too() { for b in ["stable", "staging"] { let e = errs_on("articulated_hauler", b, no_ride_damping); assert!(e == ["SKIP"] || e.is_empty(), "{}: {:?}", b, e); } }
     #[test] fn a_second_key_fob_is_fine_on_stable_too() {
         let two = |i: &mut Value| { let k = i["key_fob"][0].clone(); let mut k2 = k.clone(); k2["part"] = json!("cab_belt_l"); i["key_fob"] = json!([k, k2]); };
         assert!(!errs_on("articulated_hauler", "stable", two).iter().any(|x| x.contains("at most 1")));
@@ -1727,7 +1775,11 @@ mod excavator_tests {
     // the tool
     #[test] fn the_s_pins_stand_a_pitch_apart() { assert!(has(&errs(1, "staging", |i| i["s_pins"]["pins"] = json!([[0.0, 0.0, 0.0], [0.0, 0.0, 0.5]])), "0.678")); }
     #[test] fn a_tool_is_not_a_hooked_attachment_too() { assert!(has(&errs(1, "staging", |i| i["hooks"] = json!({"bar": [0.0, 0.0, 0.0], "ear_x": 0.5, "seat_radius": 0.05})), "not both")); }
-    #[test] fn a_tool_must_have_a_bucket() { assert!(has(&errs(1, "staging", |i| { i.as_object_mut().unwrap().remove("bucket"); }), "must have [bucket]")); }
+    #[test] fn a_tool_without_a_bucket_is_a_claw_on_staging_only() {
+        let no_bucket = |i: &mut Value| { i.as_object_mut().unwrap().remove("bucket"); };
+        assert!(!has(&errs(1, "staging", no_bucket), "must have [bucket]"));
+        assert!(has(&errs(1, "stable", no_bucket), "must have [bucket]"));
+    }
     #[test] fn a_bevelled_box_may_be_thin_but_a_plain_one_may_not() { assert!(has(&errs(1, "staging", |i| { i["body"][0]["shape"][0]["box"] = json!([0.5, 0.005, 0.5]); i["body"][0]["shape"][0].as_object_mut().unwrap().remove("bevel"); }), "at least 0.02")); }
     // hoses
     #[test] fn a_hose_leaves_its_fitting_along_a_direction() { assert!(has(&ex(|i| i["hose"][0]["out"] = json!([0.0, 0.0, 0.0])), "not zero")); }
@@ -1822,4 +1874,100 @@ mod drawbar_tests {
     #[test] fn a_gate_and_a_tailgate_not_both() { assert!(has(&ex(|i| i["tailgate"] = json!([{"name": "tg", "container": "bed"}])), "a gate or a [[tailgate]]")); }
     // a cutting body
     #[test] fn push_is_true_or_false() { assert!(has(&ex(|i| i["body"][1]["cut"]["push"] = json!(3)), "cut.push is true or false")); }
+}
+
+/// The rock claw drop (build 6b14b4017d86): a tool or attachment with several bodies on joints, rams the carrier's pump feeds, controls that follow the game's by
+/// `like`, a `[catch]`, `[s_pins] stand_deg` and `[wheels] ride_damping`. The excavator example's third item is the worked claw.
+#[cfg(test)]
+mod claw_tests {
+    use super::*;
+    use serde_json::json;
+    const ROOT: &str = "../../Ref/official/examples_f2/crawler_excavator";
+    /// (errors, warnings) of item `idx` of the excavator mod (0 the excavator, 1 its bucket, 2 the claw) after `f`, on `branch`.
+    fn run(idx: usize, branch: &str, f: impl Fn(&mut Value)) -> Option<(Vec<String>, Vec<String>)> {
+        let dir = Path::new(ROOT); if !dir.is_dir() { return None; }
+        let mt: toml::Value = std::fs::read_to_string(dir.join("mod.toml")).unwrap().parse().unwrap(); let mt = serde_json::to_value(&mt).unwrap();
+        let Some(it) = mt["item"].get(idx) else { return None };
+        let id = it["id"].as_str().unwrap().to_string();
+        let t: toml::Value = std::fs::read_to_string(dir.join(it["file"].as_str().unwrap())).unwrap().parse().unwrap();
+        let mut item = serde_json::to_value(&t).unwrap(); f(&mut item);
+        let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap(); let files = HashMap::new();
+        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch };
+        let all = check(&item, &mt, &id, &ctx);
+        let pick = |lv: &str| all.iter().filter(|x| x["level"] == lv).map(|x| x["msg"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        Some((pick("error"), pick("warn")))
+    }
+    fn errs(branch: &str, f: impl Fn(&mut Value)) -> Vec<String> { run(2, branch, f).map(|r| r.0).unwrap_or_else(|| vec!["SKIP".into()]) }
+    fn warns(f: impl Fn(&mut Value)) -> Vec<String> { run(2, "staging", f).map(|r| r.1).unwrap_or_else(|| vec!["SKIP".into()]) }
+    fn has(e: &[String], n: &str) -> bool { e == ["SKIP"] || e.iter().any(|x| x.contains(n)) }
+    fn clean(e: &[String]) -> bool { e == ["SKIP"] || e.is_empty() }
+
+    #[test] fn the_rock_claw_passes_on_staging() { let e = errs("staging", |_| {}); assert!(clean(&e), "{:?}", e); }
+    #[test] fn the_claw_is_refused_on_stable() {
+        let e = errs("stable", |_| {});
+        assert!(has(&e, "catch") && has(&e, "like"), "{:?}", e);
+    }
+    // what an attachment may have
+    #[test] fn an_attachment_has_no_seat() { assert!(has(&errs("staging", |i| i["seat"] = json!([{"name": "cab", "body": "frame"}])), "has no [seat]")); }
+    #[test] fn an_attachment_has_no_engine_or_pump() {
+        assert!(has(&errs("staging", |i| i["engine"] = json!([{"name": "e"}])), "has no [engine]"));
+        assert!(has(&errs("staging", |i| i["pump"] = json!([{"name": "p"}])), "has no [pump]"));
+    }
+    #[test] fn an_attachment_has_no_lamp() { assert!(has(&errs("staging", |i| i["lamp"] = json!([{"part": "frame"}])), "has no [lamp]")); }
+    #[test] fn an_attachments_ram_names_no_pump() { assert!(has(&errs("staging", |i| i["ram"][0]["pump"] = json!("main")), "name no pump")); }
+    #[test] fn an_attachment_has_no_select() { assert!(has(&errs("staging", |i| i["control"][0] = json!({"name": "range", "kind": "select", "positions": [0.5, 1.0]})), "no select")); }
+    #[test] fn an_attachment_has_no_cab_script() { assert!(has(&errs("staging", |i| i["scripts"] = json!({"cab": "x.luau"})), "no cab script")); }
+    #[test] fn a_machine_still_needs_a_pump_for_a_rams_ask() {
+        let e = run(0, "staging", |i| { i["ram"][0].as_object_mut().unwrap().remove("pump"); }).map(|r| r.0).unwrap_or_else(|| vec!["SKIP".into()]);
+        assert!(has(&e, "an ask but no pump"), "{:?}", e);
+    }
+    #[test] fn a_stable_attachment_is_one_body_with_no_joints() {
+        // the older build's rule, kept for stable: the bucket tool passes, a second body does not
+        let e = run(1, "stable", |i| { let b = i["body"][0].clone(); i["body"].as_array_mut().unwrap().push(b); }).map(|r| r.0).unwrap_or_else(|| vec!["SKIP".into()]);
+        assert!(has(&e, "is one body") || e == ["SKIP"], "{:?}", e);
+    }
+    // controls that follow the game's
+    #[test] fn like_is_a_text_of_1_to_64_bytes() { assert!(has(&errs("staging", |i| i["control"][0]["like"] = json!("")), "1 to 64 bytes")); }
+    #[test] fn like_replaces_the_bindings() { assert!(has(&errs("staging", |i| i["control"][0]["key"] = json!("W / S")), "in place of key, pad and stick")); }
+    #[test] fn like_is_not_a_travel_control() { assert!(has(&errs("staging", |i| i["control"][0]["like"] = json!("machines.drive")), "travel control")); }
+    // the catch
+    #[test] fn the_catch_needs_its_body_and_two_jaws() {
+        assert!(has(&errs("staging", |i| i["catch"]["on"] = json!("nothing")), "names no [[body]]"));
+        assert!(has(&errs("staging", |i| i["catch"]["jaws"] = json!(["jaw_a"])), "two bodies"));
+        assert!(has(&errs("staging", |i| i["catch"]["jaws"] = json!(["jaw_a", "jaw_a"])), "two different bodies"));
+        assert!(has(&errs("staging", |i| i["catch"]["jaws"] = json!(["jaw_a", "nothing"])), "names no [[body]]"));
+    }
+    #[test] fn a_jaw_is_not_the_body_it_hangs_on() { assert!(has(&errs("staging", |i| i["catch"]["jaws"] = json!(["jaw_a", "rotor"])), "a jaw hangs on it")); }
+    #[test] fn the_catch_figures_stay_in_range() {
+        assert!(has(&errs("staging", |i| i["catch"]["grip_s"] = json!(9.0)), "grip_s"));
+        assert!(has(&errs("staging", |i| i["catch"]["squeeze_share"] = json!(2.0)), "squeeze_share"));
+        assert!(has(&errs("staging", |i| i["catch"]["grip_lead"] = json!(0.0)), "grip_lead"));
+        assert!(has(&errs("staging", |i| i["catch"]["mass"] = json!(-1.0)), "mass"));
+    }
+    #[test] fn a_catch_belongs_to_an_attachment() { assert!(has(&run(0, "staging", |i| i["catch"] = json!({"on": "base", "jaws": ["boom", "stick"]})).map(|r| r.0).unwrap_or_else(|| vec!["SKIP".into()]), "needs [hooks] or [s_pins]")); }
+    #[test] fn a_jaw_without_its_ram_is_a_warning() {
+        let w = warns(|i| { i["ram"].as_array_mut().unwrap().retain(|r| r["joint"] != "jaw_a"); });
+        assert!(has(&w, "no [[ram]] on joint 'jaw_a'"), "{:?}", w);
+    }
+    #[test] fn a_jaw_off_the_catch_body_is_a_warning() {
+        let w = warns(|i| { for j in i["joint"].as_array_mut().unwrap() { if j["name"] == "jaw_a" { j["parent"] = json!("frame"); } } });
+        assert!(has(&w, "hangs on 'frame'"), "{:?}", w);
+    }
+    // the new keys
+    #[test] fn stand_deg_is_a_turn_of_at_most_180() { assert!(has(&errs("staging", |i| i["s_pins"]["stand_deg"] = json!(270.0)), "stand_deg")); }
+    #[test] fn ride_damping_is_0_to_2_and_not_on_stable() {
+        let truck = Path::new("../../Ref/official/examples_f2/flatbed_truck");
+        if !truck.is_dir() { return; }
+        let mt: toml::Value = std::fs::read_to_string(truck.join("mod.toml")).unwrap().parse().unwrap(); let mt = serde_json::to_value(&mt).unwrap();
+        let t: toml::Value = std::fs::read_to_string(truck.join(mt["item"][0]["file"].as_str().unwrap())).unwrap().parse().unwrap();
+        let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap(); let files = HashMap::new();
+        let run = |branch: &str, v: f64| {
+            let mut item = serde_json::to_value(&t).unwrap(); item["wheels"]["ride_damping"] = json!(v);
+            let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(truck), files: &files, branch };
+            check(&item, &mt, mt["item"][0]["id"].as_str().unwrap(), &ctx).iter().filter(|x| x["level"] == "error").map(|x| x["msg"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+        };
+        assert!(run("staging", 0.3).iter().all(|e| !e.contains("ride_damping")), "{:?}", run("staging", 0.3));
+        assert!(run("staging", 3.0).iter().any(|e| e.contains("ride_damping")));
+        assert!(run("stable", 0.3).iter().any(|e| e.contains("ride_damping")));
+    }
 }
