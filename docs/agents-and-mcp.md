@@ -12,6 +12,7 @@ It never opens a window or a network port, and it writes nothing except what `ex
 | `inspect_mod` | Lists a mod's items and what each declares: bodies, joints, rams, controls, axles, seats, engines, containers, tow points, other tables and the model file. |
 | `describe_schema` | With no argument lists every table the Studio knows; with `table` lists its keys with type, range, default and meaning. |
 | `export_project` | Writes the mod folder for a saved `.dtproj`, like the Export tab, and returns the log. |
+| `physics_report` | Works out a mod's physics with no game, as the Physics tab does: masses, centre of mass, wheel loads, sag, tip and slide angles, pull per gear, brakes, flags. With `test` it also test-drives the item (settle, launch, brake, turn, climb, tilt or all). Returns Markdown. |
 
 ## Setting it up
 

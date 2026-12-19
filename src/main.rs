@@ -2,14 +2,14 @@
 #[cfg(feature = "native")]
 mod native;
 mod update; mod audio; mod mcp;
-mod log; mod snippets; mod repo; mod farcopy; mod hull; mod walkfit;
+mod log; mod snippets; mod repo; mod farcopy; mod hull; mod walkfit; mod physics;
 mod convert; mod auto; mod blender; mod check; mod official; mod mesh; mod project; mod server; mod settings; mod tomlw;
 
 use serde_json::Value;
 use std::path::PathBuf;
 
 fn usage() {
-    println!("Dirt Town Mod Suite {}\n\nusage:\n  dt-studio [FILE]                               open the desktop editor (FILE: .blend, .dtproj or a mod folder)\n  dt-studio far <mod folder>                     make each item's far copy (.coarse) of its packed .mesh (no uv or Python needed)\n  dt-studio walk <mod folder> [--skip PATTERN]    fit each item's walk surface (the convex hulls a player on foot stands on) to its packed .mesh\n  dt-studio repo [--listen ADDR] [--data DIR] [--seed DIR]   serve the script-template repository (read-only) (default 127.0.0.1:8787)\n  dt-studio check <mod folder>                   check an installed/exported mod against the game's rules\n  dt-studio export <project.dtproj> <out folder> write the mod folder without the editor\n  dt-studio blender                              show the Blender that will be used\n  dt-studio mcp                                  serve the checker and schema to AI agents over MCP (stdio)", env!("CARGO_PKG_VERSION"));
+    println!("Dirt Town Mod Suite {}\n\nusage:\n  dt-studio [FILE]                               open the desktop editor (FILE: .blend, .dtproj or a mod folder)\n  dt-studio far <mod folder>                     make each item's far copy (.coarse) of its packed .mesh (no uv or Python needed)\n  dt-studio walk <mod folder> [--skip PATTERN]    fit each item's walk surface (the convex hulls a player on foot stands on) to its packed .mesh\n  dt-studio repo [--listen ADDR] [--data DIR] [--seed DIR]   serve the script-template repository (read-only) (default 127.0.0.1:8787)\n  dt-studio check <mod folder>                   check an installed/exported mod against the game's rules\n  dt-studio physics <mod folder> [--item ID] [--test NAME] [--speed KMH] [--steer -1..1] [--grade PCT]   each item's balance, wheel loads, tip angles and gearing; --test runs a test drive (settle, launch, brake, turn, climb, tilt or all)\n  dt-studio export <project.dtproj> <out folder> write the mod folder without the editor\n  dt-studio blender                              show the Blender that will be used\n  dt-studio mcp                                  serve the checker and schema to AI agents over MCP (stdio)", env!("CARGO_PKG_VERSION"));
 }
 
 pub fn new_state() -> server::State {
@@ -62,6 +62,21 @@ fn main() {
             std::process::exit(bad as i32);
         }
         Some("mcp") => { mcp::run(); return; }
+        Some("physics") => {
+            let Some(dir) = args.get(1) else { return usage() };
+            let arg = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).cloned();
+            let num = |k: &str| arg(k).and_then(|v| v.parse::<f64>().ok());
+            let mut setup = physics::sim::Setup::default();
+            if let Some(v) = num("--speed") { setup.speed_kmh = v; }
+            if let Some(v) = num("--steer") { setup.steer = v; }
+            if let Some(v) = num("--grade") { setup.grade_pct = v; }
+            if let Some(v) = num("--secs") { setup.secs = v; }
+            if let Some(v) = num("--grip") { setup.ground_mu = v; }
+            match physics_text(dir, arg("--item").as_deref(), arg("--test").as_deref(), &setup) {
+                Ok(t) => { print!("{}", t); return; }
+                Err(e) => { eprintln!("physics: {}", e); std::process::exit(2); }
+            }
+        }
         Some("walk") => {
             let Some(dir) = args.get(1) else { return usage() };
             let skip = args.iter().position(|a| a == "--skip").and_then(|i| args.get(i + 1)).cloned();
@@ -139,3 +154,32 @@ pub fn cli_export(pf: &str, out: &str) -> Result<(bool, Vec<String>), String> {
     Ok((ok, log))
 }
 
+/// The physics report (and, with `test`, test drives) for each item of a mod folder, or the one named. Prints nothing (the MCP server shares it).
+pub fn physics_text(dir: &str, item: Option<&str>, test: Option<&str>, setup: &physics::sim::Setup) -> Result<String, String> {
+    let mut st = new_state();
+    server::load_mod_dir(&mut st, &PathBuf::from(dir))?;
+    let tests: Vec<physics::sim::Test> = match test {
+        None => vec![],
+        Some("all") => physics::sim::Test::ALL.to_vec(),
+        Some(t) => vec![physics::sim::Test::from_name(t).ok_or_else(|| format!("no test {} (settle, launch, brake, turn, climb, tilt or all)", t))?],
+    };
+    let mut out = String::new();
+    let mut found = false;
+    for (i, sl) in st.slots.iter().enumerate() {
+        let p = if i == st.active { &st.project } else { &sl.project };
+        let id = p["itemId"].as_str().unwrap_or("").to_string();
+        if item.map_or(false, |x| x != id) { continue; }
+        found = true;
+        let r = physics::report(&p["item"], &id);
+        out.push_str(&r.markdown());
+        for t in &tests {
+            let run = physics::sim::run(&r.rig, &physics::sim::Setup { test: *t, ..setup.clone() });
+            out.push_str(&format!("\n## Test drive: {}\n\n{}\n\n", t.name(), run.verdict));
+            for (k, v) in &run.summary { out.push_str(&format!("- {}: {}\n", k, v)); }
+            for n in &run.notes { out.push_str(&format!("- note: {}\n", n)); }
+        }
+        out.push('\n');
+    }
+    if !found { return Err(format!("no item {} in {}", item.unwrap_or(""), dir)); }
+    Ok(out)
+}
