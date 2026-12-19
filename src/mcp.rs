@@ -14,7 +14,11 @@ fn tools() -> Value {
         {"name": "describe_schema", "description": "Look up the format 2 tables the Mod Suite knows: with no table, list them; with a table, list its keys with their type, range, default and meaning (the developers' ranges).",
          "inputSchema": {"type": "object", "properties": {"table": {"type": "string", "description": "a table name such as body, joint, ram, road_drive, bracket"}}}},
         {"name": "export_project", "description": "Write the mod folder for a saved Mod Suite project (.dtproj), like the Export tab. Returns the export log. Writes only into the output folder you give.",
-         "inputSchema": {"type": "object", "properties": {"project": {"type": "string", "description": "path of the .dtproj"}, "out": {"type": "string", "description": "folder to write the mod into"}}, "required": ["project", "out"]}}
+         "inputSchema": {"type": "object", "properties": {"project": {"type": "string", "description": "path of the .dtproj"}, "out": {"type": "string", "description": "folder to write the mod into"}}, "required": ["project", "out"]}},
+        {"name": "physics_report", "description": "Work out a mod's vehicle physics with no game, as the Physics tab does: mass, centre of mass, each wheel's load, sag and spring travel, axle and track loads, tip and slide angles, drive pull per gear, brakes, top speed and flags; optionally test-drive it on flat test ground (settle, launch, brake, turn, climb, tilt, or all). Returns Markdown.",
+         "inputSchema": {"type": "object", "properties": {"path": {"type": "string", "description": "the mod folder (the one with mod.toml)"}, "item": {"type": "string", "description": "one item id (default: every item)"},
+             "test": {"type": "string", "enum": ["settle", "launch", "brake", "turn", "climb", "tilt", "all"], "description": "a test drive to run as well"}, "speed_kmh": {"type": "number", "description": "brake and turn tests start at this speed (default 30)"},
+             "steer": {"type": "number", "description": "turn test: share of full lock, -1..1, left positive (default 0.5)"}, "grade_pct": {"type": "number", "description": "climb test grade, percent (default 20)"}, "grip": {"type": "number", "description": "ground grip as a multiple of the tyres' own (default 1)"}}, "required": ["path"]}}
     ])
 }
 
@@ -41,6 +45,16 @@ fn check_mod(a: &Value) -> Result<String, String> {
     for x in &crate::server::mod_level_findings(&st) { line(&mut out, &mut bad, x); }
     out.push_str(if bad { "FAILED\n" } else { "OK\n" });
     Ok(out)
+}
+
+fn physics_report(a: &Value) -> Result<String, String> {
+    let path = a["path"].as_str().ok_or("path is required")?;
+    let mut setup = crate::physics::sim::Setup::default();
+    if let Some(v) = a["speed_kmh"].as_f64() { setup.speed_kmh = v; }
+    if let Some(v) = a["steer"].as_f64() { setup.steer = v.clamp(-1.0, 1.0); }
+    if let Some(v) = a["grade_pct"].as_f64() { setup.grade_pct = v; }
+    if let Some(v) = a["grip"].as_f64() { setup.ground_mu = v.max(0.05); }
+    crate::physics_text(path, a["item"].as_str(), a["test"].as_str(), &setup)
 }
 
 fn inspect_mod(a: &Value) -> Result<String, String> {
@@ -106,7 +120,7 @@ fn handle(m: &Value) -> Option<Value> {
         "tools/call" => {
             let name = m["params"]["name"].as_str().unwrap_or("");
             let a = &m["params"]["arguments"];
-            let r = match name { "check_mod" => check_mod(a), "inspect_mod" => inspect_mod(a), "describe_schema" => describe_schema(a), "export_project" => export_project(a), _ => return Some(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32602, "message": format!("unknown tool {}", name)}})) };
+            let r = match name { "check_mod" => check_mod(a), "inspect_mod" => inspect_mod(a), "describe_schema" => describe_schema(a), "export_project" => export_project(a), "physics_report" => physics_report(a), _ => return Some(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32602, "message": format!("unknown tool {}", name)}})) };
             ok(match r { Ok(s) => text(s, false), Err(e) => text(e, true) })
         }
         _ => Some(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": format!("method not found: {}", method)}})),
@@ -137,7 +151,7 @@ mod mcp_tests {
         assert!(handle(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).is_none());
         let t = call(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
         let names: Vec<&str> = t["result"]["tools"].as_array().unwrap().iter().filter_map(|x| x["name"].as_str()).collect();
-        assert_eq!(names, ["check_mod", "inspect_mod", "describe_schema", "export_project"]);
+        assert_eq!(names, ["check_mod", "inspect_mod", "describe_schema", "export_project", "physics_report"]);
     }
     #[test]
     fn schema_lookup_and_errors() {

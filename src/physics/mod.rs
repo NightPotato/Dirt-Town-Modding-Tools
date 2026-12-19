@@ -1,0 +1,14 @@
+//! Physics: what a machine does on the ground, worked out from its item alone, without the game. `rig` reads the item (bodies, wheels, track
+//! pair, drive); `report` gives the standstill figures (balance, wheel loads, springs, tip angles, gearing, flags); `sim` drives it on a test
+//! ground (settle, launch, brake, turn, climb, tilt) and records what each wheel does.
+//!
+//! The figures follow the game where Physics Lab (a code mod that reads the game's own wheel state) measured it; the rest is plain mechanics of
+//! what the keys describe, and the game's soft ground (sinkage, shear, compaction) is not modelled: the test ground is firm.
+// the Physics tab reads the support polygon, the samples and the like; a build without the window reports only the text
+#![cfg_attr(not(feature = "native"), allow(dead_code))]
+pub mod math;
+pub mod report;
+pub mod rig;
+pub mod sim;
+
+pub use report::report;
