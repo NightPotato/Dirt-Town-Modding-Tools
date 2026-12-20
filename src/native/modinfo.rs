@@ -8,7 +8,8 @@ use serde_json::{json, Value};
 use crate::server::Method;
 
 pub struct AutoDlg { pub templates: Vec<(String, String, String)>, pub suggested: String, pub pick: String }
-pub struct NewItem { pub name: String, pub leave_out: bool, pub attachment: bool, pub names: Vec<String> }
+pub struct NewItem { pub name: String, pub leave_out: bool, pub attachment: bool, pub names: Vec<String>, /// Parts on joints to start from: 0 none, 1 a flap on a hinge, 2 two jaws on hinges.
+    pub starter: usize }
 pub enum Confirm { RemoveItem(usize), CloseDoc(usize) }
 
 enum Do {
@@ -207,7 +208,7 @@ impl App {
                     let names: Vec<String> = self.selection().iter().filter_map(|&i| objs.get(i).map(|o| o.name.clone())).collect();
                     if names.is_empty() { self.say("Select some parts first.", true); continue; }
                     let nm: String = names[0].split(|c: char| c == '_' || c == '.').next().unwrap_or("new item").to_string();
-                    self.new_item = Some(NewItem { name: if nm.is_empty() { "new item".into() } else { nm }, leave_out: self.project()["source"]["kind"] == "blend", attachment, names });
+                    self.new_item = Some(NewItem { name: if nm.is_empty() { "new item".into() } else { nm }, leave_out: self.project()["source"]["kind"] == "blend", attachment, names, starter: 0 });
                 }
                 Do::Branch(b) => match self.api(Method::Post, "/api/branch", &json!({"branch": b})) { Ok(st) => { self.state = st; self.say(format!("Built for {}.", b), false); } Err(e) => self.say(e, true) },
                 Do::Rescan => {
@@ -280,6 +281,9 @@ impl App {
             ui.label(RichText::new("Name").size(11.5).color(DIM));
             ui.add(egui::TextEdit::singleline(&mut d.name).desired_width(f32::INFINITY));
             ui.add_space(4.0);
+            ui.horizontal(|ui| { ui.label(RichText::new("Start with").size(11.5).color(DIM)); egui::ComboBox::from_id_salt("starter").selected_text(["the one body", "a flap on a hinge", "two jaws on hinges (a claw)"][d.starter]).show_ui(ui, |ui| { for (k, t) in ["the one body", "a flap on a hinge", "two jaws on hinges (a claw)"].iter().enumerate() { ui.selectable_value(&mut d.starter, k, *t); } }); });
+            ui.label(RichText::new("A flap or jaws come with their joints, controls and rams: place them on the model from there.").size(10.5).color(DIM));
+            ui.add_space(4.0);
             if blend { ui.checkbox(&mut d.leave_out, "leave these parts out of the current item"); } else { ui.label(RichText::new("This item's model is a packed mesh, so the parts stay in it; the new item draws the selected ones.").size(10.5).color(DIM)); }
             ui.add_space(8.0);
             button_row(ui, |ui| { if primary(ui, "Make the item").clicked() { go = true; } if ui.button("Cancel").clicked() { cancel = true; } });
@@ -306,6 +310,7 @@ impl App {
                 p["item"]["hooks"] = json!({"bar": [r((b[0][0] + b[1][0]) / 2.0), r(b[1][1]), r((b[0][2] + b[1][2]) / 2.0)], "ear_x": 0.5, "seat_radius": 0.05});
             }
         }
+        outliner::add_starter(&mut p, d.starter);
         self.commit(p);
         if d.leave_out && self.project()["source"]["kind"] == "blend" {
             if let Ok(st) = self.api(Method::Post, "/api/item/switch", &json!({"index": from})) {
@@ -448,7 +453,7 @@ impl App {
     pub(super) fn begin_new_item(&mut self, names: Vec<String>, attachment: bool) {
         if names.is_empty() { self.say("Select some parts first.", true); return; }
         let nm = names[0].split(|c: char| c == '_' || c == '.').next().unwrap_or("new item").to_string();
-        self.new_item = Some(NewItem { name: if nm.is_empty() { "new item".into() } else { nm }, leave_out: self.project()["source"]["kind"] == "blend", attachment, names });
+        self.new_item = Some(NewItem { name: if nm.is_empty() { "new item".into() } else { nm }, leave_out: self.project()["source"]["kind"] == "blend", attachment, names, starter: 0 });
     }
 
     /// New vehicle from a .blend, or a built mod: which game build first (when the two differ), then the file.

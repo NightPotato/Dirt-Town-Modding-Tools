@@ -197,6 +197,44 @@ pub fn wire_ram(proj: &mut Value, joint: &str, kind: &str) -> String {
     cname
 }
 
+/// Parts on joints to start a new item from, hung from its first body, each with a control and a ram (`wire_ram`): 1 a flap on a hinge, 2 two jaws on hinges
+/// that close toward each other (their axes are opposite, as a claw's `[catch]` needs).
+pub fn add_starter(proj: &mut Value, starter: usize) {
+    let Some(root) = names(&proj["item"], "body").first().cloned() else { return };
+    let mut add = |proj: &mut Value, name: &str, at: [f64; 3], axis: [i32; 3], shape_at: [f64; 3], half: [f64; 3], lo: i32, hi: i32| {
+        let body = free_name(name, &names(&proj["item"], "body"));
+        proj["item"]["body"].as_array_mut().unwrap().push(json!({"name": body, "mass": 100, "shape": [{"box": half, "at": shape_at}]}));
+        let jn = free_name(&body, &names(&proj["item"], "joint"));
+        if !proj["item"]["joint"].is_array() { proj["item"]["joint"] = json!([]); }
+        proj["item"]["joint"].as_array_mut().unwrap().push(json!({"name": jn, "kind": "hinge", "parent": root, "child": body, "at": at, "axis": axis, "min_deg": lo, "max_deg": hi}));
+        wire_ram(proj, &jn, "hinge");
+    };
+    match starter {
+        1 => add(proj, "flap", [0.0, 1.0, -0.5], [1, 0, 0], [0.0, 1.0, -0.9], [0.5, 0.04, 0.4], 0, 90),
+        2 => {
+            add(proj, "jaw_a", [-0.4, 1.0, 0.0], [0, 1, 0], [-0.4, 1.0, 0.4], [0.04, 0.1, 0.4], 0, 60);
+            add(proj, "jaw_b", [0.4, 1.0, 0.0], [0, -1, 0], [0.4, 1.0, 0.4], [0.04, 0.1, 0.4], 0, 60);
+        }
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod starter_tests {
+    use super::*;
+    #[test]
+    fn a_claw_starter_has_two_jaws_on_opposite_hinges_with_their_controls_and_rams() {
+        let mut p = json!({"item": {"body": [{"name": "hull", "mass": 1000}], "hooks": {"bar": [0, 0.5, 0]}}});
+        add_starter(&mut p, 2);
+        assert_eq!(names(&p["item"], "body"), ["hull", "jaw_a", "jaw_b"]);
+        assert_eq!(p["item"]["joint"][0]["axis"], json!([0, 1, 0])); assert_eq!(p["item"]["joint"][1]["axis"], json!([0, -1, 0]));
+        assert_eq!(p["item"]["ram"].as_array().unwrap().len(), 2); assert_eq!(p["item"]["control"].as_array().unwrap().len(), 2);
+        assert_eq!(crate::claw::claw_jaws(&json!({"body": p["item"]["body"], "joint": p["item"]["joint"], "catch": {"on": "hull", "jaws": ["jaw_a", "jaw_b"]}})).map(|j| j.len()), Some(2));
+        let mut q = json!({"item": {"body": [{"name": "hull", "mass": 1000}]}}); add_starter(&mut q, 1); assert_eq!(names(&q["item"], "body"), ["hull", "flap"]);
+        let mut r = json!({"item": {"body": [{"name": "hull"}]}}); add_starter(&mut r, 0); assert_eq!(names(&r["item"], "body"), ["hull"]);
+    }
+}
+
 enum Act {
     /// Hide or show a body's parts (the list) in the view.
     HideParts(Vec<usize>, bool),
