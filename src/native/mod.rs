@@ -1931,7 +1931,8 @@ impl App {
             if resp.dragged_by(egui::PointerButton::Primary) || resp.drag_stopped() {
                 if let Some(p) = ui.input(|i| i.pointer.latest_pos()) {
                     let snap = ui.input(|i| i.modifiers.shift);
-                    if let Some(s) = shapes::apply(&d, &self.cam, rect, p, snap) {
+                    let edges = if ui.input(|i| i.modifiers.alt) { None } else { Some(shapes::planes(&self.project()["item"], (d.body, d.si))) };
+                    if let Some(s) = shapes::apply(&d, &self.cam, rect, p, snap, edges.as_ref()) {
                         let mut proj = self.project().clone();
                         if matches!(d.handle, shapes::Handle::Move(_)) && !self.shape_extra0.is_empty() { if let (Some(a0), Some(a1)) = (overlays::v3(&d.shape0["at"]), overlays::v3(&s["at"])) { shapes::move_extras(&mut proj["item"], &self.shape_extra0, [a1[0] - a0[0], a1[1] - a0[1], a1[2] - a0[2]]); } }
                         if shapes::store(&mut proj["item"], d.body, d.si, s) { self.commit(proj); }

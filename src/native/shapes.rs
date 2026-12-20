@@ -270,7 +270,29 @@ pub fn begin(shape: &Value, handle: Handle, body: usize, si: usize, cam: &Camera
 }
 
 /// The shape as the drag leaves it with the pointer at `p`.
-pub fn apply(d: &Drag, cam: &Camera, rect: Rect, p: Pos2, snap: bool) -> Option<Value> {
+/// The faces of the item's other boxes, per axis: a dragged box's face snaps to one that is near.
+pub type Planes = [Vec<f32>; 3];
+const EDGE_SNAP: f32 = 0.03;
+
+/// The planes the faces of every box but `skip` (body, shape) stand in (a box that is turned has none).
+pub fn planes(item: &Value, skip: (usize, usize)) -> Planes {
+    let mut out: Planes = [vec![], vec![], vec![]];
+    for (bi, b) in item["body"].as_array().into_iter().flatten().enumerate() {
+        for (si, sh) in b["shape"].as_array().into_iter().flatten().enumerate() {
+            if (bi, si) == skip || v3(&sh["box"]).is_none() { continue; }
+            let Some((at, h, rot)) = geom(sh) else { continue };
+            if rot.iter().any(|r| r.abs() > 1e-4) { continue; }
+            for a in 0..3 { out[a].push(at[a] - h[a]); out[a].push(at[a] + h[a]); }
+        }
+    }
+    out
+}
+/// The nearest plane of `a` within the snap distance of `x`.
+fn near(edges: Option<&Planes>, a: usize, x: f32) -> Option<f32> {
+    edges?[a].iter().copied().filter(|p| (p - x).abs() <= EDGE_SNAP).min_by(|p, q| (p - x).abs().partial_cmp(&(q - x).abs()).unwrap())
+}
+
+pub fn apply(d: &Drag, cam: &Camera, rect: Rect, p: Pos2, snap: bool, edges: Option<&Planes>) -> Option<Value> {
     let (at0, h0, rot0) = geom(&d.shape0)?;
     let (o, ray) = cam.ray(p, rect);
     let mut s = d.shape0.clone();
@@ -298,13 +320,24 @@ pub fn apply(d: &Drag, cam: &Camera, rect: Rect, p: Pos2, snap: bool) -> Option<
         Handle::Move(a) => {
             let t = closest_on_axis(o, ray, at0, AXES[a])?;
             let mut at = at0; at[a] += t - d.t0;
+            if !snap && rot0.iter().all(|r| r.abs() < 1e-4) {
+                // a face of this box on a face of another: the nearer of its two sides
+                let best = [-1.0f32, 1.0].iter().filter_map(|sg| near(edges, a, at[a] + sg * h0[a]).map(|pl| (pl - (at[a] + sg * h0[a]), pl))).min_by(|x, y| x.0.abs().partial_cmp(&y.0.abs()).unwrap());
+                if let Some((dx, _)) = best { at[a] += dx; }
+            }
             s["at"] = json!([q(at[0], 0.05), q(at[1], 0.05), q(at[2], 0.05)]);
         }
         Handle::Size(a, sg) => {
             let ax = local_axes(rot0)[a];
             let t = closest_on_axis(o, ray, face_point(at0, h0, rot0, a, sg), ax)?;
             let delta = t - d.t0;
-            let h = (h0[a] + sg as f32 * delta / 2.0).max(0.02);
+            let mut h = (h0[a] + sg as f32 * delta / 2.0).max(0.02);
+            // the dragged face on a face of another box
+            if !snap && rot0.iter().all(|r| r.abs() < 1e-4) {
+                let opp = at0[a] - sg as f32 * h0[a];
+                let new_face = opp + sg as f32 * 2.0 * h;
+                if let Some(pl) = near(edges, a, new_face) { h = ((pl - opp) * sg as f32 / 2.0).max(0.02); }
+            }
             let dh = h - h0[a];
             let mut hh = h0; hh[a] = h;
             let at = add(at0, mul(ax, sg as f32 * dh));
@@ -480,7 +513,7 @@ mod profile_point_tests {
         assert_eq!(handle_at(&shape, 0, &cam, rect, s1), Some(Handle::Pt(1)));
         let d = begin(&shape, Handle::Pt(1), 0, 0, &cam, rect, s1).unwrap();
         let target = cam.project([0.0, 1.8, 2.4], rect).unwrap();
-        let out = apply(&d, &cam, rect, target, false).unwrap();
+        let out = apply(&d, &cam, rect, target, false, None).unwrap();
         let moved = out["profile"][1].as_array().unwrap();
         assert!((moved[0].as_f64().unwrap() - 0.8).abs() < 0.03 && (moved[1].as_f64().unwrap() - 0.4).abs() < 0.03, "{:?}", moved);
         assert_eq!(out["profile"][0], shape["profile"][0], "the other points stay");
@@ -504,7 +537,7 @@ mod hopper_key_tests {
         assert_eq!(handle_at(&shape, 0, &cam, rect, s), Some(Handle::Key(3)));
         let d = begin(&shape, Handle::Key(3), 0, 0, &cam, rect, s).unwrap();
         let target = cam.project([pos[0], pos[1] + 0.2, pos[2]], rect).unwrap();
-        let out = apply(&d, &cam, rect, target, false).unwrap();
+        let out = apply(&d, &cam, rect, target, false, None).unwrap();
         assert!((out["hopper"]["knee_y"].as_f64().unwrap() - 1.6).abs() < 0.03, "{}", out["hopper"]["knee_y"]);
         assert_eq!(out["hopper"]["rail_y"], shape["hopper"]["rail_y"], "the others stay");
     }
@@ -639,5 +672,30 @@ mod inside_tests {
         assert_eq!(shape_inside(&item, &cam, rect, at_b, None), Some((1, 0)));
         assert_eq!(shape_inside(&item, &cam, rect, at_b, Some(0)), None, "limited to one body");
         assert_eq!(shape_inside(&item, &cam, rect, Pos2::new(5.0, 5.0), None), None, "empty space");
+    }
+}
+
+#[cfg(test)]
+mod edge_tests {
+    use super::*;
+
+    fn item() -> Value {
+        json!({"body": [{"name": "a", "shape": [{"box": [1.0, 0.5, 1.0], "at": [0.0, 1.0, 0.0]}, {"box": [1.0, 1.0, 1.0], "at": [3.0, 1.0, 0.0], "rot_deg": [0.0, 30.0, 0.0]}]}, {"name": "b", "shape": [{"box": [0.5, 0.5, 0.5], "at": [4.0, 0.5, 0.0]}]}]})
+    }
+
+    #[test]
+    fn the_planes_are_the_faces_of_the_other_unturned_boxes() {
+        let p = planes(&item(), (1, 0));
+        assert_eq!(p[0], vec![-1.0, 1.0]); assert_eq!(p[1], vec![0.5, 1.5]); assert_eq!(p[2], vec![-1.0, 1.0]);
+        let p = planes(&item(), (0, 0));
+        assert_eq!(p[0], vec![3.5, 4.5], "the turned box has no planes and the box itself is skipped");
+    }
+
+    #[test]
+    fn a_face_within_three_centimetres_snaps_and_one_farther_does_not() {
+        let p = planes(&item(), (1, 0));
+        assert_eq!(near(Some(&p), 0, 1.02), Some(1.0));
+        assert_eq!(near(Some(&p), 0, 1.2), None);
+        assert_eq!(near(None, 0, 1.0), None);
     }
 }
