@@ -362,6 +362,9 @@ impl App {
     /// Replace the project document (every edit goes through here): the old one is kept for Undo, the checker's answer comes back.
     fn commit(&mut self, new: Value) {
         let old = self.project().clone();
+        // a row renamed in this edit: what named it follows
+        let (new, followed) = crate::rename::cascade(&old, new, &self.schema);
+        if !followed.is_empty() { self.say(followed.join("; "), false); }
         if old == new { return; }
         let old_model = old["item"]["model"].clone();
         let old_source = old["source"].clone();

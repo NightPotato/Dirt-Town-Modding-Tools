@@ -1,0 +1,122 @@
+//! Renaming a body, a joint, a ram, an engine and the like: everything that named the old name follows it, so a rename does not unlink the item.
+//! The editor's one edit funnel calls `cascade` with the project as it was and as it is; a name that changed at its place in a table is rewritten
+//! wherever the schema says a field refers to that table, in the signals `name.output` that read it, in a ram's `joint` and in the project's part binds.
+use serde_json::{json, Value};
+
+/// The tables whose rows other rows name.
+const TARGETS: &[&str] = &["body", "joint", "ram", "engine", "axle", "seat", "pump", "container", "control", "belt", "grade_hold", "hydrostatic_drive", "track_pair", "screen", "hold"];
+
+/// What a table's row is called when it changed: (table, old, new), one per row whose name was changed in place (the table keeps its length and no name was swapped).
+fn renamed(old: &Value, new: &Value) -> Vec<(String, String, String)> {
+    let mut out = vec![];
+    for t in TARGETS {
+        let (Some(a), Some(b)) = (old["item"][*t].as_array(), new["item"][*t].as_array()) else { continue };
+        if a.len() != b.len() { continue; }
+        let names = |v: &[Value]| v.iter().map(|r| r["name"].as_str().unwrap_or("").to_string()).collect::<Vec<_>>();
+        let (an, bn) = (names(a), names(b));
+        for i in 0..an.len() {
+            if an[i] != bn[i] && !an[i].is_empty() && !bn[i].is_empty() && !bn.contains(&an[i]) && !an.contains(&bn[i]) { out.push((t.to_string(), an[i].clone(), bn[i].clone())); }
+        }
+    }
+    out
+}
+
+fn swap_str(v: &mut Value, old: &str, new: &str) -> bool { if v.as_str() == Some(old) { *v = json!(new); true } else { false } }
+/// `old.rest` or `not old.rest` become `new.rest`: a signal that reads one of the item's rows.
+fn swap_signal(v: &mut Value, old: &str, new: &str) -> bool {
+    let Some(s) = v.as_str() else { return false };
+    let (neg, body) = match s.strip_prefix("not ") { Some(r) => ("not ", r), None => ("", s) };
+    if let Some(rest) = body.strip_prefix(&format!("{}.", old)) { *v = json!(format!("{}{}.{}", neg, new, rest)); true } else { false }
+}
+
+/// Rewrite every reference to `old` (a row of `table`) in the item to `new`. Returns how many fields changed.
+pub fn rewrite(item: &mut Value, schema: &Value, table: &str, old: &str, new: &str) -> usize {
+    let mut n = 0;
+    let unit = schema["unitTables"].as_array().map_or(false, |u| u.iter().any(|x| x == table));
+    let tables: Vec<String> = schema["tables"].as_object().map(|t| t.keys().cloned().collect()).unwrap_or_default();
+    for t in &tables {
+        let fields = schema["tables"][t]["fields"].as_array().cloned().unwrap_or_default();
+        let rows: Vec<&mut Value> = match item.get_mut(t.as_str()) { Some(Value::Array(a)) => a.iter_mut().collect(), Some(v @ Value::Object(_)) => vec![v], _ => continue };
+        for row in rows {
+            for f in &fields {
+                let Some(k) = f["key"].as_str() else { continue };
+                let Some(cell) = row.get_mut(k) else { continue };
+                let is_ref = f["ref"].as_str() == Some(table);
+                match f["type"].as_str() {
+                    Some("ref") if is_ref => { if swap_str(cell, old, new) { n += 1; } }
+                    Some("strlist") if is_ref => { if let Some(a) = cell.as_array_mut() { for x in a { if swap_str(x, old, new) { n += 1; } } } }
+                    Some("signal") if unit => { if swap_signal(cell, old, new) { n += 1; } }
+                    _ => {}
+                }
+                if unit && k == "needs" { if swap_signal(cell, old, new) { n += 1; } }
+            }
+        }
+    }
+    // the ram's own joint (`joint` or `joint.axis`) and a gimbal axis's `reads`
+    if table == "joint" {
+        for r in item["ram"].as_array_mut().into_iter().flatten() {
+            if let Some(s) = r["joint"].as_str().map(String::from) {
+                if s == old { r["joint"] = json!(new); n += 1; } else if let Some(rest) = s.strip_prefix(&format!("{}.", old)) { r["joint"] = json!(format!("{}.{}", new, rest)); n += 1; }
+            }
+        }
+        for j in item["joint"].as_array_mut().into_iter().flatten() { for a in j["axes"].as_array_mut().into_iter().flatten() { if swap_str(&mut a["reads"], old, new) { n += 1; } } }
+    }
+    // a control's prompts name signals in their conditions
+    if unit { for c in item["control"].as_array_mut().into_iter().flatten() { for p in c["prompts"].as_array_mut().into_iter().flatten() { if swap_signal(&mut p["when"], old, new) { n += 1; } } } }
+    n
+}
+
+/// The project as it should be stored: the rows that were renamed in `new` have every reference to their old name followed. Returns the project and a line for each rename.
+pub fn cascade(old: &Value, mut new: Value, schema: &Value) -> (Value, Vec<String>) {
+    let mut said = vec![];
+    for (t, a, b) in renamed(old, &new) {
+        let mut n = rewrite(&mut new["item"], schema, &t, &a, &b);
+        if t == "body" { if let Some(m) = new["bind"].as_object_mut() { for v in m.values_mut() { if swap_str(v, &a, &b) { n += 1; } } } }
+        if n > 0 { said.push(format!("{} '{}' is now '{}': {} reference{} followed", t, a, b, n, if n == 1 { "" } else { "s" })); }
+    }
+    (new, said)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn schema() -> Value { serde_json::from_str(include_str!("../schema.json")).unwrap() }
+    fn project() -> Value {
+        json!({"item": {
+            "body": [{"name": "hull"}, {"name": "arm"}],
+            "joint": [{"name": "lift", "kind": "hinge", "parent": "hull", "child": "arm"}],
+            "ram": [{"name": "lift_ram", "joint": "lift", "pump": "pump", "ask": "boom.value"}],
+            "pump": [{"name": "pump"}],
+            "control": [{"name": "boom", "kind": "axis"}],
+            "catch": {"on": "hull", "jaws": ["arm", "arm"]},
+            "panel": [{"name": "p", "body": "hull", "controls": ["boom"]}]},
+          "bind": {"part_a": "hull"}})
+    }
+    fn rename_in(p: &Value, table: &str, i: usize, to: &str) -> Value { let mut n = p.clone(); n["item"][table][i]["name"] = json!(to); n }
+
+    #[test] fn a_renamed_body_is_followed_by_what_names_it() {
+        let p = project(); let (n, said) = cascade(&p, rename_in(&p, "body", 0, "frame"), &schema());
+        assert_eq!(n["item"]["joint"][0]["parent"], "frame"); assert_eq!(n["item"]["catch"]["on"], "frame"); assert_eq!(n["item"]["panel"][0]["body"], "frame");
+        assert_eq!(n["item"]["joint"][0]["child"], "arm"); assert_eq!(n["bind"]["part_a"], "frame");
+        assert_eq!(said.len(), 1, "{:?}", said);
+    }
+    #[test] fn a_catchs_jaw_list_follows_too() { let p = project(); let (n, _) = cascade(&p, rename_in(&p, "body", 1, "stick"), &schema()); assert_eq!(n["item"]["catch"]["jaws"], json!(["stick", "stick"])); assert_eq!(n["item"]["joint"][0]["child"], "stick"); }
+    #[test] fn a_renamed_joint_moves_its_rams() {
+        let mut p = project(); p["item"]["ram"][0]["joint"] = json!("lift");
+        let (n, _) = cascade(&p, rename_in(&p, "joint", 0, "boom_joint"), &schema());
+        assert_eq!(n["item"]["ram"][0]["joint"], "boom_joint");
+        let mut p = project(); p["item"]["joint"][0]["kind"] = json!("gimbal"); p["item"]["ram"][0]["joint"] = json!("lift.y");
+        let (n, _) = cascade(&p, rename_in(&p, "joint", 0, "g"), &schema()); assert_eq!(n["item"]["ram"][0]["joint"], "g.y");
+    }
+    #[test] fn a_renamed_control_follows_in_signals_and_panels() {
+        let p = project(); let (n, _) = cascade(&p, rename_in(&p, "control", 0, "lever"), &schema());
+        assert_eq!(n["item"]["ram"][0]["ask"], "lever.value"); assert_eq!(n["item"]["panel"][0]["controls"], json!(["lever"]));
+    }
+    #[test] fn a_swap_or_a_new_row_is_left_alone() {
+        let p = project(); let mut sw = p.clone(); sw["item"]["body"] = json!([{"name": "arm"}, {"name": "hull"}]);
+        let (n, said) = cascade(&p, sw.clone(), &schema()); assert_eq!(n, sw); assert!(said.is_empty());
+        let mut add = p.clone(); add["item"]["body"].as_array_mut().unwrap().push(json!({"name": "x"}));
+        assert!(cascade(&p, add, &schema()).1.is_empty());
+    }
+    #[test] fn a_name_nothing_uses_is_just_a_rename() { let mut p = project(); p["item"]["pump"] = json!([{"name": "other"}]); let (_, said) = cascade(&p, rename_in(&p, "pump", 0, "p2"), &schema()); assert!(said.is_empty()); }
+}
