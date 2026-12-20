@@ -132,6 +132,9 @@ pub fn import_mod(dir: &Path, want_item: Option<&str>, branch: &str) -> Result<(
     let ids: Vec<Value> = items.iter().map(|i| i["id"].clone()).collect();
     p["source"] = json!({"kind": "mesh", "path": dir.to_string_lossy(), "mesh": item["model"]["file"], "forward": "NEG_Y", "scale": 1.0, "shift": [0, 0, 0], "items": ids});
     p["item"] = item.clone();
+    // a [drawbar] (the drop before the tow eye) is rewritten as a [tow_eye] as the mod is opened, on the newest build
+    p["branch"] = json!(branch);
+    crate::tow::upgrade_project(&mut p);
     let mut blob = vec![];
     let mut scene = json!({"frame": "game", "objects": [], "materials": [], "empties": []});
     let mut minfo = Value::Null;

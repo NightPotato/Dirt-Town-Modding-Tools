@@ -225,7 +225,7 @@ fn slots_from_path(st: &mut State, path: &str, item: Option<&str>, branch: &str)
         let doc: Value = serde_json::from_slice(&std::fs::read(&p).map_err(|e| e.to_string())?).map_err(|e| format!("{}: {}", p.display(), e))?;
         let (projs, active) = project::split_doc(doc);
         let mut slots = vec![];
-        for pr in projs { slots.push(slot_for(st, pr)?); }
+        for mut pr in projs { crate::tow::upgrade_project(&mut pr); slots.push(slot_for(st, pr)?); }
         Ok((slots, active, notes, Some(p)))
     } else { Err(format!("don't know how to open '{}': pick a .blend, a .dtproj, or a mod folder", path)) }
 }
@@ -609,6 +609,28 @@ mod end_to_end_tests {
         assert_eq!(t["body"].as_array().map(|b| b.len()), Some(4), "four bodies");
         assert!(out.join("rock_claw_rig.toml").is_file() && out.join("rock_claw.mesh").is_file(), "the claw's rig and mesh are copied");
         assert!(errors_of(&out).is_empty(), "it reads back clean: {:?}", errors_of(&out));
+        let _ = std::fs::remove_dir_all(&out);
+    }
+    #[test] fn an_old_drawbar_trailer_is_converted_as_it_is_opened_and_exports_clean() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Ref/official/drawbar_drop");
+        if !src.join("mod.toml").is_file() { return; }
+        let st = Mutex::new(crate::new_state());
+        load_mod_dir(&mut st.lock().unwrap(), &src).expect("the old mod opens");
+        {
+            let s = st.lock().unwrap();
+            assert!(s.project["item"]["drawbar"].is_null() && s.project["item"]["tow_eye"].is_object(), "the drawbar became a tow eye");
+            assert_eq!(s.project["conversion"]["kind"], "drawbar");
+            assert!(s.project["scriptsText"]["tow_jack.luau"].is_string(), "the jack's script is in the project");
+        }
+        let out = temp("drawbar");
+        let (code, _, body) = handle(&st, &Method::Post, "/api/export", json!({"outdir": out.to_string_lossy()}).to_string().as_bytes());
+        let reply: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(code, 200, "{}", reply);
+        assert_eq!(reply["ok"], true, "{}", reply["log"]);
+        assert!(out.join("tow_jack.luau").is_file(), "the script is written beside the item");
+        let t: toml::Value = std::fs::read_to_string(out.join("tipping_trailer.toml")).unwrap().parse().unwrap();
+        assert!(t.get("drawbar").is_none() && t.get("tow_eye").is_some());
+        assert!(errors_of(&out).is_empty(), "{:?}", errors_of(&out));
         let _ = std::fs::remove_dir_all(&out);
     }
     #[test] fn several_items_go_into_one_mod() {

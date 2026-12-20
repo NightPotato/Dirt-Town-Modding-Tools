@@ -83,7 +83,7 @@ impl App {
             ui.label(RichText::new("These belong to the whole mod, shared by all its items. Ids are 1 to 32 of a-z 0-9 _, starting with a letter; only a tail of _ and digits such as _2 is refused.").size(10.5).color(DIM));
             if proj["conversion"].is_object() {
                 ui.add_space(4.0);
-                ui.horizontal_wrapped(|ui| { ui.label(RichText::new("This item was converted from mod format 1.").size(11.5).color(WARN)); if ui.small_button("Conversion report…").clicked() { acts.push(Do::Conversion); } });
+                ui.horizontal_wrapped(|ui| { ui.label(RichText::new(if proj["conversion"]["kind"] == "drawbar" { "This item's [drawbar] was converted to a [tow_eye]." } else { "This item was converted from mod format 1." }).size(11.5).color(WARN)); if ui.small_button("Conversion report…").clicked() { acts.push(Do::Conversion); } });
             }
             // ---- the game build
             let branches = self.schema["branches"].clone();
@@ -350,8 +350,8 @@ impl App {
         let errs: Vec<Value> = self.state["findings"].as_array().map(|a| a.iter().filter(|f| f["level"] == "error").cloned().collect()).unwrap_or_default();
         let mut open = true;
         let mut copy = false;
-        egui::Window::new("Converted from format 1").id(egui::Id::new("conversion")).open(&mut open).collapsible(false).resizable(true).default_size([620.0, 480.0]).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
-            ui.label(RichText::new("This mod was written for mod format 1. It was converted to format 2 as it was opened. Nothing is saved yet: look through this, then use Checks and File > Save project.").size(11.5).color(DIM));
+        egui::Window::new(if cv["kind"] == "drawbar" { "Converted: drawbar to tow eye" } else { "Converted from format 1" }).id(egui::Id::new("conversion")).open(&mut open).collapsible(false).resizable(true).default_size([620.0, 480.0]).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            ui.label(RichText::new(if cv["kind"] == "drawbar" { "This item had a [drawbar], which the game no longer reads: it was rewritten with a [tow_eye] as it was opened (the drawbar a box of the frame, the jack rows and a step script). Nothing is saved yet: look through this, then use Checks and File > Save project." } else { "This mod was written for mod format 1. It was converted to format 2 as it was opened. Nothing is saved yet: look through this, then use Checks and File > Save project." }).size(11.5).color(DIM));
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| { for (st, n) in cv["counts"].as_object().into_iter().flatten() { ui.label(RichText::new(format!("{} {}", n, if st == "dropped" { "not converted" } else { st })).size(11.5).color(if st == "dropped" { ERR } else if st == "converted" { ACC } else { WARN })); } });
             if errs.is_empty() { ui.label(RichText::new("After conversion the checker finds no problems. That is not the same as the machine behaving as it did: check the notes below.").size(11.5).color(ACC)); }
