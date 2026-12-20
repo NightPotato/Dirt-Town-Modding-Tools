@@ -195,6 +195,10 @@ pub fn wire_ram(proj: &mut Value, joint: &str, kind: &str) -> String {
 }
 
 enum Act {
+    /// Hide or show a body's parts (the list) in the view.
+    HideParts(Vec<usize>, bool),
+    /// Leave a body's collision shapes undrawn, or draw them again.
+    ShapesOff(String),
     Pick { obj: usize, add: bool },
     Body(usize),
     Joint(usize),
@@ -352,6 +356,12 @@ impl App {
                             if ui.button("New child body…").clicked() { acts.push(Act::NewBody { parent: Some(bodies[bi].clone()) }); ui.close(); }
                             if !sel.is_empty() && ui.button(format!("Move {} selected part{} here", sel.len(), if sel.len() == 1 { "" } else { "s" })).clicked() { acts.push(Act::Move(sel.iter().copied().collect(), bodies[bi].clone())); ui.close(); }
                             ui.separator();
+                            let off = self.shapes_off.contains(&bodies[bi]);
+                            if ui.button(if off { "Show its collision shapes" } else { "Hide its collision shapes" }).clicked() { acts.push(Act::ShapesOff(bodies[bi].clone())); ui.close(); }
+                            let mine_parts: Vec<usize> = (0..objs.len()).filter(|&i| bind[i] == Some(bi) && !gone.contains(&i)).collect();
+                            let all_hidden = !mine_parts.is_empty() && mine_parts.iter().all(|i| self.scene.hidden.contains(i));
+                            if !mine_parts.is_empty() && ui.button(if all_hidden { "Show its parts" } else { "Hide its parts" }).clicked() { acts.push(Act::HideParts(mine_parts, !all_hidden)); ui.close(); }
+                            ui.separator();
                             if ui.button("Delete body").clicked() { acts.push(Act::DeleteBody(bi)); ui.close(); }
                         });
                     }
@@ -453,6 +463,8 @@ impl App {
                     self.msel = all.iter().copied().collect(); self.sel = all.first().copied(); self.prop_row = None;
                     self.say(format!("{} parts start with “{}”.", all.len(), tok), false);
                 }
+                Act::HideParts(list, hide) => { for i in list { if hide { self.scene.hidden.insert(i); } else { self.scene.hidden.remove(&i); } } }
+                Act::ShapesOff(b) => { if !self.shapes_off.remove(&b) { self.shapes_off.insert(b); } }
                 Act::Hide(list) => { for i in list { self.scene.hidden.insert(i); } self.say("Hidden (View > Show all parts brings them back).", false); }
                 Act::NewBody { parent } => {
                     let first = bodies.first().cloned().unwrap_or_default();
