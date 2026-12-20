@@ -5,7 +5,20 @@ use std::path::{Path, PathBuf};
 use crate::{blender, mesh, official, tomlw};
 
 /// The game build a project, a command-line flag or an API call names: "stable" or "staging". The newest build was once called "staging2", which is still read.
-pub fn norm_branch(b: &str) -> Option<&'static str> { match b { "stable" => Some("stable"), "staging" | "staging2" => Some("staging"), _ => None } }
+pub fn norm_branch(b: &str) -> Option<&'static str> {
+    match b {
+        // while the public build is the newest one, "stable" is the same build as "staging": one name for it everywhere
+        "stable" => Some(if builds_differ(&crate::server::schema()) { "stable" } else { "staging" }),
+        "staging" | "staging2" => Some("staging"),
+        _ => None,
+    }
+}
+
+/// Whether the schema's two game builds are different ones (they are not when the public build has caught up with the newest).
+pub fn builds_differ(schema: &Value) -> bool { schema["branches"]["stable"]["build"] != schema["branches"]["staging"]["build"] }
+
+/// A project that names "stable" while stable is the newest build is for "staging", as the rest of the program knows it.
+pub fn fix_branch(p: &mut Value) { if let Some(b) = p["branch"].as_str().and_then(norm_branch) { if p["branch"] != b { p["branch"] = json!(b); } } }
 
 pub fn fwd_vec(f: &str) -> [f64; 3] {
     match f { "POS_Y" => [0.0, 1.0, 0.0], "NEG_X" => [-1.0, 0.0, 0.0], "POS_X" => [1.0, 0.0, 0.0], _ => [0.0, -1.0, 0.0] }
@@ -396,12 +409,30 @@ mod branch_name_tests {
     #[test] fn the_newest_build_is_staging_and_the_old_name_still_reads() {
         assert_eq!(norm_branch("staging"), Some("staging"));
         assert_eq!(norm_branch("staging2"), Some("staging"));
-        assert_eq!(norm_branch("stable"), Some("stable"));
+        assert_eq!(norm_branch("stable"), Some("staging"), "while the public build is the newest, stable is staging");
         assert_eq!(norm_branch("beta"), None);
     }
     #[test] fn a_project_saved_for_staging2_is_checked_as_staging() {
         // the check reads the build off the project: the old spelling must not fall back to something else
         let p = serde_json::json!({"branch": "staging2"});
         assert_eq!(p["branch"].as_str().and_then(norm_branch), Some("staging"));
+    }
+}
+
+#[cfg(test)]
+mod branch_catch_up_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_project_that_names_stable_is_for_the_newest_build_while_they_are_one() {
+        let mut p = json!({"branch": "stable"});
+        fix_branch(&mut p);
+        assert_eq!(p["branch"], "staging");
+        let mut q = json!({"name": "no branch yet"}); fix_branch(&mut q); assert!(q["branch"].is_null());
+        let schema = crate::server::schema();
+        assert!(!builds_differ(&schema));
+        let mut apart = schema.clone(); apart["branches"]["stable"]["build"] = json!("27290801");
+        assert!(builds_differ(&apart), "the switch is still there for when they differ again");
     }
 }

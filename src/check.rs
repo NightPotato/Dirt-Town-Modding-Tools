@@ -205,7 +205,7 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
     if s(mod_info, "author").len() > 64 { o.err("mod", "author is over 64 bytes".into()); }
     match mod_info["version"].as_i64() { Some(v) if (0..=2147483647).contains(&v) => {}, _ => o.err("mod", "version must be a whole number, 0 to 2147483647".into()) }
     if let Some(nb) = mod_info.get("needs_build") {
-        if ctx.branch == "stable" { o.err("mod", Gate { schema, branch: ctx.branch }.why("needs_build")); }
+        if ctx.branch == "stable" && crate::project::builds_differ(schema) { o.err("mod", Gate { schema, branch: ctx.branch }.why("needs_build")); }
         o.warn("mod", "needs_build is written by the game when it publishes a preview: do not keep it in your own mod.toml (a preview of a mod that has it is refused, and an older game leaves the mod inactive)".into());
         if !nb.as_i64().map_or(false, |n| (1..=99999999999).contains(&n)) { o.err("mod", "needs_build is a whole number, 1 to 99999999999: the oldest game build that can read the mod".into()); }
     }
@@ -231,7 +231,8 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
         } else { check_table(&mut o, &gate, spec, v, t, t); }
     }
 
-    let newest = ctx.branch != "stable"; // the excavator drop's rules: stable keeps the older ones
+    // the newer drops' rules: stable keeps the older ones, unless the public build has caught up with the newest
+    let newest = ctx.branch != "stable" || !crate::project::builds_differ(schema);
     let hooked = item.get("hooks").is_some() || item.get("s_pins").is_some(); // an attachment: its one body may cut even as the root
     let coupler_body: Option<String> = item.get("coupler").and_then(|c| c["body"].as_str()).map(String::from); // the S70 coupler: a body with no shapes of its own
     let has = |t: &str| top.get(t).map(|v| !v.is_null() && v != &json!([]) && v != &json!({})).unwrap_or(false);
@@ -1647,7 +1648,7 @@ mod tests {
     }
 
     fn run(item: &Value, m: &Value, id: &str) -> Vec<String> {
-        let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap();
+        let schema: Value = crate::check::test_schema();
         let files = HashMap::new();
         let dir = Path::new(EX);
         let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch: "staging" };
@@ -1688,7 +1689,7 @@ mod tests {
     #[test] fn a_script_calling_a_machine_function_the_game_lacks_is_warned_of() {
         let dir = std::env::temp_dir().join(format!("dt-api-{}", std::process::id())); std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("t.luau"), "function step(dt)\n  machine.torque(1)\nend\n").unwrap();
-        let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap();
+        let schema: Value = crate::check::test_schema();
         let mut files = HashMap::new(); files.insert("t.luau".to_string(), dir.join("t.luau"));
         let item = json!({"name": "T", "scripts": {"step": "t.luau"}, "body": [{"name": "b", "mass": 1000, "shape": [{"box": [1.0, 1.0, 1.0], "at": [0.0, 0.0, 0.0]}]}]});
         let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: None, files: &files, branch: "staging" };
@@ -1721,7 +1722,7 @@ mod wheel_tests {
         Some((serde_json::to_value(&t).unwrap(), mt, id))
     }
     fn run(item: &Value, m: &Value, id: &str) -> Vec<String> {
-        let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap();
+        let schema: Value = crate::check::test_schema();
         let files = HashMap::new();
         let dir = Path::new(EX);
         let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch: "staging" };
@@ -1759,7 +1760,7 @@ mod wheel_tests {
     #[test]
     fn writer_round_trips_the_hauler() {
         let Some((item, _, _)) = load() else { return };
-        let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap();
+        let schema: Value = crate::check::test_schema();
         let text = crate::tomlw::emit(&item, &schema, "t");
         let back: Value = serde_json::to_value(text.parse::<toml::Value>().unwrap_or_else(|e| panic!("{}\n{}", e, text))).unwrap();
         let norm = |v: &Value| serde_json::to_string(v).unwrap().replace(".0,", ",").replace(".0]", "]").replace(".0}", "}");
@@ -1788,7 +1789,7 @@ mod truck_tests {
         Some((serde_json::to_value(&t).unwrap(), mt, id))
     }
     fn run_in(ex: &str, item: &Value, m: &Value, id: &str) -> Vec<String> {
-        let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap();
+        let schema: Value = crate::check::test_schema();
         let files = HashMap::new();
         let dir = Path::new(ROOT).join(ex);
         let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(&dir), files: &files, branch: "staging" };
@@ -1872,7 +1873,7 @@ mod tune_tests {
         let id = mt["item"][0]["id"].as_str().unwrap().to_string();
         let it: toml::Value = std::fs::read_to_string(dir.join(mt["item"][0]["file"].as_str().unwrap())).unwrap().parse().unwrap();
         let mut item = serde_json::to_value(&it).unwrap(); item["tune"] = t;
-        let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap(); let files = HashMap::new();
+        let schema: Value = crate::check::test_schema(); let files = HashMap::new();
         let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch: "staging" };
         check(&item, &mt, &id, &ctx).iter().filter(|f| f["level"] == "error").map(|f| f["msg"].as_str().unwrap().to_string()).collect()
     }
@@ -1896,13 +1897,13 @@ mod voice_tests {
         let id = mt["item"][0]["id"].as_str().unwrap().to_string();
         let it: toml::Value = std::fs::read_to_string(dir.join(mt["item"][0]["file"].as_str().unwrap())).unwrap().parse().unwrap();
         let mut item = serde_json::to_value(&it).unwrap(); f(&mut item);
-        let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap(); let files = HashMap::new();
+        let schema: Value = crate::check::test_schema(); let files = HashMap::new();
         let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch: "staging" };
         check(&item, &mt, &id, &ctx).iter().filter(|x| x["level"] == "error").map(|x| x["msg"].as_str().unwrap().to_string()).collect()
     }
     fn has(e: &[String], n: &str) -> bool { e == ["SKIP"] || e.iter().any(|x| x.contains(n)) }
     #[test] fn the_schema_knows_every_drive_voice_key() {
-        let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap();
+        let schema: Value = crate::check::test_schema();
         let keys: Vec<&str> = schema["tables"]["drive_voice"]["fields"].as_array().unwrap().iter().map(|f| f["key"].as_str().unwrap()).collect();
         for k in ["driveline_whine", "driveline_hiss", "driveline_hz", "driveline_speed", "brake_hiss", "brake_hiss_gain", "park_brake", "park_brake_gain", "ground_gravel", "ground_gravel_gain", "ground_speed", "rolling_gain"] { assert!(keys.contains(&k), "{} missing", k); }
     }
@@ -1928,7 +1929,7 @@ mod branch_tests {
         let id = mt["item"][0]["id"].as_str().unwrap().to_string();
         let it: toml::Value = std::fs::read_to_string(dir.join(mt["item"][0]["file"].as_str().unwrap())).unwrap().parse().unwrap();
         let mut item = serde_json::to_value(&it).unwrap(); f(&mut item);
-        let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap(); let files = HashMap::new();
+        let schema: Value = crate::check::test_schema(); let files = HashMap::new();
         let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(&dir), files: &files, branch };
         check(&item, &mt, &id, &ctx).iter().filter(|x| x["level"] == "error").map(|x| x["msg"].as_str().unwrap().to_string()).collect()
     }
@@ -1959,7 +1960,7 @@ mod driver_mark_tests {
         let id = mt["item"][0]["id"].as_str().unwrap().to_string();
         let it: toml::Value = std::fs::read_to_string(dir.join(mt["item"][0]["file"].as_str().unwrap())).unwrap().parse().unwrap();
         let mut item = serde_json::to_value(&it).unwrap(); item["driver"][0]["hands"] = hands;
-        let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap(); let files = HashMap::new();
+        let schema: Value = crate::check::test_schema(); let files = HashMap::new();
         let ps = parts.iter().map(|n| PartInfo { name: n.to_string(), parent: None }).collect();
         let ctx = Ctx { schema: &schema, parts: ps, areas: None, mod_dir: Some(dir), files: &files, branch: "staging" };
         check(&item, &mt, &id, &ctx).iter().filter(|x| x["level"] == "error" && x["where"] == "driver").map(|x| x["msg"].as_str().unwrap().to_string()).collect()
@@ -1985,7 +1986,7 @@ mod excavator_tests {
         let id = mt["item"][idx]["id"].as_str().unwrap().to_string();
         let it: toml::Value = std::fs::read_to_string(dir.join(mt["item"][idx]["file"].as_str().unwrap())).unwrap().parse().unwrap();
         let mut item = serde_json::to_value(&it).unwrap(); f(&mut item);
-        let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap(); let files = HashMap::new();
+        let schema: Value = crate::check::test_schema(); let files = HashMap::new();
         let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch };
         check(&item, &mt, &id, &ctx).iter().filter(|x| x["level"] == "error").map(|x| x["msg"].as_str().unwrap().to_string()).collect()
     }
@@ -2068,7 +2069,7 @@ mod excavator_driver_tests {
         let mt: toml::Value = std::fs::read_to_string(dir.join("mod.toml")).unwrap().parse().unwrap(); let mt = serde_json::to_value(&mt).unwrap();
         let it: toml::Value = std::fs::read_to_string(dir.join(mt["item"][0]["file"].as_str().unwrap())).unwrap().parse().unwrap();
         let mut item = serde_json::to_value(&it).unwrap(); f(&mut item);
-        let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap(); let files = HashMap::new();
+        let schema: Value = crate::check::test_schema(); let files = HashMap::new();
         let ps = ["cab_stick_l", "cab_stick_l_grip", "cab_stick_l_grip_thumb", "cab_stick_l_grip_thumb_roll", "cab_roller_l", "cab_stick_r", "cab_stick_r_grip", "cab_stick_r_grip_thumb", "cab_stick_r_grip_thumb_roll", "cab_roller_r"].iter().map(|n| PartInfo { name: n.to_string(), parent: None }).collect();
         let ctx = Ctx { schema: &schema, parts: ps, areas: None, mod_dir: Some(dir), files: &files, branch };
         check(&item, &mt, "crawler_excavator", &ctx).iter().filter(|x| x["level"] == "error" && x["where"] == "driver").map(|x| x["msg"].as_str().unwrap().to_string()).collect()
@@ -2094,7 +2095,7 @@ mod drawbar_tests {
         let id = mt["item"][0]["id"].as_str().unwrap().to_string();
         let it: toml::Value = std::fs::read_to_string(dir.join(mt["item"][0]["file"].as_str().unwrap())).unwrap().parse().unwrap();
         let mut item = serde_json::to_value(&it).unwrap(); f(&mut item);
-        let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap(); let files = HashMap::new();
+        let schema: Value = crate::check::test_schema(); let files = HashMap::new();
         let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch };
         check(&item, &mt, &id, &ctx).iter().filter(|x| x["level"] == "error").map(|x| x["msg"].as_str().unwrap().to_string()).collect()
     }
@@ -2161,7 +2162,7 @@ mod claw_tests {
         let id = it["id"].as_str().unwrap().to_string();
         let t: toml::Value = std::fs::read_to_string(dir.join(it["file"].as_str().unwrap())).unwrap().parse().unwrap();
         let mut item = serde_json::to_value(&t).unwrap(); f(&mut item);
-        let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap(); let files = HashMap::new();
+        let schema: Value = crate::check::test_schema(); let files = HashMap::new();
         let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch };
         let all = check(&item, &mt, &id, &ctx);
         let pick = |lv: &str| all.iter().filter(|x| x["level"] == lv).map(|x| x["msg"].as_str().unwrap().to_string()).collect::<Vec<_>>();
@@ -2235,7 +2236,7 @@ mod claw_tests {
         if !truck.is_dir() { return; }
         let mt: toml::Value = std::fs::read_to_string(truck.join("mod.toml")).unwrap().parse().unwrap(); let mt = serde_json::to_value(&mt).unwrap();
         let t: toml::Value = std::fs::read_to_string(truck.join(mt["item"][0]["file"].as_str().unwrap())).unwrap().parse().unwrap();
-        let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap(); let files = HashMap::new();
+        let schema: Value = crate::check::test_schema(); let files = HashMap::new();
         let run = |branch: &str, v: f64| {
             let mut item = serde_json::to_value(&t).unwrap(); item["wheels"]["ride_damping"] = json!(v);
             let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(truck), files: &files, branch };
@@ -2260,7 +2261,7 @@ mod crusher_tests {
         let id = mt["item"][0]["id"].as_str().unwrap().to_string();
         let t: toml::Value = std::fs::read_to_string(dir.join(mt["item"][0]["file"].as_str().unwrap())).unwrap().parse().unwrap();
         let mut item = serde_json::to_value(&t).unwrap(); f(&mut item);
-        let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap(); let files = HashMap::new();
+        let schema: Value = crate::check::test_schema(); let files = HashMap::new();
         let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch };
         let all = check(&item, &mt, &id, &ctx);
         let pick = |lv: &str| all.iter().filter(|x| x["level"] == lv).map(|x| x["msg"].as_str().unwrap().to_string()).collect::<Vec<_>>();
@@ -2282,7 +2283,7 @@ mod crusher_tests {
         let tmp = std::env::temp_dir().join(format!("dt-rig-{}-{}.toml", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
         std::fs::write(&tmp, edit(&std::fs::read_to_string(dir.join(&rig)).unwrap())).unwrap();
         let mut files = HashMap::new(); files.insert(rig, tmp);
-        let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap();
+        let schema: Value = crate::check::test_schema();
         let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch: "staging" };
         check(&item, &mt, &id, &ctx).iter().filter(|x| x["level"] == "error").map(|x| x["msg"].as_str().unwrap().to_string()).collect()
     }
@@ -2292,7 +2293,7 @@ mod crusher_tests {
     }
     #[test] fn a_rig_file_is_not_named_workshop_toml() { assert!(has(&ex(|i| i["model"]["rig"] = json!("workshop.toml")), "'workshop.toml' is the file the game writes")); }
     #[test] fn needs_build_in_a_mod_is_warned_of() {
-        let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap(); let files = HashMap::new();
+        let schema: Value = crate::check::test_schema(); let files = HashMap::new();
         let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: None, files: &files, branch: "staging" };
         let item = json!({"name": "T", "body": [{"name": "b", "mass": 1000, "shape": [{"box": [1.0, 1.0, 1.0], "at": [0.0, 0.0, 0.0]}]}]});
         let out = check(&item, &json!({"id": "t", "name": "T", "version": 2, "needs_build": 20263512248i64}), "t", &ctx);
@@ -2312,7 +2313,7 @@ mod crusher_tests {
         let mt: toml::Value = std::fs::read_to_string(dir.join("mod.toml")).unwrap().parse().unwrap(); let mt = serde_json::to_value(&mt).unwrap();
         let t: toml::Value = std::fs::read_to_string(dir.join(mt["item"][0]["file"].as_str().unwrap())).unwrap().parse().unwrap();
         let item = serde_json::to_value(&t).unwrap();
-        let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap(); let files = HashMap::new();
+        let schema: Value = crate::check::test_schema(); let files = HashMap::new();
         let run = |branch: &str, nb: Value| {
             let mut m = mt.clone(); m["needs_build"] = nb;
             let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch };
@@ -2382,5 +2383,42 @@ mod crusher_tests {
         let e = ex(|_| {});
         assert!(!has(&e, "needs a seat") || e == ["SKIP"], "{:?}", e);
         assert!(has(&ex(|i| i["horn"] = json!([{}])), "[[horn]] needs a seat"));
+    }
+}
+
+/// The schema as the tests of the stable build's refusals need it: the public build as it was before it caught up with the newest (`src/old_stable_profile.json`), so the machinery that refuses what a build lacks stays tested for the next time the builds differ.
+#[cfg(test)]
+pub fn test_schema() -> Value {
+    let mut s: Value = serde_json::from_str(include_str!("../schema.json")).unwrap();
+    s["branches"]["stable"] = serde_json::from_str(include_str!("old_stable_profile.json")).unwrap();
+    s
+}
+
+#[cfg(test)]
+mod stable_has_caught_up_tests {
+    use super::*;
+
+    /// Every official example, checked on "stable" against the schema as shipped: the public build is the newest one now, so nothing is refused.
+    #[test]
+    fn every_official_example_passes_on_stable_as_the_schema_ships() {
+        let root = Path::new("../../Ref/official/examples_f2");
+        let Ok(rd) = std::fs::read_dir(root) else { return };
+        let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap();
+        assert!(!crate::project::builds_differ(&schema), "the two builds are one");
+        let mut seen = 0;
+        for ex in rd.flatten().filter(|e| e.path().join("mod.toml").is_file()) {
+            let dir = ex.path();
+            let mt: toml::Value = std::fs::read_to_string(dir.join("mod.toml")).unwrap().parse().unwrap(); let mt = serde_json::to_value(&mt).unwrap();
+            for it in mt["item"].as_array().into_iter().flatten() {
+                let id = it["id"].as_str().unwrap().to_string();
+                let t: toml::Value = std::fs::read_to_string(dir.join(it["file"].as_str().unwrap())).unwrap().parse().unwrap();
+                let item = serde_json::to_value(&t).unwrap(); let files = HashMap::new();
+                let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(&dir), files: &files, branch: "stable" };
+                let errs: Vec<String> = check(&item, &mt, &id, &ctx).iter().filter(|x| x["level"] == "error").map(|x| x["msg"].as_str().unwrap().to_string()).collect();
+                assert!(errs.is_empty(), "{}/{}: {:?}", ex.file_name().to_string_lossy(), id, errs);
+                seen += 1;
+            }
+        }
+        assert!(seen == 0 || seen >= 7, "{} items checked", seen);
     }
 }

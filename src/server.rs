@@ -163,7 +163,8 @@ fn uniquify(taken: &[String], p: &mut Value) {
     if p["item"]["model"]["file"].as_str() == Some(&format!("{}.mesh", old)) { p["item"]["model"]["file"] = json!(format!("{}.mesh", id)); }
 }
 /// An item's scene and geometry from its project (a .blend is read by Blender, an opened mod is read from its folder). Uses `st`'s fields as scratch.
-fn slot_for(st: &mut State, proj: Value) -> Result<Slot, String> {
+fn slot_for(st: &mut State, mut proj: Value) -> Result<Slot, String> {
+    project::fix_branch(&mut proj);
     match proj["source"]["kind"].as_str() {
         Some("blend") => { st.project = proj; scan(st)?; Ok(Slot { project: std::mem::take(&mut st.project), scene: std::mem::take(&mut st.scene), geom: std::mem::take(&mut st.geom), mesh_info: Value::Null, rig: Value::Null }) }
         Some("mesh") => {
