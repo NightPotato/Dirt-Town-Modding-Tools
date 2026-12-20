@@ -160,7 +160,15 @@ The crusher's other rows work with a step script: **`[[value]]`** (a number the 
 
 *Any example.*
 
-**Export** tab: the checker's findings, the folder, the mesh packer (the Studio's own writer, or the developers' `mod_build.py`), and the walk surface and far copy (they need the developers' tools). The checker gives the same refusal reasons as the game. `dt-studio check <mod folder>` does the same from the command line. For the Steam Workshop, the developers' README (Sharing a mod) says what the upload folder holds and that raising `version` updates the item.
+**Export** tab: the checker's findings, the folder, the mesh packer (the Studio's own writer, or the developers' `mod_build.py`), and the walk surface and far copy (they need the developers' tools). The checker gives the same refusal reasons as the game. `dt-studio check <mod folder>` does the same from the command line. For the Steam Workshop the game does the publishing; the Studio does not. What to know when you export for it:
+
+- The upload is exactly the files the game reads. Raise `version` in `mod.toml` to update your item; an update is refused if nothing changed or `version` is not higher.
+- **A preview** is for a change that uses something only a newer game reads (a key a staging build added). The game's PUBLISH PREVIEW makes a second Workshop item of the same mod, "NAME (preview)", whose uploaded `mod.toml` starts with `needs_build = N` (N the build you publish from). Players on an older build see it inactive, "needs a newer game", and go on using your mod's own item. Raise `version` for the preview above your own item's, and when the change is ready for everyone, raise it again and update the mod's own item.
+- **Do not write `needs_build` yourself.** The game writes it into the upload and leaves your folder alone; a preview of a mod that has it in its own `mod.toml` is refused. The Studio shows it in Mod Info (with a note) and warns if it is there. To play a preview you downloaded in your own mods folder, take it out.
+- A first publish on a Steam beta branch (a staging build) reaches players of the default branch too, and their game refuses a mod that uses what only your build reads. Use PUBLISH PREVIEW to reach players of your build alone.
+- Publishing writes `workshop.toml` into the mod folder: it is how the game updates the same item. Keep it with the folder; it is never uploaded, and no item, rig or walk file may be named that (the checker refuses it).
+- The thumbnail and the card picture are the game's own, of the **first** `[[item]]` in `mod.toml`: put the machine you want shown first. A `.jpg` in the folder is ignored.
+- The Workshop item is tagged "Vehicle mod" and "Mod format 2" and carries the mod's id; the game refuses a first publish if another account's public item already has that id.
 
 ## Which game build
 

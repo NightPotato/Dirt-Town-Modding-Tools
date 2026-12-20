@@ -206,6 +206,7 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
     match mod_info["version"].as_i64() { Some(v) if (0..=2147483647).contains(&v) => {}, _ => o.err("mod", "version must be a whole number, 0 to 2147483647".into()) }
     if let Some(nb) = mod_info.get("needs_build") {
         if ctx.branch == "stable" { o.err("mod", Gate { schema, branch: ctx.branch }.why("needs_build")); }
+        o.warn("mod", "needs_build is written by the game when it publishes a preview: do not keep it in your own mod.toml (a preview of a mod that has it is refused, and an older game leaves the mod inactive)".into());
         if !nb.as_i64().map_or(false, |n| (1..=99999999999).contains(&n)) { o.err("mod", "needs_build is a whole number, 1 to 99999999999: the oldest game build that can read the mod".into()); }
     }
     if !id_ok(item_id) { o.err("mod", format!("item id '{}' is not an id (1 to 32 characters from a-z, 0-9 and _, first one a letter, and no ending of _ plus digits such as _2, which the game uses for a second machine)", item_id)); }
@@ -1436,7 +1437,7 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
                 if (0..3).any(|i| (c[i] - v[2][i]).abs() > 1e-9) { o.err("model", "axes cannot mirror the model: x crossed with y has to give z".into()); }
             }
         }
-        for k in ["rig", "walk"] { if let Some(f) = m[k].as_str() { plain_file(&mut o, ctx, "model", f, ".toml", true); } }
+        for k in ["rig", "walk"] { if let Some(f) = m[k].as_str() { plain_file(&mut o, ctx, "model", f, ".toml", true); if f == "workshop.toml" { o.err("model", format!("{} file 'workshop.toml' is the file the game writes when you publish: pick another name", k)); } } }
         if let Some(f) = m["coarse"].as_str() { plain_file(&mut o, ctx, "model", f, ".coarse", true); }
         if let Some(f) = m["file"].as_str() { plain_file(&mut o, ctx, "model", f, ".mesh", true); }
         for k in ["inside", "lit"] {
@@ -2288,6 +2289,16 @@ mod crusher_tests {
     #[test] fn a_belt_loop_without_its_drive_support_is_refused() { assert!(has(&with_rig(|t| t.replace("kind = \"drive\"", "kind = \"idler\"")), "no \"drive\" support")); }
     #[test] fn a_belt_loop_with_two_segments_is_refused() {
         assert!(has(&with_rig(|t| format!("{}\n[[main_segment]]\nnode = \"a\"\nindex = 900\n", t.replace("[[main_segment]]", "[[other_segment]]"))), "at least 3"));
+    }
+    #[test] fn a_rig_file_is_not_named_workshop_toml() { assert!(has(&ex(|i| i["model"]["rig"] = json!("workshop.toml")), "'workshop.toml' is the file the game writes")); }
+    #[test] fn needs_build_in_a_mod_is_warned_of() {
+        let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap(); let files = HashMap::new();
+        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: None, files: &files, branch: "staging" };
+        let item = json!({"name": "T", "body": [{"name": "b", "mass": 1000, "shape": [{"box": [1.0, 1.0, 1.0], "at": [0.0, 0.0, 0.0]}]}]});
+        let out = check(&item, &json!({"id": "t", "name": "T", "version": 2, "needs_build": 20263512248i64}), "t", &ctx);
+        assert!(out.iter().any(|x| x["level"] == "warn" && x["msg"].as_str().unwrap_or("").contains("written by the game when it publishes a preview")), "{:?}", out);
+        let out = check(&item, &json!({"id": "t", "name": "T", "version": 2}), "t", &ctx);
+        assert!(!out.iter().any(|x| x["msg"].as_str().unwrap_or("").contains("needs_build")));
     }
     #[test] fn the_wheeled_crusher_passes_on_staging() { let e = ex(|_| {}); assert!(e == ["SKIP"] || e.is_empty(), "{:?}", e); }
     #[test] fn a_machine_has_at_most_32_state_slots() {
