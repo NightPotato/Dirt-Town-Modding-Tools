@@ -11,6 +11,7 @@
     "passenger_seat",
     "engine",
     "control",
+    "panel",
     "filter",
     "pump",
     "ram",
@@ -25,7 +26,7 @@
     "road_drive",
     "grade_hold",
     "hitch",
-    "drawbar",
+    "tow_eye",
     "winch",
     "deck",
     "bracket",
@@ -36,6 +37,11 @@
     "catch",
     "container",
     "tailgate",
+    "belt",
+    "intake",
+    "shaker",
+    "jaw",
+    "value",
     "recovery",
     "rings",
     "model",
@@ -58,7 +64,8 @@
     "bed_voice",
     "jolt_voice",
     "drive_voice",
-    "ram_voice"
+    "ram_voice",
+    "loop_voice"
   ],
   "slots": [
     "paint",
@@ -100,7 +107,11 @@
     "grade_hold",
     "hitch",
     "container",
-    "tailgate"
+    "tailgate",
+    "intake",
+    "shaker",
+    "jaw",
+    "value"
   ],
   "outputs": {
     "control": [
@@ -141,6 +152,9 @@
       "load",
       "brake",
       "pedal"
+    ],
+    "value": [
+      "value"
     ]
   },
   "tables": {
@@ -193,8 +207,9 @@
           "max": 100000,
           "step": 100,
           "default": 1000,
-          "req": true,
-          "unit": "kg"
+          "req": false,
+          "unit": "kg",
+          "help": "required, but none on a posed part"
         },
         {
           "key": "roll_mass",
@@ -241,7 +256,7 @@
         {
           "key": "inertia_box",
           "type": "any",
-          "help": "stand-in solid for mass and inertia: one box's half sizes, or a list of boxes; not together with inertia"
+          "help": "stand-in solid for mass and inertia: one box's half sizes, or a list of boxes; not together with inertia; 1 to 64 boxes"
         },
         {
           "key": "inertia",
@@ -311,6 +326,12 @@
           "help": "the friction everything this body touches meets it at, as an excavator's thumb tines grip a rock; only as hard as it presses"
         },
         {
+          "key": "gripped",
+          "type": "bool",
+          "default": true,
+          "help": "false: no thumb, rock claw or body with grip_friction grips it (the game crusher's frame, whose hopper rim held a thumb's tine); not on a posed part"
+        },
+        {
           "key": "tool_coat",
           "type": "bool",
           "help": "the part and what hangs from it wear the tool's dirt, not the machine's; true by default with cut, else false; true beside no cut is an excavator's coupler (only on a body with a part), false beside cut draws the body as the machine is drawn"
@@ -321,7 +342,7 @@
           "title": "Shapes",
           "array": true,
           "inline": true,
-          "min": 1,
+          "min": 0,
           "max": 64,
           "fields": [
             {
@@ -421,6 +442,39 @@
               "step": 0.005,
               "unit": "m",
               "help": "on a cutting body: how far past the box it also cuts a cell while the tool yields"
+            },
+            {
+              "key": "carries",
+              "type": "vec3",
+              "min": -10,
+              "max": 10,
+              "step": 0.05,
+              "unit": "m/s",
+              "help": "a rock or a log lying on the box is carried at this velocity (the item's frame) at the share the step script sets its body (Body:carry); needs a step script"
+            },
+            {
+              "key": "passes",
+              "type": "strlist",
+              "options": [
+                "rocks",
+                "grains"
+              ],
+              "items": 2,
+              "help": "what goes through the box, solid to everything else: \"rocks\" every loose rock, \"grains\" the loose dirt, gravel and snow on the working player's game; \"grains\" needs grains = true"
+            },
+            {
+              "key": "radius",
+              "type": "num",
+              "min": 0,
+              "max": 0.05,
+              "step": 0.005,
+              "unit": "m",
+              "help": "how far the physics rounds the box's edges (default 0.05, or half the least half extent where that is less); not on a body that cuts or bears"
+            },
+            {
+              "key": "walk",
+              "type": "bool",
+              "help": "the walker stands on the box: a hull of the body's walk surface beside the model's fitted one"
             }
           ]
         }
@@ -546,6 +600,11 @@
           "key": "turns",
           "type": "bool",
           "help": "a hinge that turns for ever (an excavator's house on its slew ring): no min_deg or max_deg"
+        },
+        {
+          "key": "posed",
+          "type": "bool",
+          "help": "on a hinge, slider or gimbal: its child is a posed part of its parent's body (shapes of its carrier moved with its joints, with no physics joint); it stands where its ram's stroke puts it and gives way to nothing"
         }
       ],
       "children": {
@@ -774,7 +833,22 @@
           "key": "seat",
           "type": "ref",
           "ref": "seat",
-          "req": true
+          "req": false,
+          "help": "the seat whose taking cranks it; an engine has a seat or a run, never both"
+        },
+        {
+          "key": "run",
+          "type": "signal",
+          "min": 0,
+          "max": 1,
+          "help": "in place of a seat: the engine cranks when this rises to 0.5 and stops when it falls under, such as a panel switch's `switch.value`"
+        },
+        {
+          "key": "revs",
+          "type": "signal",
+          "min": 0,
+          "max": 1,
+          "help": "with no drive and no governor: the share of the way from idle_rpm to rated_rpm the running engine's revs settle toward, such as a [[value]]"
         },
         {
           "key": "power",
@@ -785,7 +859,7 @@
           "default": 150000,
           "req": false,
           "unit": "W",
-          "help": "output power; a road drive's engine has none"
+          "help": "output power; required on a hydrostatic or wheel drive, none on a road drive"
         },
         {
           "key": "start_s",
@@ -818,6 +892,11 @@
           "key": "governor",
           "type": "any",
           "help": "{ range = \"select.position\", range_rpm = [...], demand = \"drive.push\", load_rpm, demand_free, demand_full }"
+        },
+        {
+          "key": "flood",
+          "type": "any",
+          "help": "the box the engine draws its air from: { at = [x, y, z], half = [x, y, z] }, each half 0.01 to 10 m; water over it stalls the engine (the game crusher's { at = [0.0, 0.845, 0.75], half = [0.35, 0.075, 0.8] })"
         }
       ]
     },
@@ -890,6 +969,17 @@
           "max": 8,
           "step": 1,
           "help": "select only: which range a new machine starts in"
+        },
+        {
+          "key": "needs",
+          "type": "str",
+          "max": 80,
+          "help": "only on a control a [[panel]] works: it is worked there only while this condition stands (`unit.output` or `not unit.output`)"
+        },
+        {
+          "key": "prompts",
+          "type": "any",
+          "help": "only on a control a [[panel]] works: 1 to 8 { when, text }, the first whose `when` (a condition, or up to 4 that must all stand) stands says its `text` (1 to 64 bytes; on an axis an array of two, in `ends` order)"
         }
       ]
     },
@@ -991,14 +1081,19 @@
         {
           "key": "pump",
           "type": "ref",
-          "ref": "pump"
+          "ref": "pump",
+          "extra": [
+            "outlets",
+            "hand"
+          ],
+          "help": "the pump's name, or \"outlets\" (the carrier's rear outlets work it while the item is coupled: a [tow_eye] item, one such ram, no ask) or \"hand\" (a hand works it where it stands at its rate times its ask: a screw jack, a hand pump)"
         },
         {
           "key": "ask",
           "type": "signal",
           "min": -1,
           "max": 1,
-          "help": "request that drives the ram; needs a pump"
+          "help": "request that drives the ram, a share of its rate times the seat's Hydraulic speed (a hand ram: its rate alone); needs a pump, or [hooks] or [s_pins]; not on an outlets ram"
         },
         {
           "key": "rate_deg",
@@ -1650,12 +1745,12 @@
           "type": "signal",
           "min": -1,
           "max": 1,
-          "help": "the rear outlets' spool a coupled tipping trailer's ram, or a [drawbar] item's outlets ram, follows: up raises its bed, down lowers it, while the engine runs"
+          "help": "the rear outlets' spool a coupled tipping trailer's ram, or a towed item's `pump = \"outlets\"` ram, works off"
         },
         {
           "key": "takes",
           "type": "any",
-          "help": "kinds of the game's trailer the hitch accepts (by default the first three); a mod's [drawbar] trailer goes on every pin whatever this names"
+          "help": "kinds of the game's trailer the hitch accepts (by default the first three), and of the mods' trailers those whose [tow_eye] `like` it names; it does not decide what Hitch couples"
         }
       ]
     },
@@ -3422,6 +3517,16 @@
           "max": 2,
           "step": 0.05,
           "help": "default 0.3"
+        },
+        {
+          "key": "brake_torque",
+          "type": "num",
+          "min": 1,
+          "max": 1000000,
+          "step": 100,
+          "default": 3000,
+          "unit": "N m",
+          "help": "only beside [tow_eye]: the brake on each tyre, which the carrier's brake works while it is coupled and which is held on whole set down"
         }
       ]
     },
@@ -3770,7 +3875,7 @@
           "type": "ref",
           "ref": "body",
           "req": true,
-          "help": "the body with the hopper shape"
+          "help": "the body with the hopper shape, or whose frame its own hopper or box stands in"
         },
         {
           "key": "crown",
@@ -3780,7 +3885,7 @@
           "step": 0.01,
           "default": 1,
           "unit": "m",
-          "help": "height the load may heap above the rails before spilling; required with a hopper; required with a hopper"
+          "help": "height the load may heap above the rails before spilling; required with a body's hopper shape, 0 with its own hopper"
         },
         {
           "key": "load_rise",
@@ -3790,7 +3895,7 @@
           "step": 0.01,
           "default": 0.5,
           "unit": "m",
-          "help": "required with a hopper; required with a hopper"
+          "help": "required with a body's hopper shape, 0 with its own hopper"
         },
         {
           "key": "metal",
@@ -3816,6 +3921,16 @@
           "key": "gate",
           "type": "any",
           "help": "a tailgate that is a body of its own on a plain hinge: { joint, latch_deg, open_deg }, 0.1 to 90 degrees each; needs tip; no ram on its hinge; not with a [[tailgate]]"
+        },
+        {
+          "key": "hopper",
+          "type": "any",
+          "help": "its own hopper: { floor_half_width, rail_half_width, floor_y, knee_y, rail_y, front_z, chute_z, lip_z, lip_rise, front_lean_deg }, all required (the body `hopper` shape's figures less thickness); not with box or a body's hopper shape"
+        },
+        {
+          "key": "mouth",
+          "type": "any",
+          "help": "a hole in its floor: { at, half [x, z], draw_lps, into (an [[intake]]) }, all required; the load drains out as loose material (the game crusher's hopper draining into its jaw); not with tip or gate"
         }
       ]
     },
@@ -5610,10 +5725,10 @@
         }
       ]
     },
-    "drawbar": {
-      "title": "Drawbar (a towed trailer)",
+    "tow_eye": {
+      "title": "Tow eye (a towed machine)",
       "array": false,
-      "help": "makes the item a towed machine, the other side of a pin hitch: every pin couples it by its eye and a jack stands it; no seat, engine or pump; beside it only name, model, body, joint, ram, container, wheels, axle, bogie and recovery",
+      "help": "makes the item a towed machine, the other side of a pin hitch, `like` one of the game's trailers; everything else a trailer has is the item's own rows (a drawbar is a box of the frame's shape, a jack a foot body on a slider moved by a hand ram, a tipping bed a body on a hinge with an outlets ram); not beside a seat or tracks",
       "fields": [
         {
           "key": "eye",
@@ -5623,7 +5738,7 @@
           "step": 0.05,
           "req": true,
           "unit": "m",
-          "help": "the drawbar's eye, on the pin when coupled; z over 0"
+          "help": "the eye, on the pin when coupled; z over 0"
         },
         {
           "key": "reach",
@@ -5643,7 +5758,7 @@
           "step": 0.01,
           "default": 0.5,
           "unit": "m",
-          "help": "and up or down, which the jack's leg is wound to match"
+          "help": "and up or down; a coupling draws it up or down onto the pin at 0.10 m/s"
         },
         {
           "key": "draw_rate",
@@ -5681,86 +5796,521 @@
           "default": 20
         },
         {
-          "key": "drawbar_half",
-          "type": "vec3",
-          "min": 0.005,
-          "max": 5,
-          "step": 0.005,
-          "req": true,
-          "unit": "m",
-          "help": "half sizes of the drawbar's box"
+          "key": "like",
+          "type": "enum",
+          "enum": [
+            "trailer",
+            "bale_trailer",
+            "forward_station",
+            "wheeled_crusher",
+            "screener"
+          ],
+          "default": "trailer",
+          "help": "the game's trailer whose pins take this one (the wheeled crusher's and the screener's eyes stand for the articulated hauler's and the big loader's higher pins, not the truck's)"
         },
         {
-          "key": "drawbar_at",
+          "key": "jack",
+          "type": "ref",
+          "ref": "joint",
+          "help": "the slider whose child is the leg the nose stands on when set down: hanging from the root, its axis straight down [0, -1, 0] from 0 wound up to its max, nothing hanging from its child"
+        }
+      ]
+    },
+    "panel": {
+      "title": "Panels (where a player on foot works controls)",
+      "array": true,
+      "max": 4,
+      "help": "a place on the machine where a player on foot works some of its controls (a crusher's control box, a pump's switch); a machine with no seat, [hooks] or [s_pins] has every control on a panel; each control is on one panel, at most one axis or hold a panel, 24 toggles on all panels",
+      "fields": [
+        {
+          "key": "name",
+          "type": "id",
+          "req": true
+        },
+        {
+          "key": "body",
+          "type": "ref",
+          "ref": "body",
+          "help": "the body the panel is on (default the first)"
+        },
+        {
+          "key": "at",
           "type": "vec3",
-          "min": -20,
-          "max": 20,
+          "min": -50,
+          "max": 50,
           "step": 0.05,
           "req": true,
           "unit": "m",
-          "help": "the drawbar's box centre, in the item's frame"
+          "help": "where the panel stands, in the item's frame; the reach is measured from it"
         },
         {
-          "key": "jack_half",
-          "type": "vec3",
-          "min": 0.005,
+          "key": "reach",
+          "type": "num",
+          "min": 0.3,
           "max": 5,
-          "step": 0.005,
-          "req": true,
-          "unit": "m",
-          "help": "half sizes of the jack's foot"
-        },
-        {
-          "key": "jack_at",
-          "type": "vec3",
-          "min": -20,
-          "max": 20,
           "step": 0.05,
-          "req": true,
+          "default": 1.5,
           "unit": "m",
-          "help": "the jack's foot centre with the leg wound up; z over 0"
+          "help": "how near a player stands to work it, across the ground"
         },
         {
-          "key": "leg_travel",
+          "key": "reach_up",
           "type": "num",
-          "min": 0.01,
-          "max": 3,
-          "step": 0.01,
-          "req": true,
+          "min": 0.5,
+          "max": 5,
+          "step": 0.05,
+          "default": 2.5,
           "unit": "m",
-          "help": "how far the leg winds down"
+          "help": "and up or down: the game crusher's side panel's 2.5, its crank's 2.0"
         },
         {
-          "key": "leg_rate",
+          "key": "controls",
+          "type": "strlist",
+          "ref": "control",
+          "items": 8,
+          "req": true,
+          "help": "the controls it works: axes, holds, presses or toggles, no select; each on this panel alone"
+        },
+        {
+          "key": "lead",
+          "type": "str",
+          "max": 80,
+          "help": "a condition (`unit.output` or `not unit.output`): while it stands, Use offers this panel first wherever the player stands"
+        }
+      ]
+    },
+    "value": {
+      "title": "Values (a number the step script sets)",
+      "array": true,
+      "max": 32,
+      "help": "a number of the machine's own that its step script sets (Value:set) and everything else reads: other rows as a signal, scripts by handle, other players' games as the owner's; each takes one of the 32 state slots; needs a step script",
+      "fields": [
+        {
+          "key": "name",
+          "type": "id",
+          "req": true,
+          "help": "what scripts name it by, machine.value(name); its output is <name>.value, -1000 to 1000"
+        }
+      ]
+    },
+    "belt": {
+      "title": "Belts (a conveyor)",
+      "array": true,
+      "max": 2,
+      "help": "a conveyor belt: a loop of segments (the rig file's [loop.<name>]) that runs at the share its step script runs it at, carries what is laid on it and pours it over its head; needs [model] with a rig holding the loop, and a step script",
+      "fields": [
+        {
+          "key": "name",
+          "type": "id",
+          "req": true,
+          "help": "what scripts name it by, machine.belt(name)"
+        },
+        {
+          "key": "body",
+          "type": "ref",
+          "ref": "body",
+          "help": "the body whose frame the loop stands in (default the first)"
+        },
+        {
+          "key": "loop",
+          "type": "str",
+          "max": 32,
+          "req": true,
+          "help": "the [loop.<name>] of the rig file"
+        },
+        {
+          "key": "speed",
           "type": "num",
-          "min": 0.01,
-          "max": 2,
-          "step": 0.01,
+          "min": 0.1,
+          "max": 10,
+          "step": 0.1,
           "req": true,
           "unit": "m/s",
-          "help": "how fast it winds"
+          "help": "its speed at full run; the game crusher's belt 3.0"
         },
         {
-          "key": "brake_torque",
+          "key": "area",
+          "type": "num",
+          "min": 0.001,
+          "max": 2,
+          "step": 0.001,
+          "req": true,
+          "unit": "m2",
+          "help": "the cross-section of the load it carries; the game crusher's 0.14"
+        },
+        {
+          "key": "rider_lift",
+          "type": "num",
+          "min": 0,
+          "max": 0.5,
+          "step": 0.01,
+          "default": 0.05,
+          "unit": "m",
+          "help": "how far over the belt the load is drawn"
+        },
+        {
+          "key": "hood",
+          "type": "any",
+          "req": true,
+          "help": "the head chute: { front, foot }, each -5 to 5 m: its front wall `front` m ahead of the head pulley's centre along the belt, `foot` m over it (the game crusher's 0.55 and -0.50)"
+        },
+        {
+          "key": "drop",
+          "type": "num",
+          "min": 0,
+          "max": 5,
+          "step": 0.05,
+          "default": 0.3,
+          "unit": "m",
+          "help": "where what is laid on it lands, this far past the tail pulley"
+        }
+      ]
+    },
+    "intake": {
+      "title": "Intakes (loose material onto a belt)",
+      "array": true,
+      "max": 4,
+      "help": "a box on one of the machine's bodies that takes the loose material lying in it and lays it on one of its belts, at the share its step script runs it at (Intake:run); needs a step script",
+      "fields": [
+        {
+          "key": "name",
+          "type": "id",
+          "req": true,
+          "help": "what scripts name it by, machine.intake(name)"
+        },
+        {
+          "key": "body",
+          "type": "ref",
+          "ref": "body",
+          "req": true
+        },
+        {
+          "key": "at",
+          "type": "vec3",
+          "min": -50,
+          "max": 50,
+          "step": 0.05,
+          "req": true,
+          "unit": "m",
+          "help": "the box's centre, in the item's frame"
+        },
+        {
+          "key": "half",
+          "type": "vec3",
+          "min": 0.01,
+          "max": 20,
+          "step": 0.01,
+          "req": true,
+          "unit": "m",
+          "help": "the box's half extents along the body's axes"
+        },
+        {
+          "key": "rate",
           "type": "num",
           "min": 1,
-          "max": 1000000,
-          "step": 100,
+          "max": 5000,
+          "step": 1,
           "req": true,
-          "unit": "N m",
-          "help": "the brake on each tyre: its carrier's brake works it while coupled, whole when set down"
+          "unit": "l/s",
+          "help": "the most it takes a second"
         },
         {
-          "key": "outlets",
+          "key": "onto",
           "type": "ref",
-          "ref": "ram",
-          "help": "the ram the carrier's rear outlets work while coupled (no pump or ask; on a hinge or slider with stops)"
+          "ref": "belt",
+          "req": true,
+          "help": "the belt it lays what it takes on"
         },
         {
-          "key": "leg_part",
+          "key": "crush",
+          "type": "bool",
+          "help": "a hard material goes on as its fines, counted toward the crush tasks"
+        },
+        {
+          "key": "take_depth",
+          "type": "num",
+          "min": 0.01,
+          "max": 20,
+          "step": 0.01,
+          "unit": "m",
+          "help": "how deep a layer at the box's bottom it takes from (default the whole box)"
+        }
+      ]
+    },
+    "shaker": {
+      "title": "Shakers (a hopper that makes its rocks jump)",
+      "array": true,
+      "max": 4,
+      "help": "a box that shakes the loose rocks lying in it so they come down to the jaw, at the share its step script runs it at (Shaker:run); needs a step script",
+      "fields": [
+        {
+          "key": "name",
+          "type": "id",
+          "req": true,
+          "help": "what scripts name it by, machine.shaker(name)"
+        },
+        {
+          "key": "body",
           "type": "ref",
-          "ref": "part",
-          "help": "the model's part drawn as the jack's inner leg, slid down by the leg; needs [model]"
+          "ref": "body",
+          "req": true
+        },
+        {
+          "key": "at",
+          "type": "vec3",
+          "min": -50,
+          "max": 50,
+          "step": 0.05,
+          "req": true,
+          "unit": "m",
+          "help": "the box's middle, in the item's frame"
+        },
+        {
+          "key": "half",
+          "type": "vec3",
+          "min": 0.05,
+          "max": 20,
+          "step": 0.01,
+          "req": true,
+          "unit": "m",
+          "help": "the box's half extents along the body's axes"
+        },
+        {
+          "key": "rim",
+          "type": "num",
+          "min": 0,
+          "max": 40,
+          "step": 0.01,
+          "req": true,
+          "unit": "m",
+          "help": "how high over the box's floor a rock's underside may stand to be kicked"
+        },
+        {
+          "key": "hop_mps",
+          "type": "num",
+          "min": 0,
+          "max": 10,
+          "step": 0.05,
+          "default": 0,
+          "unit": "m/s",
+          "help": "the kick at a share of 1; none only keeps its rocks awake"
+        },
+        {
+          "key": "hop_s",
+          "type": "num",
+          "min": 0.02,
+          "max": 10,
+          "step": 0.01,
+          "default": 0.35,
+          "unit": "s",
+          "help": "how often each rock is kicked"
+        },
+        {
+          "key": "hop_spin",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 0,
+          "unit": "rad/s",
+          "help": "the most spin a kick adds at a share of 1"
+        },
+        {
+          "key": "hop_in",
+          "type": "num",
+          "min": 0,
+          "max": 2,
+          "step": 0.05,
+          "default": 0,
+          "help": "the share of the kick toward the box's middle"
+        },
+        {
+          "key": "also",
+          "type": "any",
+          "help": "1 to 4 more boxes of its region on the same body: { at = [x, y, z], half = [x, y, z] }"
+        },
+        {
+          "key": "metal",
+          "type": "bool",
+          "help": "a rock falling onto the machine's bodies in the region is heard landing on a metal bed"
+        }
+      ]
+    },
+    "jaw": {
+      "title": "Jaw (a rock crusher's jaw)",
+      "array": true,
+      "max": 1,
+      "help": "the game's wheeled crusher's rock jaw: takes rock bodies at its mouth whole, or breaks one too big, and chews it onto a belt; works at the share its step script runs it at (Jaw:run); needs a step script and a belt",
+      "fields": [
+        {
+          "key": "name",
+          "type": "id",
+          "req": true,
+          "help": "what scripts name it by, machine.jaw(name)"
+        },
+        {
+          "key": "body",
+          "type": "ref",
+          "ref": "body",
+          "req": true,
+          "help": "the body the mouth rides"
+        },
+        {
+          "key": "onto",
+          "type": "ref",
+          "ref": "belt",
+          "req": true,
+          "help": "the belt it chews onto"
+        },
+        {
+          "key": "at",
+          "type": "vec3",
+          "min": -50,
+          "max": 50,
+          "step": 0.05,
+          "req": true,
+          "unit": "m",
+          "help": "the middle of the mouth's opening, in the item's frame"
+        },
+        {
+          "key": "half",
+          "type": "any",
+          "req": true,
+          "help": "the opening's half span [across, along], 0.05 to 10 m each"
+        },
+        {
+          "key": "reach",
+          "type": "num",
+          "min": 0,
+          "max": 5,
+          "step": 0.01,
+          "req": true,
+          "unit": "m",
+          "help": "how far past the opening's edge a rock's middle still stands at the mouth (the game's 0.30)"
+        },
+        {
+          "key": "lift",
+          "type": "num",
+          "min": 0,
+          "max": 5,
+          "step": 0.01,
+          "req": true,
+          "unit": "m",
+          "help": "how far over the opening a rock's underside still stands at the mouth (the game's 0.60)"
+        },
+        {
+          "key": "chamber",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.01,
+          "default": 0,
+          "unit": "m",
+          "help": "how far under the opening a rock's middle still stands at the mouth"
+        },
+        {
+          "key": "fit",
+          "type": "any",
+          "req": true,
+          "help": "[least, middle]: the largest least and middle extents of a rock taken whole, 0.01 to 20 m each (the game's 1.7 and 2.1)"
+        },
+        {
+          "key": "whole_m3",
+          "type": "num",
+          "min": 0.001,
+          "max": 100,
+          "step": 0.001,
+          "req": true,
+          "help": "the largest rock taken whole, m3 (the game's 0.8)"
+        },
+        {
+          "key": "break_s",
+          "type": "num",
+          "min": 0.01,
+          "max": 60,
+          "step": 0.01,
+          "req": true,
+          "unit": "s",
+          "help": "the jaw's work on a rock too big before it breaks it"
+        },
+        {
+          "key": "break_lift",
+          "type": "num",
+          "min": 0,
+          "max": 5,
+          "step": 0.01,
+          "req": true,
+          "unit": "m",
+          "help": "how low over the opening a rock too big rests before it is broken"
+        },
+        {
+          "key": "break_throw",
+          "type": "num",
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "req": true,
+          "help": "the share of a blast's speed the pieces are thrown at"
+        },
+        {
+          "key": "rate_lps",
+          "type": "num",
+          "min": 1,
+          "max": 5000,
+          "step": 1,
+          "req": true,
+          "unit": "l/s",
+          "help": "the fines it lays on its belt a second"
+        },
+        {
+          "key": "yield",
+          "type": "num",
+          "min": 0.1,
+          "max": 10,
+          "step": 0.1,
+          "req": true,
+          "help": "the m3 of fines a m3 of rock gives"
+        },
+        {
+          "key": "crush",
+          "type": "bool",
+          "help": "what it chews counts toward the crush tasks and rock crushed"
+        },
+        {
+          "key": "draw",
+          "type": "any",
+          "req": true,
+          "help": "what is drawn alone: { fixed_top, fixed_foot, swing_top, swing_foot [y, z each], stroke_s, parts, least_m3, swing (a model part) }"
+        }
+      ]
+    },
+    "loop_voice": {
+      "title": "Loop voices (a recording played round)",
+      "array": true,
+      "max": 4,
+      "help": "a recording played round as recorded, at its gain times the share the render script plays it at (Voice:play); silent until it is played; plays on every game",
+      "fields": [
+        {
+          "key": "name",
+          "type": "id",
+          "req": true,
+          "help": "no other voice row's name; what machine.voice finds it by"
+        },
+        {
+          "key": "file",
+          "type": "str",
+          "max": 64,
+          "req": true,
+          "help": "a WAV beside the item"
+        },
+        {
+          "key": "gain",
+          "type": "num",
+          "min": 0,
+          "max": 20,
+          "step": 0.05,
+          "default": 1,
+          "help": "its level at a share of 1"
         }
       ]
     }
@@ -5776,29 +6326,42 @@
     "stable": {
       "label": "stable",
       "build": "27290801",
-      "help": "The public build. It lacks what the newest READMEs added: planes, the S70 coupler and its tools, hoses, hinges that turn, the pump's shared power, drawbar trailers, a container's box and gate, a claw's catch, a tool or attachment with parts on joints and the rest.",
+      "help": "The public build. It lacks what the newest READMEs added: planes, the S70 coupler and its tools, hoses, hinges that turn, the pump's shared power, drawbar trailers, a container's box and gate, a claw's catch, a tool or attachment with parts on joints, and the tow eye, panels, posed parts, belts, intakes, shakers, the jaw and the rest of the wheeled crusher's rows.",
       "missingTables": [
         "plane",
         "coupler",
         "s_pins",
         "hose",
         "hose_look",
-        "drawbar",
-        "catch"
+        "catch",
+        "tow_eye",
+        "panel",
+        "value",
+        "belt",
+        "intake",
+        "shaker",
+        "jaw",
+        "loop_voice"
       ],
       "missingKeys": {
         "body": [
           "meets",
           "grip_friction",
-          "tool_coat"
+          "tool_coat",
+          "gripped"
         ],
         "body.shape": [
           "bevel",
           "cut_margin",
-          "sharpness"
+          "sharpness",
+          "carries",
+          "passes",
+          "radius",
+          "walk"
         ],
         "joint": [
-          "turns"
+          "turns",
+          "posed"
         ],
         "pump": [
           "drive",
@@ -5840,16 +6403,26 @@
         ],
         "container": [
           "box",
-          "gate"
+          "gate",
+          "hopper",
+          "mouth"
         ],
         "road_drive": [
           "range_box"
         ],
         "wheels": [
-          "ride_damping"
+          "ride_damping",
+          "brake_torque"
         ],
         "control": [
-          "like"
+          "like",
+          "needs",
+          "prompts"
+        ],
+        "engine": [
+          "run",
+          "revs",
+          "flood"
         ]
       },
       "maxRows": {},
@@ -5891,10 +6464,31 @@
         "road_drive.range_box": "readme",
         "container.gate": "readme",
         "container.box": "readme",
-        "drawbar": "readme",
         "catch": "readme",
         "wheels.ride_damping": "readme",
-        "control.like": "readme"
+        "control.like": "readme",
+        "tow_eye": "readme",
+        "panel": "readme",
+        "value": "readme",
+        "belt": "readme",
+        "intake": "readme",
+        "shaker": "readme",
+        "jaw": "readme",
+        "loop_voice": "readme",
+        "body.gripped": "readme",
+        "body.shape.carries": "readme",
+        "body.shape.passes": "readme",
+        "body.shape.radius": "readme",
+        "body.shape.walk": "readme",
+        "joint.posed": "readme",
+        "engine.run": "readme",
+        "engine.revs": "readme",
+        "engine.flood": "readme",
+        "control.needs": "readme",
+        "control.prompts": "readme",
+        "container.hopper": "readme",
+        "container.mouth": "readme",
+        "wheels.brake_torque": "readme"
       }
     }
   }

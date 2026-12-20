@@ -262,6 +262,18 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
     let cnames: Vec<&str> = controls.iter().map(|c| s(c, "name")).collect();
     let ckind = |n: &str| controls.iter().find(|c| s(c, "name") == n).map(|c| s(c, "kind")).unwrap_or("");
 
+    // a posed part is the child of a `posed = true` joint: shapes of its carrier, not a rigid body of its own
+    let posed_children: std::collections::HashSet<&str> = joints.iter().filter(|j| j["posed"] == true).filter_map(|j| j["child"].as_str()).collect();
+    // the carrier of a body: the nearest body up its joints that hangs from no posed joint
+    let carrier_of = |name: &str| -> String {
+        let mut cur = name.to_string();
+        for _ in 0..64 {
+            if !posed_children.contains(cur.as_str()) { break; }
+            match joints.iter().find(|j| j["child"] == cur.as_str()).and_then(|j| j["parent"].as_str()) { Some(p) => cur = p.to_string(), None => break }
+        }
+        cur
+    };
+    let mut boxes_of: HashMap<String, usize> = HashMap::new();
     // ---- bodies
     if bodies.is_empty() { o.err("body", "a machine needs at least one [[body]]; the first is the root".into()); }
     for (i, n) in bnames.iter().enumerate() { if bnames[..i].contains(n) { o.err("body", format!("duplicate body name '{}'", n)); } }
@@ -272,8 +284,15 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
         if bi == 0 && b.get("origin").is_some() { o.err(&w, "the first body, the root, has no origin: its frame is the item's".into()); }
         let shapes = arr(b, "shape");
         let is_coupler = coupler_body.as_deref() == Some(bn);
+        let posed_part = posed_children.contains(bn);
+        if posed_part {
+            if !newest { o.err(&w, gate.why("a posed part")); }
+            for k in ["mass", "roll_mass", "center_of_mass", "inertia_box", "inertia", "friction", "damping", "sleeps", "solver", "hull", "nose", "cut", "bears", "meets", "grip_friction", "gripped"] {
+                if b.get(k).is_some() { o.err(&w, format!("body '{}' hangs from a posed joint and states {}: a posed part is shapes of its carrier '{}', whose {} it is; state it there", bn, k, carrier_of(bn), k)); }
+            }
+        } else if b.get("mass").is_none() { o.err(&w, "body mass is missing".into()); }
         if is_coupler { for k in ["shape", "center_of_mass", "inertia", "inertia_box"] { if b.get(k).is_some() { o.err(&w, format!("the coupler body states no {}: its boxes are the S70's, laid by the game", k)); } } }
-        else if shapes.is_empty() { o.err(&w, format!("body '{}' has no shape: 1 or more boxes or profiles", bn)); }
+        else if shapes.is_empty() && !posed_part { o.err(&w, format!("body '{}' has no shape: 1 or more boxes or profiles", bn)); }
         let mut boxes = 0;
         for (si, sh) in shapes.iter().enumerate() {
             let sw = format!("{} shape[{}]", w, si + 1);
@@ -305,13 +324,14 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
                 for k in ["width", "thickness"] { if sh.get(k).is_none() { o.err(&sw, format!("a profile needs {}", k)); } }
             }
         }
-        if boxes > 64 { o.err(&w, format!("{} boxes: at most 64 a body", boxes)); }
+        *boxes_of.entry(carrier_of(bn)).or_default() += boxes;
         if b.get("inertia_box").is_some() && b.get("inertia").is_some() { o.err(&w, "inertia_box is not beside inertia".into()); }
-        // inertia_box: half extents, or 1 to 32 { box, at }
+        // inertia_box: half extents, or 1 to 32 (staging 64) { box, at }
+        let ib_max = if newest { 64 } else { 32 };
         if let Some(ib) = b.get("inertia_box") {
             let single = nums(ib).len() == 3 && ib.is_array() && nums(ib).iter().all(|x| (0.01..=20.0).contains(x));
-            let list = ib.as_array().map(|a| !a.is_empty() && a.len() <= 32 && a.iter().all(|x| x.is_object() && nums(&x["box"]).len() == 3 && nums(&x["box"]).iter().all(|c| (0.01..=20.0).contains(c)) && nums(&x["at"]).len() == 3)).unwrap_or(false);
-            if !single && !list { o.err(&w, "inertia_box takes three half sizes (0.01..20), or a list of 1 to 32 { box, at, rot_deg } entries".into()); }
+            let list = ib.as_array().map(|a| !a.is_empty() && a.len() <= ib_max && a.iter().all(|x| x.is_object() && nums(&x["box"]).len() == 3 && nums(&x["box"]).iter().all(|c| (0.01..=20.0).contains(c)) && nums(&x["at"]).len() == 3)).unwrap_or(false);
+            if !single && !list { o.err(&w, "inertia_box takes three half sizes (0.01..20), or a list of 1 to 32 (staging 64) { box, at, rot_deg } entries".into()); }
             if list {
                 for x in ib.as_array().into_iter().flatten() {
                     for k in x.as_object().into_iter().flat_map(|m| m.keys()) { if !["box", "at", "rot_deg"].contains(&k.as_str()) { o.err(&w, format!("an inertia_box entry has box, at and rot_deg, not {}", k)); } }
@@ -387,6 +407,7 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
             else if !part_known(p) { o.err(&w, format!("body '{}' part = '{}' names no part of the model (its parts: {})", bn, p, part_names.join(", "))); }
         }
     }
+    for (n, c) in &boxes_of { if *c > 64 { o.err("body", format!("{} boxes on body '{}': at most 64 a body, its own and its posed parts' together", c, n)); } }
     if faces > 1 { o.err("body", "one body of an item has a cut face at most".into()); }
     // ---- joints
     let mut seen: Vec<&str> = bnames.first().cloned().into_iter().collect();
@@ -408,6 +429,11 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
         seen.push(s(j, "child"));
         *child_of.entry(s(j, "child")).or_default() += 1;
         let kind = s(j, "kind");
+        if j["posed"] == true {
+            if !newest { o.err(&w, gate.why("posed in a joint")); }
+            if kind == "articulation" { o.err(&w, "a posed joint is a hinge, a slider or a gimbal, not an articulation".into()); }
+        }
+        if j["posed"] != true && posed_children.contains(s(j, "parent")) { o.err(&w, format!("parent '{}' is a posed part: only a posed joint hangs from one", s(j, "parent"))); }
         if kind == "gimbal" {
             let axes = arr(j, "axes");
             if axes.is_empty() { o.err(&w, "a gimbal needs 1 to 4 axes".into()); }
@@ -535,7 +561,23 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
         else { if r.get("rate").is_none() { o.err(&w, "a slider ram needs rate".into()); } if r.get("rate_deg").is_some() { o.err(&w, "rate_deg is a hinge ram's".into()); } if r.get("lever").is_some() { o.err(&w, "force and lever are a hinge's".into()); } }
         if r.get("relief").is_some() && (r.get("force").is_some() || r.get("lever").is_some()) { o.err(&w, "relief is not beside force and lever".into()); }
         if r.get("force").is_some() != r.get("lever").is_some() { o.err(&w, "force and lever go together: the relief is their product".into()); }
-        if let Some(p) = r["pump"].as_str() { if !pumps.iter().any(|x| s(x, "name") == p) { o.err(&w, format!("pump '{}' names no [[pump]]", p)); } }
+        if let Some(p) = r["pump"].as_str() {
+            if p == "outlets" || p == "hand" {
+                // `outlets`: the carrier's rear outlets work it while the item is coupled; `hand`: a hand works it where it stands (a jack, a hand pump)
+                if !newest { o.err(&w, gate.why(&format!("pump = \"{}\"", p))); }
+                for k in ["brake", "rise_s", "grip_hold_deg", "own_flow", "revs", "float_relief", "float_carry", "float_damping"] { if r.get(k).is_some() { o.err(&w, format!("a ram with pump = \"{}\" has no {}", p, k)); } }
+                if p == "outlets" {
+                    if item.get("tow_eye").is_none() { o.err(&w, "pump = \"outlets\" needs a [tow_eye]: the carrier's rear outlets work a coupled machine's ram".into()); }
+                    if r.get("ask").is_some() { o.err(&w, "an outlets ram has no ask: the carrier's spool works it".into()); }
+                    if let Some(j) = found { if s(j, "kind") == "gimbal" || j["turns"] == true || !(s(j, "kind") == "hinge" || s(j, "kind") == "slider") { o.err(&w, "an outlets ram is on a hinge or a slider with stops, not a gimbal's axis or a joint that turns".into()); } }
+                    if rams.iter().filter(|x| s(x, "pump") == "outlets").count() > 1 && s(&rams[rams.iter().position(|x| s(x, "pump") == "outlets").unwrap()], "name") != s(r, "name") { o.err(&w, "one outlets ram an item".into()); }
+                }
+            } else if !pumps.iter().any(|x| s(x, "name") == p) { o.err(&w, format!("pump '{}' names no [[pump]]", p)); }
+        }
+        // a posed joint goes where its ram puts it and gives to nothing: the keys that mean something against a load are refused
+        if found.map_or(false, |j| j["posed"] == true) {
+            for k in ["relief", "force", "lever", "inertia", "load", "hung_reach", "float_relief", "float_carry", "float_damping", "damping", "yields", "brake", "grip_hold_deg"] { if r.get(k).is_some() { o.err(&w, format!("ram '{}' is on posed joint '{}' and has {}: a posed joint goes where its ram puts it and gives to nothing; drop the key", s(r, "name"), jt, k)); } }
+        }
         if let Some(a) = r.get("ask") { if r.get("pump").is_none() && !(hooked && newest) { o.err(&w, "has an ask but no pump: the request reaches a ram through a pump".into()); } units.signal(&mut o, &w, "ask", a, -1.0, 1.0); }
     }
     for n in &ram_axis_names { if !ram_on.iter().any(|x| x == n) { o.err("ram", format!("gimbal axis '{}' is a ram axis and has no [[ram]]", n)); } }
@@ -604,18 +646,41 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
             }
         }
     } else {
-        if !engines.is_empty() { o.err("engine", "an engine needs the seat: it is cranked when a player takes it".into()); }
-        if !controls.is_empty() && !(hooked && newest) { o.err("control", "controls need a [[seat]]".into()); }
+        // no seat: on the newest build an engine is started by its `run` signal and a control is worked from a [[panel]]
+        for e in engines { if e.get("run").is_none() || !newest { o.err("engine", if newest { "an engine with no seat needs a run: nothing would start it".to_string() } else { "an engine needs the seat: it is cranked when a player takes it".to_string() }); } }
+        if !controls.is_empty() && !(hooked && newest) {
+            if !newest { o.err("control", "controls need a [[seat]]".into()); }
+            else {
+                let on_panel: Vec<&str> = arr(item, "panel").iter().flat_map(|p| p["controls"].as_array().into_iter().flatten().filter_map(|x| x.as_str())).collect();
+                for c in controls { if !on_panel.contains(&s(c, "name")) { o.err("control", format!("[[control]] '{}' is on no [[panel]] of a machine with no [[seat]], [hooks] or [s_pins]: nothing could work it; put it on a panel", s(c, "name"))); } }
+            }
+        }
         if has("hitch") { o.err("hitch", "a hitch needs a seat".into()); }
-        for t in ["engine_voice", "pump_voice", "track_voice", "klonk", "horn"] { if has(t) { o.err(t, format!("[[{}]] needs a seat: every voice row requires a seat", t)); } }
+        // the voices of a machine with no seat are heard too on the newest build; the horn sounds only from the seat its player sits in
+        for t in ["engine_voice", "pump_voice", "track_voice", "klonk", "horn"] { if has(t) && (!newest || t == "horn") { o.err(t, format!("[[{}]] needs a seat: every voice row requires a seat", t)); } }
     }
     let on_road = !arr(item, "road_drive").is_empty();
+    let has_drive = on_road || !drives.is_empty() || !arr(item, "wheel_drive").is_empty();
     for e in engines {
+        let (has_seat_key, has_run) = (e.get("seat").is_some(), e.get("run").is_some());
         if on_road {
             if e.get("power").is_some() { o.err("engine", "an engine on a road drive has no power key; the road drive's engine_torque supplies the push".into()); }
             if e.get("governor").is_some() { o.err("engine", "a road drive's engine has no governor: its revs are its wheels' spin through the gear".into()); }
-        } else if e.get("power").is_none() { o.err("engine", "engine power is missing".into()); }
-        if !seats.iter().any(|x| s(x, "name") == s(e, "seat")) { o.err("engine", format!("seat '{}' names no [[seat]]", s(e, "seat"))); }
+        } else if e.get("power").is_none() && (has_drive || has_seat_key) { o.err("engine", "engine power is missing".into()); }
+        if !has_seat_key && !has_run { o.err("engine", "engine has neither a seat nor a run: nothing would start it; an engine is started by its seat's taking or by its run signal".into()); }
+        if has_seat_key && has_run { o.err("engine", "engine has both a seat and a run: an engine is started from its seat or by a signal, not both".into()); }
+        if has_run { if !newest { o.err("engine", gate.why("run in an engine")); } units.signal(&mut o, "engine", "run", &e["run"], 0.0, 1.0); }
+        if let Some(r) = e.get("revs") {
+            if !newest { o.err("engine", gate.why("revs in an engine")); }
+            units.signal(&mut o, "engine", "revs", r, 0.0, 1.0);
+            if has_drive || e.get("governor").is_some() { o.err("engine", "revs is an engine's with no drive and no governor: a drive or a governor sets the revs".into()); }
+        }
+        if let Some(f) = e.get("flood") {
+            if !newest { o.err("engine", gate.why("flood in an engine")); }
+            let ok = nums(&f["at"]).len() == 3 && nums(&f["half"]).len() == 3 && nums(&f["half"]).iter().all(|x| (0.01..=10.0).contains(x));
+            if !ok { o.err("engine", "flood is { at = [x, y, z], half = [x, y, z] }, both required, each half 0.01 to 10 m".into()); }
+        }
+        if has_seat_key && !seats.iter().any(|x| s(x, "name") == s(e, "seat")) { o.err("engine", format!("seat '{}' names no [[seat]]", s(e, "seat"))); }
         let (idle, rated) = (e["idle_rpm"].as_f64().unwrap_or(900.0), e["rated_rpm"].as_f64().unwrap_or(2200.0));
         if idle >= rated { o.err("engine", "idle_rpm must be under rated_rpm".into()); }
         if let Some(g) = e.get("governor") {
@@ -727,7 +792,7 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
     }
     if !axles.is_empty() {
         let lines = axles.iter().filter(|a| !in_bogie.contains(&s(a, "name"))).count() + bogies.len();
-        let want = if item.get("drawbar").is_some() { 1 } else { 2 };
+        let want = if item.get("tow_eye").is_some() { 1 } else { 2 };
         if lines != want { o.err("axle", format!("{} need exactly {} (a lone axle counts as one, so does a bogie); this item has {}", if want == 1 { "a towed machine's wheels" } else { "wheels" }, if want == 1 { "one axle line".to_string() } else { "two axle lines".to_string() }, lines)); }
     }
     for sp in springs {
@@ -794,11 +859,36 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
                 if c.get("box").is_some() {
                     if hoppers != 0 { o.err(&w, "a container with a box has no hopper shape on its body".into()); }
                     for k in ["crown", "load_rise"] { if c.get(k).is_some() { o.err(&w, format!("a container with a box states no {}", k)); } }
+                } else if let Some(h) = c.get("hopper") {
+                    // its own hopper: the body hopper shape's figures less `thickness`; the plates it rests on are boxes of the body
+                    if !newest { o.err(&w, gate.why("a container's own hopper")); }
+                    if hoppers != 0 { o.err(&w, "a container with its own hopper has no hopper shape on its body".into()); }
+                    for k in ["crown", "load_rise"] { if c.get(k).map_or(false, |v| v.as_f64() != Some(0.0)) { o.err(&w, format!("a container with its own hopper states {} 0 or none", k)); } }
+                    let g = |k: &str| h[k].as_f64();
+                    let rng = |k: &str, lo: f64, hi: f64| g(k).map(|x| x >= lo && x <= hi).unwrap_or(false);
+                    let ok = ["floor_half_width", "rail_half_width"].iter().all(|k| rng(k, 0.05, 10.0)) && ["floor_y", "knee_y", "rail_y", "front_z", "chute_z", "lip_z"].iter().all(|k| rng(k, -20.0, 20.0))
+                        && rng("lip_rise", 0.0, 5.0) && rng("front_lean_deg", -75.0, 75.0) && h.as_object().map(|m| m.len() == 10).unwrap_or(false);
+                    if !ok { o.err(&w, "hopper is { floor_half_width, rail_half_width (0.05..10), floor_y, knee_y, rail_y, front_z, chute_z, lip_z (-20..20), lip_rise (0..5), front_lean_deg (-75..75) }, all ten required and nothing else".into()); }
+                    else {
+                        if g("floor_half_width").unwrap() > g("rail_half_width").unwrap() { o.err(&w, "a hopper's floor is the narrower: floor_half_width is at most rail_half_width".into()); }
+                        if !(g("floor_y").unwrap() < g("knee_y").unwrap() && g("knee_y").unwrap() < g("rail_y").unwrap()) { o.err(&w, "a hopper's floor_y, knee_y and rail_y each stand over the one before".into()); }
+                        let (f, ch, l) = (g("front_z").unwrap(), g("chute_z").unwrap(), g("lip_z").unwrap());
+                        if !((f > ch && ch > l) || (f < ch && ch < l)) { o.err(&w, "chute_z lies between front_z and lip_z, the two ends running either way along z".into()); }
+                    }
                 } else {
                     if hoppers != 1 { o.err(&w, "the container's body has exactly one hopper shape".into()); }
                     for k in ["crown", "load_rise"] { if c.get(k).is_none() { o.err(&w, format!("{} is required with a hopper", k)); } }
                 }
             }
+        }
+        if c.get("hopper").is_some() && c.get("box").is_some() { o.err(&w, "a container's own hopper is not beside its box".into()); }
+        if let Some(m) = c.get("mouth") {
+            if !newest { o.err(&w, gate.why("a container's mouth")); }
+            let half = nums(&m["half"]);
+            let ok = nums(&m["at"]).len() == 3 && half.len() == 2 && half.iter().all(|x| (0.15..=10.0).contains(x)) && m["draw_lps"].as_f64().map(|x| (1.0..=5000.0).contains(&x)).unwrap_or(false) && m["into"].is_string() && m.as_object().map(|o| o.len() == 4).unwrap_or(false);
+            if !ok { o.err(&w, "mouth is { at [x, y, z], half [x, z] (0.15..10 m each), draw_lps (1..5000), into }, all four required and nothing else".into()); }
+            else if !arr(item, "intake").iter().any(|x| s(x, "name") == s(m, "into")) { o.err(&w, format!("mouth drains into '{}', which names no [[intake]]", s(m, "into"))); }
+            if c.get("tip").is_some() || c.get("gate").is_some() { o.err(&w, "a container with a mouth never pours over its lip: it has no tip and no gate".into()); }
         }
         if let Some(bx) = c.get("box") {
             if !newest { o.err(&w, gate.why("a container's box")); }
@@ -1109,15 +1199,13 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
           if arr(item, "bogie").iter().any(|b| b["axles"].as_array().map(|x| x.iter().any(|n| n == &a["name"])).unwrap_or(false)) { o.err("axle", format!("axle '{}' oscillates and is a bogie's: an oscillating axle is no bogie's", s(a, "name"))); }
       } }
     for st in seats { for k in ["face_between", "tool_forward"] { if let Some(n) = st[k].as_str() { if !bnames.contains(&n) { o.err("seat", format!("{} '{}' names no [[body]]", k, n)); } } } }
-    // ---- the drawbar: a towed machine, the other side of a pin hitch
-    if let Some(db) = item.get("drawbar") {
-        for t in top.keys() { if !["name", "drawbar", "model", "body", "joint", "ram", "container", "wheels", "axle", "bogie", "recovery"].contains(&t.as_str()) { o.err("drawbar", format!("a towed machine has no [{}]: beside [drawbar] an item has only name, [model], [[body]], [[joint]], [[ram]], [[container]], [wheels], [[axle]], [[bogie]] and [[recovery]]", t)); } }
-        if item.get("hitch").is_some() { o.err("drawbar", "a towed machine has no [[hitch]]".into()); }
-        if axles.is_empty() { o.err("drawbar", "a towed machine stands on one axle line: one [[axle]] or one [[bogie]]'s two".into()); }
-        if let Some(root) = bodies.first() {
-            if root.get("center_of_mass").is_none() { o.err("drawbar", "the frame, the first body, states its center_of_mass: the jack's foot moves in its shape".into()); }
-            if root.get("cut").is_some() || root["bears"] != json!(null) && root["bears"] != false { o.err("drawbar", "the frame neither cuts nor bears".into()); }
-        }
+    // ---- the tow eye: a towed machine, the other side of a pin hitch (it replaced the drawbar of the game's release of 2026-12-18)
+    if item.get("drawbar").is_some() { o.err("drawbar", "[drawbar] is replaced by [tow_eye]: the game refuses an item with a [drawbar]. The eye, reach, draw_rate and the turn limits stay; the drawbar is a box of the frame's shape, the jack a foot body on a slider joint moved by a [[ram]] with pump = \"hand\" and asked by a control on a [[panel]], the tipping ram's pump = \"outlets\", brake_torque is [wheels]'s".into()); }
+    if let Some(te) = item.get("tow_eye") {
+        if !newest { o.err("tow_eye", gate.why("[tow_eye]")); }
+        if !seats.is_empty() { o.err("tow_eye", "a towed machine has no [[seat]]: it is worked from its carrier's seat while it is coupled".into()); }
+        if !pairs.is_empty() { o.err("tow_eye", "a towed machine has no [[track_pair]]: nothing drives it".into()); }
+        if axles.is_empty() { o.err("tow_eye", "a [tow_eye] needs an axle: a towed machine stands on one axle line, one [[axle]] or one [[bogie]]'s two".into()); }
         let z_of = |a: &Value| a["z"].as_f64().unwrap_or(0.0);
         if !axles.is_empty() {
             let mid = axles.iter().map(z_of).sum::<f64>() / axles.len() as f64;
@@ -1126,24 +1214,147 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
             if let Some(r) = radius { if axles.iter().any(|a| (a["y"].as_f64().unwrap_or(0.0) - r).abs() > 0.001) { o.err("axle", "a towed machine's hubs stand the tyres' radius up, within 1 mm".into()); } }
             for a in axles { if a["mount"].as_str() != Some("tyre") || s(a, "body") != bodies.first().map(|b| s(b, "name")).unwrap_or("") { o.err("axle", format!("axle '{}' is tyre-mounted on the frame, the first body, as a towed machine's are", s(a, "name"))); } }
         }
-        if nums(&db["eye"]).get(2).map(|z| *z <= 0.0).unwrap_or(true) { o.err("drawbar", "the eye's z is over 0".into()); }
-        if nums(&db["jack_at"]).get(2).map(|z| *z <= 0.0).unwrap_or(true) { o.err("drawbar", "jack_at's z is over 0".into()); }
-        if let Some(on) = db["outlets"].as_str() {
-            match rams.iter().find(|r| s(r, "name") == on) {
-                None => o.err("drawbar", format!("outlets '{}' names no [[ram]]", on)),
-                Some(r) => {
-                    if r.get("pump").is_some() || r.get("ask").is_some() { o.err("drawbar", "outlets names a ram with no pump and no ask: the carrier's rear outlets work it".into()); }
-                    let jn = s(r, "joint").split('.').next().unwrap_or("");
-                    match joints.iter().find(|j| s(j, "name") == jn) {
-                        Some(j) if (s(j, "kind") == "hinge" && j["turns"] != true) || s(j, "kind") == "slider" => {}
-                        _ => o.err("drawbar", "outlets' ram is on a hinge or a slider with stops, not a gimbal's axis or a joint that turns".into()),
-                    }
+        if nums(&te["eye"]).get(2).map(|z| *z <= 0.0).unwrap_or(true) { o.err("tow_eye", "the eye's z is over 0".into()); }
+        if let Some(jn) = te["jack"].as_str() {
+            match joints.iter().find(|j| s(j, "name") == jn) {
+                None => o.err("tow_eye", format!("jack '{}' names no [[joint]]", jn)),
+                Some(j) => {
+                    let ax = nums(&j["axis"]);
+                    if s(j, "kind") != "slider" { o.err("tow_eye", format!("jack '{}' is a slider: the leg the nose stands on winds straight down", jn)); }
+                    if s(j, "parent") != bodies.first().map(|b| s(b, "name")).unwrap_or("") { o.err("tow_eye", format!("jack '{}' hangs from the root, the frame", jn)); }
+                    if ax.len() != 3 || ax[0].abs() > 1e-6 || (ax[1] + 1.0).abs() > 1e-6 || ax[2].abs() > 1e-6 { o.err("tow_eye", format!("jack '{}' has its axis straight down, [0, -1, 0]", jn)); }
+                    if joints.iter().any(|x| s(x, "parent") == s(j, "child")) { o.err("tow_eye", format!("nothing hangs from the jack's leg '{}'", s(j, "child"))); }
                 }
             }
         }
-        if let Some(p) = db["leg_part"].as_str() { if !has_model { o.err("drawbar", "leg_part needs [model]".into()); } else if !part_known(p) { o.err("drawbar", format!("leg_part '{}' names no part of the model", p)); } }
-        for k in ["reach", "reach_y"] { if let Some(x) = db[k].as_f64() { if !(0.01..=2.0).contains(&x) { o.err("drawbar", format!("{} is 0.01 to 2 m", k)); } } }
+        for k in ["reach", "reach_y"] { if let Some(x) = te[k].as_f64() { if !(0.01..=2.0).contains(&x) { o.err("tow_eye", format!("{} is 0.01 to 2 m", k)); } } }
     }
+    if item["wheels"].get("brake_torque").is_some() && item.get("tow_eye").is_none() { o.err("wheels", "brake_torque is only beside [tow_eye]: a driven machine's brakes are its drive's".into()); }
+    // ---- the wheeled crusher's rows: panels, values, belts, intakes, shakers, the jaw, loop voices (staging)
+    for t in ["panel", "value", "belt", "intake", "shaker", "jaw", "loop_voice"] { if has(t) && !newest { o.err(t, gate.why(&format!("[[{}]]", t))); } }
+    // a condition is a signal that stands or does not: "<unit>.<output>" or "not <unit>.<output>"
+    let cond = |o: &mut Out, w: &str, key: &str, v: &Value| match v.as_str() {
+        Some(t) => { let t = t.trim(); let t = t.strip_prefix("not ").map(|r| r.trim()).unwrap_or(t); units.signal(o, w, key, &json!(t), 0.0, 1.0); }
+        None => o.err(w, format!("{} is a condition: \"<unit>.<output>\" or \"not <unit>.<output>\"", key)),
+    };
+    let mut on_panel: HashMap<String, String> = HashMap::new();
+    let mut panel_toggles = 0;
+    for (pi, p) in arr(item, "panel").iter().enumerate() {
+        let w = format!("panel[{}]", pi + 1);
+        let pn = s(p, "name");
+        if let Some(b) = p["body"].as_str() { if !bnames.contains(&b) { o.err(&w, format!("body '{}' names no [[body]]", b)); } }
+        if nums(&p["at"]).len() != 3 { o.err(&w, "at is [x, y, z]".into()); }
+        let cs: Vec<&str> = p["controls"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect()).unwrap_or_default();
+        if cs.is_empty() || cs.len() > 8 { o.err(&w, format!("[[panel]] '{}' controls names 1 to 8 controls", pn)); }
+        let mut held = 0;
+        for c in &cs {
+            let Some(row) = controls.iter().find(|x| s(x, "name") == *c) else { o.err(&w, format!("[[panel]] '{}' controls names '{}', which is no [[control]]", pn, c)); continue };
+            match s(row, "kind") {
+                "select" => o.err(&w, format!("[[panel]] '{}' controls names '{}', a select: a select is a seat's", pn, c)),
+                "axis" | "hold" => held += 1,
+                "toggle" => panel_toggles += 1,
+                _ => {}
+            }
+            if let Some(other) = on_panel.insert(c.to_string(), pn.to_string()) { o.err(&w, format!("[[panel]] '{}' controls names '{}', which [[panel]] '{}' works: a control is worked from one panel", pn, c, other)); }
+        }
+        if held > 1 { o.err(&w, format!("[[panel]] '{}' controls names more than one axis or hold: the Trailer jack keys work one held control at a panel; put another on a panel of its own", pn)); }
+        if let Some(l) = p.get("lead") { cond(&mut o, &w, "lead", l); }
+    }
+    if panel_toggles > 24 { o.err("panel", format!("{} toggles on the panels: at most 24 together", panel_toggles)); }
+    for (ci, c) in controls.iter().enumerate() {
+        let w = format!("control[{}]", ci + 1);
+        let cn = s(c, "name");
+        let panelled = on_panel.contains_key(cn);
+        if (c.get("needs").is_some() || c.get("prompts").is_some()) && !newest { o.err(&w, gate.why("needs and prompts in a control")); }
+        if !panelled && (c.get("needs").is_some() || c.get("prompts").is_some()) { o.err(&w, format!("[[control]] '{}' has needs or prompts and no [[panel]] works it: they are a panel control's", cn)); }
+        if let Some(n) = c.get("needs") { cond(&mut o, &w, "needs", n); }
+        if let Some(ps) = c.get("prompts") {
+            match ps.as_array() {
+                Some(a) if (1..=8).contains(&a.len()) => for (k, pr) in a.iter().enumerate() {
+                    if let Some(wh) = pr.get("when") {
+                        match wh { Value::Array(l) if l.len() <= 4 && !l.is_empty() => for x in l { cond(&mut o, &w, "prompts when", x); }, _ => cond(&mut o, &w, "prompts when", wh) }
+                    }
+                    let line_ok = |t: &Value| t.as_str().map(|x| !x.is_empty() && x.len() <= 64 && !x.chars().any(|ch| ch.is_control())).unwrap_or(false);
+                    let ok = if s(c, "kind") == "axis" { pr["text"].as_array().map(|t| t.len() == 2 && t.iter().all(|x| line_ok(x))).unwrap_or(false) } else { line_ok(&pr["text"]) };
+                    if !ok { o.err(&w, format!("[[control]] '{}' prompts[{}] text must be {}", cn, k, if s(c, "kind") == "axis" { "an array of two lines, an axis's in its ends' order, each 1 to 64 bytes with no control character" } else { "one line of 1 to 64 bytes with no control character" })); }
+                },
+                _ => o.err(&w, format!("[[control]] '{}' prompts is 1 to 8 {{ when, text }} tables", cn)),
+            }
+        }
+    }
+    for v in arr(item, "value") { if !has_step { o.err("value", format!("[[value]] '{}' on an item with no [scripts] step: its step script sets it (Value:set), so it would stand at 0", s(v, "name"))); } }
+    // the rig file's loops
+    let rig_loops: Option<Vec<String>> = item["model"]["rig"].as_str().and_then(|f| find_file(ctx, f)).and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| t.parse::<toml::Value>().ok())
+        .map(|t| t.get("loop").and_then(|l| l.as_table()).map(|l| l.keys().cloned().collect()).unwrap_or_default());
+    let belts = arr(item, "belt");
+    for b in belts {
+        let bn = s(b, "name");
+        if !has_model || item["model"]["rig"].is_null() { o.err("belt", format!("[[belt]] '{}' needs [model] with a rig holding its loop", bn)); }
+        if !has_step { o.err("belt", format!("[[belt]] '{}' and no [scripts] step: its step script runs it (Belt:run), so nothing would ever start it", bn)); }
+        if let (Some(loops), Some(l)) = (&rig_loops, b["loop"].as_str()) { if !loops.iter().any(|x| x == l) { o.err("belt", format!("[[belt]] '{}' loop = '{}' names no [loop.{}] of the rig file", bn, l, l)); } }
+        if let Some(h) = b.get("hood") { let ok = ["front", "foot"].iter().all(|k| h[*k].as_f64().map(|x| (-5.0..=5.0).contains(&x)).unwrap_or(false)); if !ok { o.err("belt", "hood is { front, foot }, each -5 to 5 m, both required".into()); } }
+    }
+    let on_belt = |n: &str| belts.iter().any(|b| s(b, "name") == n);
+    for i in arr(item, "intake") {
+        if !has_step { o.err("intake", "[[intake]] on an item with no [scripts] step: its step script runs it (Intake:run), so nothing would ever start it".into()); }
+        if !on_belt(s(i, "onto")) { o.err("intake", format!("[[intake]] '{}' onto = '{}' names no [[belt]]: an intake lays onto a belt", s(i, "name"), s(i, "onto"))); }
+        if !bnames.contains(&s(i, "body")) { o.err("intake", format!("[[intake]] '{}' body '{}' names no [[body]]", s(i, "name"), s(i, "body"))); }
+    }
+    for k in arr(item, "shaker") {
+        if !has_step { o.err("shaker", "[[shaker]] on an item with no [scripts] step: its step script runs it (Shaker:run), so nothing would ever start it".into()); }
+        if !bnames.contains(&s(k, "body")) { o.err("shaker", format!("[[shaker]] '{}' body '{}' names no [[body]]", s(k, "name"), s(k, "body"))); }
+        if let Some(a) = k.get("also") {
+            let ok = a.as_array().map(|l| (1..=4).contains(&l.len()) && l.iter().all(|x| nums(&x["at"]).len() == 3 && nums(&x["half"]).len() == 3 && nums(&x["half"]).iter().all(|h| (0.05..=20.0).contains(h)))).unwrap_or(false);
+            if !ok { o.err("shaker", "also is 1 to 4 { at = [x, y, z], half = [x, y, z] }, each half 0.05 to 20 m".into()); }
+        }
+    }
+    for j in arr(item, "jaw") {
+        if !has_step { o.err("jaw", "[[jaw]] on an item with no [scripts] step: its step script runs it (Jaw:run), so nothing would ever start it".into()); }
+        if !on_belt(s(j, "onto")) { o.err("jaw", format!("[[jaw]] '{}' onto = '{}' names no [[belt]]: nothing takes what it chews", s(j, "name"), s(j, "onto"))); }
+        if !bnames.contains(&s(j, "body")) { o.err("jaw", format!("[[jaw]] '{}' body '{}' names no [[body]]", s(j, "name"), s(j, "body"))); }
+        let two = |v: &Value, lo: f64, hi: f64| nums(v).len() == 2 && nums(v).iter().all(|x| (lo..=hi).contains(x));
+        if !two(&j["half"], 0.05, 10.0) { o.err("jaw", "half is [across, along], each 0.05 to 10 m".into()); }
+        if !two(&j["fit"], 0.01, 20.0) { o.err("jaw", "fit is [least, middle], each 0.01 to 20 m".into()); }
+        if let Some(d) = j.get("draw") {
+            let ok = ["fixed_top", "fixed_foot", "swing_top", "swing_foot"].iter().all(|k| nums(&d[*k]).len() == 2);
+            if !ok { o.err("jaw", "draw has fixed_top, fixed_foot, swing_top and swing_foot, each [y, z]".into()); }
+            if let Some(sw) = d["swing"].as_str() { if !has_model { o.err("jaw", "draw.swing needs [model]".into()); } else if !part_known(sw) { o.err("jaw", format!("draw.swing '{}' names no part of the model", sw)); } }
+        }
+    }
+    {
+        let mut seen: Vec<&str> = vec![];
+        for v in arr(item, "loop_voice") {
+            let n = s(v, "name");
+            if seen.contains(&n) { o.err("loop_voice", format!("two loop voices are named '{}'", n)); }
+            seen.push(n);
+            if let Some(f) = v["file"].as_str() { plain_file(&mut o, ctx, "loop_voice", f, ".wav", true); }
+        }
+    }
+    // a box that carries needs the step script; passing "grains" needs grains
+    for (bi, b) in bodies.iter().enumerate() {
+        for (si, sh) in arr(b, "shape").iter().enumerate() {
+            let w = format!("body[{}] shape[{}]", bi + 1, si + 1);
+            if sh.get("carries").is_some() && !has_step { o.err(&w, "a shape that carries needs a step script (Body:carry)".into()); }
+            if let Some(ps) = sh.get("passes") {
+                let l: Vec<&str> = ps.as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect()).unwrap_or_default();
+                if l.is_empty() || l.iter().any(|x| !["rocks", "grains"].contains(x)) { o.err(&w, "passes is [\"rocks\"], [\"grains\"] or both".into()); }
+                if l.contains(&"grains") && sh["grains"] != true && b["grains"] != true { o.err(&w, "passes = \"grains\" needs grains = true".into()); }
+            }
+            if let Some(r) = sh.get("radius") {
+                let half = nums(&sh["box"]).iter().cloned().fold(f64::MAX, f64::min);
+                if r.as_f64().map_or(true, |x| !(0.0..=0.05).contains(&x) || (half < f64::MAX && x > half)) { o.err(&w, "radius is 0 to 0.05 m, within the box's least half extent".into()); }
+                if b.get("cut").is_some() || b["bears"] == true || b["bears"].is_object() { o.err(&w, "radius is not on a body that cuts or bears".into()); }
+            }
+        }
+        if b.get("gripped").map_or(false, |g| !g.is_boolean()) { o.err(&format!("body[{}]", bi + 1), "gripped is true or false".into()); }
+        for m in b["meets"].as_array().into_iter().flatten().filter_map(|x| x.as_str()) { if posed_children.contains(m) { o.err(&format!("body[{}]", bi + 1), format!("meets names '{}', a posed part: no body meets one", m)); } }
+    }
+    // these rows stand on a body of their own, not on a posed part
+    for (t, k) in [("axle", "body"), ("container", "body"), ("hitch", "body"), ("deck", "body"), ("roll_spring", "body")] {
+        for r in arr(item, t) { if posed_children.contains(s(r, k)) { o.err(t, format!("[[{}]] is on body '{}', a posed part: it needs a body of its own", t, s(r, k))); } }
+    }
+    for (t, k) in [("bracket", "body"), ("coupler", "body"), ("catch", "on")] { if let Some(r) = item.get(t) { if posed_children.contains(s(r, k)) { o.err(t, format!("[{}] is on body '{}', a posed part: it needs a body of its own", t, s(r, k))); } } }
+    for (pi, p) in arr(item, "plane").iter().enumerate() { for k in ["parent", "child"] { if posed_children.contains(s(p, k)) { o.err(&format!("plane[{}]", pi + 1), format!("{} '{}' is a posed part: no plane joins one", k, s(p, k))); } } }
     // ---- hitch, recovery
     for h in arr(item, "hitch") {
         if !bnames.contains(&s(h, "body")) { o.err("hitch", format!("body '{}' names no [[body]]", s(h, "body"))); }
@@ -1841,22 +2052,30 @@ mod drawbar_tests {
     #[test] fn the_trailer_passes_on_staging() { let e = ex(|_| {}); assert!(e == ["SKIP"] || e.is_empty(), "{:?}", e); }
     #[test] fn the_trailer_is_only_for_staging() {
         let e = errs("stable", |_| {});
-        for what in ["drawbar", "a container's box", "a container's gate", "cut.push"] { assert!(has(&e, what), "{} not refused on stable: {:?}", what, e); }
+        for what in ["tow_eye", "a container's box", "a container's gate", "cut.push"] { assert!(has(&e, what), "{} not refused on stable: {:?}", what, e); }
     }
-    // the drawbar
-    #[test] fn a_trailer_has_no_seat() { assert!(has(&ex(|i| i["seat"] = json!([{"name": "cab", "body": "frame"}])), "a towed machine has no [seat]")); }
+    // the tow eye (it replaced the drawbar)
+    #[test] fn a_trailer_has_no_seat() { assert!(has(&ex(|i| i["seat"] = json!([{"name": "cab", "body": "frame"}])), "a towed machine has no [[seat]]")); }
+    #[test] fn a_trailer_has_no_tracks() { assert!(has(&ex(|i| i["track_pair"] = json!([{"name": "t"}])), "has no [[track_pair]]")); }
+    #[test] fn the_eye_is_ahead_of_the_frame() { assert!(has(&ex(|i| i["tow_eye"]["eye"] = json!([0.0, 0.55, -1.0])), "the eye's z is over 0")); }
+    #[test] fn the_jack_names_a_slider_from_the_frame_straight_down() {
+        assert!(has(&ex(|i| i["tow_eye"]["jack"] = json!("nothing")), "names no [[joint]]"));
+        assert!(has(&ex(|i| i["tow_eye"]["jack"] = json!("tip")), "is a slider"));
+        assert!(has(&ex(|i| i["joint"][2]["axis"] = json!([0.0, 1.0, 0.0])), "axis straight down"));
+        assert!(has(&ex(|i| i["joint"][2]["parent"] = json!("bed")), "hangs from the root"));
+    }
+    #[test] fn nothing_hangs_from_the_jacks_leg() { assert!(has(&ex(|i| { let mut j = i["joint"][1].clone(); j["name"] = json!("on_leg"); j["parent"] = json!("jack"); j["child"] = json!("tailgate"); let mut js = i["joint"].as_array().unwrap().clone(); js.retain(|x| x["name"] != "gate"); js.push(j); i["joint"] = json!(js); }), "nothing hangs from the jack's leg")); }
+    #[test] fn a_drawbar_is_refused_naming_the_tow_eye() { assert!(has(&ex(|i| i["drawbar"] = json!({"eye": [0.0, 0.5, 3.0]})), "replaced by [tow_eye]")); }
+    #[test] fn the_brake_torque_is_the_tow_eyes() { assert!(has(&ex(|i| { i.as_object_mut().unwrap().remove("tow_eye"); }), "brake_torque is only beside [tow_eye]")); }
+    #[test] fn an_outlets_ram_has_no_ask() { assert!(has(&ex(|i| i["ram"][1]["ask"] = json!("jack.value")), "has no ask")); }
+    #[test] fn one_outlets_ram_an_item() { assert!(has(&ex(|i| { let mut r = i["ram"][0].clone(); r["name"] = json!("another"); r["pump"] = json!("outlets"); r["joint"] = json!("gate"); i["ram"] = json!([i["ram"][0].clone(), i["ram"][1].clone(), r]); }), "one outlets ram an item")); }
+    #[test] fn an_outlets_ram_needs_a_tow_eye() { assert!(has(&ex(|i| { i.as_object_mut().unwrap().remove("tow_eye"); }), "needs a [tow_eye]")); }
+    #[test] fn a_hand_ram_is_for_the_newest_build_only() { assert!(has(&errs("stable", |_| {}), "pump = \"hand\"")); }
+    #[test] fn a_pump_is_not_named_hand() { assert!(has(&ex(|i| i["ram"][0]["pump"] = json!("nowhere")), "names no [[pump]]")); }
     #[test] fn a_trailer_stands_on_one_axle_line() { assert!(has(&ex(|i| { i["axle"][1]["name"] = json!("rear_axle"); i.as_object_mut().unwrap().remove("bogie"); }), "one axle line")); }
     #[test] fn the_axle_line_is_at_the_frames_origin() { assert!(has(&ex(|i| { i["axle"][0]["z"] = json!(1.5); i["axle"][1]["z"] = json!(0.5); }), "the line's z is 0")); }
     #[test] fn the_hubs_stand_a_radius_up() { assert!(has(&ex(|i| { i["axle"][0]["y"] = json!(0.5); i["axle"][1]["y"] = json!(0.5); }), "radius up")); }
     #[test] fn the_tyres_are_on_the_frame() { assert!(has(&ex(|i| i["axle"][0]["mount"] = json!("strut")), "tyre-mounted")); }
-    #[test] fn the_frame_states_its_centre_of_mass() { assert!(has(&ex(|i| { i["body"][0].as_object_mut().unwrap().remove("center_of_mass"); }), "center_of_mass")); }
-    #[test] fn the_frame_does_not_cut() { assert!(has(&ex(|i| i["body"][0]["cut"] = json!({"sharpness": 0.02})), "neither cuts nor bears")); }
-    #[test] fn the_eye_is_ahead_of_the_frame() { assert!(has(&ex(|i| i["drawbar"]["eye"] = json!([0.0, 0.55, -1.0])), "the eye's z is over 0")); }
-    #[test] fn the_jack_is_ahead_of_the_frame() { assert!(has(&ex(|i| i["drawbar"]["jack_at"] = json!([0.0, 0.33, -1.0])), "jack_at's z is over 0")); }
-    #[test] fn the_outlets_ram_has_no_pump() { assert!(has(&ex(|i| i["ram"][0]["ask"] = json!("tip.value")), "no pump and no ask")); }
-    #[test] fn the_outlets_ram_is_named() { assert!(has(&ex(|i| i["drawbar"]["outlets"] = json!("nothing")), "names no [[ram]]")); }
-    #[test] fn the_leg_part_needs_a_model() { assert!(has(&ex(|i| { i.as_object_mut().unwrap().remove("model"); }), "leg_part needs [model]")); }
-    #[test] fn a_trailer_has_no_hitch_or_lamps() { assert!(has(&ex(|i| i["lamp"] = json!([{"name": "l"}])), "a towed machine has no [lamp]")); }
     // a container's box and gate
     #[test] fn a_box_is_five_figures() { assert!(has(&ex(|i| { i["container"][0]["box"].as_object_mut().unwrap().remove("rear_z"); }), "all five required")); }
     #[test] fn a_box_has_a_size() { assert!(has(&ex(|i| i["container"][0]["box"]["top_y"] = json!(0.93)), "at least 0.05 m")); }
