@@ -1143,7 +1143,9 @@ impl App {
             egui::ScrollArea::both().id_salt("ctlbody").auto_shrink([false, false]).show(ui, |ui| {
                 // the columns share the window's width, so the table follows the window as it is resized
                 let total = (ui.available_width() - 6.0).max(600.0);
-                let fr = [0.24f32, 0.10, 0.22, 0.18, 0.18, 0.08];
+                // a control that follows a game control shows its id in the keyboard column: give that column more of the width then
+                let follows = list.iter().any(|c| c.get("like").is_some());
+                let fr = if follows { [0.20f32, 0.09, 0.35, 0.13, 0.14, 0.09] } else { [0.24f32, 0.10, 0.22, 0.18, 0.18, 0.08] };
                 let w = |k: usize| (total * fr[k] - 8.0).max(60.0);
                 let cell = |ui: &mut egui::Ui, k: usize, f: &mut dyn FnMut(&mut egui::Ui)| { ui.allocate_ui_with_layout(egui::vec2(w(k), 0.0), Layout::top_down(Align::Min), |ui| { ui.set_min_width(w(k)); ui.set_max_width(w(k)); f(ui); }); };
                 ui.horizontal_top(|ui| { for (k, h) in ["Control", "Kind", "Keyboard and mouse", "Gamepad", "Joystick and wheel", ""].iter().enumerate() { cell(ui, k, &mut |ui| { ui.label(RichText::new(*h).size(10.5).color(DIM).strong()); }); } });

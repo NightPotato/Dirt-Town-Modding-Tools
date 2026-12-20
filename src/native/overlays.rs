@@ -482,6 +482,8 @@ fn draw_hopper(pen: &Pen, h: &serde_json::Map<String, Value>, col: Color32, w: f
 fn yz(v: &Value) -> Option<(f32, f32)> { let a = v.as_array()?; if a.len() != 2 { return None; } Some((a[0].as_f64()? as f32, a[1].as_f64()? as f32)) }
 /// A claw's catch: each jaw drawn pin, belly, tip, the line between the tips, and the carrier body's weld point between the pins. The jaws follow their poses.
 fn draw_catch(pen: &Pen, item: &Value, cx: &Cx) {
+    // the labels only while the catch's own row is selected: in a small view they run over the machine's own
+    let labels = cx.hl.map_or(false, |(t, _)| t == "catch");
     let Some(jaws) = claw_jaws(item) else { return };
     let col = hex(0xffd23f);
     let bm = |b: &str| cx.bodies.get(b).copied().unwrap_or(IDENT);
@@ -491,7 +493,7 @@ fn draw_catch(pen: &Pen, item: &Value, cx: &Cx) {
         pen.poly(&[j[0], j[1], j[2]], col, 1.6);
         pen.dot(j[1], 0.04, alpha(col, 220));
         pen.dot(j[2], 0.05, col);
-        pen.label(j[2], if k == 0 { "jaw a tip" } else { "jaw b tip" }, alpha(col, 230), egui::vec2(4.0, -2.0));
+        if labels { pen.label(j[2], if k == 0 { "jaw a tip" } else { "jaw b tip" }, alpha(col, 230), egui::vec2(4.0, -2.0)); }
     }
     // the basket: out round each belly to its tip and the line between the tips, back along the line between the pins
     pen.line(posed[0][2], posed[1][2], alpha(col, 200), 1.2);
@@ -499,7 +501,7 @@ fn draw_catch(pen: &Pen, item: &Value, cx: &Cx) {
     let mid = mul(add(posed[0][0], posed[1][0]), 0.5);
     let on = item["catch"]["on"].as_str().unwrap_or("");
     pen.dot(mid, 0.06, hex(0xff4fa0));
-    pen.label(mid, &format!("catch: rock welded to {}", on), alpha(col, 230), egui::vec2(6.0, 12.0));
+    if labels { pen.label(mid, &format!("catch: rock welded to {}", on), alpha(col, 230), egui::vec2(6.0, 12.0)); }
 }
 
 pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Show, cx: &Cx) {
