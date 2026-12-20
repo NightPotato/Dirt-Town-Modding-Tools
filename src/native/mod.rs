@@ -26,6 +26,7 @@ mod complete;
 mod console;
 mod templates;
 mod sim;
+mod phys_tab;
 mod tune;
 mod theme;
 mod ui;
@@ -190,7 +191,7 @@ struct App {
     want_frame: bool,
 }
 
-const DOCK_TABS: [&str; 7] = ["Signals", "Audio", "Paint", "Joints", "Drive", "Controls", "Extras"];
+const DOCK_TABS: [&str; 8] = ["Signals", "Audio", "Paint", "Joints", "Drive", "Controls", "Extras", "Physics"];
 /// A menu button whose menu stays open while switches in it are clicked (it closes on a click outside it or Esc), so several can be set in one visit.
 fn stay_open_menu(ui: &mut egui::Ui, label: egui::WidgetText, content: impl FnOnce(&mut egui::Ui)) {
     let cfg = egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
@@ -468,7 +469,13 @@ impl App {
             self.say(format!("Added {} to the mod: give it to a voice in the Audio tab.", name), false);
         } else if low.ends_with(".blend") || low.ends_with(".dtproj") || low.ends_with(".zip") || std::path::Path::new(path).join("mod.toml").exists() {
             if self.job.is_none() { self.start_open(ctx, path); }
-        } else { self.say("That file type is not opened here: a .blend, .dtproj, .zip or a mod folder, or a .wav to add.", true); }
+        } else if low.ends_with(".pdf") {
+            // a maker's spec sheet: the Physics tab reads it
+            if self.project()["item"].is_null() { self.say("Open a vehicle first, then drop its spec sheet on it.", true); return; }
+            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("physics-sheet-drop"), path.to_string()));
+            self.dtab = DOCK_TABS.iter().position(|t| *t == "Physics").unwrap_or(self.dtab);
+            self.say("Reading the spec sheet: it's under Spec sheet in the Physics tab's Setup.", false);
+        } else { self.say("That file type is not opened here: a .blend, .dtproj, .zip or a mod folder, a .wav to add, or a vehicle's spec sheet (.pdf).", true); }
     }
 }
 
@@ -615,6 +622,7 @@ impl App {
         if self.dtab == 0 { self.signals_tab(ui); return; }
         if self.dtab == 2 { self.paint_tab(ui); return; }
         if self.dtab == 1 { self.audio_tab(ui); return; }
+        if self.dtab == 7 { self.physics_tab(ui); return; }
         let groups = groups::tab_groups(self.dtab);
         if groups.is_empty() { ui.label(RichText::new(format!("   {}: not ported yet.", DOCK_TABS[self.dtab])).color(DIM)); return; }
         egui::ScrollArea::vertical().id_salt("dockbody").auto_shrink([false, false]).show(ui, |ui| {

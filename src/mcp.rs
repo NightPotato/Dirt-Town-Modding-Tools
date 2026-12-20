@@ -14,7 +14,18 @@ fn tools() -> Value {
         {"name": "describe_schema", "description": "Look up the format 2 tables the Mod Suite knows: with no table, list them; with a table, list its keys with their type, range, default and meaning (the developers' ranges).",
          "inputSchema": {"type": "object", "properties": {"table": {"type": "string", "description": "a table name such as body, joint, ram, road_drive, bracket"}}}},
         {"name": "export_project", "description": "Write the mod folder for a saved Mod Suite project (.dtproj), like the Export tab. Returns the export log. Writes only into the output folder you give.",
-         "inputSchema": {"type": "object", "properties": {"project": {"type": "string", "description": "path of the .dtproj"}, "out": {"type": "string", "description": "folder to write the mod into"}}, "required": ["project", "out"]}}
+         "inputSchema": {"type": "object", "properties": {"project": {"type": "string", "description": "path of the .dtproj"}, "out": {"type": "string", "description": "folder to write the mod into"}}, "required": ["project", "out"]}},
+        {"name": "physics_report", "description": "Work out a mod's vehicle physics with no game, as the Physics tab does: mass, centre of mass, each wheel's load, sag and spring travel, axle and track loads, tip and slide angles, drive pull per gear, brakes, top speed and flags; optionally test-drive it on flat test ground (settle, launch, brake, turn, climb, tilt, or all). Returns Markdown.",
+         "inputSchema": {"type": "object", "properties": {"path": {"type": "string", "description": "the mod folder (the one with mod.toml)"}, "item": {"type": "string", "description": "one item id (default: every item)"},
+             "test": {"type": "string", "enum": ["settle", "launch", "brake", "turn", "climb", "tilt", "all"], "description": "a test drive to run as well"}, "speed_kmh": {"type": "number", "description": "brake and turn tests start at this speed (default 30)"},
+             "steer": {"type": "number", "description": "turn test: share of full lock, -1..1, left positive (default 0.5)"}, "grade_pct": {"type": "number", "description": "climb test grade, percent (default 20)"}, "grip": {"type": "number", "description": "ground grip as a multiple of the tyres' own (default 1)"},
+             "payload": {"type": "string", "description": "a load in the first bed: tonnes (\"18.5\"), or half, full (level with the rails) or heaped (to the crown), or gvm (what brings it to the GVM given in ratings)"}, "density": {"type": "number", "description": "t/m3 a half, full or heaped bed is filled at (default 1.6, loose dirt)"},
+             "set": {"type": "object", "additionalProperties": {"type": "number"}, "description": "keys to try changed, JSON pointer into the item to number, e.g. {\"/wheels/suspension_freq\": 2.2, \"/body/0/center_of_mass/1\": 0.9}; the report then lists the figures that move"},
+             "limits": {"type": "string", "enum": ["general", "before2026", "higher"], "description": "the NHVR mass limits to check the axle groups against (default general, from August 2026)"}, "tyres": {"type": "string", "enum": ["duals", "singles", "wide"], "description": "what the drive axles run for the road limits (default duals)"},
+             "ratings": {"type": "object", "description": "the maker's figures, kg: tare, tare_front (the tare's load on the front axle group), gvm (atm for a towed item), gcm, front_axle and rear_axle (axle group ratings); the report checks the item against them", "properties": {"tare": {"type": "number"}, "tare_front": {"type": "number"}, "gvm": {"type": "number"}, "gcm": {"type": "number"}, "front_axle": {"type": "number"}, "rear_axle": {"type": "number"}}},
+             "fit": {"type": "array", "items": {"type": "string", "enum": ["mass", "springs", "all"]}, "description": "fits from the ratings, tried without writing them: mass (the heaviest body's mass and centre of mass for the tare and its front share), springs (one spring set for the machine loaded to GVM)"},
+             "sheet": {"type": "string", "description": "the maker's spec sheet, a PDF file path or an http(s) link: a Volvo model-range sheet is read by its tables (weights per wheelbase, plated and design ratings, turning circle, tyres, engines), another by the labels it knows (GVM, GCM, tare, axle ratings). Its ratings fill in those not given above, and its keys (rim radius, steer lock, engine torque) go in under set; the report lists what it used and checks the item's axles against it"},
+             "sheet_pick": {"type": "object", "description": "what to take from the sheet in place of its defaults", "properties": {"wheelbase": {"type": "number", "description": "the column, mm (default: nearest the item's)"}, "plated": {"type": "boolean", "description": "plated ratings, not the maker's design ratings"}, "engine": {"type": "string", "description": "an engine by its code on the sheet (default: nearest the item's torque)"}, "add_bodies": {"type": "array", "items": {"type": "string"}, "description": "the item's bodies the sheet's bare chassis weight leaves out (default: its beds)"}}}}, "required": ["path"]}}
     ])
 }
 
@@ -41,6 +52,26 @@ fn check_mod(a: &Value) -> Result<String, String> {
     for x in &crate::server::mod_level_findings(&st) { line(&mut out, &mut bad, x); }
     out.push_str(if bad { "FAILED\n" } else { "OK\n" });
     Ok(out)
+}
+
+fn physics_report(a: &Value) -> Result<String, String> {
+    let path = a["path"].as_str().ok_or("path is required")?;
+    let mut setup = crate::physics::sim::Setup::default();
+    if let Some(v) = a["speed_kmh"].as_f64() { setup.speed_kmh = v; }
+    if let Some(v) = a["steer"].as_f64() { setup.steer = v.clamp(-1.0, 1.0); }
+    if let Some(v) = a["grade_pct"].as_f64() { setup.grade_pct = v; }
+    if let Some(v) = a["grip"].as_f64() { setup.ground_mu = v.max(0.05); }
+    let mut opts = crate::PhysOpts { payload: a["payload"].as_str().map(String::from).or_else(|| a["payload"].as_f64().map(|t| t.to_string())), density: a["density"].as_f64().unwrap_or(1.6), ..Default::default() };
+    if let Some(o) = a["set"].as_object() { for (k, v) in o { if let Some(x) = v.as_f64() { opts.set.insert(k.clone(), x); } } }
+    opts.limits = match a["limits"].as_str() { Some("before2026") => crate::physics::road::Limits::GeneralBefore2026, Some("higher") => crate::physics::road::Limits::Higher, _ => crate::physics::road::Limits::General };
+    if let Some(o) = a["ratings"].as_object() { for k in crate::physics::ratings::KEYS { if let Some(x) = o.get(k).and_then(Value::as_f64) { opts.ratings.set(k, Some(x)); } } }
+    if let Some(f) = a["fit"].as_array() { opts.fit = f.iter().filter_map(|x| x.as_str().map(String::from)).collect(); }
+    opts.sheet = a["sheet"].as_str().map(String::from);
+    let sp = &a["sheet_pick"];
+    opts.sheet_pick = crate::SheetPick { wheelbase: sp["wheelbase"].as_f64(), plated: sp["plated"].as_bool().unwrap_or(false), engine: sp["engine"].as_str().map(String::from),
+        add: sp["add_bodies"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()) };
+    opts.tyres = match a["tyres"].as_str() { Some("singles") => crate::physics::road::Tyres::Single, Some("wide") => crate::physics::road::Tyres::WideSingle, _ => crate::physics::road::Tyres::Dual };
+    crate::physics_text(path, a["item"].as_str(), a["test"].as_str(), &setup, &opts)
 }
 
 fn inspect_mod(a: &Value) -> Result<String, String> {
@@ -106,7 +137,7 @@ fn handle(m: &Value) -> Option<Value> {
         "tools/call" => {
             let name = m["params"]["name"].as_str().unwrap_or("");
             let a = &m["params"]["arguments"];
-            let r = match name { "check_mod" => check_mod(a), "inspect_mod" => inspect_mod(a), "describe_schema" => describe_schema(a), "export_project" => export_project(a), _ => return Some(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32602, "message": format!("unknown tool {}", name)}})) };
+            let r = match name { "check_mod" => check_mod(a), "inspect_mod" => inspect_mod(a), "describe_schema" => describe_schema(a), "export_project" => export_project(a), "physics_report" => physics_report(a), _ => return Some(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32602, "message": format!("unknown tool {}", name)}})) };
             ok(match r { Ok(s) => text(s, false), Err(e) => text(e, true) })
         }
         _ => Some(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": format!("method not found: {}", method)}})),
@@ -137,7 +168,7 @@ mod mcp_tests {
         assert!(handle(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).is_none());
         let t = call(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
         let names: Vec<&str> = t["result"]["tools"].as_array().unwrap().iter().filter_map(|x| x["name"].as_str()).collect();
-        assert_eq!(names, ["check_mod", "inspect_mod", "describe_schema", "export_project"]);
+        assert_eq!(names, ["check_mod", "inspect_mod", "describe_schema", "export_project", "physics_report"]);
     }
     #[test]
     fn schema_lookup_and_errors() {
