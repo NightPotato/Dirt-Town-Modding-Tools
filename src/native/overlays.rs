@@ -181,8 +181,12 @@ pub fn joint_of(item: &Value, table: &str, idx: usize) -> Option<usize> {
 }
 
 /// The joint whose travel is under a screen point, if any.
-pub fn arc_hit(item: &Value, cam: &Camera, rect: Rect, pt: Pos2, reach: f32) -> Option<usize> {
+pub fn arc_hit(item: &Value, cam: &Camera, rect: Rect, pt: Pos2, reach: f32) -> Option<usize> { arc_hit_posed(item, None, cam, rect, pt, reach) }
+
+/// `arc_hit` with the machine posed: each joint's arc stands in its parent body's frame, where the pose has carried it.
+pub fn arc_hit_posed(item: &Value, bodies: Option<&HashMap<String, Mat>>, cam: &Camera, rect: Rect, pt: Pos2, reach: f32) -> Option<usize> {
     item["joint"].as_array()?.iter().enumerate().filter_map(|(ji, j)| {
+        let cam = &cam.in_frame(bodies.and_then(|b| b.get(j["parent"].as_str().unwrap_or("")).copied()));
         let d = travel_polys(j).iter().filter_map(|pl| {
             let pts: Vec<Pos2> = pl.iter().filter_map(|p| cam.project(*p, rect)).collect();
             pts.windows(2).map(|w| { let (a, b) = (w[0], w[1]); let ab = b - a; let t = (((pt - a).x * ab.x + (pt - a).y * ab.y) / ab.length_sq().max(1e-6)).clamp(0.0, 1.0); (a + ab * t).distance(pt) }).reduce(f32::min)
@@ -1366,5 +1370,26 @@ mod posed_pick_tests {
         assert!(marker_at_posed(&ms, &item, &bodies, &cam, rect, there, 5.0).is_some(), "found where the arm carried it");
         let rest = cam.project([0.0, 1.0, 0.0], rect).unwrap();
         assert!(marker_at_posed(&ms, &item, &bodies, &cam, rect, rest, 5.0).is_none(), "not where it was modelled");
+    }
+}
+
+#[cfg(test)]
+mod posed_arc_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_joints_arc_is_clicked_where_the_pose_carried_its_parent() {
+        let item = json!({"body": [{"name": "hull"}, {"name": "arm"}], "joint": [{"name": "j", "kind": "hinge", "parent": "hull", "child": "arm", "at": [0.0, 1.0, 0.0], "axis": [1, 0, 0], "min_deg": -40, "max_deg": 40}]});
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 600.0));
+        let cam = Camera::new();
+        let polys = travel_polys(&item["joint"][0]);
+        let on = cam.project(polys[0][1], rect).unwrap();
+        assert_eq!(arc_hit(&item, &cam, rect, on, 4.0), Some(0));
+        let mut bodies: HashMap<String, Mat> = HashMap::new();
+        bodies.insert("hull".into(), pose::translation([3.0, 0.0, 0.0]));
+        assert_eq!(arc_hit_posed(&item, Some(&bodies), &cam, rect, on, 4.0), None, "not where it was modelled");
+        let moved = cam.project(add(polys[0][1], [3.0, 0.0, 0.0]), rect).unwrap();
+        assert_eq!(arc_hit_posed(&item, Some(&bodies), &cam, rect, moved, 4.0), Some(0));
     }
 }
