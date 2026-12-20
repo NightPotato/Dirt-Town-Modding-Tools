@@ -1666,7 +1666,6 @@ mod tests {
     fn tracks_without_drive() { assert!(has(&mutated(|i| { i.as_object_mut().unwrap().remove("hydrostatic_drive"); }), "with no [[hydrostatic_drive]]")); }
     #[test]
     fn body_without_joint() { assert!(has(&mutated(|i| { i.as_object_mut().unwrap().remove("joint"); }), "hangs from no joint")); }
-    #[test]
     #[test] fn a_script_calling_a_machine_function_the_game_lacks_is_warned_of() {
         let dir = std::env::temp_dir().join(format!("dt-api-{}", std::process::id())); std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("t.luau"), "function step(dt)\n  machine.torque(1)\nend\n").unwrap();
@@ -1678,6 +1677,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert!(out.iter().any(|x| x["level"] == "warn" && x["msg"].as_str().unwrap_or("").contains("calls machine.torque")), "{:?}", out.iter().map(|x| x["msg"].clone()).collect::<Vec<_>>());
     }
+    #[test]
     fn set_axis_without_step() { assert!(has(&mutated(|i| { i["scripts"].as_object_mut().unwrap().remove("step"); }), "no step script")); }
     #[test]
     fn format_in_item() { assert!(has(&mutated(|i| i["format"] = json!(2)), "unknown key 'format'")); }
