@@ -7,7 +7,7 @@
 //! studio's own pose), keys tuned on sliders (Apply writes them into the item, one undo step); the figures they move are listed against the
 //! item as it is, or a pinned snapshot.
 use super::*;
-use crate::physics::{self, ratings::{Check, Ratings}, report::{Change, Fact, Report}, rig::{Drive, Mount, Rig}, road::{Group, Limits, Tyres}, sim::{Run, Setup, Test}, variant::{Bed, Knob, Load, Variant}};
+use crate::physics::{self, ratings::{Check, Ratings}, sheet::{Pick, Plan, Sheet}, report::{Change, Fact, Report}, rig::{Drive, Mount, Rig}, road::{Group, Limits, Tyres}, sim::{Run, Setup, Test}, variant::{Bed, Knob, Load, Variant}};
 use egui::{pos2, vec2, Painter, Pos2, Rect};
 use std::collections::BTreeMap;
 
@@ -68,6 +68,16 @@ struct Phys {
     /// what the last fit said, and the axle lines at GVM after a spring fit
     fit_notes: Vec<String>,
     fit_lines: Vec<String>,
+    /// a maker's spec sheet: where from (a link or a file), what was read, a read on its own thread, what to take from it and what that
+    /// gives (worked out again when the picks, the item or the ratings move); and the sheet the project's ratings came from
+    sheet_src: String,
+    sheet: Option<Arc<Sheet>>,
+    sheet_job: Option<Arc<Mutex<Option<Result<Sheet, String>>>>>,
+    sheet_err: Option<String>,
+    pick: Pick,
+    plan: Option<Plan>,
+    plan_for: Option<(u64, Pick, Ratings)>,
+    sheet_from: String,
 }
 
 impl Default for Phys {
@@ -76,7 +86,8 @@ impl Default for Phys {
             setup: Setup::default(), run: None, run_gen: 0, ghost: None, show_ghost: true, hold_ghost: false, pending: None, started: None, scrub: 0.0, auto: true,
             panel: true, tune: BTreeMap::new(), rows: HashMap::new(), load_on: false, load_body: String::new(), load_t: 0.0, density: 1.6, nudge: [0.0; 3], use_pose: true,
             limits: Limits::General, tyres: Tyres::Dual, pin: None, vs_pin: false,
-            ratings: Ratings::default(), rt_read: Value::Null, rt_text: Default::default(), checks: vec![], checks_for: None, fit_notes: vec![], fit_lines: vec![] }
+            ratings: Ratings::default(), rt_read: Value::Null, rt_text: Default::default(), checks: vec![], checks_for: None, fit_notes: vec![], fit_lines: vec![],
+            sheet_src: String::new(), sheet: None, sheet_job: None, sheet_err: None, pick: Pick::default(), plan: None, plan_for: None, sheet_from: String::new() }
     }
 }
 
@@ -104,6 +115,16 @@ impl Phys {
         std::thread::spawn(move || { let r = physics::sim::run(&rig, &setup); *out.lock().unwrap() = Some(r); ctx.request_repaint(); });
         self.pending = Some((slot, self.gen));
         self.started = Some(Instant::now());
+    }
+    /// Read the spec sheet named in the box on its own thread (a link is fetched).
+    fn start_sheet(&mut self, ctx: &egui::Context) {
+        let src = self.sheet_src.trim().trim_matches('"').to_string();
+        if src.is_empty() || self.sheet_job.is_some() { return; }
+        let slot: Arc<Mutex<Option<Result<Sheet, String>>>> = Default::default();
+        let (out, ctx) = (slot.clone(), ctx.clone());
+        std::thread::spawn(move || { let r = physics::sheet::read(&src); *out.lock().unwrap() = Some(r); ctx.request_repaint(); });
+        self.sheet_job = Some(slot);
+        self.sheet_err = None;
     }
 }
 
@@ -460,6 +481,20 @@ impl App {
         let p = &mut *guard;
         let axes: Vec<pose::PoseAxis> = pose::pose_axes(&self.project()["item"]).into_iter().filter(|a| !a.key.starts_with("susp.")).collect();
         self.physics_refresh(p, &id);
+        // a PDF dropped on the window, and a sheet read on its own thread
+        if let Some(path) = ui.ctx().data_mut(|d| d.remove_temp::<String>(egui::Id::unique("physics-sheet-drop"))) { p.sheet_src = path; p.panel = true; p.start_sheet(ui.ctx()); }
+        if let Some(slot) = p.sheet_job.clone() {
+            let done = slot.lock().unwrap().take();
+            match done {
+                Some(Ok(s)) => { p.pick = physics::sheet::default_pick(&s, &p.item, &p.id); p.sheet = Some(Arc::new(s)); p.plan_for = None; p.sheet_job = None; }
+                Some(Err(e)) => { p.sheet_err = Some(e); p.sheet_job = None; }
+                None => ui.ctx().request_repaint_after(Duration::from_millis(150)),
+            }
+        }
+        if let Some(s) = p.sheet.clone() {
+            let key = (p.gen, p.pick.clone(), p.ratings.clone());
+            if p.plan_for.as_ref() != Some(&key) { p.plan = Some(physics::sheet::plan(&s, &p.pick, &p.item, &p.id, &p.tune, &p.ratings)); p.plan_for = Some(key); }
+        }
         if let Some((slot, g)) = p.pending.clone() {
             let done = slot.lock().unwrap().take();
             if let Some(r) = done {
@@ -486,6 +521,7 @@ impl App {
         let rep = p.rep.clone().unwrap();
         let mut apply = false;
         let mut save_ratings: Option<Ratings> = None;
+        let mut save_sheet: Option<(Ratings, Value)> = None;
         ui.horizontal(|ui| {
             ui.add_space(12.0);
             for (i, s) in ["Standing", "Test drive"].iter().enumerate() { tab(ui, &mut p.sub, i, s); }
@@ -522,6 +558,7 @@ impl App {
                         let out = setup::panel(ui, p, &rep, &mut self.pose, &axes);
                         apply = out.apply;
                         save_ratings = out.save_ratings;
+                        save_sheet = out.save_sheet;
                     });
                 });
                 ui.add_space(4.0);
@@ -531,9 +568,20 @@ impl App {
         });
         if let Some(r) = save_ratings {
             let mut proj = self.project().clone();
-            if r.is_empty() { if let Some(o) = proj["physics"].as_object_mut() { o.remove("ratings"); } if proj["physics"].as_object().is_some_and(|o| o.is_empty()) { proj.as_object_mut().map(|o| o.remove("physics")); } }
+            if r.is_empty() { if let Some(o) = proj["physics"].as_object_mut() { o.remove("ratings"); o.remove("sheet"); } if proj["physics"].as_object().is_some_and(|o| o.is_empty()) { proj.as_object_mut().map(|o| o.remove("physics")); } }
             else { proj["physics"]["ratings"] = r.to_json(); }
             if proj != *self.project() { drop(guard); self.commit(proj); return; }
+        }
+        // a sheet's figures: the ratings and the sheet they came from go to the project (one undo step); its keys are already in Tune
+        if let Some((r, from)) = save_sheet {
+            let mut proj = self.project().clone();
+            proj["physics"]["ratings"] = r.to_json();
+            proj["physics"]["sheet"] = from;
+            let n = p.tune.len();
+            drop(guard);
+            if proj != *self.project() { self.commit(proj); }
+            self.say(format!("Physics: the sheet's ratings are in the project{}", if n > 0 { format!(", and {} key{} in Tune for Apply", n, if n == 1 { "" } else { "s" }) } else { String::new() }), false);
+            return;
         }
         if apply && !p.tune.is_empty() {
             let new_item = physics::variant::apply_set(&self.project()["item"], &p.tune);
@@ -580,6 +628,8 @@ impl App {
             p.changed_at = Some(Instant::now());
         }
         // the ratings live in the project: read them again when it changes them (a save, an undo, another item)
+        let from = &self.project()["physics"]["sheet"];
+        p.sheet_from = from["title"].as_str().map_or(String::new(), |t| format!("{}{}", t, from["picked"].as_str().map_or(String::new(), |k| format!(" ({})", k))));
         let stored = self.project()["physics"]["ratings"].clone();
         if stored != p.rt_read {
             p.ratings = Ratings::from_json(&stored);

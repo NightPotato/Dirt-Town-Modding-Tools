@@ -469,7 +469,13 @@ impl App {
             self.say(format!("Added {} to the mod: give it to a voice in the Audio tab.", name), false);
         } else if low.ends_with(".blend") || low.ends_with(".dtproj") || low.ends_with(".zip") || std::path::Path::new(path).join("mod.toml").exists() {
             if self.job.is_none() { self.start_open(ctx, path); }
-        } else { self.say("That file type is not opened here: a .blend, .dtproj, .zip or a mod folder, or a .wav to add.", true); }
+        } else if low.ends_with(".pdf") {
+            // a maker's spec sheet: the Physics tab reads it
+            if self.project()["item"].is_null() { self.say("Open a vehicle first, then drop its spec sheet on it.", true); return; }
+            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("physics-sheet-drop"), path.to_string()));
+            self.dtab = DOCK_TABS.iter().position(|t| *t == "Physics").unwrap_or(self.dtab);
+            self.say("Reading the spec sheet: it's under Spec sheet in the Physics tab's Setup.", false);
+        } else { self.say("That file type is not opened here: a .blend, .dtproj, .zip or a mod folder, a .wav to add, or a vehicle's spec sheet (.pdf).", true); }
     }
 }
 

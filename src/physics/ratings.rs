@@ -67,7 +67,7 @@ fn kf(rep: &Report, label: &str) -> Option<f64> { rep.key.iter().find(|k| k.labe
 pub fn split(rep: &Report) -> Option<(f64, f64)> { rep.front_pct.map(|p| { let f = p / 100.0 * rep.stance.mass; (f, rep.stance.mass - f) }) }
 
 /// The heaviest of the item's own bodies: its index in `[[body]]`, name and mass.
-fn main_body(item: &Value, rig: &Rig) -> Option<(usize, String, f64, V3)> {
+pub(crate) fn main_body(item: &Value, rig: &Rig) -> Option<(usize, String, f64, V3)> {
     let names: Vec<String> = item.get("body").and_then(Value::as_array).map_or(vec![], |a| a.iter().map(|b| b.get("name").and_then(Value::as_str).unwrap_or("").to_string()).collect());
     rig.bodies.iter().filter_map(|b| names.iter().position(|n| n == &b.name).map(|i| (i, b.name.clone(), b.mass, b.com))).fold(None, |a, b| match a { Some(x) if x.2 >= b.2 => Some(x), _ => Some(b) })
 }

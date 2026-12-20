@@ -1,5 +1,6 @@
-//! The Physics tab's setup panel: the maker's ratings, a payload, the pose, tuned keys and what changes are judged against. None of it touches
-//! the item except Tune's Apply, which writes the changed keys in as one undo step; the ratings are kept in the project, not the item.
+//! The Physics tab's setup panel: a maker's spec sheet, the maker's ratings, a payload, the pose, tuned keys and what changes are judged
+//! against. None of it touches the item except Tune's Apply, which writes the changed keys in as one undo step; the ratings (and the sheet
+//! they came from) are kept in the project, not the item.
 use super::*;
 
 fn head(ui: &mut egui::Ui, id: &str, title: String, open: bool, add: impl FnOnce(&mut egui::Ui)) {
@@ -10,13 +11,16 @@ fn note(ui: &mut egui::Ui, s: impl Into<String>) {
     ui.add(egui::Label::new(RichText::new(s.into()).size(10.5).color(DIM)).wrap_mode(egui::TextWrapMode::Wrap));
 }
 
-/// What the panel asks of the app: write Tune's keys into the item, or keep changed ratings in the project.
-pub(super) struct Out { pub apply: bool, pub save_ratings: Option<Ratings> }
+/// What the panel asks of the app: write Tune's keys into the item, keep changed ratings in the project, or keep a sheet's ratings and where
+/// they came from.
+pub(super) struct Out { pub apply: bool, pub save_ratings: Option<Ratings>, pub save_sheet: Option<(Ratings, Value)> }
 
 /// The panel.
 pub(super) fn panel(ui: &mut egui::Ui, p: &mut Phys, rep: &Report, pose: &mut HashMap<String, f64>, axes: &[pose::PoseAxis]) -> Out {
     ui.spacing_mut().slider_width = 118.0;
     ui.spacing_mut().indent = 10.0;
+    let save_sheet = sheet(ui, p);
+    ui.add_space(2.0);
     let save_ratings = ratings(ui, p, rep);
     ui.add_space(2.0);
     load(ui, p, rep);
@@ -27,7 +31,143 @@ pub(super) fn panel(ui: &mut egui::Ui, p: &mut Phys, rep: &Report, pose: &mut Ha
     ui.add_space(2.0);
     compare(ui, p, rep);
     ui.add_space(8.0);
-    Out { apply, save_ratings }
+    Out { apply, save_ratings, save_sheet }
+}
+
+/// A label in a fixed, truncated column, its full text on hover.
+fn cell(ui: &mut egui::Ui, w: f32, text: &str, col: Color32, tip: &str) {
+    ui.allocate_ui_with_layout(vec2(w, 16.0), Layout::left_to_right(Align::Center), |ui| { ui.set_min_width(w); ui.add(egui::Label::new(small(text).color(col)).truncate()) }).inner.on_hover_text(tip);
+}
+
+/// A maker's spec sheet: read from a link or a file (or a PDF dropped on the window), what to take from it, and "Use these": its ratings go to
+/// the project with the sheet they came from, its keys into Tune.
+fn sheet(ui: &mut egui::Ui, p: &mut Phys) -> Option<(Ratings, Value)> {
+    let mut out = None;
+    let title = if p.sheet_job.is_some() { "Spec sheet  (reading...)".to_string() } else if let Some(s) = &p.sheet { format!("Spec sheet  ({})", s.title.split_whitespace().take(3).collect::<Vec<_>>().join(" ")) } else { "Spec sheet".to_string() };
+    head(ui, "ph-s-sheet", title, p.sheet.is_some() || p.sheet_job.is_some(), |ui| {
+        note(ui, "The maker's spec sheet (PDF), from a link or a file, or dropped on the window. A Volvo model-range sheet is read by its tables; any other by the labels it knows, to check.");
+        ui.horizontal(|ui| {
+            let r = ui.add_sized(vec2(212.0, 20.0), egui::TextEdit::singleline(&mut p.sheet_src).hint_text("https://...pdf, or a file"));
+            let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let can = p.sheet_job.is_none() && !p.sheet_src.trim().is_empty();
+            if (ui.add_enabled(can, egui::Button::new(small("Read")).small()).on_hover_text("Fetch the link (or open the file) and read the sheet").clicked() || enter) && can { p.start_sheet(ui.ctx()); }
+        });
+        if p.sheet_job.is_some() { ui.horizontal(|ui| { ui.spinner(); ui.label(small("Reading the sheet...").color(DIM)); }); }
+        if let Some(e) = &p.sheet_err { ui.add(egui::Label::new(small(e.clone()).color(ERR)).wrap_mode(egui::TextWrapMode::Wrap)); }
+        let Some(s) = p.sheet.clone() else { return };
+        ui.add_space(2.0);
+        ui.add(egui::Label::new(small(&s.title).strong()).wrap_mode(egui::TextWrapMode::Wrap));
+        if !s.reference.is_empty() { note(ui, s.reference.clone()); }
+        if s.layout.is_empty() { note(ui, "Not a layout it knows: these figures were found by their labels. Tick the ones that are right."); }
+        let has_road = p.item.pointer("/road_drive/0").is_some();
+        egui::Grid::new("ph-sheet-pick").num_columns(2).spacing([8.0, 3.0]).show(ui, |ui| {
+            if !s.columns.is_empty() {
+                ui.label(small("Wheelbase").color(DIM));
+                let c = p.pick.column.min(s.columns.len() - 1);
+                egui::ComboBox::from_id_salt("ph-sheet-wb").width(150.0).selected_text(small(format!("{:.0} mm", s.columns[c]))).show_ui(ui, |ui| {
+                    for (i, w) in s.columns.iter().enumerate() { ui.selectable_value(&mut p.pick.column, i, small(format!("{:.0} mm", w))); }
+                }).response.on_hover_text("The sheet's column: its weights, turning circle and wheelbase");
+                ui.end_row();
+            }
+            if !s.plated.is_empty() {
+                ui.label(small("Ratings").color(DIM));
+                ui.horizontal(|ui| {
+                    ui.radio_value(&mut p.pick.design, true, small("design")).on_hover_text("The maker's technical ratings: what the truck is built to carry");
+                    ui.radio_value(&mut p.pick.design, false, small("plated")).on_hover_text("What it is plated for on the road where the sheet is from");
+                });
+                ui.end_row();
+            }
+            if !s.engines.is_empty() && has_road {
+                ui.label(small("Engine").color(DIM));
+                let sel = p.pick.engine.and_then(|i| s.engines.get(i)).map_or("none".to_string(), |e| format!("{} {:.0} Nm", e.code, e.nm));
+                egui::ComboBox::from_id_salt("ph-sheet-eng").width(150.0).selected_text(small(sel)).show_ui(ui, |ui| {
+                    if ui.selectable_label(p.pick.engine.is_none(), small("none")).clicked() { p.pick.engine = None; p.pick.torque = false; }
+                    for (i, e) in s.engines.iter().enumerate() {
+                        if ui.selectable_label(p.pick.engine == Some(i), small(format!("{} {} {:.0} Nm", if e.standard { "■" } else { "□" }, e.code, e.nm))).on_hover_text(&e.text).clicked() { p.pick.engine = Some(i); p.pick.torque = true; }
+                    }
+                }).response.on_hover_text("■ standard, □ optional on the sheet: its peak torque is the road drive's engine_torque");
+                ui.end_row();
+            }
+        });
+        // the item's bodies the sheet's bare chassis weight leaves out
+        if p.pick.ratings && s.rows.iter().any(|r| r.label.to_lowercase().contains("kerb")) {
+            if let Some(base) = p.base.clone() {
+                let main = physics::ratings::main_body(&p.item, &base.rig).map(|b| b.1);
+                let others: Vec<(String, f64)> = base.rig.bodies.iter().filter(|b| Some(&b.name) != main.as_ref()).map(|b| (b.name.clone(), b.mass)).collect();
+                if !others.is_empty() {
+                    ui.label(small("Add to its chassis weight:").color(DIM)).on_hover_text("The sheet weighs the bare cab and chassis: tick the item's bodies it leaves out (a bed, a crane), not the cab or chassis");
+                    ui.horizontal_wrapped(|ui| {
+                        for (name, m) in others {
+                            let mut on = p.pick.add.contains(&name);
+                            if ui.checkbox(&mut on, small(format!("{} {:.2} t", name, m / 1000.0))).changed() { if on { p.pick.add.push(name.clone()); } else { p.pick.add.retain(|x| x != &name); } }
+                        }
+                    });
+                }
+            }
+        }
+        // figures found by their labels
+        if !s.found.is_empty() {
+            if p.pick.found.len() != s.found.len() { p.pick.found.resize(s.found.len(), false); }
+            for (i, f) in s.found.iter().enumerate() {
+                ui.checkbox(&mut p.pick.found[i], small(format!("{} {:.2} t", Ratings::label(f.key, false), f.kg / 1000.0))).on_hover_text(format!("\"{}\"", f.line));
+            }
+        }
+        ui.label(small("Use:").color(DIM));
+        ui.horizontal_wrapped(|ui| {
+            ui.checkbox(&mut p.pick.ratings, small("ratings"));
+            if s.tyre().is_some() {
+                ui.checkbox(&mut p.pick.rim, small("rim")).on_hover_text("The rim radius, where the tyre's give stops: physics only");
+                ui.checkbox(&mut p.pick.tyre_radius, small("tyre radius")).on_hover_text("Only if the model's tyres are drawn that size: the model draws them");
+                ui.checkbox(&mut p.pick.tyre_width, small("tyre width")).on_hover_text("One tyre's width: the game has one width for every wheel, so on duals it stands for the pair");
+            }
+            if has_road && s.rows.iter().any(|r| r.label.to_lowercase().contains("kerb to kerb")) { ui.checkbox(&mut p.pick.steer, small("steer lock")).on_hover_text("The lock that gives the sheet's turning circle on the item's own axles"); }
+            if p.pick.engine.is_some() { ui.checkbox(&mut p.pick.torque, small("engine torque")); }
+        });
+        let Some(pl) = p.plan.clone() else { return };
+        if !pl.rows.is_empty() {
+            egui::Grid::new("ph-sheet-plan").num_columns(2).spacing([8.0, 2.0]).striped(true).show(ui, |ui| {
+                for r in &pl.rows {
+                    let tip = format!("{}: {}\nnow {}, from the sheet {}", r.what, r.sheet, r.now, r.new);
+                    cell(ui, 104.0, &r.what, DIM, &tip);
+                    let same = r.now == r.new;
+                    ui.label(small(if same { r.new.clone() } else { format!("{}  ->  {}", r.now, r.new) }).color(if same { DIM } else { FG })).on_hover_text(&tip);
+                    ui.end_row();
+                }
+            });
+        }
+        if !pl.checks.is_empty() {
+            ui.label(small("Against the item:").color(DIM));
+            egui::Grid::new("ph-sheet-checks").num_columns(3).spacing([8.0, 2.0]).striped(true).show(ui, |ui| {
+                for c in &pl.checks {
+                    let tip = format!("{}: the item {}, the sheet {}{}{}", c.label, c.now, c.rating, if c.note.is_empty() { "" } else { "\n" }, c.note);
+                    cell(ui, 86.0, &c.label, DIM, &tip);
+                    ui.label(small(format!("{} / {}", c.now, c.rating))).on_hover_text(&tip);
+                    ui.label(small(if c.ok == 1 { "ok" } else { "differs" }).color(if c.ok == 1 { ACC } else { WARN })).on_hover_text(&tip);
+                    ui.end_row();
+                }
+            });
+        }
+        for n in &pl.notes { note(ui, n.clone()); }
+        ui.horizontal(|ui| {
+            let has = (p.pick.ratings && !pl.ratings.is_empty()) || !pl.set.is_empty();
+            if ui.add_enabled(has, egui::Button::new(small("Use these"))).on_hover_text("The ratings go to the project (Undo takes them back); the keys go into Tune, to look at and Apply").clicked() {
+                let mut r = p.ratings.clone();
+                for k in physics::ratings::KEYS { if let Some(v) = pl.ratings.get(k) { r.set(k, Some(v)); } }
+                p.tune.extend(pl.set.clone());
+                p.fit_notes = vec!["From the sheet. Next: Fit the masses, then Load to GVM and Fit springs for GVM.".into()];
+                p.fit_lines.clear();
+                let mut picked = vec![];
+                if let Some(c) = s.columns.get(p.pick.column) { picked.push(format!("{:.0} mm wheelbase", c)); }
+                if !s.plated.is_empty() { picked.push(if p.pick.design { "design ratings".into() } else { "plated ratings".into() }); }
+                if let Some(e) = p.pick.engine.and_then(|i| s.engines.get(i)) { picked.push(e.code.clone()); }
+                // a link is kept; a file only by its name (a project travels, and a path says whose machine it was)
+                let src = if s.source.starts_with("http") { s.source.clone() } else { std::path::Path::new(&s.source).file_name().map_or(String::new(), |f| f.to_string_lossy().into_owned()) };
+                out = Some((r, serde_json::json!({"title": s.title, "ref": s.reference, "source": src, "picked": picked.join(", ")})));
+            }
+            if ui.small_button("Forget the sheet").clicked() { p.sheet = None; p.plan = None; p.sheet_err = None; }
+        });
+    });
+    out
 }
 
 /// The maker's figures: typed in tonnes, kept in the project. Fits from them go into Tune (seen at once, written by Apply); the checks show how
@@ -40,6 +180,7 @@ fn ratings(ui: &mut egui::Ui, p: &mut Phys, rep: &Report) -> Option<Ratings> {
     let title = if p.ratings.is_empty() { "Ratings".to_string() } else if over > 0 { format!("Ratings  ({} over)", over) } else if unfitted { "Ratings  (masses to fit)".to_string() } else { "Ratings  (ok)".to_string() };
     head(ui, "ph-s-rate", title, !p.ratings.is_empty(), |ui| {
         note(ui, "The real machine's figures from its maker's sheet, in tonnes. Kept in the project (.dtproj), not the mod: the game has no such keys.");
+        if !p.sheet_from.is_empty() { note(ui, format!("From the sheet: {}", p.sheet_from)); }
         egui::Grid::new("ph-rate").num_columns(3).spacing([8.0, 3.0]).show(ui, |ui| {
             for (i, k) in physics::ratings::KEYS.iter().enumerate() {
                 if towed && *k == "gcm" { continue; }

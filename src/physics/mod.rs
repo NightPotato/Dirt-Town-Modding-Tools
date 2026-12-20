@@ -10,6 +10,8 @@
 pub mod math;
 pub mod report;
 pub mod ratings;
+pub mod pdf;
+pub mod sheet;
 pub mod rig;
 pub mod road;
 pub mod sim;

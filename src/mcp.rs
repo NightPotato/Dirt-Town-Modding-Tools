@@ -23,7 +23,9 @@ fn tools() -> Value {
              "set": {"type": "object", "additionalProperties": {"type": "number"}, "description": "keys to try changed, JSON pointer into the item to number, e.g. {\"/wheels/suspension_freq\": 2.2, \"/body/0/center_of_mass/1\": 0.9}; the report then lists the figures that move"},
              "limits": {"type": "string", "enum": ["general", "before2026", "higher"], "description": "the NHVR mass limits to check the axle groups against (default general, from August 2026)"}, "tyres": {"type": "string", "enum": ["duals", "singles", "wide"], "description": "what the drive axles run for the road limits (default duals)"},
              "ratings": {"type": "object", "description": "the maker's figures, kg: tare, tare_front (the tare's load on the front axle group), gvm (atm for a towed item), gcm, front_axle and rear_axle (axle group ratings); the report checks the item against them", "properties": {"tare": {"type": "number"}, "tare_front": {"type": "number"}, "gvm": {"type": "number"}, "gcm": {"type": "number"}, "front_axle": {"type": "number"}, "rear_axle": {"type": "number"}}},
-             "fit": {"type": "array", "items": {"type": "string", "enum": ["mass", "springs", "all"]}, "description": "fits from the ratings, tried without writing them: mass (the heaviest body's mass and centre of mass for the tare and its front share), springs (one spring set for the machine loaded to GVM)"}}, "required": ["path"]}}
+             "fit": {"type": "array", "items": {"type": "string", "enum": ["mass", "springs", "all"]}, "description": "fits from the ratings, tried without writing them: mass (the heaviest body's mass and centre of mass for the tare and its front share), springs (one spring set for the machine loaded to GVM)"},
+             "sheet": {"type": "string", "description": "the maker's spec sheet, a PDF file path or an http(s) link: a Volvo model-range sheet is read by its tables (weights per wheelbase, plated and design ratings, turning circle, tyres, engines), another by the labels it knows (GVM, GCM, tare, axle ratings). Its ratings fill in those not given above, and its keys (rim radius, steer lock, engine torque) go in under set; the report lists what it used and checks the item's axles against it"},
+             "sheet_pick": {"type": "object", "description": "what to take from the sheet in place of its defaults", "properties": {"wheelbase": {"type": "number", "description": "the column, mm (default: nearest the item's)"}, "plated": {"type": "boolean", "description": "plated ratings, not the maker's design ratings"}, "engine": {"type": "string", "description": "an engine by its code on the sheet (default: nearest the item's torque)"}, "add_bodies": {"type": "array", "items": {"type": "string"}, "description": "the item's bodies the sheet's bare chassis weight leaves out (default: its beds)"}}}}, "required": ["path"]}}
     ])
 }
 
@@ -64,6 +66,10 @@ fn physics_report(a: &Value) -> Result<String, String> {
     opts.limits = match a["limits"].as_str() { Some("before2026") => crate::physics::road::Limits::GeneralBefore2026, Some("higher") => crate::physics::road::Limits::Higher, _ => crate::physics::road::Limits::General };
     if let Some(o) = a["ratings"].as_object() { for k in crate::physics::ratings::KEYS { if let Some(x) = o.get(k).and_then(Value::as_f64) { opts.ratings.set(k, Some(x)); } } }
     if let Some(f) = a["fit"].as_array() { opts.fit = f.iter().filter_map(|x| x.as_str().map(String::from)).collect(); }
+    opts.sheet = a["sheet"].as_str().map(String::from);
+    let sp = &a["sheet_pick"];
+    opts.sheet_pick = crate::SheetPick { wheelbase: sp["wheelbase"].as_f64(), plated: sp["plated"].as_bool().unwrap_or(false), engine: sp["engine"].as_str().map(String::from),
+        add: sp["add_bodies"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()) };
     opts.tyres = match a["tyres"].as_str() { Some("singles") => crate::physics::road::Tyres::Single, Some("wide") => crate::physics::road::Tyres::WideSingle, _ => crate::physics::road::Tyres::Dual };
     crate::physics_text(path, a["item"].as_str(), a["test"].as_str(), &setup, &opts)
 }

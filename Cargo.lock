@@ -432,6 +432,7 @@ name = "dt-studio"
 version = "0.3.1"
 dependencies = [
  "eframe",
+ "flate2",
  "gilrs",
  "meshopt",
  "serde",
