@@ -61,7 +61,7 @@ pub fn problems(rig: &Value, name: &str, known_part: &dyn Fn(&str) -> bool) -> V
 pub fn too_many_loops(rig: &Value) -> bool { rig["loop"].as_object().map_or(false, |l| l.len() > MAX_LOOPS) }
 
 /// A loop as it is drawn: the mid-line closed, the rollers (kind, centre, radius) and the pulleys' radii, all in the model's frame.
-pub struct Shape { pub line: Vec<V3>, pub supports: Vec<(String, V3, f32)>, pub pulleys: Vec<(String, f32)>, pub width: f32 }
+pub struct Shape { pub ay: V3, pub az: V3, pub line: Vec<V3>, pub supports: Vec<(String, V3, f32)>, pub pulleys: Vec<(String, f32)>, pub width: f32 }
 
 /// The loop `name` in the model's frame: a point `[z, y, 0]` stands at `z * axis_z + y * axis_y` (the table's axes default to the model's own).
 pub fn shape(rig: &Value, name: &str) -> Option<Shape> {
@@ -75,7 +75,7 @@ pub fn shape(rig: &Value, name: &str) -> Option<Shape> {
     line.push(line[0]);
     let supports = rows(rig, name, "support").iter().filter_map(|s| Some((s["kind"].as_str()?.to_string(), at(s["z"].as_f64()? as f32, s["y"].as_f64()? as f32), s["r"].as_f64()? as f32))).collect();
     let pulleys = rows(rig, name, "pulley").iter().filter_map(|p| Some((p["node"].as_str()?.to_string(), p["radius_m"].as_f64()? as f32))).collect();
-    Some(Shape { line, supports, pulleys, width: lp["width"].as_f64().unwrap_or(0.5) as f32 })
+    Some(Shape { ay, az, line, supports, pulleys, width: lp["width"].as_f64().unwrap_or(0.5) as f32 })
 }
 
 #[cfg(test)]

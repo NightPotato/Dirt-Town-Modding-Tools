@@ -448,6 +448,20 @@ fn draw_rows(pen: &Pen, item: &Value, cx: &Cx) {
         pen.poly(&[[at[0] - h.0, at[1], at[2] - h.1], [at[0] + h.0, at[1], at[2] - h.1], [at[0] + h.0, at[1], at[2] + h.1], [at[0] - h.0, at[1], at[2] + h.1], [at[0] - h.0, at[1], at[2] - h.1]], alpha(col, 230), 1.4);
         pen.label(at, "mouth", alpha(col, 230), egui::vec2(6.0, -4.0));
     }
+    // a belt: its loop's mid-line as the rig file gives it, its rollers (the drive support, the head pulley, marked) and the head pour direction
+    for (i, b) in item["belt"].as_array().into_iter().flatten().enumerate() {
+        let Some(sh) = b["loop"].as_str().and_then(|l| crate::beltloop::shape(cx.rig, l)) else { continue };
+        pen.xf.set(bm(b["body"].as_str().unwrap_or(first)));
+        let c = if cx.is("belt", i) { Color32::WHITE } else { hex(0x7bd88f) };
+        pen.poly(&sh.line, alpha(c, 230), 1.6);
+        for (kind, at, r) in &sh.supports {
+            let col = if kind == "drive" { hex(0xffd23f) } else if kind == "plain" { hex(0xff8f5a) } else { alpha(c, 130) };
+            let ring: Vec<V3> = (0..=16).map(|k| { let a = k as f32 / 16.0 * std::f32::consts::TAU; let (s, co) = (a.sin() * r, a.cos() * r); [at[0] + co * sh.az[0] + s * sh.ay[0], at[1] + co * sh.az[1] + s * sh.ay[1], at[2] + co * sh.az[2] + s * sh.ay[2]] }).collect();
+            pen.poly(&ring, col, if kind == "drive" || kind == "plain" { 1.6 } else { 1.0 });
+            if kind == "drive" { pen.label(*at, "head (drive)", col, egui::vec2(6.0, -4.0)); } else if kind == "plain" { pen.label(*at, "tail", col, egui::vec2(6.0, -4.0)); }
+        }
+        if let Some(p) = sh.line.first() { pen.label(*p, &format!("belt {}", b["name"].as_str().unwrap_or("")), alpha(c, 230), egui::vec2(6.0, -4.0)); }
+    }
     pen.xf.set(IDENT);
 }
 fn yz(v: &Value) -> Option<(f32, f32)> { let a = v.as_array()?; if a.len() != 2 { return None; } Some((a[0].as_f64()? as f32, a[1].as_f64()? as f32)) }
