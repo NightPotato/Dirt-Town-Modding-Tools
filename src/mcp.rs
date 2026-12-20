@@ -18,7 +18,10 @@ fn tools() -> Value {
         {"name": "physics_report", "description": "Work out a mod's vehicle physics with no game, as the Physics tab does: mass, centre of mass, each wheel's load, sag and spring travel, axle and track loads, tip and slide angles, drive pull per gear, brakes, top speed and flags; optionally test-drive it on flat test ground (settle, launch, brake, turn, climb, tilt, or all). Returns Markdown.",
          "inputSchema": {"type": "object", "properties": {"path": {"type": "string", "description": "the mod folder (the one with mod.toml)"}, "item": {"type": "string", "description": "one item id (default: every item)"},
              "test": {"type": "string", "enum": ["settle", "launch", "brake", "turn", "climb", "tilt", "all"], "description": "a test drive to run as well"}, "speed_kmh": {"type": "number", "description": "brake and turn tests start at this speed (default 30)"},
-             "steer": {"type": "number", "description": "turn test: share of full lock, -1..1, left positive (default 0.5)"}, "grade_pct": {"type": "number", "description": "climb test grade, percent (default 20)"}, "grip": {"type": "number", "description": "ground grip as a multiple of the tyres' own (default 1)"}}, "required": ["path"]}}
+             "steer": {"type": "number", "description": "turn test: share of full lock, -1..1, left positive (default 0.5)"}, "grade_pct": {"type": "number", "description": "climb test grade, percent (default 20)"}, "grip": {"type": "number", "description": "ground grip as a multiple of the tyres' own (default 1)"},
+             "payload": {"type": "string", "description": "a load in the first bed: tonnes (\"18.5\"), or half, full (level with the rails) or heaped (to the crown)"}, "density": {"type": "number", "description": "t/m3 a half, full or heaped bed is filled at (default 1.6, loose dirt)"},
+             "set": {"type": "object", "additionalProperties": {"type": "number"}, "description": "keys to try changed, JSON pointer into the item to number, e.g. {\"/wheels/suspension_freq\": 2.2, \"/body/0/center_of_mass/1\": 0.9}; the report then lists the figures that move"},
+             "limits": {"type": "string", "enum": ["general", "before2026", "higher"], "description": "the NHVR mass limits to check the axle groups against (default general, from August 2026)"}, "tyres": {"type": "string", "enum": ["duals", "singles", "wide"], "description": "what the drive axles run for the road limits (default duals)"}}, "required": ["path"]}}
     ])
 }
 
@@ -54,7 +57,11 @@ fn physics_report(a: &Value) -> Result<String, String> {
     if let Some(v) = a["steer"].as_f64() { setup.steer = v.clamp(-1.0, 1.0); }
     if let Some(v) = a["grade_pct"].as_f64() { setup.grade_pct = v; }
     if let Some(v) = a["grip"].as_f64() { setup.ground_mu = v.max(0.05); }
-    crate::physics_text(path, a["item"].as_str(), a["test"].as_str(), &setup)
+    let mut opts = crate::PhysOpts { payload: a["payload"].as_str().map(String::from).or_else(|| a["payload"].as_f64().map(|t| t.to_string())), density: a["density"].as_f64().unwrap_or(1.6), ..Default::default() };
+    if let Some(o) = a["set"].as_object() { for (k, v) in o { if let Some(x) = v.as_f64() { opts.set.insert(k.clone(), x); } } }
+    opts.limits = match a["limits"].as_str() { Some("before2026") => crate::physics::road::Limits::GeneralBefore2026, Some("higher") => crate::physics::road::Limits::Higher, _ => crate::physics::road::Limits::General };
+    opts.tyres = match a["tyres"].as_str() { Some("singles") => crate::physics::road::Tyres::Single, Some("wide") => crate::physics::road::Tyres::WideSingle, _ => crate::physics::road::Tyres::Dual };
+    crate::physics_text(path, a["item"].as_str(), a["test"].as_str(), &setup, &opts)
 }
 
 fn inspect_mod(a: &Value) -> Result<String, String> {

@@ -1,28 +1,100 @@
 //! The Physics tab: the open item's physics worked out with no game (`crate::physics`). "Standing" draws the wheel loads, the centre of mass and
-//! the support polygon in plan and side views, with the balance, wheel, stability and drive figures beside them; "Test drive" runs the item on a
-//! flat test ground (settle, launch, brake, turn, climb, tilt) on its own thread and charts the run, with a cursor to scrub through it.
+//! the support polygon in plan and side views, with the balance, wheel, road-limit, stability and drive figures beside them; "Test drive" runs
+//! the item on a flat test ground (settle, launch, brake, turn, climb, tilt) on its own thread and charts the run, with a cursor to scrub through
+//! it and the run before it as a ghost.
+//!
+//! The setup panel beside them (`setup`) changes what is worked out without touching the item: a payload in the bed, the joints posed (the
+//! studio's own pose), keys tuned on sliders (Apply writes them into the item, one undo step); the figures they move are listed against the
+//! item as it is, or a pinned snapshot.
 use super::*;
-use crate::physics::{self, report::{Fact, Report}, rig::{Drive, Mount, Rig}, sim::{Run, Setup, Test}};
+use crate::physics::{self, report::{Change, Fact, Report}, rig::{Drive, Mount, Rig}, road::{Group, Limits, Tyres}, sim::{Run, Setup, Test}, variant::{Bed, Knob, Load, Variant}};
 use egui::{pos2, vec2, Painter, Pos2, Rect};
+use std::collections::BTreeMap;
+
+mod setup;
 
 /// The tab's own state, kept in egui's memory so the App struct stays as it is.
-#[derive(Default)]
 struct Phys {
-    /// the item the report was worked out from, and its id
+    /// the item the reports were worked out from, and its id
     item: Value,
     id: String,
+    /// the report for the item as changed here, and for the item as it is
     rep: Option<Arc<Report>>,
+    base: Option<Arc<Report>>,
+    /// what the report was made with, and a count that goes up with each new report (a run remembers the count it was made at)
+    var: Variant,
+    gen: u64,
+    changed_at: Option<Instant>,
+    knobs: Vec<Knob>,
+    beds: Vec<Bed>,
     /// 0 standing, 1 test drive
     sub: usize,
     setup: Setup,
     run: Option<Arc<Run>>,
-    /// the item changed since the run shown
-    stale: bool,
-    /// a run on its own thread: it fills the slot when done
-    pending: Option<Arc<Mutex<Option<Run>>>>,
+    run_gen: u64,
+    /// the run before, drawn faintly behind the charts; held, a new run does not replace it
+    ghost: Option<Arc<Run>>,
+    show_ghost: bool,
+    hold_ghost: bool,
+    /// a run on its own thread: it fills the slot when done, made at a count
+    pending: Option<(Arc<Mutex<Option<Run>>>, u64)>,
     started: Option<Instant>,
     /// the charts' cursor, seconds into the run
     scrub: f64,
+    /// rerun the shown test after a change settles
+    auto: bool,
+    // the setup panel
+    panel: bool,
+    tune: BTreeMap<String, f64>,
+    /// the body or axle picked in a tune group
+    rows: HashMap<&'static str, String>,
+    load_on: bool,
+    load_body: String,
+    load_t: f64,
+    density: f64,
+    nudge: [f64; 3],
+    use_pose: bool,
+    limits: Limits,
+    tyres: Tyres,
+    /// a snapshot to judge changes against, and what it was
+    pin: Option<(Arc<Report>, String)>,
+    vs_pin: bool,
+}
+
+impl Default for Phys {
+    fn default() -> Self {
+        Phys { item: Value::Null, id: String::new(), rep: None, base: None, var: Variant::default(), gen: 0, changed_at: None, knobs: vec![], beds: vec![], sub: 0,
+            setup: Setup::default(), run: None, run_gen: 0, ghost: None, show_ghost: true, hold_ghost: false, pending: None, started: None, scrub: 0.0, auto: true,
+            panel: true, tune: BTreeMap::new(), rows: HashMap::new(), load_on: false, load_body: String::new(), load_t: 0.0, density: 1.6, nudge: [0.0; 3], use_pose: true,
+            limits: Limits::General, tyres: Tyres::Dual, pin: None, vs_pin: false }
+    }
+}
+
+impl Phys {
+    fn load(&self) -> Option<Load> {
+        (self.load_on && self.load_t > 0.0 && !self.load_body.is_empty()).then(|| Load { body: self.load_body.clone(), mass: self.load_t * 1000.0, density: self.density.max(0.1), nudge: physics::math::v3(self.nudge[0], self.nudge[1], self.nudge[2]) })
+    }
+    /// What the report is judged against, and its name.
+    fn reference(&self) -> Option<(Arc<Report>, &'static str)> {
+        if self.vs_pin { if let Some((r, _)) = &self.pin { return Some((r.clone(), "the pinned snapshot")); } }
+        self.base.clone().map(|b| (b, "the item as it is"))
+    }
+    /// A few words for what is changed here ("load 19.1 t, posed, 2 keys").
+    fn describe(&self) -> String {
+        let mut v = vec![];
+        if let Some(l) = self.var.load.as_ref() { v.push(format!("load {:.1} t", l.mass / 1000.0)); }
+        if !self.var.pose.is_empty() { v.push("posed".into()); }
+        if !self.var.set.is_empty() { v.push(format!("{} key{} changed", self.var.set.len(), if self.var.set.len() == 1 { "" } else { "s" })); }
+        if v.is_empty() { "the item as it is".into() } else { v.join(", ") }
+    }
+    fn start_run(&mut self, ctx: &egui::Context) {
+        let Some(rep) = self.rep.clone() else { return };
+        let slot: Arc<Mutex<Option<Run>>> = Default::default();
+        let (rig, setup, out, ctx) = (rep.rig.clone(), self.setup.clone(), slot.clone(), ctx.clone());
+        std::thread::spawn(move || { let r = physics::sim::run(&rig, &setup); *out.lock().unwrap() = Some(r); ctx.request_repaint(); });
+        self.pending = Some((slot, self.gen));
+        self.started = Some(Instant::now());
+    }
 }
 
 type Shared = Arc<Mutex<Phys>>;
@@ -74,14 +146,24 @@ fn com_mark(p: &Painter, at: Pos2) {
     p.line_segment([at - vec2(0.0, 8.0), at + vec2(0.0, 8.0)], Stroke::new(1.0, FG));
 }
 
+/// Where the centre of mass was (the reference): a faint ring and a dashed line to where it is now.
+fn was_mark(p: &Painter, was: Pos2, now: Pos2) {
+    if (was - now).length() < 2.0 { return; }
+    p.extend(egui::Shape::dashed_line(&[was, now], Stroke::new(1.0, DIM), 3.0, 3.0));
+    p.circle_stroke(was, 5.0, Stroke::new(1.0, DIM));
+    p.text(was + vec2(7.0, 7.0), egui::Align2::LEFT_TOP, "was", egui::FontId::proportional(9.0), DIM);
+}
+
 /// Looking down, front up: the bodies' centres, the support polygon, each wheel labelled by `loads` and coloured against `refs` (an even share
-/// standing, its own standstill load in a run), the centre of mass, and (in a run) the acceleration as an arrow from it.
-fn plan(p: &Painter, r: Rect, rig: &Rig, loads: &[f64], refs: &[f64], poly: &[(f64, f64)], com: physics::math::V3, accel: Option<(f64, f64)>) {
+/// standing, its own standstill load in a run), the centre of mass (and where it was), and (in a run) the acceleration as an arrow from it.
+#[allow(clippy::too_many_arguments)]
+fn plan(p: &Painter, r: Rect, rig: &Rig, loads: &[f64], refs: &[f64], poly: &[(f64, f64)], com: physics::math::V3, was: Option<physics::math::V3>, accel: Option<(f64, f64)>) {
     panel(p, r, "PLAN  (front up)");
     let mut pts: Vec<(f64, f64)> = rig.wheels.iter().flat_map(|w| { let (hx, hz) = (w.tyre.width / 2.0, w.tyre.radius); [(w.hard.x - hx, w.hard.z - hz), (w.hard.x + hx, w.hard.z + hz)] }).collect();
     pts.extend(rig.bodies.iter().map(|b| (b.com.x, b.com.z)));
     pts.extend(poly.iter().copied());
     pts.push((com.x, com.z));
+    if let Some(w) = was { pts.push((w.x, w.z)); }
     let f = Fit::new(r.shrink2(vec2(0.0, 8.0)).translate(vec2(0.0, 6.0)), &pts, vec2(62.0, 22.0), true);
     if poly.len() >= 3 {
         let ring: Vec<Pos2> = poly.iter().map(|&(x, z)| f.p(x, z)).collect();
@@ -92,8 +174,9 @@ fn plan(p: &Painter, r: Rect, rig: &Rig, loads: &[f64], refs: &[f64], poly: &[(f
     let heavy = rig.bodies.iter().map(|b| b.mass).fold(1.0, f64::max);
     for b in &rig.bodies {
         let at = f.p(b.com.x, b.com.z);
-        p.circle_stroke(at, 2.5 + 5.0 * (b.mass / heavy).sqrt() as f32, Stroke::new(1.0, LINE2));
-        p.text(at + vec2(8.0, -2.0), egui::Align2::LEFT_BOTTOM, &b.name, egui::FontId::proportional(9.5), DIM);
+        let load = b.name == "load" && b.inertia_from == "the load's box";
+        p.circle_stroke(at, 2.5 + 5.0 * (b.mass / heavy).sqrt() as f32, Stroke::new(if load { 1.5 } else { 1.0 }, if load { WARN } else { LINE2 }));
+        p.text(at + vec2(8.0, -2.0), egui::Align2::LEFT_BOTTOM, if load { format!("load {:.1} t", b.mass / 1000.0) } else { b.name.clone() }, egui::FontId::proportional(9.5), if load { WARN } else { DIM });
     }
     if let Some(a) = &rig.artic { let c = f.p(a.at.x, a.at.z); p.add(egui::Shape::convex_polygon(vec![c + vec2(0.0, -5.0), c + vec2(5.0, 0.0), c + vec2(0.0, 5.0), c + vec2(-5.0, 0.0)], LINE2, Stroke::NONE)); }
     for (i, w) in rig.wheels.iter().enumerate() {
@@ -111,6 +194,7 @@ fn plan(p: &Painter, r: Rect, rig: &Rig, loads: &[f64], refs: &[f64], poly: &[(f
         }
     }
     let cm = f.p(com.x, com.z);
+    if let Some(w) = was { was_mark(p, f.p(w.x, w.z), cm); }
     if let Some((ax, ay)) = accel {
         let tip = cm + vec2(-ay as f32, -ax as f32) * 60.0;
         if (tip - cm).length() > 3.0 {
@@ -123,8 +207,8 @@ fn plan(p: &Painter, r: Rect, rig: &Rig, loads: &[f64], refs: &[f64], poly: &[(f
     p.text(r.right_bottom() - vec2(8.0, 6.0), egui::Align2::RIGHT_BOTTOM, if accel.is_some() { "kN; blue lighter, amber heavier than standing" } else { "kN; blue light, amber heavy; dashed: what it stands on" }, egui::FontId::proportional(9.5), DIM);
 }
 
-/// From the side, front right: the ground, the wheels at rest, the centre of mass and its height, and the slopes it pitches over on.
-fn side(p: &Painter, r: Rect, rep: &Report) {
+/// From the side, front right: the ground, the wheels at rest, the centre of mass and its height (and where it was), and the slopes it pitches over on.
+fn side(p: &Painter, r: Rect, rep: &Report, was: Option<physics::math::V3>) {
     panel(p, r, "SIDE  (front right)");
     let rig = &rep.rig;
     let g = rep.stance.ground_y;
@@ -132,6 +216,7 @@ fn side(p: &Painter, r: Rect, rep: &Report) {
     pts.extend(rig.bodies.iter().map(|b| (b.com.z, b.com.y)));
     pts.push((rep.stance.com.z, rep.stance.com.y));
     pts.push((rep.stance.com.z, g));
+    if let Some(w) = was { pts.push((w.z, w.y)); }
     let f = Fit::new(r.shrink2(vec2(0.0, 8.0)).translate(vec2(0.0, 6.0)), &pts, vec2(30.0, 20.0), false);
     let gy = f.p(0.0, g).y;
     p.line_segment([pos2(r.left() + 6.0, gy), pos2(r.right() - 6.0, gy)], Stroke::new(1.0, LINE2));
@@ -139,7 +224,10 @@ fn side(p: &Painter, r: Rect, rep: &Report) {
         let h = w.hub_rest();
         p.circle_stroke(f.p(h.z, h.y), (w.tyre.radius as f32 * f.s).max(3.0), Stroke::new(1.0, if w.steers { FG } else { DIM }));
     }
-    for b in &rig.bodies { p.circle_filled(f.p(b.com.z, b.com.y), 2.5, LINE2); }
+    for b in &rig.bodies {
+        let load = b.name == "load" && b.inertia_from == "the load's box";
+        p.circle_filled(f.p(b.com.z, b.com.y), if load { 3.5 } else { 2.5 }, if load { WARN } else { LINE2 });
+    }
     let c = rep.stance.com;
     let cm = f.p(c.z, c.y);
     p.extend(egui::Shape::dashed_line(&[cm, pos2(cm.x, gy)], Stroke::new(1.0, DIM), 3.0, 3.0));
@@ -154,6 +242,7 @@ fn side(p: &Painter, r: Rect, rep: &Report) {
             p.text(e + vec2(0.0, -4.0), if z > c.z { egui::Align2::LEFT_BOTTOM } else { egui::Align2::RIGHT_BOTTOM }, format!("{:.0}°", deg), egui::FontId::proportional(10.0), ACC);
         }
     }
+    if let Some(w) = was { was_mark(p, f.p(w.z, w.y), cm); }
     com_mark(p, cm);
 }
 
@@ -185,9 +274,28 @@ fn table(ui: &mut egui::Ui, id: &str, head: &[&str], rows: &[Vec<String>]) {
     });
 }
 
-fn figures(ui: &mut egui::Ui, rep: &Report) {
+/// What the figures are shown with besides the report: the changes against a reference, and the road-limit check.
+struct Extra { changes: Vec<Change>, against: &'static str, road: Option<(Vec<Group>, Limits, Tyres)> }
+
+fn figures(ui: &mut egui::Ui, rep: &Report, x: &Extra) {
     let r = &rep.rig;
-    ui.add(egui::Label::new(RichText::new("At a standstill on level ground, empty, worked out from the item alone. Wheel loads and tip angles are mechanics; how the game reads the drive keys is an assumption where it was not measured.").size(10.5).color(DIM)).wrap_mode(egui::TextWrapMode::Wrap));
+    ui.add(egui::Label::new(RichText::new("At a standstill on level ground, worked out from the item alone. Wheel loads and tip angles are mechanics; how the game reads the drive keys is an assumption where it was not measured.").size(10.5).color(DIM)).wrap_mode(egui::TextWrapMode::Wrap));
+    if !x.changes.is_empty() {
+        section_bar(ui, &format!("Changed from {}", x.against));
+        egui::Grid::new("ph-changes").num_columns(4).spacing([12.0, 3.0]).striped(true).show(ui, |ui| {
+            for h in ["figure", "before", "now", "change"] { ui.label(RichText::new(h).size(10.5).color(DIM)); }
+            ui.end_row();
+            for c in &x.changes {
+                let d = c.after - c.before;
+                let col = match c.verdict() { 1 => ACC, -1 => ERR, _ => FG };
+                ui.label(small(&c.label).color(DIM));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(small(format!("{:.*}{}", c.dec, c.before, c.unit)).color(DIM)));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(small(format!("{:.*}{}", c.dec, c.after, c.unit))));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(small(format!("{}{:.*}", if d > 0.0 { "+" } else { "" }, c.dec, d)).color(col)));
+                ui.end_row();
+            }
+        });
+    }
     facts(ui, "ph-bal", "Balance", &rep.balance);
     ui.add_space(4.0);
     let rows: Vec<Vec<String>> = r.bodies.iter().map(|b| vec![format!("{}{}", b.name, if b.com_from_shapes { " *" } else { "" }), format!("{:.0}", b.mass), format!("{:.2}", b.com.x), format!("{:.2}", b.com.y), format!("{:.2}", b.com.z), b.inertia_from.to_string()]).collect();
@@ -205,6 +313,23 @@ fn figures(ui: &mut egui::Ui, rep: &Report) {
         ui.add_space(4.0);
         let rows: Vec<Vec<String>> = rep.lines.iter().map(|(n, l)| vec![n.clone(), format!("{:.1}", l / 1000.0), format!("{:.1} t", l / physics::rig::G / 1000.0)]).collect();
         table(ui, "ph-lines", &["line", "load kN", "mass"], &rows);
+    }
+    if let Some((groups, lim, tyres)) = &x.road {
+        section_bar(ui, "Road limits (NHVR)");
+        egui::Grid::new("ph-road").num_columns(5).spacing([12.0, 3.0]).striped(true).show(ui, |ui| {
+            for h in ["group", "axles", "load t", "limit t", ""] { ui.label(RichText::new(h).size(10.5).color(DIM)); }
+            ui.end_row();
+            for g in groups {
+                ui.label(small(&g.kind));
+                ui.label(small(g.axles.join(", ")).color(DIM));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(small(format!("{:.2}", g.load_t))));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(small(g.limit_t.map_or("-".into(), |l| format!("{:.1}", l))).color(DIM)));
+                let (txt, col) = match g.over_t() { Some(o) if o > 0.005 => (format!("over by {:.2} t", o), ERR), Some(o) => (format!("ok, {:.2} t spare", -o), ACC), None => (g.note.clone(), DIM) };
+                ui.label(small(txt).color(col)).on_hover_text(&g.note);
+                ui.end_row();
+            }
+        });
+        ui.add(egui::Label::new(RichText::new(format!("{}; drive axles on {}. The general figures as this tool knows them (the August 2026 rise taken from the NHVR's notices): confirm with the NHVR before relying on one.", lim.name(), tyres.name())).size(10.0).color(DIM)).wrap_mode(egui::TextWrapMode::Wrap));
     }
     facts(ui, "ph-stab", "Stability and springs", &rep.stability);
     facts(ui, "ph-drive", "Drive", &rep.drive);
@@ -225,15 +350,21 @@ fn figures(ui: &mut egui::Ui, rep: &Report) {
     ui.add_space(10.0);
 }
 
-/// One chart: the series against time, the cursor as a line. Returns the time under the pointer while it is pressed on the chart.
-fn chart(ui: &mut egui::Ui, size: egui::Vec2, title: &str, ts: &[f64], series: &[(String, Color32, Vec<f64>)], cursor: f64) -> Option<f64> {
+type Series = Vec<(String, Color32, Vec<f64>)>;
+
+/// One chart: the series against time, the run before faintly behind them, the cursor as a line. Returns the time under the pointer while it is
+/// pressed on the chart.
+fn chart(ui: &mut egui::Ui, size: egui::Vec2, title: &str, ts: &[f64], series: &Series, ghost: Option<(&[f64], Series)>, cursor: f64) -> Option<f64> {
     let (r, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
     let p = ui.painter_at(r);
     p.rect_filled(r, 4.0, BG0);
     let plot = Rect::from_min_max(r.min + vec2(40.0, 16.0), r.max - vec2(8.0, 4.0));
-    let (t0, t1) = (ts.first().copied().unwrap_or(0.0), ts.last().copied().unwrap_or(1.0).max(ts.first().copied().unwrap_or(0.0) + 1e-3));
+    let first = ts.first().copied().unwrap_or(0.0);
+    let mut last = ts.last().copied().unwrap_or(1.0);
+    if let Some((gt, _)) = &ghost { last = last.max(gt.last().copied().unwrap_or(last)); }
+    let (t0, t1) = (first, last.max(first + 1e-3));
     let (mut lo, mut hi) = (0.0f64, f64::MIN);
-    for (_, _, v) in series { for &x in v.iter().filter(|x| x.is_finite()) { lo = lo.min(x); hi = hi.max(x); } }
+    for (_, _, v) in series.iter().chain(ghost.iter().flat_map(|g| g.1.iter())) { for &x in v.iter().filter(|x| x.is_finite()) { lo = lo.min(x); hi = hi.max(x); } }
     if hi <= lo { hi = lo + 1.0; }
     if lo < 0.0 && -lo < 0.03 * hi { lo = 0.0; } // a settling wobble below zero is not worth an axis
     let pad = (hi - lo) * 0.06;
@@ -260,11 +391,14 @@ fn chart(ui: &mut egui::Ui, size: egui::Vec2, title: &str, ts: &[f64], series: &
         p.galley(pos2(x, r.top() + 3.5), g, *col);
         x += w + 8.0;
     }
-    let step = (ts.len() / (plot.width() as usize * 2).max(1)).max(1);
-    for (_, col, v) in series {
+    if ghost.is_some() && x < r.right() - 60.0 { p.text(pos2(r.right() - 8.0, r.top() + 3.0), egui::Align2::RIGHT_TOP, "faint: run before", egui::FontId::proportional(9.0), DIM); }
+    let line = |ts: &[f64], v: &[f64], stroke: Stroke| {
+        let step = (ts.len() / (plot.width() as usize * 2).max(1)).max(1);
         let pts: Vec<Pos2> = ts.iter().zip(v).step_by(step).filter(|(_, y)| y.is_finite()).map(|(&t, &y)| pos2(tx(t), vy(y))).collect();
-        if pts.len() >= 2 { p.add(egui::Shape::line(pts, Stroke::new(1.3, *col))); }
-    }
+        if pts.len() >= 2 { p.add(egui::Shape::line(pts, stroke)); }
+    };
+    if let Some((gt, gs)) = &ghost { for (_, col, v) in gs { line(gt, v, Stroke::new(1.0, col.gamma_multiply(0.28))); } }
+    for (_, col, v) in series { line(ts, v, Stroke::new(1.3, *col)); }
     let cx = tx(cursor.clamp(t0, t1));
     p.line_segment([pos2(cx, plot.top()), pos2(cx, plot.bottom())], Stroke::new(1.0, FG.gamma_multiply(0.6)));
     if resp.is_pointer_button_down_on() || resp.clicked() {
@@ -273,40 +407,63 @@ fn chart(ui: &mut egui::Ui, size: egui::Vec2, title: &str, ts: &[f64], series: &
     None
 }
 
-fn per_wheel(run: &Run, f: impl Fn(&physics::sim::Sample, usize) -> f64) -> Vec<(String, Color32, Vec<f64>)> {
+fn per_wheel(run: &Run, f: impl Fn(&physics::sim::Sample, usize) -> f64) -> Series {
     run.labels.iter().enumerate().map(|(i, l)| (l.clone(), PAL[i % PAL.len()].gamma_multiply(if i >= PAL.len() { 0.6 } else { 1.0 }), run.samples.iter().map(|s| f(s, i)).collect())).collect()
+}
+
+/// A body's pose matrix (column-major 4x4) as a turn and a move.
+fn rigid(m: &pose::Mat) -> (physics::math::M3, physics::math::V3) {
+    let r = physics::math::M3(std::array::from_fn(|i| std::array::from_fn(|j| m[j * 4 + i] as f64)));
+    (r, physics::math::v3(m[12] as f64, m[13] as f64, m[14] as f64))
 }
 
 impl App {
     pub(super) fn physics_tab(&mut self, ui: &mut egui::Ui) {
-        let item = &self.project()["item"];
-        if item.is_null() { ui.label(RichText::new("   Open or start a vehicle first.").color(DIM)); return; }
+        if self.project()["item"].is_null() { ui.label(RichText::new("   Open or start a vehicle first.").color(DIM)); return; }
         let id = self.project()["itemId"].as_str().unwrap_or("").to_string();
         let sh: Shared = ui.ctx().data_mut(|d| d.get_temp_mut_or_default::<Shared>(egui::Id::unique("physics-tab")).clone());
         let mut guard = sh.lock().unwrap();
         let p = &mut *guard;
-        if p.rep.is_none() || p.id != id || p.item != *item {
-            if p.id != id { p.run = None; p.stale = false; } else if p.run.is_some() { p.stale = true; }
-            p.rep = Some(Arc::new(physics::report(item, &id)));
-            p.item = item.clone();
-            p.id = id;
-        }
-        if let Some(slot) = p.pending.clone() {
+        let axes: Vec<pose::PoseAxis> = pose::pose_axes(&self.project()["item"]).into_iter().filter(|a| !a.key.starts_with("susp.")).collect();
+        self.physics_refresh(p, &id);
+        if let Some((slot, g)) = p.pending.clone() {
             let done = slot.lock().unwrap().take();
-            if let Some(r) = done { p.scrub = r.samples.last().map_or(0.0, |s| s.t); p.run = Some(Arc::new(r)); p.pending = None; p.stale = false; }
-            else { ui.ctx().request_repaint_after(Duration::from_millis(100)); }
+            if let Some(r) = done {
+                let new = Arc::new(r);
+                let same = p.run.as_ref().map_or(false, |o| o.setup.test == new.setup.test);
+                if let Some(old) = p.run.take() { if !(p.hold_ghost && p.ghost.is_some()) { p.ghost = (old.setup.test == new.setup.test).then_some(old); } }
+                if p.ghost.as_ref().map_or(false, |g| g.setup.test != new.setup.test) && !p.hold_ghost { p.ghost = None; }
+                let end = new.samples.last().map_or(0.0, |s| s.t);
+                p.scrub = if same { p.scrub.min(end) } else { end };
+                p.run = Some(new);
+                p.run_gen = g;
+                p.pending = None;
+            } else { ui.ctx().request_repaint_after(Duration::from_millis(100)); }
+        }
+        // rerun the shown test once a change has settled (not while a slider is held)
+        if p.auto && p.pending.is_none() && p.run.as_ref().map_or(false, |r| !r.samples.is_empty()) && p.run_gen != p.gen {
+            if let Some(t) = p.changed_at {
+                if t.elapsed() > Duration::from_millis(350) && !ui.input(|i| i.pointer.any_down()) {
+                    if let Some(run) = &p.run { p.setup.test = run.setup.test; }
+                    p.start_run(ui.ctx());
+                } else { ui.ctx().request_repaint_after(Duration::from_millis(120)); }
+            }
         }
         let rep = p.rep.clone().unwrap();
+        let mut apply = false;
         ui.horizontal(|ui| {
             ui.add_space(12.0);
             for (i, s) in ["Standing", "Test drive"].iter().enumerate() { tab(ui, &mut p.sub, i, s); }
             let s = &rep.stance;
             let fr = rep.front_pct.map_or(String::new(), |f| format!("   front / rear {:.0} / {:.0}", f, 100.0 - f));
             ui.label(RichText::new(format!("{:.0} kg   centre of mass {:.2} m up{}   left / right {:.1} / {:.1}", s.mass, s.h, fr, rep.left_pct, 100.0 - rep.left_pct)).size(11.0).color(DIM));
+            if !p.var.is_plain() { ui.label(RichText::new(format!("   {}", p.describe())).size(11.0).color(WARN)).on_hover_text("Changed here, not in the item (Tune's Apply writes changed keys into it)"); }
             button_row(ui, |ui| {
                 ui.add_space(10.0);
-                if ui.button("Copy report").on_hover_text("The figures as Markdown, with the last test drive").clicked() {
+                if ui.button("Copy report").on_hover_text("The figures as Markdown, with what is changed here, the road limits and the last test drive").clicked() {
                     let mut md = rep.markdown();
+                    md.push_str(&physics::road::markdown(&rep, p.limits, p.tyres));
+                    if let Some((base, _)) = p.reference() { md.push_str(&physics::variant::markdown(&base, &rep, &p.var)); }
                     if let Some(run) = &p.run {
                         md.push_str(&format!("\n## Test drive: {}\n\n{}\n\n", run.setup.test.name(), run.verdict));
                         for (k, v) in &run.summary { md.push_str(&format!("- {}: {}\n", k, v)); }
@@ -314,129 +471,208 @@ impl App {
                     }
                     ui.ctx().copy_text(md);
                 }
+                if ui.selectable_label(p.panel, "Setup").on_hover_text("Load, pose, tune and compare").clicked() { p.panel = !p.panel; }
             });
         });
         ui.add_space(2.0);
         let h = ui.available_height().max(140.0);
-        if p.sub == 0 { standing(ui, &rep, h); } else { test_drive(ui, p, &rep, h); }
+        ui.horizontal_top(|ui| {
+            if p.panel {
+                ui.add_space(8.0);
+                ui.allocate_ui_with_layout(vec2(300.0, h), Layout::top_down(Align::Min), |ui| {
+                    // both ways, so anything too wide scrolls inside the column rather than pushing the views over
+                    egui::ScrollArea::both().id_salt("phys-setup").auto_shrink([false, false]).show(ui, |ui| {
+                        ui.set_max_width(288.0);
+                        apply = setup::panel(ui, p, &rep, &mut self.pose, &axes);
+                    });
+                });
+                ui.add_space(4.0);
+                ui.separator();
+            }
+            if p.sub == 0 { standing(ui, p, &rep, h); } else { test_drive(ui, p, &rep, h); }
+        });
+        if apply && !p.tune.is_empty() {
+            let new_item = physics::variant::apply_set(&self.project()["item"], &p.tune);
+            let n = p.tune.len();
+            let mut proj = self.project().clone();
+            proj["item"] = new_item;
+            p.tune.clear();
+            drop(guard);
+            self.commit(proj);
+            self.say(format!("Physics: wrote {} key{} into the item (Undo takes {} back)", n, if n == 1 { "" } else { "s" }, if n == 1 { "it" } else { "them" }), false);
+        }
+    }
+
+    /// Work the reports out again when the item, the changes made here or the pose moved.
+    fn physics_refresh(&self, p: &mut Phys, id: &str) {
+        let item = &self.project()["item"];
+        let new_item = p.id != id || p.item != *item;
+        if p.id != id {
+            p.run = None; p.ghost = None; p.pending = None; p.tune.clear(); p.rows.clear(); p.pin = None; p.vs_pin = false;
+            p.nudge = [0.0; 3]; p.load_t = 0.0; p.load_on = false;
+        }
+        if new_item {
+            p.base = Some(Arc::new(physics::report(item, id)));
+            p.knobs = physics::variant::knobs(item, Some(&*self.schema));
+            p.beds = physics::variant::beds(item);
+            // keys the item now has as tuned (Apply, or an edit elsewhere) are no longer changes
+            p.tune.retain(|path, v| item.pointer(path).and_then(|x| x.as_f64()).map_or(true, |x| (x - *v).abs() > 1e-9));
+            if p.load_body.is_empty() || p.id != id || !item["body"].as_array().map_or(false, |b| b.iter().any(|x| x["name"] == p.load_body.as_str())) {
+                p.load_body = p.beds.first().map(|b| b.body.clone()).or_else(|| item["body"].as_array().and_then(|b| b.last()).and_then(|b| b["name"].as_str()).map(String::from)).unwrap_or_default();
+            }
+            p.item = item.clone();
+            p.id = id.to_string();
+        }
+        let pose_list: Vec<(String, physics::math::M3, physics::math::V3)> = if p.use_pose && pose::is_posed(&self.pose) {
+            let mut v: Vec<_> = pose::body_mats(item, &self.pose).into_iter().filter(|(_, m)| !pose::is_identity(m)).map(|(b, m)| { let (r, t) = rigid(&m); (b, r, t) }).collect();
+            v.sort_by(|a, b| a.0.cmp(&b.0));
+            v
+        } else { vec![] };
+        let var = Variant { set: p.tune.clone(), load: p.load(), pose: pose_list };
+        if new_item || p.rep.is_none() || var != p.var {
+            p.rep = if var.is_plain() { p.base.clone() } else { Some(Arc::new(physics::variant::report(item, id, &var))) };
+            p.var = var;
+            p.gen += 1;
+            p.changed_at = Some(Instant::now());
+        }
     }
 }
 
-fn standing(ui: &mut egui::Ui, rep: &Report, h: f32) {
-    ui.horizontal_top(|ui| {
-        ui.add_space(8.0);
-        let w = (ui.available_width() * 0.4).clamp(220.0, 520.0);
-        ui.allocate_ui_with_layout(vec2(w, h), Layout::top_down(Align::Min), |ui| {
-            let ph = if rep.rig.wheels.is_empty() { h - 8.0 } else { ((h - 14.0) * 0.6).max(100.0) };
-            let (r, _) = ui.allocate_exact_size(vec2(w, ph), Sense::hover());
-            let even = vec![rep.stance.loads.iter().sum::<f64>() / rep.stance.loads.len().max(1) as f64; rep.stance.loads.len()];
-            plan(&ui.painter_at(r), r, &rep.rig, &rep.stance.loads, &even, &rep.tip.polygon, rep.stance.com, None);
-            if !rep.rig.wheels.is_empty() {
-                ui.add_space(4.0);
-                let (r, _) = ui.allocate_exact_size(vec2(w, (h - ph - 14.0).max(60.0)), Sense::hover());
-                side(&ui.painter_at(r), r, rep);
-            }
-        });
-        ui.add_space(10.0);
-        let rw = ui.available_width();
-        ui.allocate_ui_with_layout(vec2(rw, h), Layout::top_down(Align::Min), |ui| {
-            egui::ScrollArea::both().id_salt("phys-figs").auto_shrink([false, false]).show(ui, |ui| { ui.set_max_width(rw - 14.0); figures(ui, rep); });
-        });
+fn extra(p: &Phys, rep: &Report) -> Extra {
+    let (changes, against) = match p.reference() { Some((b, name)) if !Arc::ptr_eq(&b, p.rep.as_ref().unwrap()) => (physics::report::changes(&b, rep), name), Some((_, name)) => (vec![], name), None => (vec![], "") };
+    let road = physics::road::applies(&rep.rig).then(|| (physics::road::groups(rep, p.limits, p.tyres), p.limits, p.tyres));
+    Extra { changes, against, road }
+}
+
+fn standing(ui: &mut egui::Ui, p: &mut Phys, rep: &Report, h: f32) {
+    let x = extra(p, rep);
+    let was = p.reference().map(|(b, _)| b.stance.com).filter(|c| (*c - rep.stance.com).len() > 0.005);
+    ui.add_space(8.0);
+    let w = (ui.available_width() * 0.4).clamp(220.0, 520.0);
+    ui.allocate_ui_with_layout(vec2(w, h), Layout::top_down(Align::Min), |ui| {
+        let ph = if rep.rig.wheels.is_empty() { h - 8.0 } else { ((h - 14.0) * 0.6).max(100.0) };
+        let (r, _) = ui.allocate_exact_size(vec2(w, ph), Sense::hover());
+        let even = vec![rep.stance.loads.iter().sum::<f64>() / rep.stance.loads.len().max(1) as f64; rep.stance.loads.len()];
+        plan(&ui.painter_at(r), r, &rep.rig, &rep.stance.loads, &even, &rep.tip.polygon, rep.stance.com, was, None);
+        if !rep.rig.wheels.is_empty() {
+            ui.add_space(4.0);
+            let (r, _) = ui.allocate_exact_size(vec2(w, (h - ph - 14.0).max(60.0)), Sense::hover());
+            side(&ui.painter_at(r), r, rep, was);
+        }
+    });
+    ui.add_space(10.0);
+    let rw = ui.available_width();
+    ui.allocate_ui_with_layout(vec2(rw, h), Layout::top_down(Align::Min), |ui| {
+        egui::ScrollArea::both().id_salt("phys-figs").auto_shrink([false, false]).show(ui, |ui| { ui.set_max_width(rw - 14.0); figures(ui, rep, &x); });
     });
 }
 
 fn test_drive(ui: &mut egui::Ui, p: &mut Phys, rep: &Report, h: f32) {
     let rig = &rep.rig;
-    ui.horizontal_top(|ui| {
-        ui.add_space(8.0);
-        ui.allocate_ui_with_layout(vec2(260.0, h), Layout::top_down(Align::Min), |ui| {
-            egui::ScrollArea::vertical().id_salt("phys-ctl").auto_shrink([false, false]).show(ui, |ui| {
-                ui.set_max_width(250.0);
-                ui.horizontal_wrapped(|ui| {
-                    for t in Test::ALL { if ui.selectable_label(p.setup.test == t, t.name()).clicked() { p.setup.test = t; } }
-                });
-                ui.add(egui::Label::new(RichText::new(p.setup.test.help()).size(10.5).color(DIM)).wrap_mode(egui::TextWrapMode::Wrap));
-                ui.add_space(4.0);
-                let t = p.setup.test;
-                egui::Grid::new("ph-setup").num_columns(2).spacing([10.0, 4.0]).show(ui, |ui| {
-                    if matches!(t, Test::Brake | Test::Turn) { ui.label(small("from").color(DIM)); ui.add(egui::DragValue::new(&mut p.setup.speed_kmh).range(1.0..=250.0).speed(0.5).suffix(" km/h")); ui.end_row(); }
-                    if t == Test::Turn {
-                        ui.label(small("steering").color(DIM)).on_hover_text("A share of full lock, left positive (a tracked machine: how far the inside belt slows; 1 counter-rotates it)");
-                        ui.add(egui::Slider::new(&mut p.setup.steer, -1.0..=1.0).max_decimals(2)); ui.end_row();
-                    }
-                    if t == Test::Climb { ui.label(small("grade").color(DIM)); ui.add(egui::DragValue::new(&mut p.setup.grade_pct).range(0.0..=200.0).speed(0.5).suffix(" %")); ui.end_row(); }
-                    if matches!(t, Test::Launch | Test::Turn | Test::Climb) { ui.label(small("run for").color(DIM)); ui.add(egui::DragValue::new(&mut p.setup.secs).range(2.0..=120.0).speed(0.5).suffix(" s")); ui.end_row(); }
-                    ui.label(small("ground grip").color(DIM)).on_hover_text("A multiple of the tyres' own friction (1 = the tyre keys alone)");
-                    ui.add(egui::DragValue::new(&mut p.setup.ground_mu).range(0.05..=3.0).speed(0.01).max_decimals(2)); ui.end_row();
-                });
-                ui.add_space(6.0);
-                if rig.wheels.is_empty() { ui.label(small("It has no wheels or tracks to stand on.").color(DIM)); return; }
-                if let Some(t0) = p.started.filter(|_| p.pending.is_some()) {
-                    ui.horizontal(|ui| { ui.spinner(); ui.label(small(format!("running, {:.1} s", t0.elapsed().as_secs_f32())).color(DIM)); });
-                } else if primary(ui, &format!("Run {}", t.name().to_lowercase())).clicked() {
-                    let slot: Arc<Mutex<Option<Run>>> = Default::default();
-                    let (rig, setup, out, ctx) = (rig.clone(), p.setup.clone(), slot.clone(), ui.ctx().clone());
-                    std::thread::spawn(move || { let r = physics::sim::run(&rig, &setup); *out.lock().unwrap() = Some(r); ctx.request_repaint(); });
-                    p.pending = Some(slot);
-                    p.started = Some(Instant::now());
-                }
-                if let Some(run) = p.run.clone() {
-                    ui.add_space(6.0);
-                    ui.label(RichText::new(run.setup.test.name()).size(10.5).color(DIM).strong());
-                    ui.add(egui::Label::new(RichText::new(&run.verdict).size(12.5).color(FG)).wrap_mode(egui::TextWrapMode::Wrap));
-                    if p.stale { ui.label(small("The item changed since this run: run it again.").color(WARN)); }
-                    egui::Grid::new("ph-sum").num_columns(2).spacing([10.0, 2.0]).show(ui, |ui| {
-                        for (k, v) in &run.summary { ui.label(RichText::new(k).size(11.0).color(DIM)); ui.add(egui::Label::new(small(v)).wrap_mode(egui::TextWrapMode::Wrap)); ui.end_row(); }
-                    });
-                    for n in &run.notes { ui.add(egui::Label::new(RichText::new(n).size(10.5).color(DIM)).wrap_mode(egui::TextWrapMode::Wrap)); }
-                }
+    ui.add_space(8.0);
+    ui.allocate_ui_with_layout(vec2(250.0, h), Layout::top_down(Align::Min), |ui| {
+        egui::ScrollArea::vertical().id_salt("phys-ctl").auto_shrink([false, false]).show(ui, |ui| {
+            ui.set_max_width(240.0);
+            ui.horizontal_wrapped(|ui| {
+                for t in Test::ALL { if ui.selectable_label(p.setup.test == t, t.name()).clicked() { p.setup.test = t; } }
             });
+            ui.add(egui::Label::new(RichText::new(p.setup.test.help()).size(10.5).color(DIM)).wrap_mode(egui::TextWrapMode::Wrap));
+            ui.add_space(4.0);
+            let t = p.setup.test;
+            egui::Grid::new("ph-setup").num_columns(2).spacing([10.0, 4.0]).show(ui, |ui| {
+                if matches!(t, Test::Brake | Test::Turn) { ui.label(small("from").color(DIM)); ui.add(egui::DragValue::new(&mut p.setup.speed_kmh).range(1.0..=250.0).speed(0.5).suffix(" km/h")); ui.end_row(); }
+                if t == Test::Turn {
+                    ui.label(small("steering").color(DIM)).on_hover_text("A share of full lock, left positive (a tracked machine: how far the inside belt slows; 1 counter-rotates it)");
+                    ui.add(egui::Slider::new(&mut p.setup.steer, -1.0..=1.0).max_decimals(2)); ui.end_row();
+                }
+                if t == Test::Climb { ui.label(small("grade").color(DIM)); ui.add(egui::DragValue::new(&mut p.setup.grade_pct).range(0.0..=200.0).speed(0.5).suffix(" %")); ui.end_row(); }
+                if matches!(t, Test::Launch | Test::Turn | Test::Climb) { ui.label(small("run for").color(DIM)); ui.add(egui::DragValue::new(&mut p.setup.secs).range(2.0..=120.0).speed(0.5).suffix(" s")); ui.end_row(); }
+                ui.label(small("ground grip").color(DIM)).on_hover_text("A multiple of the tyres' own friction (1 = the tyre keys alone)");
+                ui.add(egui::DragValue::new(&mut p.setup.ground_mu).range(0.05..=3.0).speed(0.01).max_decimals(2)); ui.end_row();
+            });
+            ui.add_space(6.0);
+            if rig.wheels.is_empty() { ui.label(small("It has no wheels or tracks to stand on.").color(DIM)); return; }
+            if let Some(t0) = p.started.filter(|_| p.pending.is_some()) {
+                ui.horizontal(|ui| { ui.spinner(); ui.label(small(format!("running, {:.1} s", t0.elapsed().as_secs_f32())).color(DIM)); });
+            } else if primary(ui, &format!("Run {}", t.name().to_lowercase())).clicked() {
+                p.start_run(ui.ctx());
+            }
+            if let Some(run) = p.run.clone() {
+                ui.add_space(6.0);
+                ui.label(RichText::new(run.setup.test.name()).size(10.5).color(DIM).strong());
+                ui.add(egui::Label::new(RichText::new(&run.verdict).size(12.5).color(FG)).wrap_mode(egui::TextWrapMode::Wrap));
+                if p.run_gen != p.gen && p.pending.is_none() { ui.label(small(if p.auto { "Changed since this run: it runs again when you let go." } else { "Changed since this run: run it again." }).color(WARN)); }
+                let ghost = p.ghost.clone().filter(|g| p.show_ghost && g.setup.test == run.setup.test);
+                egui::Grid::new("ph-sum").num_columns(2).spacing([10.0, 2.0]).show(ui, |ui| {
+                    for (k, v) in &run.summary {
+                        ui.label(RichText::new(k).size(11.0).color(DIM));
+                        let before = ghost.as_ref().and_then(|g| g.summary.iter().find(|x| &x.0 == k)).map(|x| x.1.clone()).filter(|b| b != v);
+                        ui.vertical(|ui| {
+                            ui.add(egui::Label::new(small(v)).wrap_mode(egui::TextWrapMode::Wrap));
+                            if let Some(b) = before { ui.add(egui::Label::new(RichText::new(format!("was {}", b)).size(10.0).color(DIM)).wrap_mode(egui::TextWrapMode::Wrap)); }
+                        });
+                        ui.end_row();
+                    }
+                });
+                if let Some(g) = &ghost { if g.verdict != run.verdict { ui.add(egui::Label::new(RichText::new(format!("Run before: {}", g.verdict)).size(10.5).color(DIM)).wrap_mode(egui::TextWrapMode::Wrap)); } }
+                for n in &run.notes { ui.add(egui::Label::new(RichText::new(n).size(10.5).color(DIM)).wrap_mode(egui::TextWrapMode::Wrap)); }
+            }
         });
-        ui.add_space(8.0);
-        let Some(run) = p.run.clone() else {
-            ui.add(egui::Label::new(RichText::new("Pick a test and run it. The machine runs on flat, even test ground with the grip set here; the charts and the plan follow the run, and a click on a chart moves through it.").size(11.0).color(DIM)).wrap_mode(egui::TextWrapMode::Wrap));
-            return;
-        };
-        if run.samples.is_empty() { return; }
-        let ts: Vec<f64> = run.samples.iter().map(|s| s.t).collect();
-        let avail = ui.available_width();
-        let plan_w = (avail * 0.3).clamp(170.0, 320.0);
-        let cw = (avail - plan_w - 16.0).max(200.0);
-        let i = ts.partition_point(|&t| t < p.scrub).min(ts.len() - 1);
-        let s = &run.samples[i];
-        ui.allocate_ui_with_layout(vec2(cw, h), Layout::top_down(Align::Min), |ui| {
-            let ch = ((h - 44.0) / 3.0 - 4.0).max(46.0);
-            let t = run.setup.test;
-            let motion: Vec<(String, Color32, Vec<f64>)> = if t == Test::Tilt {
+    });
+    ui.add_space(8.0);
+    let Some(run) = p.run.clone() else {
+        ui.add(egui::Label::new(RichText::new("Pick a test and run it. The machine runs on flat, even test ground with the grip set here; the charts and the plan follow the run, and a click on a chart moves through it. Change something in Setup and it runs again, the run before drawn faintly behind.").size(11.0).color(DIM)).wrap_mode(egui::TextWrapMode::Wrap));
+        return;
+    };
+    if run.samples.is_empty() { return; }
+    let ghost = p.ghost.clone().filter(|g| p.show_ghost && g.setup.test == run.setup.test && !g.samples.is_empty());
+    let ts: Vec<f64> = run.samples.iter().map(|s| s.t).collect();
+    let gts: Vec<f64> = ghost.as_ref().map_or(vec![], |g| g.samples.iter().map(|s| s.t).collect());
+    let avail = ui.available_width();
+    let show_plan = avail > 560.0;
+    let plan_w = if show_plan { (avail * 0.3).clamp(170.0, 320.0) } else { 0.0 };
+    let cw = (avail - plan_w - 16.0).max(200.0);
+    let i = ts.partition_point(|&t| t < p.scrub).min(ts.len() - 1);
+    let s = &run.samples[i];
+    ui.allocate_ui_with_layout(vec2(cw, h), Layout::top_down(Align::Min), |ui| {
+        let ch = ((h - 44.0) / 3.0 - 4.0).max(46.0);
+        let t = run.setup.test;
+        let motion = |run: &Run| -> Series {
+            if t == Test::Tilt {
                 vec![("ground".into(), ACC, run.samples.iter().map(|s| s.tilt).collect()), ("roll".into(), WARN, run.samples.iter().map(|s| s.roll.abs()).collect())]
             } else if t == Test::Turn {
                 vec![("km/h".into(), ACC, run.samples.iter().map(|s| s.speed * 3.6).collect()), ("lateral g x 10".into(), WARN, run.samples.iter().map(|s| s.ay.abs() * 10.0).collect()), ("roll".into(), ACC2, run.samples.iter().map(|s| s.roll.abs()).collect())]
             } else {
                 vec![("km/h".into(), ACC, run.samples.iter().map(|s| s.speed * 3.6).collect())]
-            };
-            let title = match t { Test::Tilt => "TILT  (degrees)", Test::Turn => "SPEED, LATERAL g x 10, ROLL", _ => "SPEED  (km/h)" };
-            let mut hit = chart(ui, vec2(cw, ch), title, &ts, &motion, p.scrub);
-            ui.add_space(4.0);
-            hit = hit.or(chart(ui, vec2(cw, ch), "WHEEL LOADS  (kN)", &ts, &per_wheel(&run, |s, i| s.load.get(i).copied().unwrap_or(0.0) / 1000.0), p.scrub));
-            ui.add_space(4.0);
-            let (title3, third) = match t {
-                Test::Settle | Test::Tilt => ("SPRING TRAVEL USED  (%)", per_wheel(&run, |s, i| s.travel.get(i).copied().unwrap_or(0.0) * 100.0)),
-                Test::Turn => ("SLIP ANGLE  (degrees)", per_wheel(&run, |s, i| s.slip_angle.get(i).copied().unwrap_or(0.0))),
-                _ => ("WHEEL SLIP  (%)", per_wheel(&run, |s, i| s.slip.get(i).copied().unwrap_or(0.0) * 100.0)),
-            };
-            hit = hit.or(chart(ui, vec2(cw, ch), title3, &ts, &third, p.scrub));
-            if let Some(t) = hit { p.scrub = t; }
-            let gear = if s.gear < 0 { "R".to_string() } else { s.gear.to_string() };
-            let mut line = format!("t {:.2} s    {:.1} km/h    ax {:.2} g    ay {:.2} g    pitch {:.1}°    roll {:.1}°", s.t, s.speed * 3.6, s.ax, s.ay, s.pitch, s.roll);
-            if matches!(rig.drive, Drive::Road(_)) { line.push_str(&format!("    gear {}    {:.0} rpm", gear, s.rpm)); }
-            line.push_str(&format!("    throttle {:.0}%    brake {:.0}%", s.throttle * 100.0, s.brake * 100.0));
-            if s.steer_deg.abs() > 0.05 { line.push_str(&format!("    steer {:.1}°", s.steer_deg)); }
-            if t == Test::Tilt { line.push_str(&format!("    ground {:.1}°", s.tilt)); }
-            ui.add_space(3.0);
-            ui.add(egui::Label::new(RichText::new(line).size(10.5).color(FG)).wrap_mode(egui::TextWrapMode::Wrap));
-        });
+            }
+        };
+        let gh = |f: &dyn Fn(&Run) -> Series| ghost.as_ref().map(|g| (gts.as_slice(), f(g)));
+        let title = match t { Test::Tilt => "TILT  (degrees)", Test::Turn => "SPEED, LATERAL g x 10, ROLL", _ => "SPEED  (km/h)" };
+        let mut hit = chart(ui, vec2(cw, ch), title, &ts, &motion(&run), gh(&motion), p.scrub);
+        ui.add_space(4.0);
+        let loads = |r: &Run| per_wheel(r, |s, i| s.load.get(i).copied().unwrap_or(0.0) / 1000.0);
+        hit = hit.or(chart(ui, vec2(cw, ch), "WHEEL LOADS  (kN)", &ts, &loads(&run), gh(&loads), p.scrub));
+        ui.add_space(4.0);
+        let third = |r: &Run| -> Series { match t {
+            Test::Settle | Test::Tilt => per_wheel(r, |s, i| s.travel.get(i).copied().unwrap_or(0.0) * 100.0),
+            Test::Turn => per_wheel(r, |s, i| s.slip_angle.get(i).copied().unwrap_or(0.0)),
+            _ => per_wheel(r, |s, i| s.slip.get(i).copied().unwrap_or(0.0) * 100.0),
+        } };
+        let title3 = match t { Test::Settle | Test::Tilt => "SPRING TRAVEL USED  (%)", Test::Turn => "SLIP ANGLE  (degrees)", _ => "WHEEL SLIP  (%)" };
+        hit = hit.or(chart(ui, vec2(cw, ch), title3, &ts, &third(&run), gh(&third), p.scrub));
+        if let Some(t) = hit { p.scrub = t; }
+        let gear = if s.gear < 0 { "R".to_string() } else { s.gear.to_string() };
+        let mut line = format!("t {:.2} s    {:.1} km/h    ax {:.2} g    ay {:.2} g    pitch {:.1}°    roll {:.1}°", s.t, s.speed * 3.6, s.ax, s.ay, s.pitch, s.roll);
+        if matches!(rig.drive, Drive::Road(_)) { line.push_str(&format!("    gear {}    {:.0} rpm", gear, s.rpm)); }
+        line.push_str(&format!("    throttle {:.0}%    brake {:.0}%", s.throttle * 100.0, s.brake * 100.0));
+        if s.steer_deg.abs() > 0.05 { line.push_str(&format!("    steer {:.1}°", s.steer_deg)); }
+        if t == Test::Tilt { line.push_str(&format!("    ground {:.1}°", s.tilt)); }
+        ui.add_space(3.0);
+        ui.add(egui::Label::new(RichText::new(line).size(10.5).color(FG)).wrap_mode(egui::TextWrapMode::Wrap));
+    });
+    if show_plan {
         ui.add_space(8.0);
         let (r, _) = ui.allocate_exact_size(vec2(plan_w, h - 8.0), Sense::hover());
-        plan(&ui.painter_at(r), r, rig, &s.load, &run.static_loads, &rep.tip.polygon, rep.stance.com, Some((s.ax, s.ay)));
-    });
+        plan(&ui.painter_at(r), r, rig, &s.load, &run.static_loads, &rep.tip.polygon, rep.stance.com, None, Some((s.ax, s.ay)));
+    }
 }

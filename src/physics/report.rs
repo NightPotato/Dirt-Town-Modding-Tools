@@ -18,6 +18,32 @@ pub struct GearRow { pub name: String, pub ratio: f64, pub overall: f64, pub kmh
 #[derive(Clone, Debug, Default)]
 pub struct Tip { pub left: f64, pub right: f64, pub fwd: f64, pub back: f64, pub lat_g: f64, pub slide_side: Option<f64>, pub polygon: Vec<(f64, f64)> }
 
+/// One figure to compare between two reports: `better` is +1 when more is better, -1 when less is, 0 when neither.
+#[derive(Clone, Debug)]
+pub struct KeyFig { pub label: String, pub value: f64, pub unit: &'static str, pub dec: usize, pub better: i8 }
+
+/// A figure that differs between two reports: (label, before, after, unit, decimals, better).
+#[derive(Clone, Debug)]
+pub struct Change { pub label: String, pub before: f64, pub after: f64, pub unit: &'static str, pub dec: usize, pub better: i8 }
+
+impl Change {
+    /// +1 when the change is for the better, -1 for the worse, 0 when it is neither.
+    pub fn verdict(&self) -> i8 { let d = self.after - self.before; if self.better == 0 || d == 0.0 { 0 } else if (d > 0.0) == (self.better > 0) { 1 } else { -1 } }
+}
+
+/// The figures that changed from `base` to `cur` (by more than their last shown decimal), in `cur`'s order; figures only one has are listed too.
+pub fn changes(base: &Report, cur: &Report) -> Vec<Change> {
+    let mut out = vec![];
+    for k in &cur.key {
+        let Some(b) = base.key.iter().find(|x| x.label == k.label) else { continue };
+        let tol = 0.5 * 10f64.powi(-(k.dec as i32));
+        if (k.value - b.value).abs() >= tol && (k.value.is_finite() || b.value.is_finite()) {
+            out.push(Change { label: k.label.clone(), before: b.value, after: k.value, unit: k.unit, dec: k.dec, better: k.better });
+        }
+    }
+    out
+}
+
 #[derive(Clone, Debug)]
 pub struct Report {
     pub rig: Rig,
@@ -33,6 +59,8 @@ pub struct Report {
     pub drive: Vec<Fact>,
     pub gears: Vec<GearRow>,
     pub flags: Vec<String>,
+    /// the figures a change is judged by (see `changes`)
+    pub key: Vec<KeyFig>,
 }
 
 /// Convex hull of plan points (x, z), counter-clockwise.
@@ -181,6 +209,8 @@ impl Report {
         // the drive
         let mut drive = vec![];
         let mut gears = vec![];
+        // for the key figures
+        let (mut k_first, mut k_brake, mut k_top, mut k_turn, mut k_rim): (Option<f64>, Option<f64>, Option<f64>, Option<f64>, Option<f64>) = (None, None, None, None, None);
         let driven_load: f64 = rig.wheels.iter().enumerate().filter(|(_, x)| x.driven).map(|(i, _)| s.loads[i]).sum();
         let mu = rig.wheels.iter().find(|x| x.driven).map_or(1.0, |x| x.tyre.mu_long());
         let rr = rig.wheels.iter().find(|x| x.driven).or(rig.wheels.first()).map_or(0.0, |x| x.tyre.rolling);
@@ -213,16 +243,19 @@ impl Report {
                 }
                 if let Some(g1) = d.gears.first() {
                     let f1 = tmax * g1.abs() * d.diff / radius;
+                    k_first = Some(f1 / w.max(1.0));
                     if f1 < 0.35 * w { flags.push(format!("First gear pulls only {:.2} x its weight: it struggles up steep grades loaded. A lower first gear or a higher differential_ratio helps.", f1 / w)); }
                     if f1 > 3.0 * grip && grip > 0.0 { flags.push(format!("First gear has {:.1} x the driven wheels' grip: full throttle in the low gears spins them.", f1 / grip)); }
                 }
                 if let Some(gl) = d.gears.last() {
                     let top = rated * 2.0 * PI / 60.0 / (gl.abs() * d.diff) * radius;
+                    k_top = Some(top.min(if d.max_speed > 0.0 { d.max_speed } else { top }) * 3.6);
                     drive.push(fact("Top speed", format!("{:.0} km/h", (top.min(if d.max_speed > 0.0 { d.max_speed } else { top })) * 3.6), &format!("top gear at rated rpm {:.0} km/h, max_speed {:.0} km/h", top * 3.6, d.max_speed * 3.6)));
                     if d.max_speed > 0.0 && top < d.max_speed * 0.9 { flags.push(format!("Top gear reaches {:.0} km/h at rated rpm, under max_speed {:.0} km/h: the cap is never met.", top * 3.6, d.max_speed * 3.6)); }
                 }
                 let nw = rig.wheels.iter().filter(|x| x.mount != Mount::Track).count() as f64;
                 let fb = nw * d.brake_torque / radius;
+                k_brake = Some(fb / w.max(1.0));
                 let mu_all = rig.wheels.iter().map(|x| x.tyre.mu_long()).fold(f64::MAX, f64::min);
                 drive.push(fact("Brakes", format!("{:.2} g of brake, {:.2} g of grip", fb / w.max(1.0), mu_all), &format!("brake_torque {:.0} Nm on each of {:.0} wheels", d.brake_torque, nw)));
                 if fb / w.max(1.0) < 0.3 { flags.push(format!("The brakes give only {:.2} g: long stops, and it rolls away on grades over ~{:.0}%.", fb / w, (fb / w).atan().tan() * 100.0)); }
@@ -231,6 +264,7 @@ impl Report {
                     if wb > 0.0 && d.steer_max_deg > 0.0 {
                         let r = wb / d.steer_max_deg.to_radians().tan();
                         let outer = ((r + fw.hard.x.abs()).powi(2) + wb * wb).sqrt();
+                        k_turn = Some(2.0 * (outer + fw.tyre.width / 2.0));
                         drive.push(fact("Turning circle", format!("{:.1} m kerb to kerb", 2.0 * (outer + fw.tyre.width / 2.0)), &format!("wheelbase {:.2} m, lock {:.0}°", wb, d.steer_max_deg)));
                     }
                 }
@@ -239,6 +273,7 @@ impl Report {
                 let power = rig.engine.as_ref().and_then(|e| e.power).unwrap_or(0.0);
                 if power > 0.0 { drive.push(fact("Engine", format!("{:.0} kW ({:.0} hp), {:.1} kg/kW", power / 1000.0, power / 745.7, s.mass / (power / 1000.0)), "empty")); }
                 drive.push(fact("Rimpull", format!("{:.0} kN = {:.2} x the weight", d.rimpull / 1000.0, d.rimpull / w.max(1.0)), "the rims' push at a stall"));
+                k_rim = Some(d.rimpull / w.max(1.0)); k_top = Some(d.top_speed * 3.6);
                 drive.push(fact("Grip limit", format!("{:.0} kN, climbs {:.0}%", grip / 1000.0, grip_grade), &format!("driven wheels {:.0}% of the weight, friction {:.2}", 100.0 * fd, mu)));
                 drive.push(fact("Top speed", format!("{:.0} km/h", d.top_speed * 3.6), "top_speed"));
                 for kmh in [2.0, 5.0, 10.0, 15.0, 20.0, 30.0, 40.0, 50.0, 60.0] {
@@ -251,6 +286,7 @@ impl Report {
                 if d.rimpull > 3.0 * grip && grip > 0.0 { flags.push(format!("rimpull is {:.1} x the driven wheels' grip: full throttle spins them.", d.rimpull / grip)); }
             }
             Drive::Hydro(d) => {
+                k_rim = Some(d.rimpull / w.max(1.0)); k_top = Some(d.top_speed * 3.6);
                 drive.push(fact("Rimpull", format!("{:.0} kN = {:.2} x the weight", d.rimpull / 1000.0, d.rimpull / w.max(1.0)), if d.whole_machine { "both belts at a stall, sized to the whole machine" } else { "both belts at a stall" }));
                 drive.push(fact("Grip limit", format!("{:.0} kN, climbs {:.0}%", grip / 1000.0, grip_grade), &format!("track grip {:.2}", mu)));
                 drive.push(fact("Climbs", format!("{:.0}%{}", grade_for(d.rimpull.min(grip)), if grade_for(d.rimpull.min(grip)) >= tip_grade - 0.5 { " (it would tip over backwards first)" } else { "" }), "at a stall, the lower of rimpull and grip"));
@@ -271,6 +307,7 @@ impl Report {
                     let nw = rig.wheels.len() as f64;
                     let radius = rig.wheels.iter().map(|x| x.tyre.radius).sum::<f64>() / nw;
                     let fb = nw * rig.towed_brake / radius;
+                    k_brake = Some(fb / w.max(1.0));
                     drive.push(fact("Brakes", format!("{:.2} g of its own weight", fb / w.max(1.0)), &format!("[drawbar] brake_torque {:.0} Nm on each of {:.0} wheels, when coupled", rig.towed_brake, nw)));
                 }
             }
@@ -286,10 +323,34 @@ impl Report {
                 let rf = (lr + lf * g.cos()) / g.sin();
                 let rrr = (lf + lr * g.cos()) / g.sin();
                 let tw = front.iter().map(|x| x.hard.x.abs()).fold(0.0, f64::max);
+                k_turn = Some(2.0 * (rf.max(rrr) + tw + front[0].tyre.width / 2.0));
                 drive.push(fact("Turning circle", format!("{:.1} m kerb to kerb", 2.0 * (rf.max(rrr) + tw + front[0].tyre.width / 2.0)), &format!("front axle on {:.1} m, rear on {:.1} m radius", rf, rrr)));
             }
         }
-        Report { rig, stance: s, wheels, lines, front_pct, left_pct, tip, balance, stability, drive, gears, flags }
+        // the key figures, for comparing two reports
+        let mut key: Vec<KeyFig> = vec![];
+        let mut kf = |label: &str, value: f64, unit: &'static str, dec: usize, better: i8| { if value.is_finite() { key.push(KeyFig { label: label.into(), value, unit, dec, better }); } };
+        kf("Mass", s.mass / 1000.0, " t", 2, 0);
+        if !rig.wheels.is_empty() { kf("Centre of mass height", s.h, " m", 2, -1); }
+        kf("Centre of mass z (forward)", s.com.z, " m", 2, 0);
+        kf("Centre of mass x (left)", s.com.x, " m", 2, 0);
+        if let Some(fp) = front_pct { kf("Front share", fp, "%", 1, 0); }
+        if !rig.wheels.is_empty() { kf("Left share", left_pct, "%", 1, 0); }
+        for (n, l) in &lines { kf(&format!("Line {}", n), l / G / 1000.0, " t", 2, 0); }
+        if s.jack_load > 0.0 { kf("On its jack", s.jack_load / G / 1000.0, " t", 2, 0); }
+        if !tip.polygon.is_empty() {
+            kf("Tips sideways at", tip.left.min(tip.right), "°", 1, 1);
+            kf("Lateral g to tip", tip.lat_g, " g", 2, 1);
+            kf("Pitches over at", tip.fwd.min(tip.back), "°", 1, 1);
+        }
+        if let Some(w0) = strut.first() { kf("Strut sag", w0.tyre.sag().min(w0.tyre.travel()) * 1000.0, " mm", 0, 0); if w0.tyre.travel() > 0.0 { kf("Strut travel used", 100.0 * w0.tyre.sag().min(w0.tyre.travel()) / w0.tyre.travel(), "%", 0, -1); } }
+        if driven_load > 0.0 { kf("Grip limit", grip / 1000.0, " kN", 0, 1); kf("Climbs on grip", grip_grade, "%", 0, 1); }
+        if let Some(x) = k_first { kf("First gear pull / weight", x, "", 2, 0); }
+        if let Some(x) = k_rim { kf("Rimpull / weight", x, "", 2, 0); }
+        if let Some(x) = k_brake { kf("Brakes", x, " g", 2, 1); }
+        if let Some(x) = k_top { kf("Top speed", x, " km/h", 0, 0); }
+        if let Some(x) = k_turn { kf("Turning circle", x, " m", 1, -1); }
+        Report { rig, stance: s, wheels, lines, front_pct, left_pct, tip, balance, stability, drive, gears, flags, key }
     }
 
     /// The report as Markdown, for the command line and agents.

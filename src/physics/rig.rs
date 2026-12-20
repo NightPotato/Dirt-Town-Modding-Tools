@@ -59,6 +59,8 @@ pub struct Wheel {
     /// short name: line number and side (1L, 2R ...), a bogie's wheels 2L1 / 2L2, a track's stations TL1 ... front first
     pub label: String,
     pub axle: String,
+    /// the body its axle (or track pair) is on
+    pub body: String,
     pub half: usize,
     /// +1 left, -1 right
     pub side: f64,
@@ -321,7 +323,7 @@ impl Rig {
                 for side in [1.0, -1.0] {
                     let label = format!("{}{}{}", li + 1, if side > 0.0 { "L" } else { "R" }, if members.len() > 1 { (k + 1).to_string() } else { String::new() });
                     wheels.push(Wheel {
-                        label, axle: an.clone(), half: half_of(&body), side, hard: v3(side * half_track, numd(a, "y", 0.8), numd(a, "z", 0.0)), mount, line: li,
+                        label, axle: an.clone(), body: body.clone(), half: half_of(&body), side, hard: v3(side * half_track, numd(a, "y", 0.8), numd(a, "z", 0.0)), mount, line: li,
                         steers: steer_axle.as_deref() == Some(an.as_str()), driven: driven.contains(an), tyre: tyre.clone(), belt: None, osc_roll_max: osc, bogie: *bog,
                     });
                 }
@@ -347,7 +349,7 @@ impl Rig {
                 lines.push((format!("station {}", i + 1), z));
                 for (bi, side) in [1.0, -1.0].iter().enumerate() {
                     wheels.push(Wheel {
-                        label: format!("T{}{}", if *side > 0.0 { "L" } else { "R" }, i + 1), axle: st(tp, "name").to_string(), half: half_of(&hull), side: *side,
+                        label: format!("T{}{}", if *side > 0.0 { "L" } else { "R" }, i + 1), axle: st(tp, "name").to_string(), body: hull.clone(), half: half_of(&hull), side: *side,
                         hard: v3(side * x, numd(tp, "axle_y", 0.4), z), mount: Mount::Track, line: base + i, steers: false, driven: true, tyre: t.clone(), belt: Some(bi), osc_roll_max: None, bogie: None,
                     });
                 }
@@ -367,6 +369,17 @@ impl Rig {
         Rig { id: id.to_string(), name: st(item, "name").to_string(), bodies, wheels, drive, engine, artic, lines, halves, jack, towed_brake, damping, notes }
     }
 
+    /// Move a body as a pose stands it (a turn `r` then a move `t`, item frame): its centre and inertia, and the wheels on it.
+    pub fn move_body(&mut self, name: &str, r: &M3, t: V3) {
+        for b in self.bodies.iter_mut().filter(|b| b.name == name) { b.com = r.mul_v(b.com) + t; b.inertia = r.mul(&b.inertia).mul(&r.t()); }
+        for w in self.wheels.iter_mut().filter(|w| w.body == name) { w.hard = r.mul_v(w.hard) + t; }
+    }
+    /// Add a load (a bed's payload) as a body of its own riding `on`'s half: `at` its centre, `half` its half extents (for its inertia).
+    pub fn add_load(&mut self, name: &str, mass: f64, at: V3, half: V3, on: &str) {
+        if mass <= 0.0 { return; }
+        let h = self.bodies.iter().find(|b| b.name == on).map_or(0, |b| b.half);
+        self.bodies.push(Body { name: name.to_string(), mass, com: at, com_from_shapes: false, inertia: box_inertia(mass, half), inertia_from: "the load's box", half: h });
+    }
     pub fn mass(&self) -> f64 { self.bodies.iter().map(|b| b.mass).sum() }
     pub fn com(&self) -> V3 { let m = self.mass(); if m <= 0.0 { return V3::ZERO; } self.bodies.iter().fold(V3::ZERO, |a, b| a + b.com * b.mass) / m }
     /// The whole machine's inertia about its centre of mass (the bodies as they stand in the file).

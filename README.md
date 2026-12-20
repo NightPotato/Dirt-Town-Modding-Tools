@@ -20,7 +20,7 @@ Turn a Blender model into a **Dirt Town** machine mod, and edit it visually: bod
 - **Trucks too**: the game's road drive (steered front axle, geared rear), passenger seats, winch, deck, tow rings, cab belts and the driver's steering-wheel hands are all supported and checked, with the developers' pickup truck as one of the test cases.
 - **Undo and redo** (Edit menu, Ctrl+Z), with how many steps to keep set in Settings.
 - **Checks as you go** against the game's documented rules, with the same refusal reasons the game gives.
-- **Physics tab**: works the machine's physics out from the item alone, no game needed: mass and centre of mass, each wheel's load, sag and spring travel, axle and track loads, tip and slide angles, pull per gear, brakes and top speed, with plan and side views and flags for numbers out of the usual range. **Test drives** run it on flat test ground (settle, launch, brake, turn, climb, tilt) and chart the run, with a cursor to scrub through it.
+- **Physics tab**: works the machine's physics out from the item alone, no game needed: mass and centre of mass, each wheel's load, sag and spring travel, axle and track loads, tip and slide angles, pull per gear, brakes and top speed, with plan and side views and flags for numbers out of the usual range. **Test drives** run it on flat test ground (settle, launch, brake, turn, climb, tilt) and chart the run, with a cursor to scrub through it. A **Setup** panel beside the views tries changes without touching the item: a payload in the bed or body (by tonnes, or half, full or heaped by volume) with its road axle-group limits, the studio's pose (bed tipped, boom out), and sliders for the key values (masses, springs, tyres, axles, drive) whose figures follow as you drag; **Apply** writes them in as one undo step. Changes are judged against the item as it is or a pinned snapshot, and the last test drive stays faint behind the next one.
 - **Exports a complete mod folder** (`mod.toml`, the item file, the `.mesh`, sounds, scripts). The mesh is packed by this program's own writer, which checks it against the game's limits, so **nothing else has to be installed**. If you happen to have the developers' tools (`mod_build.py` and friends), the program can use them instead, and can make the optional walk surface and far copy with them.
 
 ## Get started
@@ -52,6 +52,8 @@ dt-studio model.blend           open it with a file
 dt-studio check <mod folder>    check a mod (every item in it) against the game's rules; exit code 1 on errors
 dt-studio export p.dtproj out   write the mod folder without the editor
 dt-studio physics <mod folder> [--item ID] [--test settle|launch|brake|turn|climb|tilt|all]
+                  [--payload T|half|full|heaped] [--density T/M3] [--set /path/key=N]...
+                  [--limits general|before2026|higher] [--tyres duals|singles|wide]
                                 the Physics tab's figures (and test drives) as Markdown
 dt-studio blender               show which Blender will be used
 ```

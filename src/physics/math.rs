@@ -33,6 +33,7 @@ pub struct M3(pub [[f64; 3]; 3]);
 
 impl M3 {
     pub const ZERO: M3 = M3([[0.0; 3]; 3]);
+    pub const ID: M3 = M3([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
     pub fn diag(d: V3) -> M3 { M3([[d.x, 0.0, 0.0], [0.0, d.y, 0.0], [0.0, 0.0, d.z]]) }
     pub fn mul_v(&self, v: V3) -> V3 { let m = &self.0; v3(m[0][0] * v.x + m[0][1] * v.y + m[0][2] * v.z, m[1][0] * v.x + m[1][1] * v.y + m[1][2] * v.z, m[2][0] * v.x + m[2][1] * v.y + m[2][2] * v.z) }
     pub fn mul(&self, o: &M3) -> M3 { let mut r = [[0.0; 3]; 3]; for i in 0..3 { for j in 0..3 { r[i][j] = (0..3).map(|k| self.0[i][k] * o.0[k][j]).sum(); } } M3(r) }
