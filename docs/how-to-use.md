@@ -118,6 +118,10 @@ Look at the viewport: the front of the machine should sit toward the green `z fr
 
 A **body** is a rigid piece the physics moves as one: a hull, an arm, a bucket. Every body except the first hangs from another on a **joint**. A **part** is a piece of your model (one Blender object); each part rides exactly one body.
 
+**Renaming.** Rename a body, joint, ram, engine, control or the like and everything that named it follows: the joints that hang from a body, a ram's joint, the signals that read a control (`lever.value`), a panel's controls, the part binds. A line in the status bar says how many references moved. Names a script spells out in its text are not changed: search the scripts for the old name.
+
+**Hide things in the view.** Right-click a body in the Outliner: *Hide its collision shapes* leaves its boxes undrawn, *Hide its parts* hides the model parts that ride it (*Show all parts* in the View menu brings parts back).
+
 **Put parts on a body, the quick way**
 
 1. Select parts. Click one in the viewport (Ctrl+click adds), **Shift + drag** a rectangle round several, or click their names in the Outliner (Ctrl+click adds).
@@ -144,9 +148,17 @@ A body collides as a set of boxes, not as your mesh. Click a body in the Outline
 * The fields of every box (size, position, turn, and the other shape kinds the game has) are in the body's form above the tools.
 * Overlapping boxes are allowed (up to 32 on a body) but they count twice towards the body's mass and centre of mass. Set `center_of_mass` and `inertia` yourself if that matters.
 
+**Snapping.** Dragging a box (its centre handle or a face handle) snaps a face to a face of another box that stands within 3 cm; hold Alt to drag without it, Shift for a 5 cm grid.
+
+**Mass and balance.** View → Mass and balance draws each body's centre of mass as a dot sized by its kilograms, and the whole machine's centre with a line down to the ground and its figures (bodies only: wheels and a carried load are not counted).
+
 ## 8. Joints, rams and trying them out
 
 Select a joint in the Outliner (under its child body), in the signal graph, or by clicking its point in the viewport.
+
+The Pose tab (left, under the outliner) has a row of buttons for a machine with posed joints, such as the crusher's legs and pads or a trailer's jack: *At start* (pads level, jack wound in), *Lowest* and *Highest*.
+
+**New items.** *Mod Info → New item → From the selected parts* can start with a flap on a hinge or two jaws on hinges (a claw), each with its control and ram; the jaws' hinges turn in opposite directions, as a claw's `[catch]` needs.
 
 ![A joint's properties](images/05-joint-properties.png)
 
