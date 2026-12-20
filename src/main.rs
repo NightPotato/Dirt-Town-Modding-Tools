@@ -9,7 +9,7 @@ use serde_json::Value;
 use std::path::PathBuf;
 
 fn usage() {
-    println!("Dirt Town Mod Suite {}\n\nusage:\n  dt-studio [FILE]                               open the desktop editor (FILE: .blend, .dtproj or a mod folder)\n  dt-studio far <mod folder>                     make each item's far copy (.coarse) of its packed .mesh (no uv or Python needed)\n  dt-studio walk <mod folder> [--skip PATTERN]    fit each item's walk surface (the convex hulls a player on foot stands on) to its packed .mesh\n  dt-studio repo [--listen ADDR] [--data DIR] [--seed DIR]   serve the script-template repository (read-only) (default 127.0.0.1:8787)\n  dt-studio check <mod folder>                   check an installed/exported mod against the game's rules\n  dt-studio physics <mod folder> [--item ID] [--test NAME] [--speed KMH] [--steer -1..1] [--grade PCT] [--payload T|half|full|heaped] [--density T/M3] [--set /path/key=N]... [--limits general|before2026|higher] [--tyres duals|singles|wide]   each item's balance, wheel loads, tip angles, gearing and road axle limits; --test runs a test drive (settle, launch, brake, turn, climb, tilt or all)\n  dt-studio export <project.dtproj> <out folder> write the mod folder without the editor\n  dt-studio blender                              show the Blender that will be used\n  dt-studio mcp                                  serve the checker and schema to AI agents over MCP (stdio)", env!("CARGO_PKG_VERSION"));
+    println!("Dirt Town Mod Suite {}\n\nusage:\n  dt-studio [FILE]                               open the desktop editor (FILE: .blend, .dtproj or a mod folder)\n  dt-studio far <mod folder>                     make each item's far copy (.coarse) of its packed .mesh (no uv or Python needed)\n  dt-studio walk <mod folder> [--skip PATTERN]    fit each item's walk surface (the convex hulls a player on foot stands on) to its packed .mesh\n  dt-studio repo [--listen ADDR] [--data DIR] [--seed DIR]   serve the script-template repository (read-only) (default 127.0.0.1:8787)\n  dt-studio check <mod folder>                   check an installed/exported mod against the game's rules\n  dt-studio physics <mod folder> [--item ID] [--test NAME] [--speed KMH] [--steer -1..1] [--grade PCT] [--payload T|half|full|heaped] [--density T/M3] [--set /path/key=N]... [--limits general|before2026|higher] [--tyres duals|singles|wide] [--tare KG] [--tare-front KG] [--gvm KG] [--gcm KG] [--front-axle KG] [--rear-axle KG] [--fit mass,springs] [--payload gvm]   each item's balance, wheel loads, tip angles, gearing, road axle limits and the maker's ratings (kg, or tonnes as 28t); --test runs a test drive (settle, launch, brake, turn, climb, tilt or all)\n  dt-studio export <project.dtproj> <out folder> write the mod folder without the editor\n  dt-studio blender                              show the Blender that will be used\n  dt-studio mcp                                  serve the checker and schema to AI agents over MCP (stdio)", env!("CARGO_PKG_VERSION"));
 }
 
 pub fn new_state() -> server::State {
@@ -80,6 +80,10 @@ fn main() {
                 opts.set.insert(if k.starts_with('/') { k.to_string() } else { format!("/{}", k.replace('.', "/")) }, v);
             }
             if let Some(l) = arg("--limits") { opts.limits = match l.as_str() { "before2026" => physics::road::Limits::GeneralBefore2026, "higher" | "hml" => physics::road::Limits::Higher, _ => physics::road::Limits::General }; }
+            for (flag, key) in [("--tare", "tare"), ("--tare-front", "tare_front"), ("--gvm", "gvm"), ("--atm", "gvm"), ("--gcm", "gcm"), ("--front-axle", "front_axle"), ("--rear-axle", "rear_axle")] {
+                if let Some(v) = arg(flag) { match mass_arg(&v) { Some(x) => opts.ratings.set(key, Some(x)), None => { eprintln!("physics: {} {}: kg, or tonnes as 28t", flag, v); std::process::exit(2) } } }
+            }
+            if let Some(f) = arg("--fit") { opts.fit = f.split(',').map(|s| s.trim().to_string()).collect(); }
             if let Some(t) = arg("--tyres") { opts.tyres = match t.as_str() { "singles" | "single" => physics::road::Tyres::Single, "wide" => physics::road::Tyres::WideSingle, _ => physics::road::Tyres::Dual }; }
             match physics_text(dir, arg("--item").as_deref(), arg("--test").as_deref(), &setup, &opts) {
                 Ok(t) => { print!("{}", t); return; }
@@ -166,8 +170,20 @@ pub fn cli_export(pf: &str, out: &str) -> Result<(bool, Vec<String>), String> {
 /// What the physics command and tool may change before working it out: a payload (tonnes, or half, full or heaped of the first bed at
 /// `density` t/m3), keys set by JSON pointer, and the road limits the axle groups are checked against.
 #[derive(Clone, Debug)]
-pub struct PhysOpts { pub payload: Option<String>, pub density: f64, pub set: std::collections::BTreeMap<String, f64>, pub limits: physics::road::Limits, pub tyres: physics::road::Tyres }
-impl Default for PhysOpts { fn default() -> Self { PhysOpts { payload: None, density: 1.6, set: Default::default(), limits: physics::road::Limits::General, tyres: physics::road::Tyres::Dual } } }
+pub struct PhysOpts {
+    pub payload: Option<String>, pub density: f64, pub set: std::collections::BTreeMap<String, f64>, pub limits: physics::road::Limits, pub tyres: physics::road::Tyres,
+    /// the maker's figures (kg), and which fits to make from them: "mass", "springs"
+    pub ratings: physics::ratings::Ratings, pub fit: Vec<String>,
+}
+impl Default for PhysOpts { fn default() -> Self { PhysOpts { payload: None, density: 1.6, set: Default::default(), limits: physics::road::Limits::General, tyres: physics::road::Tyres::Dual, ratings: Default::default(), fit: vec![] } } }
+
+/// A mass from words: kg ("28000", "28000kg") or tonnes ("28t").
+pub fn mass_arg(s: &str) -> Option<f64> {
+    let s = s.trim().to_lowercase();
+    if let Some(t) = s.strip_suffix("kg") { return t.trim().parse().ok(); }
+    if let Some(t) = s.strip_suffix('t') { return t.trim().parse::<f64>().ok().map(|x| x * 1000.0); }
+    s.parse().ok()
+}
 
 /// The physics report (and, with `test`, test drives) for each item of a mod folder, or the one named. Prints nothing (the MCP server shares it).
 pub fn physics_text(dir: &str, item: Option<&str>, test: Option<&str>, setup: &physics::sim::Setup, opts: &PhysOpts) -> Result<String, String> {
@@ -185,11 +201,34 @@ pub fn physics_text(dir: &str, item: Option<&str>, test: Option<&str>, setup: &p
         let id = p["itemId"].as_str().unwrap_or("").to_string();
         if item.map_or(false, |x| x != id) { continue; }
         found = true;
-        let load = match &opts.payload { Some(s) => physics::variant::load_from(&p["item"], s, opts.density)?, None => None };
-        let v = physics::variant::Variant { set: opts.set.clone(), load, pose: vec![] };
+        // fits from the ratings go in with the keys set by hand, mass first (the springs are sized on the fitted machine)
+        let mut set = opts.set.clone();
+        let mut fits = String::new();
+        let wants = |k: &str| opts.fit.iter().any(|f| f == k || f == "all");
+        if wants("mass") {
+            match physics::ratings::fit_mass(&p["item"], &id, &set, &opts.ratings) {
+                Ok(f) => { fits.push_str(&physics::ratings::fit_markdown("Fitted to the tare", &f.set, &f.notes, &[])); set.extend(f.set); }
+                Err(e) => fits.push_str(&format!("## Fitted to the tare\n\n- not fitted: {}\n\n", e)),
+            }
+        }
+        if wants("springs") {
+            match physics::ratings::springs(&p["item"], &id, &set, &opts.ratings, opts.density) {
+                Ok(f) => { fits.push_str(&physics::ratings::fit_markdown("Springs for GVM", &f.set, &f.notes, &f.lines)); set.extend(f.set); }
+                Err(e) => fits.push_str(&format!("## Springs for GVM\n\n- not fitted: {}\n\n", e)),
+            }
+        }
+        let load = match opts.payload.as_deref() {
+            Some("gvm") | Some("atm") => Some(physics::ratings::to_gvm(&p["item"], &id, &set, &opts.ratings, opts.density).ok_or("--payload gvm needs a GVM above the item's own mass")?),
+            Some(s) => physics::variant::load_from(&p["item"], s, opts.density)?,
+            None => None,
+        };
+        let v = physics::variant::Variant { set, load, pose: vec![] };
         let r = physics::variant::report(&p["item"], &id, &v);
         out.push_str(&r.markdown());
         out.push_str(&physics::road::markdown(&r, opts.limits, opts.tyres));
+        let checks = physics::ratings::checks(&p["item"], &id, &v, &opts.ratings, opts.density);
+        out.push_str(&physics::ratings::markdown(&opts.ratings, &checks, physics::ratings::towed(&r.rig)));
+        out.push_str(&fits);
         if !v.is_plain() { out.push_str(&physics::variant::markdown(&physics::report(&p["item"], &id), &r, &v)); }
         for t in &tests {
             let run = physics::sim::run(&r.rig, &physics::sim::Setup { test: *t, ..setup.clone() });

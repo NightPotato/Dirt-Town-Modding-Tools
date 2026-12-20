@@ -9,6 +9,7 @@
 #![cfg_attr(not(feature = "native"), allow(dead_code))]
 pub mod math;
 pub mod report;
+pub mod ratings;
 pub mod rig;
 pub mod road;
 pub mod sim;

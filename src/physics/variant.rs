@@ -127,6 +127,8 @@ pub fn rig(item: &Value, id: &str, v: &Variant) -> Rig {
     let set;
     let it = if v.set.is_empty() { item } else { set = apply_set(item, &v.set); &set };
     let mut r = Rig::from_item(it, id);
+    // the game rates the springs on the empty machine at rest: a payload or a pose presses on springs sized without it
+    if !v.pose.is_empty() || v.load.as_ref().is_some_and(|l| l.mass > 0.0) { r.rated = Some(crate::physics::rig::stance(&r).loads); }
     for (b, m, t) in &v.pose { r.move_body(b, m, *t); }
     if let Some(l) = v.load.as_ref().filter(|l| l.mass > 0.0) {
         let (c, h) = load_box(it, &r, l);

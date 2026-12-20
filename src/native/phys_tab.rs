@@ -7,7 +7,7 @@
 //! studio's own pose), keys tuned on sliders (Apply writes them into the item, one undo step); the figures they move are listed against the
 //! item as it is, or a pinned snapshot.
 use super::*;
-use crate::physics::{self, report::{Change, Fact, Report}, rig::{Drive, Mount, Rig}, road::{Group, Limits, Tyres}, sim::{Run, Setup, Test}, variant::{Bed, Knob, Load, Variant}};
+use crate::physics::{self, ratings::{Check, Ratings}, report::{Change, Fact, Report}, rig::{Drive, Mount, Rig}, road::{Group, Limits, Tyres}, sim::{Run, Setup, Test}, variant::{Bed, Knob, Load, Variant}};
 use egui::{pos2, vec2, Painter, Pos2, Rect};
 use std::collections::BTreeMap;
 
@@ -59,6 +59,15 @@ struct Phys {
     /// a snapshot to judge changes against, and what it was
     pin: Option<(Arc<Report>, String)>,
     vs_pin: bool,
+    /// the maker's figures, as the project keeps them (`physics.ratings`) and as typed (tonnes), and the checks against them
+    ratings: Ratings,
+    rt_read: Value,
+    rt_text: [String; 6],
+    checks: Vec<Check>,
+    checks_for: Option<(u64, Ratings, u64)>,
+    /// what the last fit said, and the axle lines at GVM after a spring fit
+    fit_notes: Vec<String>,
+    fit_lines: Vec<String>,
 }
 
 impl Default for Phys {
@@ -66,7 +75,8 @@ impl Default for Phys {
         Phys { item: Value::Null, id: String::new(), rep: None, base: None, var: Variant::default(), gen: 0, changed_at: None, knobs: vec![], beds: vec![], sub: 0,
             setup: Setup::default(), run: None, run_gen: 0, ghost: None, show_ghost: true, hold_ghost: false, pending: None, started: None, scrub: 0.0, auto: true,
             panel: true, tune: BTreeMap::new(), rows: HashMap::new(), load_on: false, load_body: String::new(), load_t: 0.0, density: 1.6, nudge: [0.0; 3], use_pose: true,
-            limits: Limits::General, tyres: Tyres::Dual, pin: None, vs_pin: false }
+            limits: Limits::General, tyres: Tyres::Dual, pin: None, vs_pin: false,
+            ratings: Ratings::default(), rt_read: Value::Null, rt_text: Default::default(), checks: vec![], checks_for: None, fit_notes: vec![], fit_lines: vec![] }
     }
 }
 
@@ -115,6 +125,26 @@ fn load_col(load: f64, even: f64) -> Color32 {
 }
 
 fn small(s: impl Into<String>) -> RichText { RichText::new(s.into()).size(11.5) }
+
+/// A number as typed: no trailing zeros ("12.5", "33").
+fn trim_num(x: f64) -> String { let s = format!("{:.3}", x); s.trim_end_matches('0').trim_end_matches('.').to_string() }
+
+/// The checks against the ratings as a table: figure, now, rating, and a note coloured by how it stands.
+fn check_grid(ui: &mut egui::Ui, id: &str, checks: &[Check]) {
+    egui::Grid::new(id).num_columns(4).spacing([10.0, 3.0]).striped(true).show(ui, |ui| {
+        for h in ["figure", "now", "rating", ""] { ui.label(RichText::new(h).size(10.5).color(DIM)); }
+        ui.end_row();
+        for c in checks {
+            let col = match c.ok { 1 => ACC, -1 => ERR, _ => DIM };
+            ui.label(small(&c.label).color(DIM));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(small(&c.now).color(if c.ok == -1 { ERR } else { FG })));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(small(&c.rating).color(DIM)));
+            let txt = match c.ok { 1 if c.note.is_empty() => "ok".to_string(), -1 if c.note.is_empty() => "over".to_string(), _ => c.note.clone() };
+            ui.label(small(txt).color(col));
+            ui.end_row();
+        }
+    });
+}
 
 /// A map from item-frame points to a rect, the points' bounds fitted in with a margin; `flip_x` puts +x on the left (the plan view looks down
 /// with the front up, so the item's left is on the screen's left).
@@ -275,7 +305,7 @@ fn table(ui: &mut egui::Ui, id: &str, head: &[&str], rows: &[Vec<String>]) {
 }
 
 /// What the figures are shown with besides the report: the changes against a reference, and the road-limit check.
-struct Extra { changes: Vec<Change>, against: &'static str, road: Option<(Vec<Group>, Limits, Tyres)> }
+struct Extra { changes: Vec<Change>, against: &'static str, road: Option<(Vec<Group>, Limits, Tyres)>, checks: Vec<Check> }
 
 fn figures(ui: &mut egui::Ui, rep: &Report, x: &Extra) {
     let r = &rep.rig;
@@ -330,6 +360,10 @@ fn figures(ui: &mut egui::Ui, rep: &Report, x: &Extra) {
             }
         });
         ui.add(egui::Label::new(RichText::new(format!("{}; drive axles on {}. The general figures as this tool knows them (the August 2026 rise taken from the NHVR's notices): confirm with the NHVR before relying on one.", lim.name(), tyres.name())).size(10.0).color(DIM)).wrap_mode(egui::TextWrapMode::Wrap));
+    }
+    if !x.checks.is_empty() {
+        section_bar(ui, "Ratings (maker's sheet)");
+        check_grid(ui, "ph-ratings-figs", &x.checks);
     }
     facts(ui, "ph-stab", "Stability and springs", &rep.stability);
     facts(ui, "ph-drive", "Drive", &rep.drive);
@@ -451,6 +485,7 @@ impl App {
         }
         let rep = p.rep.clone().unwrap();
         let mut apply = false;
+        let mut save_ratings: Option<Ratings> = None;
         ui.horizontal(|ui| {
             ui.add_space(12.0);
             for (i, s) in ["Standing", "Test drive"].iter().enumerate() { tab(ui, &mut p.sub, i, s); }
@@ -464,6 +499,7 @@ impl App {
                     let mut md = rep.markdown();
                     md.push_str(&physics::road::markdown(&rep, p.limits, p.tyres));
                     if let Some((base, _)) = p.reference() { md.push_str(&physics::variant::markdown(&base, &rep, &p.var)); }
+                    md.push_str(&physics::ratings::markdown(&p.ratings, &p.checks, physics::ratings::towed(&rep.rig)));
                     if let Some(run) = &p.run {
                         md.push_str(&format!("\n## Test drive: {}\n\n{}\n\n", run.setup.test.name(), run.verdict));
                         for (k, v) in &run.summary { md.push_str(&format!("- {}: {}\n", k, v)); }
@@ -483,7 +519,9 @@ impl App {
                     // both ways, so anything too wide scrolls inside the column rather than pushing the views over
                     egui::ScrollArea::both().id_salt("phys-setup").auto_shrink([false, false]).show(ui, |ui| {
                         ui.set_max_width(288.0);
-                        apply = setup::panel(ui, p, &rep, &mut self.pose, &axes);
+                        let out = setup::panel(ui, p, &rep, &mut self.pose, &axes);
+                        apply = out.apply;
+                        save_ratings = out.save_ratings;
                     });
                 });
                 ui.add_space(4.0);
@@ -491,6 +529,12 @@ impl App {
             }
             if p.sub == 0 { standing(ui, p, &rep, h); } else { test_drive(ui, p, &rep, h); }
         });
+        if let Some(r) = save_ratings {
+            let mut proj = self.project().clone();
+            if r.is_empty() { if let Some(o) = proj["physics"].as_object_mut() { o.remove("ratings"); } if proj["physics"].as_object().is_some_and(|o| o.is_empty()) { proj.as_object_mut().map(|o| o.remove("physics")); } }
+            else { proj["physics"]["ratings"] = r.to_json(); }
+            if proj != *self.project() { drop(guard); self.commit(proj); return; }
+        }
         if apply && !p.tune.is_empty() {
             let new_item = physics::variant::apply_set(&self.project()["item"], &p.tune);
             let n = p.tune.len();
@@ -535,13 +579,25 @@ impl App {
             p.gen += 1;
             p.changed_at = Some(Instant::now());
         }
+        // the ratings live in the project: read them again when it changes them (a save, an undo, another item)
+        let stored = self.project()["physics"]["ratings"].clone();
+        if stored != p.rt_read {
+            p.ratings = Ratings::from_json(&stored);
+            for (i, k) in physics::ratings::KEYS.iter().enumerate() { p.rt_text[i] = p.ratings.get(k).map_or(String::new(), |x| trim_num(x / 1000.0)); }
+            p.rt_read = stored;
+        }
+        let key = (p.gen, p.ratings.clone(), (p.density * 1000.0) as u64);
+        if p.checks_for.as_ref() != Some(&key) {
+            p.checks = physics::ratings::checks(item, id, &p.var, &p.ratings, p.density);
+            p.checks_for = Some(key);
+        }
     }
 }
 
 fn extra(p: &Phys, rep: &Report) -> Extra {
     let (changes, against) = match p.reference() { Some((b, name)) if !Arc::ptr_eq(&b, p.rep.as_ref().unwrap()) => (physics::report::changes(&b, rep), name), Some((_, name)) => (vec![], name), None => (vec![], "") };
     let road = physics::road::applies(&rep.rig).then(|| (physics::road::groups(rep, p.limits, p.tyres), p.limits, p.tyres));
-    Extra { changes, against, road }
+    Extra { changes, against, road, checks: p.checks.clone() }
 }
 
 fn standing(ui: &mut egui::Ui, p: &mut Phys, rep: &Report, h: f32) {

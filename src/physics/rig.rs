@@ -134,6 +134,9 @@ pub struct Rig {
     pub damping: (f64, f64),
     /// how a figure was guessed, for the report
     pub notes: Vec<String>,
+    /// the standing loads each wheel's spring is rated on (N, in `wheels` order): the game rates its springs on the empty machine at rest, so a
+    /// payload or a pose presses on springs sized without it. None: rated on the loads it stands on now.
+    pub rated: Option<Vec<f64>>,
 }
 
 /// A solid box's inertia about its centre, from its half extents.
@@ -366,7 +369,7 @@ impl Rig {
         let towed_brake = numd(&item["drawbar"], "brake_torque", 0.0);
         let damping = arr(item, "body").iter().max_by(|a, b| numd(a, "mass", 0.0).partial_cmp(&numd(b, "mass", 0.0)).unwrap_or(std::cmp::Ordering::Equal))
             .and_then(|b| b.get("damping")).map_or((0.05, 0.05), |d| (numd(d, "linear", 0.05), numd(d, "angular", 0.05)));
-        Rig { id: id.to_string(), name: st(item, "name").to_string(), bodies, wheels, drive, engine, artic, lines, halves, jack, towed_brake, damping, notes }
+        Rig { id: id.to_string(), name: st(item, "name").to_string(), bodies, wheels, drive, engine, artic, lines, halves, jack, towed_brake, damping, notes, rated: None }
     }
 
     /// Move a body as a pose stands it (a turn `r` then a move `t`, item frame): its centre and inertia, and the wheels on it.
@@ -446,6 +449,16 @@ pub fn stance(rig: &Rig) -> Stance {
     let mut sups = supports(rig);
     let jack_i = rig.jack.map(|j| { sups.push(Support { x: j.x, z: j.z, half: 0, wheels: vec![], load: 0.0 }); sups.len() - 1 });
     let nh = rig.halves.max(1);
+    // each support's stiffness: equal, or (springs rated on another load) its wheels' rated load, so a payload loads the springs as the game's do
+    let kw: Vec<f64> = match rig.rated.as_ref().filter(|r| r.len() == rig.wheels.len()) {
+        Some(r) => {
+            let mut k: Vec<f64> = sups.iter().map(|s| if s.wheels.is_empty() { 0.0 } else { s.wheels.iter().map(|&i| r[i]).sum::<f64>() / s.wheels.len() as f64 }).collect();
+            let mean = { let v: Vec<f64> = k.iter().copied().filter(|x| *x > 0.0).collect(); if v.is_empty() { 1.0 } else { v.iter().sum::<f64>() / v.len() as f64 } };
+            for x in k.iter_mut() { *x = if *x > 0.0 { *x / mean } else { 0.25 }; }
+            k
+        }
+        None => vec![1.0; sups.len()],
+    };
     // the roll axis each half turns about: the articulation's pin, or the centre of mass for a machine in one piece
     let xr = if rig.artic.is_some() && nh > 1 { rig.artic.as_ref().unwrap().at.x } else { com.x };
     let mut on = vec![true; sups.len()];
@@ -465,13 +478,13 @@ pub fn stance(rig: &Rig) -> Stance {
         b[0] = w;
         for h in 0..nh { let (hm, hc) = if nh > 1 { rig.half_mass_com(h) } else { (mass, com) }; b[2 + h] = hm * G * (hc.x - xr); }
         // a support's load is v . x, and equation r weighs each load by v[r] (1; its dz; its dx within its own half), so the system is sum v v^T
-        for (_, v) in &rows { for r in 0..dim { for c in 0..dim { a[r][c] += v[r] * v[c]; } } }
+        for (i, v) in &rows { for r in 0..dim { for c in 0..dim { a[r][c] += kw[*i] * v[r] * v[c]; } } }
         let tr: f64 = (0..dim).map(|d| a[d][d]).sum::<f64>().max(1e-9);
         for d in 0..dim { a[d][d] += 1e-9 * tr + 1e-12; }
         let Some(x) = solve(a, b) else { break };
         let mut lifted = false;
         for (i, v) in &rows {
-            n[*i] = (0..dim).map(|c| x[c] * v[c]).sum();
+            n[*i] = kw[*i] * (0..dim).map(|c| x[c] * v[c]).sum::<f64>();
             if n[*i] < 0.0 { on[*i] = false; lifted = true; }
         }
         for i in 0..sups.len() { if !on[i] { n[i] = 0.0; } }

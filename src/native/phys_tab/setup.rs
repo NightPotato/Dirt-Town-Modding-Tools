@@ -1,5 +1,5 @@
-//! The Physics tab's setup panel: a payload, the pose, tuned keys and what changes are judged against. None of it touches the item except Tune's
-//! Apply, which writes the changed keys in as one undo step.
+//! The Physics tab's setup panel: the maker's ratings, a payload, the pose, tuned keys and what changes are judged against. None of it touches
+//! the item except Tune's Apply, which writes the changed keys in as one undo step; the ratings are kept in the project, not the item.
 use super::*;
 
 fn head(ui: &mut egui::Ui, id: &str, title: String, open: bool, add: impl FnOnce(&mut egui::Ui)) {
@@ -10,10 +10,15 @@ fn note(ui: &mut egui::Ui, s: impl Into<String>) {
     ui.add(egui::Label::new(RichText::new(s.into()).size(10.5).color(DIM)).wrap_mode(egui::TextWrapMode::Wrap));
 }
 
-/// The panel; true when Apply was pressed.
-pub(super) fn panel(ui: &mut egui::Ui, p: &mut Phys, rep: &Report, pose: &mut HashMap<String, f64>, axes: &[pose::PoseAxis]) -> bool {
+/// What the panel asks of the app: write Tune's keys into the item, or keep changed ratings in the project.
+pub(super) struct Out { pub apply: bool, pub save_ratings: Option<Ratings> }
+
+/// The panel.
+pub(super) fn panel(ui: &mut egui::Ui, p: &mut Phys, rep: &Report, pose: &mut HashMap<String, f64>, axes: &[pose::PoseAxis]) -> Out {
     ui.spacing_mut().slider_width = 118.0;
     ui.spacing_mut().indent = 10.0;
+    let save_ratings = ratings(ui, p, rep);
+    ui.add_space(2.0);
     load(ui, p, rep);
     ui.add_space(2.0);
     posing(ui, p, pose, axes);
@@ -22,7 +27,88 @@ pub(super) fn panel(ui: &mut egui::Ui, p: &mut Phys, rep: &Report, pose: &mut Ha
     ui.add_space(2.0);
     compare(ui, p, rep);
     ui.add_space(8.0);
-    apply
+    Out { apply, save_ratings }
+}
+
+/// The maker's figures: typed in tonnes, kept in the project. Fits from them go into Tune (seen at once, written by Apply); the checks show how
+/// the item as changed here measures up.
+fn ratings(ui: &mut egui::Ui, p: &mut Phys, rep: &Report) -> Option<Ratings> {
+    let mut save = None;
+    let towed = physics::ratings::towed(&rep.rig);
+    let over = p.checks.iter().filter(|c| c.ok == -1).count();
+    let unfitted = p.checks.iter().any(|c| c.ok == 0 && c.label.starts_with("Tare"));
+    let title = if p.ratings.is_empty() { "Ratings".to_string() } else if over > 0 { format!("Ratings  ({} over)", over) } else if unfitted { "Ratings  (masses to fit)".to_string() } else { "Ratings  (ok)".to_string() };
+    head(ui, "ph-s-rate", title, !p.ratings.is_empty(), |ui| {
+        note(ui, "The real machine's figures from its maker's sheet, in tonnes. Kept in the project (.dtproj), not the mod: the game has no such keys.");
+        egui::Grid::new("ph-rate").num_columns(3).spacing([8.0, 3.0]).show(ui, |ui| {
+            for (i, k) in physics::ratings::KEYS.iter().enumerate() {
+                if towed && *k == "gcm" { continue; }
+                ui.allocate_ui_with_layout(vec2(118.0, 18.0), Layout::left_to_right(Align::Center), |ui| {
+                    ui.set_min_width(118.0);
+                    ui.add(egui::Label::new(small(Ratings::label(k, towed)).color(if p.ratings.get(k).is_some() { FG } else { DIM })).truncate())
+                }).inner.on_hover_text(Ratings::help(k, towed));
+                let r = ui.add_sized(vec2(70.0, 20.0), egui::TextEdit::singleline(&mut p.rt_text[i]).hint_text("-"));
+                ui.label(small("t").color(DIM));
+                if r.changed() {
+                    let v = p.rt_text[i].trim().trim_end_matches('t').trim().replace(',', ".").parse::<f64>().ok().map(|t| t * 1000.0);
+                    p.ratings.set(k, v);
+                }
+                if r.lost_focus() { save = Some(p.ratings.clone()); }
+                ui.end_row();
+            }
+        });
+        let base = p.tune.clone();
+        ui.horizontal_wrapped(|ui| {
+            let has_tare = p.ratings.tare.is_some() || p.ratings.tare_front.is_some();
+            if ui.add_enabled(has_tare, egui::Button::new(small("Fit the masses")).small()).on_hover_text("The heaviest body's mass for the tare, and its centre of mass along the machine for the tare on the front. Goes into Tune.").clicked() {
+                match physics::ratings::fit_mass(&p.item, &p.id, &base, &p.ratings) {
+                    Ok(f) => { p.fit_notes = f.notes; p.fit_lines.clear(); p.tune.extend(f.set); }
+                    Err(e) => { p.fit_notes = vec![e]; p.fit_lines.clear(); }
+                }
+            }
+            let gross = Ratings::label("gvm", towed);
+            if ui.add_enabled(p.ratings.gvm.is_some(), egui::Button::new(small(format!("Load to {}", gross))).small()).on_hover_text(format!("Put the payload that brings it to its {} in the bed", gross)).clicked() {
+                match physics::ratings::to_gvm(&p.item, &p.id, &base, &p.ratings, p.density) {
+                    Some(l) => { p.load_on = true; p.load_body = l.body; p.load_t = (l.mass / 10.0).round() / 100.0; p.nudge = [0.0; 3]; p.fit_notes.clear(); p.fit_lines.clear(); }
+                    None => { p.fit_notes = vec![format!("It already weighs its {} empty: no room for a payload.", gross)]; p.fit_lines.clear(); }
+                }
+            }
+            if ui.add_enabled(p.ratings.gvm.is_some(), egui::Button::new(small(format!("Fit springs for {}", gross))).small()).on_hover_text("One spring set for every axle (the game has one [wheels] table), sized for the axle the payload loads most. Goes into Tune.").clicked() {
+                match physics::ratings::springs(&p.item, &p.id, &base, &p.ratings, p.density) {
+                    Ok(f) => { p.fit_notes = f.notes; p.fit_lines = f.lines; p.tune.extend(f.set); }
+                    Err(e) => { p.fit_notes = vec![e]; p.fit_lines.clear(); }
+                }
+            }
+        });
+        for n in &p.fit_notes { note(ui, n.clone()); }
+        if !p.fit_lines.is_empty() {
+            ui.label(small(format!("Each axle line at {}:", Ratings::label("gvm", towed))).color(DIM));
+            for l in &p.fit_lines { note(ui, l.clone()); }
+        }
+        if !p.checks.is_empty() {
+            ui.add_space(4.0);
+            ui.label(small(format!("Against the sheet ({}):", p.describe())).color(DIM));
+            // narrow: the figure, now against the rating, a word; the note on hover (the figures column has it in full)
+            egui::Grid::new("ph-ratings").num_columns(3).spacing([8.0, 2.0]).striped(true).show(ui, |ui| {
+                for c in &p.checks {
+                    let col = match c.ok { 1 => ACC, -1 => ERR, _ => DIM };
+                    let tip = format!("{}: {} against {}{}{}", c.label, c.now, c.rating, if c.note.is_empty() { "" } else { "\n" }, c.note);
+                    ui.allocate_ui_with_layout(vec2(104.0, 16.0), Layout::left_to_right(Align::Center), |ui| { ui.set_min_width(104.0); ui.add(egui::Label::new(small(&c.label).color(DIM)).truncate()) }).inner.on_hover_text(&tip);
+                    ui.label(small(format!("{} / {}", c.now.trim_end_matches(" t"), c.rating)).color(if c.ok == -1 { ERR } else { FG })).on_hover_text(&tip);
+                    let word = match c.ok { 1 => "ok".to_string(), -1 => c.note.split(':').next().unwrap_or("over").replace("over by ", "+").to_string(), _ => if c.label.starts_with("Tare") { "fit".into() } else { "".into() } };
+                    ui.label(small(word).color(col)).on_hover_text(&tip);
+                    ui.end_row();
+                }
+            });
+        }
+        if !p.ratings.is_empty() && ui.small_button("Clear the ratings").clicked() {
+            p.ratings = Ratings::default();
+            p.rt_text = Default::default();
+            p.fit_notes.clear(); p.fit_lines.clear();
+            save = Some(p.ratings.clone());
+        }
+    });
+    save
 }
 
 fn load(ui: &mut egui::Ui, p: &mut Phys, rep: &Report) {
@@ -71,7 +157,7 @@ fn load(ui: &mut egui::Ui, p: &mut Phys, rep: &Report) {
                     ui.end_row();
                 }
             });
-            note(ui, "Loaded, the springs are taken as sized to what they carry (the sag stays the same); the game may sag a loaded truck more, not measured.");
+            note(ui, "The game rates its springs on the empty machine at rest, so a load sags them more: the figures show it.");
         }
         if physics::road::applies(&rep.rig) {
             ui.add_space(4.0);

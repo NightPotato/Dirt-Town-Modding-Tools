@@ -414,7 +414,9 @@ impl<'a> Sim<'a> {
 /// Run a test.
 pub fn run(rig: &Rig, setup: &Setup) -> Run {
     let st = stance(rig);
-    let mut sim = Sim::new(rig, &st.loads, st.jack_load, st.ground_y, setup.ground_mu.max(0.05));
+    // the springs are sized to the loads they are rated on (the empty machine at rest, as the game rates them), not to a payload
+    let sized = rig.rated.clone().filter(|r| r.len() == rig.wheels.len()).unwrap_or_else(|| st.loads.clone());
+    let mut sim = Sim::new(rig, &sized, st.jack_load, st.ground_y, setup.ground_mu.max(0.05));
     let labels: Vec<String> = rig.wheels.iter().map(|w| w.label.clone()).collect();
     let mut samples = vec![];
     let mut notes = vec![];

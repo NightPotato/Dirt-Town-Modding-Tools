@@ -102,16 +102,19 @@ impl Report {
         let mut flags: Vec<String> = vec![];
         for n in &rig.notes { if n.contains("center_of_mass") { flags.push(format!("{}; the game may differ from what is drawn.", n)); } }
 
-        // wheels and their springs
+        // wheels and their springs: a spring rated on another load (the empty machine) sags in proportion to what it carries now
+        let rated = rig.rated.as_ref().filter(|r| r.len() == rig.wheels.len());
+        let rate_on = |i: usize| -> f64 { rated.map_or(s.loads[i], |r| r[i]).max(1.0) };
+        let sag_of = |i: usize| -> f64 { let t = &rig.wheels[i].tyre; t.sag() * if rated.is_some() { s.loads[i] / rate_on(i) } else { 1.0 } };
         let wheels: Vec<WheelRow> = rig.wheels.iter().enumerate().map(|(i, wh)| {
             let n = s.loads[i];
             let t = &wh.tyre;
             let (sag_mm, travel_pct, room) = if wh.mount == Mount::Strut && n > 0.0 {
-                let sag = t.sag().min(t.travel());
-                let k = n / G * (2.0 * PI * t.freq).powi(2);
+                let sag = sag_of(i).min(t.travel());
+                let k = rate_on(i) / G * (2.0 * PI * t.freq).powi(2);
                 (Some(sag * 1000.0), if t.travel() > 0.0 { Some(100.0 * sag / t.travel()) } else { None }, Some(((t.travel() - sag).max(0.0)) * k))
             } else { (None, None, None) };
-            let tyre_mm = if n > 0.0 && t.tyre_freq.is_some() { Some(t.tyre_sag() * 1000.0) } else { None };
+            let tyre_mm = if n > 0.0 && t.tyre_freq.is_some() { Some((t.tyre_sag() * if rated.is_some() { n / rate_on(i) } else { 1.0 }).min((t.radius - t.rim).max(0.0)) * 1000.0) } else { None };
             WheelRow { label: wh.label.clone(), mount: wh.mount, load: n, share: if w > 0.0 { n / w } else { 0.0 }, sag_mm, travel_pct, room, tyre_mm, steers: wh.steers, driven: wh.driven }
         }).collect();
         let lines: Vec<(String, f64)> = rig.lines.iter().enumerate().map(|(li, l)| (l.0.clone(), rig.wheels.iter().enumerate().filter(|(_, x)| x.line == li).map(|(i, _)| s.loads[i]).sum())).collect();
@@ -196,11 +199,14 @@ impl Report {
         }
         // springs
         let strut: Vec<&Wheel> = rig.wheels.iter().filter(|x| x.mount == Mount::Strut).collect();
-        if let Some(w0) = strut.first() {
+        // the strut that sags most (all of them alike unless the springs carry another load than they were rated on)
+        let worst = rig.wheels.iter().enumerate().filter(|(i, x)| x.mount == Mount::Strut && s.loads[*i] > 0.0).map(|(i, _)| (i, sag_of(i))).fold(None, |a: Option<(usize, f64)>, b| match a { Some(x) if x.1 >= b.1 => Some(x), _ => Some(b) });
+        if let (Some(w0), Some((wi, sag))) = (strut.first(), worst) {
             let t = &w0.tyre;
-            let pct = if t.travel() > 0.0 { 100.0 * t.sag().min(t.travel()) / t.travel() } else { 0.0 };
-            stability.push(fact("Struts", format!("{:.1} Hz, sag {:.0} mm of {:.0} mm travel ({:.0}%)", t.freq, t.sag().min(t.travel()) * 1000.0, t.travel() * 1000.0, pct), "a spring sized to its load sags g / (2 pi f)^2 whatever the load"));
-            if t.sag() > t.travel() { flags.push(format!("suspension_freq {} Hz sags {:.0} mm but the struts travel only {:.0} mm: they sit on the bump stops at rest.", t.freq, t.sag() * 1000.0, t.travel() * 1000.0)); }
+            let pct = if t.travel() > 0.0 { 100.0 * sag.min(t.travel()) / t.travel() } else { 0.0 };
+            let why = if rated.is_some() { format!("springs rated on the empty machine at rest: {} carries {:.1}x its rated load", rig.wheels[wi].label, s.loads[wi] / rate_on(wi)) } else { "a spring sized to its load sags g / (2 pi f)^2 whatever the load".to_string() };
+            stability.push(fact(if rated.is_some() { "Struts (most sag)" } else { "Struts" }, format!("{:.1} Hz, sag {:.0} mm of {:.0} mm travel ({:.0}%)", t.freq, sag.min(t.travel()) * 1000.0, t.travel() * 1000.0, pct), &why));
+            if sag > t.travel() { flags.push(format!("The struts sag {:.0} mm but travel only {:.0} mm: {} sits on its bump stops standing still{}.", sag * 1000.0, t.travel() * 1000.0, rig.wheels[wi].label, if rated.is_some() { " with this load" } else { "" })); }
             else if pct > 60.0 { flags.push(format!("Sag is {:.0}% of the strut travel standing still: little bump travel left, it bottoms out loaded or over bumps. Raise suspension_freq or the travel.", pct)); }
             else if pct < 15.0 { flags.push(format!("Sag is only {:.0}% of the strut travel: the wheels have little droop to follow the ground. Lower suspension_freq or the travel if it skips over bumps.", pct)); }
             if t.freq > 3.0 { flags.push(format!("suspension_freq {} Hz is very stiff (cars 1-2 Hz, trucks 1.5-2.5 Hz).", t.freq)); }
@@ -343,7 +349,7 @@ impl Report {
             kf("Lateral g to tip", tip.lat_g, " g", 2, 1);
             kf("Pitches over at", tip.fwd.min(tip.back), "°", 1, 1);
         }
-        if let Some(w0) = strut.first() { kf("Strut sag", w0.tyre.sag().min(w0.tyre.travel()) * 1000.0, " mm", 0, 0); if w0.tyre.travel() > 0.0 { kf("Strut travel used", 100.0 * w0.tyre.sag().min(w0.tyre.travel()) / w0.tyre.travel(), "%", 0, -1); } }
+        if let (Some(w0), Some((_, sag))) = (strut.first(), worst) { kf("Strut sag", sag.min(w0.tyre.travel()) * 1000.0, " mm", 0, 0); if w0.tyre.travel() > 0.0 { kf("Strut travel used", 100.0 * sag.min(w0.tyre.travel()) / w0.tyre.travel(), "%", 0, -1); } }
         if driven_load > 0.0 { kf("Grip limit", grip / 1000.0, " kN", 0, 1); kf("Climbs on grip", grip_grade, "%", 0, 1); }
         if let Some(x) = k_first { kf("First gear pull / weight", x, "", 2, 0); }
         if let Some(x) = k_rim { kf("Rimpull / weight", x, "", 2, 0); }
