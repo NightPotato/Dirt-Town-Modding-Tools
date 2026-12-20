@@ -84,6 +84,7 @@ mod tests {
             let text = fill(t, &vals);
             assert!(!text.contains("{{"), "{}: a parameter is left unfilled", t.name);
             assert!(crate::scriptapi::unknown_machine_calls(&text).is_empty(), "{}: {:?}", t.name, crate::scriptapi::unknown_machine_calls(&text));
+            assert!(crate::scriptapi::unknown_handle_methods(&text).is_empty(), "{}: {:?}", t.name, crate::scriptapi::unknown_handle_methods(&text));
         }
         let names: Vec<&str> = all.iter().map(|t| t.name.as_str()).collect();
         assert!(names.contains(&"Seatless machine: shaft, belt and intake") && names.contains(&"Towed machine: jack winds up once coupled"), "{:?}", names);

@@ -9,7 +9,7 @@ local lo, hi = ram:range()
 local shown = false
 
 function step(dt: number)
-    local v = ram:value()
+    local v = ram:stroke()
     local near = v <= lo + (hi - lo) * tune.edge or v >= hi - (hi - lo) * tune.edge
     if near and not shown then machine.toast("{{message}}") end
     shown = near

@@ -1562,6 +1562,7 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
             let Some(text) = v.as_str().and_then(|f| find_file(ctx, f)).and_then(|p| std::fs::read_to_string(p).ok()) else { continue };
             // a call the game's API does not have: the script stops at its first use
             for n in crate::scriptapi::unknown_machine_calls(&text) { o.warn("scripts", format!("the {} script calls machine.{}, which is not a call in the developers' README (the game's API): the script would stop there; check the spelling", k, n)); }
+            for n in crate::scriptapi::unknown_handle_methods(&text) { o.warn("scripts", format!("the {} script calls :{}(...), which no handle in the developers' README has (Ram, Axis, Body, Part, Belt, Value ...): the script would stop there; check the spelling", k, n)); }
             let mut seen: Vec<String> = vec![];
             for n in tune_reads(&text) { if !tune_names.contains(&n) && !seen.contains(&n) { o.warn("scripts", format!("the {} script reads tune.{}, which [tune] does not declare: the game stops the script there (\"no tune entry '{}'\")", k, n, n)); seen.push(n); } }
         }
