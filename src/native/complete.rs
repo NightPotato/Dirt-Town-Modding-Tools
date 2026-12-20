@@ -37,6 +37,8 @@ pub fn candidates(prefix: &str, text: &str, tune: &[String], limit: usize) -> Ve
     let mut out: Vec<String> = vec![];
     let mut add = |s: &str, out: &mut Vec<String>| { if s.starts_with(prefix) && s != prefix && !out.iter().any(|o| o == s) { out.push(s.to_string()); } };
     for s in MACHINE.iter().chain(LIBRARY).chain(KEYWORDS) { add(s, &mut out); }
+    // every call of the README's tables (the list the checker uses)
+    for n in crate::scriptapi::MACHINE_CALLS { add(&format!("machine.{}", n), &mut out); }
     for t in tune { add(&format!("tune.{}", t), &mut out); }
     if let Some(i) = prefix.rfind(':') { for m in METHODS { add(&format!("{}{}", &prefix[..i], m), &mut out); } }
     // the script's own words (names it has declared or used), longest-first would bury the short ones: keep the order of appearance

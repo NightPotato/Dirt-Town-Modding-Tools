@@ -1560,6 +1560,8 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
     if let Some(sc) = scripts.as_object() {
         for (k, v) in sc {
             let Some(text) = v.as_str().and_then(|f| find_file(ctx, f)).and_then(|p| std::fs::read_to_string(p).ok()) else { continue };
+            // a call the game's API does not have: the script stops at its first use
+            for n in crate::scriptapi::unknown_machine_calls(&text) { o.warn("scripts", format!("the {} script calls machine.{}, which is not a call in the developers' README (the game's API): the script would stop there; check the spelling", k, n)); }
             let mut seen: Vec<String> = vec![];
             for n in tune_reads(&text) { if !tune_names.contains(&n) && !seen.contains(&n) { o.warn("scripts", format!("the {} script reads tune.{}, which [tune] does not declare: the game stops the script there (\"no tune entry '{}'\")", k, n, n)); seen.push(n); } }
         }
@@ -1665,6 +1667,17 @@ mod tests {
     #[test]
     fn body_without_joint() { assert!(has(&mutated(|i| { i.as_object_mut().unwrap().remove("joint"); }), "hangs from no joint")); }
     #[test]
+    #[test] fn a_script_calling_a_machine_function_the_game_lacks_is_warned_of() {
+        let dir = std::env::temp_dir().join(format!("dt-api-{}", std::process::id())); std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("t.luau"), "function step(dt)\n  machine.torque(1)\nend\n").unwrap();
+        let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap();
+        let mut files = HashMap::new(); files.insert("t.luau".to_string(), dir.join("t.luau"));
+        let item = json!({"name": "T", "scripts": {"step": "t.luau"}, "body": [{"name": "b", "mass": 1000, "shape": [{"box": [1.0, 1.0, 1.0], "at": [0.0, 0.0, 0.0]}]}]});
+        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: None, files: &files, branch: "staging" };
+        let out = check(&item, &json!({"id": "t", "name": "T", "version": 1}), "t", &ctx);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(out.iter().any(|x| x["level"] == "warn" && x["msg"].as_str().unwrap_or("").contains("calls machine.torque")), "{:?}", out.iter().map(|x| x["msg"].clone()).collect::<Vec<_>>());
+    }
     fn set_axis_without_step() { assert!(has(&mutated(|i| { i["scripts"].as_object_mut().unwrap().remove("step"); }), "no step script")); }
     #[test]
     fn format_in_item() { assert!(has(&mutated(|i| i["format"] = json!(2)), "unknown key 'format'")); }
