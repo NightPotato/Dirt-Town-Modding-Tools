@@ -35,8 +35,10 @@ pub struct Show { pub boxes: bool, pub joints: bool, pub rams: bool, pub wheels:
     /// A claw's catch: each jaw's pin, belly and tip, and the basket between the jaws.
     pub catch: bool,
     /// The wheeled crusher's rows: panels (with their reach), intake, shaker and jaw boxes, a container's mouth.
-    pub rows: bool }
-impl Default for Show { fn default() -> Self { Show { boxes: true, joints: true, rams: true, wheels: true, points: true, hitch: true, tow: true, grid: true, hoses: true, catch: true, rows: true } } }
+    pub rows: bool,
+    /// The machine's mass: each body's centre of mass, sized by its kilograms, and the whole machine's.
+    pub mass: bool }
+impl Default for Show { fn default() -> Self { Show { boxes: true, joints: true, rams: true, wheels: true, points: true, hitch: true, tow: true, grid: true, hoses: true, catch: true, rows: true, mass: false } } }
 
 /// What the drawing needs beside the item: the rig file (cylinders), the scene's parts (their origins are the cylinders' pins) and the row
 /// the user has selected in a form, drawn white.
@@ -480,6 +482,45 @@ fn draw_hopper(pen: &Pen, h: &serde_json::Map<String, Value>, col: Color32, w: f
     pen.line([-rhw, fy + rise, lz], [rhw, fy + rise, lz], alpha(col, 200), w);
 }
 fn yz(v: &Value) -> Option<(f32, f32)> { let a = v.as_array()?; if a.len() != 2 { return None; } Some((a[0].as_f64()? as f32, a[1].as_f64()? as f32)) }
+/// A body's centre of mass in the item's frame: its `center_of_mass`, else the volume-weighted middle of its box shapes, else its origin.
+pub fn body_com(b: &Value) -> V3 {
+    if let Some(c) = v3(&b["center_of_mass"]) { return c; }
+    let (mut vol, mut sum) = (0.0f32, [0.0f32; 3]);
+    for sh in b["shape"].as_array().into_iter().flatten() {
+        let (Some(h), at) = (v3(&sh["box"]), v3(&sh["at"]).unwrap_or([0.0; 3])) else { continue };
+        let v = 8.0 * h[0] * h[1] * h[2];
+        vol += v; for k in 0..3 { sum[k] += v * at[k]; }
+    }
+    if vol > 1e-9 { mul(sum, 1.0 / vol) } else { v3(&b["origin"]).unwrap_or([0.0; 3]) }
+}
+/// The machine's total mass of its bodies (a posed part has none) and where it acts, each body's centre taken where the pose puts it.
+pub fn machine_mass(item: &Value, bodies: &HashMap<String, Mat>) -> Option<(f32, V3, Vec<(String, f32, V3)>)> {
+    let (mut total, mut sum) = (0.0f32, [0.0f32; 3]);
+    let mut each = vec![];
+    for b in item["body"].as_array().into_iter().flatten() {
+        let Some(m) = b["mass"].as_f64().map(|m| m as f32).filter(|m| *m > 0.0) else { continue };
+        let name = b["name"].as_str().unwrap_or("").to_string();
+        let c = pose::point(&bodies.get(&name).copied().unwrap_or(IDENT), body_com(b));
+        total += m; for k in 0..3 { sum[k] += m * c[k]; }
+        each.push((name, m, c));
+    }
+    if total <= 0.0 { None } else { Some((total, mul(sum, 1.0 / total), each)) }
+}
+fn draw_mass(pen: &Pen, item: &Value, cx: &Cx) {
+    let Some((total, com, each)) = machine_mass(item, cx.bodies) else { return };
+    pen.xf.set(IDENT);
+    let big = each.iter().map(|e| e.1).fold(1.0f32, f32::max);
+    for (name, m, c) in &each {
+        pen.dot(*c, 0.05 + 0.12 * (m / big).sqrt(), alpha(hex(0xff4fa0), 150));
+        pen.label(*c, &format!("{} {} kg", name, fmt_num(*m as f64)), alpha(hex(0xff4fa0), 200), egui::vec2(6.0, -4.0));
+    }
+    // the whole machine's: a cross dropped to the ground under it
+    let col = hex(0xffffff);
+    pen.dot(com, 0.14, col);
+    for d in [[0.3f32, 0.0, 0.0], [0.0, 0.0, 0.3]] { pen.line(sub(com, d), add(com, d), col, 2.0); }
+    pen.line(com, [com[0], 0.0, com[2]], alpha(col, 150), 1.0);
+    pen.label(com, &format!("machine {} kg · centre at x {} y {} z {}", fmt_num(total as f64), fmt_num(com[0] as f64), fmt_num(com[1] as f64), fmt_num(com[2] as f64)), col, egui::vec2(8.0, 10.0));
+}
 /// A claw's catch: each jaw drawn pin, belly, tip, the line between the tips, and the carrier body's weld point between the pins. The jaws follow their poses.
 fn draw_catch(pen: &Pen, item: &Value, cx: &Cx) {
     // the labels only while the catch's own row is selected: in a small view they run over the machine's own
@@ -597,6 +638,7 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
         }
     }
     if show.catch && item["catch"].is_object() { draw_catch(&pen, item, cx); }
+    if show.mass { draw_mass(&pen, item, cx); }
     if show.rows && has_rows(item) { draw_rows(&pen, item, cx); }
     // hoses: drawn-only lines between two model parts; each fitting sits at its offset from the part's origin (turned with the part when posed), a curve leaves along `out`
     if show.hoses {
@@ -1147,6 +1189,15 @@ mod plane_pose_tests {
     fn shapes_of(item: &Value, pose: &HashMap<String, f64>) -> Vec<String> {
         let s = drawn(item, pose);
         s.split("ClippedShape").map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn the_machines_centre_of_mass_weighs_its_bodies() {
+        let item = json!({"body": [{"name": "a", "mass": 1000.0, "center_of_mass": [0.0, 1.0, 0.0]}, {"name": "b", "mass": 3000.0, "shape": [{"box": [1.0, 1.0, 1.0], "at": [4.0, 2.0, 0.0]}]}, {"name": "posed"}]});
+        let (m, c, each) = machine_mass(&item, &HashMap::new()).unwrap();
+        assert_eq!(m, 4000.0); assert_eq!(each.len(), 2);
+        assert!((c[0] - 3.0).abs() < 1e-4 && (c[1] - 1.75).abs() < 1e-4, "{:?}", c);
+        assert!(machine_mass(&json!({"body": [{"name": "x"}]}), &HashMap::new()).is_none());
     }
 
     #[test]
