@@ -51,8 +51,10 @@ pub fn side_vec(side: &str) -> V3 { match side { "rear" => [0.0, 0.0, -1.0], "le
 pub struct Show { pub boxes: bool, pub joints: bool, pub rams: bool, pub wheels: bool, pub points: bool, pub hitch: bool, pub tow: bool, pub grid: bool, /// The model's hoses (their own switch: they used to hide with the rams).
     pub hoses: bool,
     /// A claw's catch: each jaw's pin, belly and tip, and the basket between the jaws.
-    pub catch: bool }
-impl Default for Show { fn default() -> Self { Show { boxes: true, joints: true, rams: true, wheels: true, points: true, hitch: true, tow: true, grid: true, hoses: true, catch: true } } }
+    pub catch: bool,
+    /// The wheeled crusher's rows: panels (with their reach), intake, shaker and jaw boxes, a container's mouth.
+    pub rows: bool }
+impl Default for Show { fn default() -> Self { Show { boxes: true, joints: true, rams: true, wheels: true, points: true, hitch: true, tow: true, grid: true, hoses: true, catch: true, rows: true } } }
 
 /// What the drawing needs beside the item: the rig file (cylinders), the scene's parts (their origins are the cylinders' pins) and the row
 /// the user has selected in a form, drawn white.
@@ -440,6 +442,64 @@ pub fn claw_jaws(item: &Value) -> Option<[ClawJaw; 2]> {
     Some([jaw(names[0])?, jaw(names[1])?])
 }
 
+
+/// Whether an item has any of the crusher's rows to draw.
+pub fn has_rows(item: &Value) -> bool {
+    ["panel", "intake", "shaker", "jaw"].iter().any(|t| item[*t].as_array().map_or(false, |a| !a.is_empty())) || item["container"].as_array().map_or(false, |a| a.iter().any(|c| c["mouth"].is_object()))
+}
+
+/// The wheeled crusher's rows, each drawn in its body's frame: a panel (a cross, its reach as a ring on the ground plane of its place), the boxes of an intake, a
+/// shaker (and its `also` boxes) and a jaw's mouth, the dies of a jaw, and a container's mouth.
+fn draw_rows(pen: &Pen, item: &Value, cx: &Cx) {
+    let bm = |b: &str| cx.bodies.get(b).copied().unwrap_or(IDENT);
+    let first = item["body"][0]["name"].as_str().unwrap_or("");
+    for (i, p) in item["panel"].as_array().into_iter().flatten().enumerate() {
+        let Some(at) = v3(&p["at"]) else { continue };
+        pen.xf.set(bm(p["body"].as_str().unwrap_or(first)));
+        let col = if cx.is("panel", i) { Color32::WHITE } else { hex(0x7aa2ff) };
+        let r = p["reach"].as_f64().unwrap_or(1.5) as f32;
+        let ring: Vec<V3> = (0..=24).map(|k| { let a = k as f32 / 24.0 * std::f32::consts::TAU; [at[0] + r * a.cos(), at[1], at[2] + r * a.sin()] }).collect();
+        pen.poly(&ring, alpha(col, 150), 1.0);
+        for d in [[0.12, 0.0, 0.0], [0.0, 0.12, 0.0], [0.0, 0.0, 0.12]] { pen.line([at[0] - d[0], at[1] - d[1], at[2] - d[2]], [at[0] + d[0], at[1] + d[1], at[2] + d[2]], col, 2.0); }
+        pen.label(at, &format!("panel {}: {}", p["name"].as_str().unwrap_or(""), p["controls"].as_array().map_or(String::new(), |a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", "))), alpha(col, 230), egui::vec2(6.0, -4.0));
+    }
+    let boxes = |t: &str, col: u32, label: &str, pen: &Pen| {
+        for (i, r) in item[t].as_array().into_iter().flatten().enumerate() {
+            let (Some(at), Some(half)) = (v3(&r["at"]), v3(&r["half"])) else { continue };
+            pen.xf.set(bm(r["body"].as_str().unwrap_or(first)));
+            let c = if cx.is(t, i) { Color32::WHITE } else { hex(col) };
+            pen.box_(at, half, None, alpha(c, 220), 1.2);
+            for a in r["also"].as_array().into_iter().flatten() { if let (Some(a_at), Some(a_half)) = (v3(&a["at"]), v3(&a["half"])) { pen.box_(a_at, a_half, None, alpha(c, 140), 1.0); } }
+            pen.label(at, &format!("{} {}", label, r["name"].as_str().unwrap_or("")), alpha(c, 230), egui::vec2(6.0, -4.0));
+        }
+    };
+    boxes("intake", 0xc08a4f, "intake", pen);
+    boxes("shaker", 0xd9a05b, "shaker", pen);
+    // a jaw: its mouth opening and the faces of its dies from the chamber's top to its foot
+    for (i, j) in item["jaw"].as_array().into_iter().flatten().enumerate() {
+        let Some(at) = v3(&j["at"]) else { continue };
+        pen.xf.set(bm(j["body"].as_str().unwrap_or(first)));
+        let c = if cx.is("jaw", i) { Color32::WHITE } else { hex(0xe0705a) };
+        let h = j["half"].as_array().filter(|a| a.len() == 2).map(|a| (a[0].as_f64().unwrap_or(0.5) as f32, a[1].as_f64().unwrap_or(0.5) as f32)).unwrap_or((0.5, 0.5));
+        pen.poly(&[[at[0] - h.0, at[1], at[2] - h.1], [at[0] + h.0, at[1], at[2] - h.1], [at[0] + h.0, at[1], at[2] + h.1], [at[0] - h.0, at[1], at[2] + h.1], [at[0] - h.0, at[1], at[2] - h.1]], alpha(c, 230), 1.4);
+        let d = &j["draw"];
+        for (a, b) in [("fixed_top", "fixed_foot"), ("swing_top", "swing_foot")] {
+            if let (Some(t), Some(f)) = (yz(&d[a]), yz(&d[b])) { pen.line([at[0], t.0, t.1], [at[0], f.0, f.1], alpha(c, 200), 2.0); }
+        }
+        pen.label(at, &format!("jaw {}", j["name"].as_str().unwrap_or("")), alpha(c, 230), egui::vec2(6.0, -4.0));
+    }
+    // a container's mouth: the hole in its floor
+    for (i, c) in item["container"].as_array().into_iter().flatten().enumerate() {
+        let m = &c["mouth"];
+        let (Some(at), Some(h)) = (v3(&m["at"]), m["half"].as_array().filter(|a| a.len() == 2).map(|a| (a[0].as_f64().unwrap_or(0.3) as f32, a[1].as_f64().unwrap_or(0.3) as f32))) else { continue };
+        pen.xf.set(bm(c["body"].as_str().unwrap_or(first)));
+        let col = if cx.is("container", i) { Color32::WHITE } else { hex(0x56d4dd) };
+        pen.poly(&[[at[0] - h.0, at[1], at[2] - h.1], [at[0] + h.0, at[1], at[2] - h.1], [at[0] + h.0, at[1], at[2] + h.1], [at[0] - h.0, at[1], at[2] + h.1], [at[0] - h.0, at[1], at[2] - h.1]], alpha(col, 230), 1.4);
+        pen.label(at, "mouth", alpha(col, 230), egui::vec2(6.0, -4.0));
+    }
+    pen.xf.set(IDENT);
+}
+fn yz(v: &Value) -> Option<(f32, f32)> { let a = v.as_array()?; if a.len() != 2 { return None; } Some((a[0].as_f64()? as f32, a[1].as_f64()? as f32)) }
 /// A claw's catch: each jaw drawn pin, belly, tip, the line between the tips, and the carrier body's weld point between the pins. The jaws follow their poses.
 fn draw_catch(pen: &Pen, item: &Value, cx: &Cx) {
     let Some(jaws) = claw_jaws(item) else { return };
@@ -566,6 +626,7 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
         }
     }
     if show.catch && item["catch"].is_object() { draw_catch(&pen, item, cx); }
+    if show.rows && has_rows(item) { draw_rows(&pen, item, cx); }
     // hoses: drawn-only lines between two model parts; each fitting sits at its offset from the part's origin (turned with the part when posed), a curve leaves along `out`
     if show.hoses {
         pen.xf.set(IDENT);

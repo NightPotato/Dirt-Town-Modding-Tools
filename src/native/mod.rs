@@ -2120,6 +2120,7 @@ impl App {
         ui.checkbox(&mut self.show.hitch, "Hitch pin").on_hover_text("The pin a trailer couples to");
         ui.checkbox(&mut self.show.tow, "Tow points").on_hover_text("The recovery points: a ring the hook passes through, and the side it faces");
         ui.checkbox(&mut self.show.hoses, "Hoses").on_hover_text("The model's drawn-only hoses and their fittings (click a fitting to move it)");
+        if overlays::has_rows(&self.project()["item"]) { ui.checkbox(&mut self.show.rows, "Crusher rows").on_hover_text("Panels with their reach, the boxes of intakes and shakers, a jaw's mouth and dies, a container's mouth"); }
         if self.project()["item"]["catch"].is_object() { ui.checkbox(&mut self.show.catch, "Claw catch").on_hover_text("A claw's catch: each jaw's pin, belly and tip, the basket between the jaws and where a caught rock is welded"); }
         if has_tool_mount(&self.project()["item"]) {
             if ui.checkbox(&mut self.show_tool, "Attached tool").on_hover_text("Draw the parts this item leaves out for the tool its coupler or bracket pins (the excavator's bucket): it stands where the tool hangs and follows the pose").changed() { self.outl_cache = None; }
