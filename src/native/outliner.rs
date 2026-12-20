@@ -186,7 +186,10 @@ pub fn wire_ram(proj: &mut Value, joint: &str, kind: &str) -> String {
     if kind == "slider" { ctl["ends"] = json!(["in", "out"]); }
     let mut ram = json!({"name": rname, "joint": joint});
     if kind == "slider" { ram["rate"] = json!(0.3); } else { ram["rate_deg"] = json!(30); }
-    if let Some(p) = pump { ram["pump"] = json!(p); ram["ask"] = json!(format!("{}.value", cname)); }
+    let attachment = proj["item"]["hooks"].is_object() || proj["item"]["s_pins"].is_object();
+    // an attachment's ram names no pump: the carrier's pump feeds it, and its ask is the control
+    if attachment { ram["ask"] = json!(format!("{}.value", cname)); }
+    else if let Some(p) = pump { ram["pump"] = json!(p); ram["ask"] = json!(format!("{}.value", cname)); }
     for (t, row) in [("control", ctl), ("ram", ram)] {
         if !proj["item"][t].is_array() { proj["item"][t] = json!([]); }
         proj["item"][t].as_array_mut().unwrap().push(row);
@@ -501,7 +504,6 @@ impl App {
                     egui::ComboBox::from_id_salt("nbkind").selected_text(["hinge (swings)", "slider (slides)"][nb.kind]).width(220.0).show_ui(ui, |ui| { ui.selectable_value(&mut nb.kind, 0, "hinge (swings)"); ui.selectable_value(&mut nb.kind, 1, "slider (slides)"); });
                     ui.end_row();
                     ui.label(""); ui.checkbox(&mut nb.wired, "Also add a control and a ram for it"); ui.end_row();
-                    ui.label(""); ui.checkbox(&mut nb.wired, "Also add a control and a ram for it"); ui.end_row();
                 }
             });
             ui.add_space(8.0);
@@ -563,6 +565,14 @@ mod tests {
         assert!(bind_to_body(&mut p, &[], "arm").is_err());
     }
 
+    #[test]
+    fn a_ram_wired_in_an_attachment_names_no_pump_and_is_asked_by_its_control() {
+        let mut p = json!({"item": {"hooks": {"bar": [0, 0.5, 0]}, "pump": [{"name": "pump"}]}});
+        let c = wire_ram(&mut p, "curl", "hinge");
+        assert!(p["item"]["ram"][0]["pump"].is_null() && p["item"]["ram"][0]["ask"] == format!("{}.value", c).as_str());
+        let mut q = json!({"item": {"pump": [{"name": "pump"}]}}); wire_ram(&mut q, "curl", "hinge");
+        assert_eq!(q["item"]["ram"][0]["pump"], "pump");
+    }
     #[test]
     fn a_new_body_is_fitted_to_the_selection_and_hangs_from_its_parent() {
         let mut p = blend();
