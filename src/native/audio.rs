@@ -91,6 +91,11 @@ pub fn groups(item: &Value) -> Vec<Group> {
         one(&mut g, "horn", format!("/horn/{}", i), "file", false);
         out.push(g);
     }
+    for (i, v) in rows("loop_voice").iter().enumerate().filter(|(_, v)| v.is_object()) {
+        let mut g = Group { title: format!("Loop voice “{}”", name(v, &["name"])), ..Default::default() };
+        one(&mut g, "loop", format!("/loop_voice/{}", i), "file", false);
+        out.push(g);
+    }
     for (i, v) in rows("ram_voice").iter().enumerate().filter(|(_, v)| v.is_object()) {
         let mut g = Group { title: format!("Ram voice “{}”", name(v, &["ram"])), ..Default::default() };
         for k in ["hydraulic_raise", "hydraulic_lower"] { one(&mut g, &k.replace('_', " "), format!("/ram_voice/{}", i), k, true); }

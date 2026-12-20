@@ -2190,3 +2190,88 @@ mod claw_tests {
         assert!(run("stable", 0.3).iter().any(|e| e.contains("ride_damping")));
     }
 }
+
+/// The staging update of 2026-12-19: posed joints and parts, panels, values, belts, intakes, shakers, the jaw, a seatless engine's run, a container's own hopper and
+/// mouth. The wheeled crusher is the worked example (one item).
+#[cfg(test)]
+mod crusher_tests {
+    use super::*;
+    use serde_json::json;
+    const ROOT: &str = "../../Ref/official/examples_f2/wheeled_crusher";
+    fn run(branch: &str, f: impl Fn(&mut Value)) -> Option<(Vec<String>, Vec<String>)> {
+        let dir = Path::new(ROOT); if !dir.is_dir() { return None; }
+        let mt: toml::Value = std::fs::read_to_string(dir.join("mod.toml")).unwrap().parse().unwrap(); let mt = serde_json::to_value(&mt).unwrap();
+        let id = mt["item"][0]["id"].as_str().unwrap().to_string();
+        let t: toml::Value = std::fs::read_to_string(dir.join(mt["item"][0]["file"].as_str().unwrap())).unwrap().parse().unwrap();
+        let mut item = serde_json::to_value(&t).unwrap(); f(&mut item);
+        let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap(); let files = HashMap::new();
+        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch };
+        let all = check(&item, &mt, &id, &ctx);
+        let pick = |lv: &str| all.iter().filter(|x| x["level"] == lv).map(|x| x["msg"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        Some((pick("error"), pick("warn")))
+    }
+    fn errs(branch: &str, f: impl Fn(&mut Value)) -> Vec<String> { run(branch, f).map(|r| r.0).unwrap_or_else(|| vec!["SKIP".into()]) }
+    fn ex(f: impl Fn(&mut Value)) -> Vec<String> { errs("staging", f) }
+    fn has(e: &[String], n: &str) -> bool { e == ["SKIP"] || e.iter().any(|x| x.contains(n)) }
+
+    #[test] fn the_wheeled_crusher_passes_on_staging() { let e = ex(|_| {}); assert!(e == ["SKIP"] || e.is_empty(), "{:?}", e); }
+    #[test] fn every_new_row_is_refused_on_stable() {
+        let e = errs("stable", |_| {});
+        for what in ["[[panel]]", "[[value]]", "[[belt]]", "[[intake]]", "[[shaker]]", "[[jaw]]", "[[loop_voice]]", "[tow_eye]", "a posed part", "posed in a joint", "run in an engine", "a container's mouth", "a container's own hopper"] { assert!(has(&e, what), "{} not refused on stable: {:?}", what, e); }
+    }
+    // posed joints and parts
+    #[test] fn a_posed_part_states_no_mass() { assert!(has(&ex(|i| i["body"][2]["mass"] = json!(10)), "hangs from a posed joint and states mass")); }
+    #[test] fn a_posed_part_states_no_friction_or_solver() { let e = ex(|i| { i["body"][2]["friction"] = json!(0.5); i["body"][2]["solver"] = json!({"velocity_steps": 4, "position_steps": 4}); }); assert!(has(&e, "states friction") && has(&e, "states solver"), "{:?}", e); }
+    #[test] fn a_posed_ram_has_no_load_keys() { assert!(has(&ex(|i| i["ram"][0]["relief"] = json!(1000000)), "is on posed joint")); }
+    #[test] fn only_a_posed_joint_hangs_from_a_posed_part() { assert!(has(&ex(|i| { for j in i["joint"].as_array_mut().unwrap() { if j["name"] == "leg_rl" { j["posed"] = json!(false); } } }), "is a posed part: only a posed joint hangs from one")); }
+    #[test] fn a_posed_joint_is_no_articulation() { assert!(has(&ex(|i| { i["joint"][0]["kind"] = json!("articulation"); }), "not an articulation")); }
+    #[test] fn a_body_that_is_not_posed_states_its_mass() { assert!(has(&ex(|i| { i["body"][0].as_object_mut().unwrap().remove("mass"); }), "body mass is missing")); }
+    #[test] fn a_body_without_shape_is_only_a_posed_part() { assert!(has(&ex(|i| { i["body"][0].as_object_mut().unwrap().remove("shape"); }), "has no shape")); }
+    #[test] fn a_container_stands_on_a_body_of_its_own() { assert!(has(&ex(|i| i["container"][0]["body"] = json!("out_rl")), "a posed part")); }
+    #[test] fn no_body_meets_a_posed_part() { assert!(has(&ex(|i| i["body"][0]["meets"] = json!(["out_rl"])), "no body meets one")); }
+    // the engine of a machine with no seat
+    #[test] fn an_engine_has_a_seat_or_a_run() { assert!(has(&ex(|i| { i["engine"][0].as_object_mut().unwrap().remove("run"); }), "neither a seat nor a run")); }
+    #[test] fn an_engine_has_not_both() { assert!(has(&ex(|i| i["engine"][0]["seat"] = json!("cab")), "both a seat and a run")); }
+    #[test] fn a_run_names_a_signal() { assert!(has(&ex(|i| i["engine"][0]["run"] = json!("nothing.value")), "names no unit")); }
+    #[test] fn revs_are_for_an_engine_with_no_drive() { assert!(has(&ex(|i| i["wheel_drive"] = json!([{"name": "drive"}])), "revs is an engine's with no drive")); }
+    #[test] fn a_flood_box_is_at_and_half() { assert!(has(&ex(|i| i["engine"][0]["flood"] = json!({"at": [0.0, 1.0, 0.0]})), "flood is {")); }
+    // panels and their controls
+    #[test] fn a_seatless_machines_control_is_on_a_panel() { assert!(has(&ex(|i| i["panel"][1]["controls"] = json!(["legs", "switch"])), "which [[panel]]")); }
+    #[test] fn a_control_with_no_panel_is_refused() { assert!(has(&ex(|i| i["panel"] = json!([i["panel"][0].clone(), i["panel"][1].clone()])), "is on no [[panel]]")); }
+    #[test] fn a_panel_has_one_axis_or_hold() { assert!(has(&ex(|i| { i["control"][2]["kind"] = json!("hold"); i["panel"][1]["controls"] = json!(["legs", "jack"]); i["panel"][2]["controls"] = json!(["jack"]); }), "which [[panel]]")); }
+    #[test] fn a_panel_names_a_control() { assert!(has(&ex(|i| i["panel"][0]["controls"] = json!(["nothing"])), "is no [[control]]")); }
+    #[test] fn needs_names_an_output() { assert!(has(&ex(|i| i["control"][1]["needs"] = json!("engine.runing")), "names no output of engine")); }
+    #[test] fn needs_may_be_negated() { let e = ex(|i| i["control"][1]["needs"] = json!("not switch.value")); assert!(e == ["SKIP"] || e.is_empty(), "{:?}", e); }
+    #[test] fn a_prompt_is_one_line_or_two_on_an_axis() { assert!(has(&ex(|i| i["control"][2]["prompts"] = json!([{"text": "Wind"}])), "must be an array of two lines")); }
+    #[test] fn prompts_and_needs_are_a_panel_controls() { assert!(has(&ex(|i| { i["panel"] = json!([i["panel"][0].clone(), i["panel"][2].clone()]); i["control"][1]["needs"] = json!("engine.running"); }), "no [[panel]] works it")); }
+    #[test] fn a_lead_is_a_condition() { assert!(has(&ex(|i| i["panel"][0]["lead"] = json!("not engine.runing")), "names no output of engine")); }
+    // values, belts, intakes, shakers, the jaw
+    #[test] fn a_value_needs_the_step_script() { assert!(has(&ex(|i| { i["scripts"].as_object_mut().unwrap().remove("step"); }), "[[value]] 'shaft' on an item with no [scripts] step")); }
+    #[test] fn the_rows_that_a_script_runs_need_it() {
+        let e = ex(|i| { i["scripts"].as_object_mut().unwrap().remove("step"); });
+        for what in ["[[belt]]", "[[intake]] on an item", "[[jaw]] on an item", "[[shaker]] on an item", "a shape that carries needs a step script"] { assert!(has(&e, what), "{} {:?}", what, e); }
+    }
+    #[test] fn a_belt_names_a_loop_of_the_rig_file() { assert!(has(&ex(|i| i["belt"][0]["loop"] = json!("side")), "names no [loop.side] of the rig file")); }
+    #[test] fn an_intake_lays_onto_a_belt() { assert!(has(&ex(|i| i["intake"][0]["onto"] = json!("side")), "names no [[belt]]")); }
+    #[test] fn a_jaw_chews_onto_a_belt() { assert!(has(&ex(|i| i["jaw"][0]["onto"] = json!("side")), "names no [[belt]]: nothing takes what it chews")); }
+    #[test] fn a_jaws_draw_has_its_four_faces() { assert!(has(&ex(|i| i["jaw"][0]["draw"] = json!({"swing": "swing_jaw"})), "draw has fixed_top")); }
+    #[test] fn a_shakers_also_boxes_have_a_place() { assert!(has(&ex(|i| i["shaker"][0]["also"] = json!([{"at": [0.0, 0.0, 0.0]}])), "also is 1 to 4")); }
+    #[test] fn a_hood_has_front_and_foot() { assert!(has(&ex(|i| i["belt"][0]["hood"] = json!({"front": 0.5})), "hood is { front, foot }")); }
+    // the container's own hopper and mouth
+    #[test] fn a_mouth_drains_into_an_intake() { assert!(has(&ex(|i| i["container"][0]["mouth"]["into"] = json!("nothing")), "names no [[intake]]")); }
+    #[test] fn a_mouth_has_no_tip() { assert!(has(&ex(|i| i["container"][0]["tip"] = json!("leg_rl")), "no tip and no gate")); }
+    #[test] fn a_mouth_is_four_figures() { assert!(has(&ex(|i| { i["container"][0]["mouth"].as_object_mut().unwrap().remove("draw_lps"); }), "mouth is {")); }
+    #[test] fn an_own_hopper_is_ten_figures() { assert!(has(&ex(|i| { i["container"][0]["hopper"].as_object_mut().unwrap().remove("lip_rise"); }), "all ten required")); }
+    #[test] fn an_own_hopper_has_no_body_hopper_shape() { assert!(has(&ex(|i| i["body"][0]["shape"][0] = json!({"hopper": {"floor_half_width": 1.0, "rail_half_width": 1.1, "floor_y": 0.9, "knee_y": 1.0, "rail_y": 1.2, "front_z": 1.0, "chute_z": 0.0, "lip_z": -1.0, "lip_rise": 0.3, "front_lean_deg": 0.0, "thickness": 0.1}})), "has no hopper shape on its body")); }
+    // the new box and body keys
+    #[test] fn passes_grains_needs_grains() { assert!(has(&ex(|i| { let n = i["body"][0]["shape"].as_array().unwrap().len(); i["body"][0]["shape"][n - 1]["passes"] = json!(["grains"]); i["body"][0]["shape"][n - 1].as_object_mut().unwrap().remove("grains"); i["body"][0]["grains"] = json!(false); }), "needs grains = true")); }
+    #[test] fn passes_is_rocks_or_grains() { assert!(has(&ex(|i| i["body"][0]["shape"][0]["passes"] = json!(["water"])), "passes is [\"rocks\"]")); }
+    #[test] fn a_radius_is_within_the_least_half_extent() { assert!(has(&ex(|i| { i["body"][0]["shape"][0]["box"] = json!([0.01, 1.0, 1.0]); i["body"][0]["shape"][0]["radius"] = json!(0.05); }), "within the box's least half extent")); }
+    #[test] fn gripped_is_true_or_false() { assert!(has(&ex(|i| i["body"][0]["gripped"] = json!(3)), "gripped")); }
+    #[test] fn two_loop_voices_do_not_share_a_name() { assert!(has(&ex(|i| i["loop_voice"][1]["name"] = i["loop_voice"][0]["name"].clone()), "two loop voices")); }
+    #[test] fn the_voices_of_a_seatless_machine_need_no_seat_but_a_horn_does() {
+        let e = ex(|_| {});
+        assert!(!has(&e, "needs a seat") || e == ["SKIP"], "{:?}", e);
+        assert!(has(&ex(|i| i["horn"] = json!([{}])), "[[horn]] needs a seat"));
+    }
+}

@@ -183,6 +183,7 @@ pub fn referenced_files(item: &Value) -> Vec<String> {
     for e in item["klonk"].as_array().cloned().unwrap_or_default() { for k in ["files", "wiggles", "slams"] { for f in e[k].as_array().cloned().unwrap_or_default() { add(&f); } } }
     for e in item["ram_voice"].as_array().cloned().unwrap_or_default() { add(&e["hydraulic_raise"]); add(&e["hydraulic_lower"]); }
     for e in item["horn"].as_array().cloned().unwrap_or_default() { add(&e["file"]); }
+    for e in item["loop_voice"].as_array().cloned().unwrap_or_default() { add(&e["file"]); }
     for e in item["bed_voice"].as_array().cloned().unwrap_or_default() { for k in ["bed_down", "bed_up"] { for f in e[k].as_array().cloned().unwrap_or_default() { add(&f); } } add(&e["hydraulic_raise"]); add(&e["hydraulic_lower"]); }
     for e in item["jolt_voice"].as_array().cloned().unwrap_or_default() { for f in e["jolt_klonks"].as_array().cloned().unwrap_or_default() { add(&f); } }
     for e in item["drive_voice"].as_array().cloned().unwrap_or_default() { for k in ["brake_hiss", "park_brake", "ground_asphalt", "ground_dirt", "ground_grass", "ground_gravel", "ground_mud", "ground_snow"] { add(&e[k]); } }

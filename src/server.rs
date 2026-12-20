@@ -581,7 +581,7 @@ mod end_to_end_tests {
 
     #[test] fn every_official_example_exports_and_reads_back_clean() {
         let mut ran = 0;
-        for name in ["crawler_dozer", "articulated_hauler", "flatbed_truck", "wheel_loader", "crawler_excavator", "tipping_trailer"] {
+        for name in ["crawler_dozer", "articulated_hauler", "flatbed_truck", "wheel_loader", "crawler_excavator", "tipping_trailer", "wheeled_crusher"] {
             let Some((out, items, reply)) = export(name) else { continue };
             ran += 1;
             assert_eq!(reply["ok"], true, "{}: the export did not finish: {}", name, reply["log"]);
@@ -591,7 +591,7 @@ mod end_to_end_tests {
             assert!(e.is_empty(), "{} read back with problems: {:?}", name, e);
             let _ = std::fs::remove_dir_all(&out);
         }
-        if example("crawler_dozer").is_some() { assert_eq!(ran, 6, "every example that is there was exported"); }
+        if example("crawler_dozer").is_some() { assert_eq!(ran, 7, "every example that is there was exported"); }
     }
     #[test] fn the_rock_claw_survives_an_export() {
         let Some((out, items, reply)) = export("crawler_excavator") else { return };
