@@ -142,7 +142,7 @@ The claw is a tool of the S70 standard (`[s_pins]`, **Drive → Couplers and hoo
 * **`stand_deg`** (`[s_pins]`): let go, the tool is turned this far about its frame's x before it stands on its lowest corner. The claw's 90 stands it upright on its teeth.
 * No `[bucket]` is needed: a claw carries no load.
 
-## 17. A towed machine, a machine with no seat, and posed parts
+## 16. A towed machine, a machine with no seat, and posed parts
 
 *Examples: tipping_trailer and wheeled_crusher.*
 
@@ -156,7 +156,7 @@ A **machine with no seat** (the crusher) has no driver: its engine is started by
 
 The crusher's other rows work with a step script: **`[[value]]`** (a number the script sets, read by other rows as a signal, such as an engine's `revs`), **`[[belt]]`** (a conveyor whose loop is in the rig file), **`[[intake]]`** (a box that lays loose material on a belt), **`[[shaker]]`** (a box that makes the rocks in it jump), **`[[jaw]]`** (the rock jaw that takes a rock and chews it onto a belt), and **`[[loop_voice]]`** (a recording the render script plays round). A container may state its **own `hopper`** and a **`mouth`** that drains into an intake. The checker tells you which row has no step script, which belt has no loop in the rig file, and which intake lays onto nothing.
 
-## 18. Check, export and share
+## 17. Check, export and share
 
 *Any example.*
 
