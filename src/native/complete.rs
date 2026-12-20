@@ -16,9 +16,11 @@ const MACHINE: &[&str] = &[
     "machine.joint_range", "machine.joint_speed", "machine.lever", "machine.load", "machine.occupied", "machine.part", "machine.pressed", "machine.pump_load", "machine.ram",
     "machine.release", "machine.roller", "machine.rpm", "machine.running", "machine.speed", "machine.stalled", "machine.start_range", "machine.stick", "machine.stream_held",
     "machine.throttle", "machine.time", "machine.toast", "machine.top_speed", "machine.towing", "machine.track_speed", "machine.voice", "machine.wet",
+    // the staging update: panels, values, belts, intakes, shakers, the jaw, towed machines
+    "machine.belt", "machine.coupled", "machine.intake", "machine.jaw", "machine.latch", "machine.shaker", "machine.value", "machine.worked",
 ];
 
-const METHODS: &[&str] = &[":turn", ":roll", ":range", ":value", ":error", ":ask", ":set", ":play", ":stop", ":pitch", ":volume"];
+const METHODS: &[&str] = &[":turn", ":roll", ":range", ":value", ":error", ":ask", ":set", ":play", ":stop", ":pitch", ":volume", ":run", ":get", ":rocks", ":chewing", ":took", ":broke", ":carry", ":height", ":bears", ":spin", ":slide"];
 
 /// The word before the cursor: where it starts (in characters) and what it is. Letters, digits, `_`, `.` and `:` belong to it.
 pub fn word_before(text: &str, cursor: usize) -> (usize, String) {
@@ -66,6 +68,16 @@ mod tests {
         assert_eq!(word_before("local x = machine.ra", 20), (10, "machine.ra".into()));
         assert_eq!(word_before("a = b + ", 8), (8, String::new()));
         assert_eq!(word_before("ram:ra", 6), (0, "ram:ra".into()));
+    }
+
+    #[test]
+    fn the_staging_updates_calls_complete() {
+        for (prefix, want) in [("machine.wor", "machine.worked"), ("machine.lat", "machine.latch"), ("machine.coup", "machine.coupled"), ("machine.bel", "machine.belt"), ("machine.sha", "machine.shaker"), ("machine.ja", "machine.jaw"), ("machine.intak", "machine.intake")] {
+            assert!(candidates(prefix, "", &[], 8).iter().any(|c| c == want), "{} -> {}", prefix, want);
+        }
+        let m = candidates("shaker:r", "", &[], 8);
+        assert!(m.iter().any(|c| c == "shaker:run") && m.iter().any(|c| c == "shaker:rocks"), "{:?}", m);
+        assert!(candidates("jaw:ch", "", &[], 8).iter().any(|c| c == "jaw:chewing"));
     }
 
     #[test]
