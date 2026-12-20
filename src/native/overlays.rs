@@ -333,7 +333,9 @@ pub fn ram_geometry(rig: &Value, objs: &[Obj]) -> Vec<RamGeom> {
     };
     for r in rig["pinned_ram"].as_array().into_iter().flatten() {
         let (b, d) = (r["barrel"].as_str().unwrap_or(""), r["rod"].as_str().unwrap_or(""));
-        push(b, d, find(b), find(d), find(b), find(d), None);
+        // with `rod_on` the rod's pin rides that part (a jaw's pin), not the rod part's own origin
+        let pin = r["rod_on"].as_str().filter(|n| *n != b && *n != d).and_then(|n| find(n)).or(find(d));
+        push(b, d, find(b), pin, find(b), find(d), None);
     }
     for r in rig["cylinder"].as_array().into_iter().flatten() {
         let (base, end) = (r["base"].as_str().unwrap_or(""), r["end"].as_str().unwrap_or(""));
@@ -1215,6 +1217,15 @@ mod plane_pose_tests {
         s.split("ClippedShape").map(|x| x.to_string()).collect()
     }
 
+    #[test]
+    fn a_pinned_rams_rod_pin_rides_its_rod_on_part() {
+        let mk = |n: &str, o: V3| Obj { name: n.into(), parent: None, first: 0, count: 0, bbox: [o, o], origin: o, aim: [0.0, 0.0, 1.0], len: 0.0 };
+        let objs = vec![mk("barrel", [0.0, 0.0, 0.0]), mk("rod", [0.0, 0.0, 1.0]), mk("pj", [0.0, 0.0, 3.0])];
+        let g = ram_geometry(&json!({"pinned_ram": [{"barrel": "barrel", "rod": "rod", "rod_on": "pj"}]}), &objs);
+        assert_eq!(g[0].e, [0.0, 0.0, 3.0]);
+        let g = ram_geometry(&json!({"pinned_ram": [{"barrel": "barrel", "rod": "rod"}]}), &objs);
+        assert_eq!(g[0].e, [0.0, 0.0, 1.0]);
+    }
     #[test]
     fn the_machines_centre_of_mass_weighs_its_bodies() {
         let item = json!({"body": [{"name": "a", "mass": 1000.0, "center_of_mass": [0.0, 1.0, 0.0]}, {"name": "b", "mass": 3000.0, "shape": [{"box": [1.0, 1.0, 1.0], "at": [4.0, 2.0, 0.0]}]}, {"name": "posed"}]});

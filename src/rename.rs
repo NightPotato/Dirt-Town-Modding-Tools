@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 const TARGETS: &[&str] = &["body", "joint", "ram", "engine", "axle", "seat", "pump", "container", "control", "belt", "grade_hold", "hydrostatic_drive", "track_pair", "screen", "hold"];
 
 /// What a table's row is called when it changed: (table, old, new), one per row whose name was changed in place (the table keeps its length and no name was swapped).
-fn renamed(old: &Value, new: &Value) -> Vec<(String, String, String)> {
+fn renamed(old: &Value, new: &Value) -> Vec<(String, usize, String, String)> {
     let mut out = vec![];
     for t in TARGETS {
         let (Some(a), Some(b)) = (old["item"][*t].as_array(), new["item"][*t].as_array()) else { continue };
@@ -15,7 +15,7 @@ fn renamed(old: &Value, new: &Value) -> Vec<(String, String, String)> {
         let names = |v: &[Value]| v.iter().map(|r| r["name"].as_str().unwrap_or("").to_string()).collect::<Vec<_>>();
         let (an, bn) = (names(a), names(b));
         for i in 0..an.len() {
-            if an[i] != bn[i] && !an[i].is_empty() && !bn[i].is_empty() && !bn.contains(&an[i]) && !an.contains(&bn[i]) { out.push((t.to_string(), an[i].clone(), bn[i].clone())); }
+            if an[i] != bn[i] && !an[i].is_empty() && !bn[i].is_empty() { out.push((t.to_string(), i, an[i].clone(), bn[i].clone())); }
         }
     }
     out
@@ -67,12 +67,24 @@ pub fn rewrite(item: &mut Value, schema: &Value, table: &str, old: &str, new: &s
 }
 
 /// The project as it should be stored: the rows that were renamed in `new` have every reference to their old name followed. Returns the project and a line for each rename.
-pub fn cascade(old: &Value, mut new: Value, schema: &Value) -> (Value, Vec<String>) {
+/// What each renamed row's references are called now, by (table, row): a name typed letter by letter passes through names that another row has, which are not followed, and the references still carry the name before.
+pub type Memo = std::collections::HashMap<(String, usize), String>;
+
+pub fn cascade(old: &Value, mut new: Value, schema: &Value, memo: &mut Memo) -> (Value, Vec<String>) {
     let mut said = vec![];
-    for (t, a, b) in renamed(old, &new) {
-        let mut n = rewrite(&mut new["item"], schema, &t, &a, &b);
-        if t == "body" { if let Some(m) = new["bind"].as_object_mut() { for v in m.values_mut() { if swap_str(v, &a, &b) { n += 1; } } } }
-        if n > 0 { said.push(format!("{} '{}' is now '{}': {} reference{} followed", t, a, b, n, if n == 1 { "" } else { "s" })); }
+    for (t, i, a, b) in renamed(old, &new) {
+        let names: Vec<String> = new["item"][t.as_str()].as_array().into_iter().flatten().map(|r| r["name"].as_str().unwrap_or("").to_string()).collect();
+        // two rows that traded names are not a rename
+        let old_names: Vec<String> = old["item"][t.as_str()].as_array().into_iter().flatten().map(|r| r["name"].as_str().unwrap_or("").to_string()).collect();
+        if old_names.contains(&b) && names.contains(&a) { continue; }
+        // the name this row's references carry: the one last followed to, unless a row has it now
+        let from = memo.get(&(t.clone(), i)).filter(|m| !names.contains(m)).cloned().unwrap_or(a.clone());
+        if names.iter().filter(|n| **n == b).count() > 1 { memo.insert((t.clone(), i), from); continue; }
+        memo.remove(&(t.clone(), i));
+        if from == b { continue; }
+        let mut n = rewrite(&mut new["item"], schema, &t, &from, &b);
+        if t == "body" { if let Some(m) = new["bind"].as_object_mut() { for v in m.values_mut() { if swap_str(v, &from, &b) { n += 1; } } } }
+        if n > 0 { said.push(format!("{} '{}' is now '{}': {} reference{} followed", t, from, b, n, if n == 1 { "" } else { "s" })); }
     }
     (new, said)
 }
@@ -95,28 +107,35 @@ mod tests {
     fn rename_in(p: &Value, table: &str, i: usize, to: &str) -> Value { let mut n = p.clone(); n["item"][table][i]["name"] = json!(to); n }
 
     #[test] fn a_renamed_body_is_followed_by_what_names_it() {
-        let p = project(); let (n, said) = cascade(&p, rename_in(&p, "body", 0, "frame"), &schema());
+        let p = project(); let (n, said) = cascade(&p, rename_in(&p, "body", 0, "frame"), &schema(), &mut Memo::new());
         assert_eq!(n["item"]["joint"][0]["parent"], "frame"); assert_eq!(n["item"]["catch"]["on"], "frame"); assert_eq!(n["item"]["panel"][0]["body"], "frame");
         assert_eq!(n["item"]["joint"][0]["child"], "arm"); assert_eq!(n["bind"]["part_a"], "frame");
         assert_eq!(said.len(), 1, "{:?}", said);
     }
-    #[test] fn a_catchs_jaw_list_follows_too() { let p = project(); let (n, _) = cascade(&p, rename_in(&p, "body", 1, "stick"), &schema()); assert_eq!(n["item"]["catch"]["jaws"], json!(["stick", "stick"])); assert_eq!(n["item"]["joint"][0]["child"], "stick"); }
+    #[test] fn a_catchs_jaw_list_follows_too() { let p = project(); let (n, _) = cascade(&p, rename_in(&p, "body", 1, "stick"), &schema(), &mut Memo::new()); assert_eq!(n["item"]["catch"]["jaws"], json!(["stick", "stick"])); assert_eq!(n["item"]["joint"][0]["child"], "stick"); }
     #[test] fn a_renamed_joint_moves_its_rams() {
         let mut p = project(); p["item"]["ram"][0]["joint"] = json!("lift");
-        let (n, _) = cascade(&p, rename_in(&p, "joint", 0, "boom_joint"), &schema());
+        let (n, _) = cascade(&p, rename_in(&p, "joint", 0, "boom_joint"), &schema(), &mut Memo::new());
         assert_eq!(n["item"]["ram"][0]["joint"], "boom_joint");
         let mut p = project(); p["item"]["joint"][0]["kind"] = json!("gimbal"); p["item"]["ram"][0]["joint"] = json!("lift.y");
-        let (n, _) = cascade(&p, rename_in(&p, "joint", 0, "g"), &schema()); assert_eq!(n["item"]["ram"][0]["joint"], "g.y");
+        let (n, _) = cascade(&p, rename_in(&p, "joint", 0, "g"), &schema(), &mut Memo::new()); assert_eq!(n["item"]["ram"][0]["joint"], "g.y");
     }
     #[test] fn a_renamed_control_follows_in_signals_and_panels() {
-        let p = project(); let (n, _) = cascade(&p, rename_in(&p, "control", 0, "lever"), &schema());
+        let p = project(); let (n, _) = cascade(&p, rename_in(&p, "control", 0, "lever"), &schema(), &mut Memo::new());
         assert_eq!(n["item"]["ram"][0]["ask"], "lever.value"); assert_eq!(n["item"]["panel"][0]["controls"], json!(["lever"]));
     }
     #[test] fn a_swap_or_a_new_row_is_left_alone() {
         let p = project(); let mut sw = p.clone(); sw["item"]["body"] = json!([{"name": "arm"}, {"name": "hull"}]);
-        let (n, said) = cascade(&p, sw.clone(), &schema()); assert_eq!(n, sw); assert!(said.is_empty());
+        let (n, said) = cascade(&p, sw.clone(), &schema(), &mut Memo::new()); assert_eq!(n, sw); assert!(said.is_empty());
         let mut add = p.clone(); add["item"]["body"].as_array_mut().unwrap().push(json!({"name": "x"}));
-        assert!(cascade(&p, add, &schema()).1.is_empty());
+        assert!(cascade(&p, add, &schema(), &mut Memo::new()).1.is_empty());
     }
-    #[test] fn a_name_nothing_uses_is_just_a_rename() { let mut p = project(); p["item"]["pump"] = json!([{"name": "other"}]); let (_, said) = cascade(&p, rename_in(&p, "pump", 0, "p2"), &schema()); assert!(said.is_empty()); }
+    #[test] fn a_name_typed_through_another_rows_name_keeps_its_references() {
+        let p = project(); let sc = schema(); let mut memo = Memo::new();
+        // hull -> ar -> arm (a row has it) -> arm_ : the joint that hung from hull follows to arm_
+        let s1 = rename_in(&p, "body", 0, "ar"); let (a, _) = cascade(&p, s1, &sc, &mut memo); assert_eq!(a["item"]["joint"][0]["parent"], "ar");
+        let s2 = rename_in(&a, "body", 0, "arm"); let (b, said) = cascade(&a, s2, &sc, &mut memo); assert_eq!(b["item"]["joint"][0]["parent"], "ar"); assert!(said.is_empty());
+        let s3 = rename_in(&b, "body", 0, "arm_"); let (c, _) = cascade(&b, s3, &sc, &mut memo); assert_eq!(c["item"]["joint"][0]["parent"], "arm_", "{:?}", c["item"]["joint"]);
+    }
+    #[test] fn a_name_nothing_uses_is_just_a_rename() { let mut p = project(); p["item"]["pump"] = json!([{"name": "other"}]); let (_, said) = cascade(&p, rename_in(&p, "pump", 0, "p2"), &schema(), &mut Memo::new()); assert!(said.is_empty()); }
 }
