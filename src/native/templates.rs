@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 pub use crate::snippets::{fill, parse, Template};
 
-const BUILT_IN: [&str; 2] = [include_str!("../../assets/templates/wheel_spin.luau"), include_str!("../../assets/templates/ram_limit_toast.luau")];
+const BUILT_IN: [&str; 5] = [include_str!("../../assets/templates/wheel_spin.luau"), include_str!("../../assets/templates/ram_limit_toast.luau"), include_str!("../../assets/templates/seatless_run.luau"), include_str!("../../assets/templates/attachment_toast.luau"), include_str!("../../assets/templates/tow_jack.luau")];
 
 fn folder() -> PathBuf { crate::settings::templates_dir() }
 
@@ -67,13 +67,29 @@ mod tests {
     #[test]
     fn the_built_in_templates_parse_and_name_their_slot_and_figures() {
         let all: Vec<Template> = BUILT_IN.iter().filter_map(|t| parse(t, true)).collect();
-        assert_eq!(all.len(), 2);
+        assert_eq!(all.len(), 5);
         let w = &all[0];
         assert_eq!((w.name.as_str(), w.slot.as_str()), ("Wheel spin", "render"));
         assert_eq!(w.params.len(), 2);
         assert_eq!(w.params[0], ("left_part".to_string(), "tag_wheel_l".to_string(), "the model part of the left wheel".to_string()));
         assert_eq!(w.tune[0].0, "tag_radius");
         assert!(w.body.starts_with("--!strict") && w.body.contains("{{left_part}}") && !w.body.contains("-- param"));
+    }
+
+    #[test]
+    fn the_new_templates_only_call_what_the_games_api_has_and_fill_in() {
+        let all: Vec<Template> = BUILT_IN.iter().filter_map(|t| parse(t, true)).collect();
+        for t in &all {
+            let vals: Vec<(String, String)> = t.params.iter().map(|(n, d, _)| (n.clone(), d.clone())).collect();
+            let text = fill(t, &vals);
+            assert!(!text.contains("{{"), "{}: a parameter is left unfilled", t.name);
+            assert!(crate::scriptapi::unknown_machine_calls(&text).is_empty(), "{}: {:?}", t.name, crate::scriptapi::unknown_machine_calls(&text));
+        }
+        let names: Vec<&str> = all.iter().map(|t| t.name.as_str()).collect();
+        assert!(names.contains(&"Seatless machine: shaft, belt and intake") && names.contains(&"Towed machine: jack winds up once coupled"), "{:?}", names);
+        let seatless = all.iter().find(|t| t.name.starts_with("Seatless")).unwrap();
+        assert_eq!(seatless.slot, "step");
+        assert_eq!(seatless.tune.len(), 2);
     }
 
     #[test]

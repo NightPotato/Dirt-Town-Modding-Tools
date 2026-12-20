@@ -1254,6 +1254,12 @@ impl App {
             });
             let Some(f) = &file else { ui.add_space(8.0); ui.label(RichText::new("No script yet. Add one with a + button above.").color(DIM)); return; };
             let edited = proj["scriptsText"][f.as_str()].is_string();
+            let hints = scripts::hint(&proj["item"], cur.as_deref().unwrap_or(""));
+            if !hints.is_empty() {
+                egui::CollapsingHeader::new(RichText::new("What this script can use").size(11.5).color(DIM)).id_salt("script-hint").default_open(false).show(ui, |ui| {
+                    for t in &hints { ui.label(RichText::new(t).size(11.0).color(DIM)); ui.add_space(2.0); }
+                });
+            }
             ui.horizontal(|ui| {
                 ui.label(RichText::new(if edited { "edited here: written to the mod on export" } else { "as in the mod's file" }).size(11.0).color(if edited { ACC } else { DIM }));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

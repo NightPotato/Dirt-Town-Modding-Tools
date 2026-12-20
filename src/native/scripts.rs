@@ -142,3 +142,42 @@ mod editor_tests {
         assert_eq!(count_matches(t, "foo"), 3);
     }
 }
+
+/// What a script of this slot can use, for this kind of item: a few plain sentences the Scripts window shows under "What this script can use". They follow the
+/// developers' README ("Scripts", "Making an attachment", the tow eye, the panel, the value, the belt and the rest).
+pub fn hint(item: &Value, slot: &str) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    let attachment = !item["hooks"].is_null() || !item["s_pins"].is_null();
+    let seatless = item["seat"].as_array().map_or(true, |a| a.is_empty());
+    match slot {
+        "step" => {
+            out.push("step(dt) runs every tick on the game that simulates the machine, after the controls and before the rams are worked. start(how) may run once first: how is \"site\" (built from the site's row), \"new\" (built in play), \"stood\" (stood again, a respawn or a recovery), \"load\" (a save was loaded) or \"taken\" (another player's game handed the machine over). A script's variables are not saved: set what must last in a [[value]].".into());
+            if attachment { out.push("This item is an attachment or a coupler's tool. While a bracket or coupler pins it, its step script runs on the carrier's game right after the carrier's own rams: machine.running(), rpm(), stalled() and occupied() read the carrier's engine and seat, machine.toast shows a line to the carrier's driver, and its controls are rows of the carrier's seat. Let go, it runs on its own game with its controls reading 0. It has no cab script and no voices.".into()); }
+            else if seatless { out.push("This machine has no seat: its engine starts from a run signal and its controls stand on panels (machine.worked(name) says a panel control was worked; machine.latch(name) latches a panel toggle on). A [[value]], [[belt]], [[intake]], [[shaker]] or [[jaw]] works only at the share this script gives it (Value:set, Belt:run, Intake:run, Shaker:run, Jaw:run), whether or not the engine runs, and stops when the script stops: use machine.running() to stop them with the engine.".into()); }
+            if !item["tow_eye"].is_null() { out.push("A towed machine: machine.coupled() says whether a pin holds its tow eye. A ram with pump = \"hand\" moves at its ask whatever runs, so a script can wind a jack with ram:ask(-1).".into()); }
+        }
+        "render" => out.push("render(dt) runs after the physics on every game that has the machine, and only moves what is drawn and heard: Part:turn, Part:spin, Part:slide, Voice:load, Voice:hit, Voice:play. It cannot ask a ram.".into()),
+        "cab" => out.push("cab(dt, fresh) runs only on the game whose eye is in this machine's cab, and moves the cab's dials and screens. A machine with no seat and an attachment have no cab script.".into()),
+        _ => {}
+    }
+    out
+}
+
+#[cfg(test)]
+mod hint_tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn the_hint_follows_the_kind_of_item() {
+        let machine = json!({"seat": [{"name": "cab"}]});
+        let claw = json!({"s_pins": {"pins": []}});
+        let crusher = json!({"seat": []});
+        let trailer = json!({"seat": [], "tow_eye": {}});
+        assert_eq!(hint(&machine, "step").len(), 1);
+        assert!(hint(&claw, "step").iter().any(|t| t.contains("carrier's own rams")));
+        assert!(hint(&crusher, "step").iter().any(|t| t.contains("no seat") && t.contains("Belt:run")));
+        assert!(hint(&trailer, "step").iter().any(|t| t.contains("machine.coupled()")));
+        assert!(hint(&machine, "render")[0].contains("cannot ask a ram"));
+        assert!(hint(&machine, "nothing").is_empty());
+    }
+}
