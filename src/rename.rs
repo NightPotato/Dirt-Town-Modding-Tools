@@ -67,6 +67,39 @@ pub fn rewrite(item: &mut Value, schema: &Value, table: &str, old: &str, new: &s
 }
 
 /// The project as it should be stored: the rows that were renamed in `new` have every reference to their old name followed. Returns the project and a line for each rename.
+/// The `machine.<call>` functions that take a row of `table` by name as their first argument.
+fn calls_for(table: &str) -> &'static [&'static str] {
+    match table {
+        "ram" => &["ram"], "joint" => &["joint", "joint_ask", "joint_load", "joint_range", "joint_speed", "axis"], "body" => &["body", "touching", "contacts"],
+        "engine" => &["engine"], "control" => &["lever", "pressed", "stick"], "belt" => &["belt"],
+        _ => &[],
+    }
+}
+
+/// A script's text with `machine.<call>("old"` (or 'old') become `machine.<call>("new"`: only the first argument of the calls that take that row, so a message that happens to say the name is left alone. Returns the text and how many were changed.
+pub fn rewrite_script(text: &str, table: &str, old: &str, new: &str) -> (String, usize) {
+    let mut out = text.to_string();
+    let mut n = 0;
+    for call in calls_for(table) {
+        for q in ['"', '\''] {
+            let needle = format!("machine.{}({}{}", call, q, old);
+            let mut from = 0;
+            while let Some(p) = out[from..].find(&needle) {
+                let at = from + p;
+                let end = at + needle.len();
+                // the name ends here: the closing quote, or a `.axis` of a gimbal joint
+                let next = out[end..].chars().next();
+                if next == Some(q) || (table == "joint" && next == Some('.')) {
+                    out.replace_range(at..end, &format!("machine.{}({}{}", call, q, new));
+                    n += 1;
+                    from = at + format!("machine.{}({}{}", call, q, new).len();
+                } else { from = end; }
+            }
+        }
+    }
+    (out, n)
+}
+
 /// What each renamed row's references are called now, by (table, row): a name typed letter by letter passes through names that another row has, which are not followed, and the references still carry the name before.
 pub type Memo = std::collections::HashMap<(String, usize), String>;
 
@@ -84,6 +117,7 @@ pub fn cascade(old: &Value, mut new: Value, schema: &Value, memo: &mut Memo) -> 
         if from == b { continue; }
         let mut n = rewrite(&mut new["item"], schema, &t, &from, &b);
         if t == "body" { if let Some(m) = new["bind"].as_object_mut() { for v in m.values_mut() { if swap_str(v, &from, &b) { n += 1; } } } }
+        if let Some(sc) = new["scriptsText"].as_object_mut() { for v in sc.values_mut() { if let Some(text) = v.as_str().map(String::from) { let (nt, k) = rewrite_script(&text, &t, &from, &b); if k > 0 { *v = json!(nt); n += k; } } } }
         if n > 0 { said.push(format!("{} '{}' is now '{}': {} reference{} followed", t, from, b, n, if n == 1 { "" } else { "s" })); }
     }
     (new, said)
@@ -136,6 +170,17 @@ mod tests {
         let s1 = rename_in(&p, "body", 0, "ar"); let (a, _) = cascade(&p, s1, &sc, &mut memo); assert_eq!(a["item"]["joint"][0]["parent"], "ar");
         let s2 = rename_in(&a, "body", 0, "arm"); let (b, said) = cascade(&a, s2, &sc, &mut memo); assert_eq!(b["item"]["joint"][0]["parent"], "ar"); assert!(said.is_empty());
         let s3 = rename_in(&b, "body", 0, "arm_"); let (c, _) = cascade(&b, s3, &sc, &mut memo); assert_eq!(c["item"]["joint"][0]["parent"], "arm_", "{:?}", c["item"]["joint"]);
+    }
+    #[test] fn a_script_that_names_the_row_follows_it() {
+        let (t, n) = rewrite_script("local r = machine.ram(\"lift_ram\")\nmachine.toast(\"lift_ram\")\nlocal j = machine.joint('lift.y')", "ram", "lift_ram", "boom_ram");
+        assert_eq!(n, 1); assert!(t.contains("machine.ram(\"boom_ram\")") && t.contains("toast(\"lift_ram\")"), "{}", t);
+        let (t, n) = rewrite_script("machine.joint('lift.y') machine.joint_ask(\"lift\") machine.joint(\"lifter\")", "joint", "lift", "arm");
+        assert_eq!(n, 2); assert!(t.contains("machine.joint('arm.y')") && t.contains("joint_ask(\"arm\")") && t.contains("\"lifter\""), "{}", t);
+    }
+    #[test] fn a_renamed_ram_changes_the_scripts_text_of_the_project() {
+        let mut p = project(); p["scriptsText"] = json!({"step.luau": "local r = machine.ram(\"lift_ram\")"});
+        let (n, said) = cascade(&p, rename_in(&p, "ram", 0, "boom_ram"), &schema(), &mut Memo::new());
+        assert_eq!(n["scriptsText"]["step.luau"], "local r = machine.ram(\"boom_ram\")"); assert_eq!(said.len(), 1);
     }
     #[test] fn a_name_nothing_uses_is_just_a_rename() { let mut p = project(); p["item"]["pump"] = json!([{"name": "other"}]); let (_, said) = cascade(&p, rename_in(&p, "pump", 0, "p2"), &schema(), &mut Memo::new()); assert!(said.is_empty()); }
 }

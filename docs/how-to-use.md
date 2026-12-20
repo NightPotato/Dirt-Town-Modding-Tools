@@ -118,7 +118,7 @@ Look at the viewport: the front of the machine should sit toward the green `z fr
 
 A **body** is a rigid piece the physics moves as one: a hull, an arm, a bucket. Every body except the first hangs from another on a **joint**. A **part** is a piece of your model (one Blender object); each part rides exactly one body.
 
-**Renaming.** Rename a body, joint, ram, engine, control or the like and everything that named it follows: the joints that hang from a body, a ram's joint, the signals that read a control (`lever.value`), a panel's controls, the part binds. A line in the status bar says how many references moved. Names a script spells out in its text are not changed: search the scripts for the old name.
+**Renaming.** Rename a body, joint, ram, engine, control or the like and everything that named it follows: the joints that hang from a body, a ram's joint, the signals that read a control (`lever.value`), a panel's controls, the part binds. A line in the status bar says how many references moved. A script that names the row in a call such as `machine.ram("lift_ram")` or `machine.joint("lift.y")` is changed too (an item's scripts that are not yet loaded into the project, and names written anywhere else in a script, are not: search for the old name).
 
 **Hide things in the view.** Right-click a body in the Outliner: *Hide its collision shapes* leaves its boxes undrawn, *Hide its parts* hides the model parts that ride it (*Show all parts* in the View menu brings parts back).
 
