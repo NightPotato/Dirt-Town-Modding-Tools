@@ -142,7 +142,21 @@ The claw is a tool of the S70 standard (`[s_pins]`, **Drive → Couplers and hoo
 * **`stand_deg`** (`[s_pins]`): let go, the tool is turned this far about its frame's x before it stands on its lowest corner. The claw's 90 stands it upright on its teeth.
 * No `[bucket]` is needed: a claw carries no load.
 
-## 16. Check, export and share
+## 17. A towed machine, a machine with no seat, and posed parts
+
+*Examples: tipping_trailer and wheeled_crusher.*
+
+A **towed machine** has a **`[tow_eye]`** (Drive tab → Towing and tools): the eye the pin couples, how far off it still couples (`reach`, `reach_y`), how fast it is drawn on, and `like`, which of the game's trailers it counts as, so the pins that take that trailer take it. It has no seat and no tracks, and stands on one axle line (one axle, or one bogie's two) with the frame's origin on the ground under the middle of the line. Everything else is ordinary rows: the **drawbar is a box** in the frame's shapes; a **tipping bed** is a body on a hinge with a ram whose `pump` is `"outlets"` (the carrier's rear outlets work it while coupled); the tyres' brake is `[wheels] brake_torque`. The old `[drawbar]` table is gone: the game refuses an item that still has one, and the checker says so.
+
+A **jack** is made of those rows too: a foot body on a **posed** slider (the `jack` of the tow eye names it) moved by a ram with `pump = "hand"` (a hand works it, no engine), asked by an axis control that stands on a **panel** at the crank, and a step script that winds it up once the trailer is coupled.
+
+A **posed joint** (`posed = true` on a hinge, slider or gimbal) has no physics joint: its child is a **posed part**, shapes of the body it hangs from (its carrier), moved with its joint. It stands where its ram puts it and gives way to nothing, so a posed ram has no relief or load keys, and a posed body has no mass, friction or solver of its own: its carrier's are used. The wheeled crusher's four outriggers, legs and pads, and the trailer's jack foot, are posed. In the editor the Pose tab has a slider for each posed joint and the shapes and model parts follow.
+
+A **machine with no seat** (the crusher) has no driver: its engine is started by a **`run`** signal instead of a seat (`run = "switch.value"`), and every control stands on a **`[[panel]]`**: a place on the machine (`at`, `reach`, `reach_up`) where a player on foot works some controls with Use. A control on a panel may have `needs` (a condition such as `engine.running` or `not switch.value`, so it works only while that stands) and `prompts` (what the caption says there). **View → Crusher rows** draws each panel with its reach.
+
+The crusher's other rows work with a step script: **`[[value]]`** (a number the script sets, read by other rows as a signal, such as an engine's `revs`), **`[[belt]]`** (a conveyor whose loop is in the rig file), **`[[intake]]`** (a box that lays loose material on a belt), **`[[shaker]]`** (a box that makes the rocks in it jump), **`[[jaw]]`** (the rock jaw that takes a rock and chews it onto a belt), and **`[[loop_voice]]`** (a recording the render script plays round). A container may state its **own `hopper`** and a **`mouth`** that drains into an intake. The checker tells you which row has no step script, which belt has no loop in the rig file, and which intake lays onto nothing.
+
+## 18. Check, export and share
 
 *Any example.*
 
@@ -150,4 +164,4 @@ The claw is a tool of the S70 standard (`[s_pins]`, **Drive → Couplers and hoo
 
 ## Which game build
 
-New projects ask which game build they are for. **stable** is the public build; **staging** is the newest and also has planes, the S70 quick coupler and its tools, hoses, hinges that turn and the pump's shared power (the developers' excavator drop, example `crawler_excavator`), and towed trailers with a `[drawbar]`, a container's `box` and `gate`, and a road drive's `range_box` (the drawbar drop, example `tipping_trailer`), and tools and attachments made of several bodies with their own joints, rams and controls, a claw's `[catch]`, `[s_pins] stand_deg`, a control's `like` and `[wheels] ride_damping` (the rock claw drop, build `6b14b4017d86`, example `crawler_excavator`'s claw). Mod Info → Game build changes the choice at any time.
+New projects ask which game build they are for. **stable** is the public build; **staging** is the newest and also has planes, the S70 quick coupler and its tools, hoses, hinges that turn and the pump's shared power (the developers' excavator drop, example `crawler_excavator`), and towed trailers (now with a `[tow_eye]`), a container's `box` and `gate`, and a road drive's `range_box` (the drawbar drop, example `tipping_trailer`), and tools and attachments made of several bodies with their own joints, rams and controls, a claw's `[catch]`, `[s_pins] stand_deg`, a control's `like` and `[wheels] ride_damping` (the rock claw drop, build `6b14b4017d86`, example `crawler_excavator`'s claw), and machines with no seat worked from panels, posed parts, belts, intakes, shakers and a jaw, a container's own hopper and mouth, and Workshop previews (the wheeled crusher drop, example `wheeled_crusher`). Mod Info → Game build changes the choice at any time.
