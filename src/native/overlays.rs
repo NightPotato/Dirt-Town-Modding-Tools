@@ -16,25 +16,7 @@ const TOW_COLOR: u32 = 0xff9f43;
 pub fn v3(x: &Value) -> Option<V3> { let a = x.as_array()?; if a.len() != 3 { return None; } Some([a[0].as_f64()? as f32, a[1].as_f64()? as f32, a[2].as_f64()? as f32]) }
 pub fn alpha(c: Color32, a: u8) -> Color32 { Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a) }
 
-/// A `rot_deg` turn in degrees, as the game applies it: about x, then about y, then about z, each about the item's fixed axes: v' = Rz Ry Rx v. (The official
-/// README says "a turn about x, then y, then z", and the digging bucket's `[2.8313038, 0, 180]` and the wheel loader's `[-90, 7.07, 0]` lip boxes only make
-/// sense in this order; the editor used to turn z first, which put the digging bucket's model a metre below its shapes.)
-pub fn rot_xyz(v: V3, deg: V3) -> V3 {
-    let r = |d: f32| d.to_radians();
-    let (sx, cx) = r(deg[0]).sin_cos();
-    let v = [v[0], v[1] * cx - v[2] * sx, v[1] * sx + v[2] * cx];
-    let (sy, cy) = r(deg[1]).sin_cos();
-    let v = [v[0] * cy + v[2] * sy, v[1], -v[0] * sy + v[2] * cy];
-    let (sz, cz) = r(deg[2]).sin_cos();
-    [v[0] * cz - v[1] * sz, v[0] * sz + v[1] * cz, v[2]]
-}
-
-/// Turn `v` about the unit `axis` by `deg` (right-handed, Rodrigues).
-pub fn rot_about(v: V3, axis: V3, deg: f32) -> V3 {
-    let k = norm(axis);
-    let (s, c) = deg.to_radians().sin_cos();
-    add(add(mul(v, c), mul(cross(k, v), s)), mul(k, dot(k, v) * (1.0 - c)))
-}
+pub use crate::claw::{rot_about, rot_xyz};
 
 /// A vector at right angles to `axis` (the arc of a hinge starts from it).
 fn perp_to(axis: V3) -> V3 {
@@ -409,38 +391,7 @@ pub fn wiper_arc(o: &Obj, axis_obj: Option<&Obj>, sweep_deg: f64, pose: Option<&
     Some((0..=24).map(|k| { let p = add(o.origin, rot_about(mul(rest, len), axis, (-sweep_deg / 2.0 + sweep_deg * k as f64 / 24.0) as f32)); pose.map_or(p, |m| pose::point(m, p)) }).collect())
 }
 
-/// One jaw of a claw as the game reads it off the rows: its pin (its hinge's `at`), its tip (the corner of its boxes farthest from the pin) and its belly (the
-/// box centre farthest off the line from the pin to the tip). All in the jaw body's own frame (a body's boxes are written in the model's).
-#[derive(Clone, Debug, PartialEq)]
-pub struct ClawJaw { pub body: String, pub pin: V3, pub tip: V3, pub belly: V3 }
-
-/// The two jaws of `[catch]`, or none when a jaw has no hinge or no box.
-pub fn claw_jaws(item: &Value) -> Option<[ClawJaw; 2]> {
-    let names: Vec<&str> = item["catch"]["jaws"].as_array()?.iter().filter_map(|x| x.as_str()).collect();
-    if names.len() != 2 { return None; }
-    let jaw = |name: &str| -> Option<ClawJaw> {
-        let pin = item["joint"].as_array()?.iter().find(|j| j["child"] == name).and_then(|j| v3(&j["at"]))?;
-        let body = item["body"].as_array()?.iter().find(|b| b["name"] == name)?;
-        let mut corners: Vec<V3> = vec![];
-        let mut centres: Vec<V3> = vec![];
-        for sh in body["shape"].as_array()? {
-            let (Some(h), at) = (v3(&sh["box"]), v3(&sh["at"]).unwrap_or([0.0; 3])) else { continue };
-            let rot = v3(&sh["rot_deg"]).unwrap_or([0.0; 3]);
-            centres.push(at);
-            for sx in [-1.0f32, 1.0] { for sy in [-1.0f32, 1.0] { for sz in [-1.0f32, 1.0] {
-                let c = rot_xyz([h[0] * sx, h[1] * sy, h[2] * sz], rot);
-                corners.push([at[0] + c[0], at[1] + c[1], at[2] + c[2]]);
-            } } }
-        }
-        let far = |a: V3, b: V3| -> f32 { let d = sub(a, b); dot(d, d) };
-        let tip = corners.iter().copied().max_by(|a, b| far(*a, pin).partial_cmp(&far(*b, pin)).unwrap())?;
-        let line = norm(sub(tip, pin));
-        let off = |c: V3| -> f32 { let d = sub(c, pin); let along = dot(d, line); far(d, mul(line, along)) };
-        let belly = centres.iter().copied().max_by(|a, b| off(*a).partial_cmp(&off(*b)).unwrap())?;
-        Some(ClawJaw { body: name.to_string(), pin, tip, belly })
-    };
-    Some([jaw(names[0])?, jaw(names[1])?])
-}
+pub use crate::claw::{claw_jaws, ClawJaw};
 
 
 /// Whether an item has any of the crusher's rows to draw.

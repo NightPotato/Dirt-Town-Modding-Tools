@@ -1163,6 +1163,7 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
             }
         }
     }
+    if item.get("catch").is_some() { for m in crate::claw::catch_warnings(item) { o.warn("catch", m); } }
     if let Some(sp) = item.get("s_pins") {
         if item.get("hooks").is_some() { o.err("s_pins", "an item is a bracket's attachment ([hooks]) or a coupler's tool ([s_pins]), not both".into()); }
         if !newest && item.get("bucket").is_none() { o.err("s_pins", "a coupler tool must have [bucket]: the coupler has no circuits for a breaker or a claw".into()); }
@@ -2185,6 +2186,11 @@ mod claw_tests {
     #[test] fn a_jaw_without_its_ram_is_a_warning() {
         let w = warns(|i| { i["ram"].as_array_mut().unwrap().retain(|r| r["joint"] != "jaw_a"); });
         assert!(has(&w, "no [[ram]] on joint 'jaw_a'"), "{:?}", w);
+    }
+    #[test] fn jaws_that_open_or_turn_the_same_way_are_warnings() {
+        let w = warns(|i| { for j in i["joint"].as_array_mut().unwrap() { if j["name"] == "jaw_a" { let a: Vec<f64> = j["axis"].as_array().unwrap().iter().map(|x| -x.as_f64().unwrap()).collect(); j["axis"] = json!(a); } } });
+        assert!(has(&w, "hinges are about") && has(&w, "opens as its angle rises"), "{:?}", w);
+        assert!(warns(|_| {}).iter().all(|m| !m.contains("opens as its angle")), "the official claw closes");
     }
     #[test] fn a_jaw_off_the_catch_body_is_a_warning() {
         let w = warns(|i| { for j in i["joint"].as_array_mut().unwrap() { if j["name"] == "jaw_a" { j["parent"] = json!("frame"); } } });
