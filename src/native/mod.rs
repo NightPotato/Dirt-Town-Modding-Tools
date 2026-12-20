@@ -116,6 +116,9 @@ struct App {
     tool_id: String,
     tool: Option<toolview::ToolPreview>,
     tool_uploaded: Option<(String, u64)>,
+    /// The previewed tool is picked (clicked in the view): drawn highlighted, with its card in Properties. And last frame's matrices of its parts, for picking.
+    tool_sel: bool,
+    tool_mats_last: Vec<pose::Mat>,
     driver_notes: Vec<String>,
     upd: updates::State,
     pending_version: String,
@@ -236,7 +239,7 @@ impl App {
         let st = Arc::new(Mutex::new(crate::new_state()));
         let state = call(&st, Method::Get, "/api/state", &Value::Null).unwrap_or(Value::Null);
         let lay = crate::settings::Layout::load();
-        App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, msel: Default::default(), notes: vec![], pads: pads::Pads::new(), pads_key: None, script_find: String::new(), script_hit: None, color_mode: 0, last_color_mode: 0, shape_sel: None, shape_mode: 0, shape_drag: None, dock_tools: lay.dock_tools, view_rect: None, pick_mode: 0, shape_extra: vec![], shape_extra0: vec![], marquee: None, driver_open: false, console: Default::default(), show_tool: false, tool_id: String::new(), tool: None, tool_uploaded: None, driver_notes: vec![], upd: updates::State::default(), pending_version: String::new(), show_left: lay.left, show_right: lay.right, show_left_out: false, auto_dlg: None, conv_open: false, new_item: None, confirm: None, open_mode: dialogs::OpenMode::Normal, doc_dirty: HashMap::new(), new_vehicle: None, library_open: false, out_open: HashSet::new(), out_closed: HashSet::new(), out_init: String::new(), out_reveal: None, new_body: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: lay.dock,
+        App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, msel: Default::default(), notes: vec![], pads: pads::Pads::new(), pads_key: None, script_find: String::new(), script_hit: None, color_mode: 0, last_color_mode: 0, shape_sel: None, shape_mode: 0, shape_drag: None, dock_tools: lay.dock_tools, view_rect: None, pick_mode: 0, shape_extra: vec![], shape_extra0: vec![], marquee: None, driver_open: false, console: Default::default(), show_tool: false, tool_id: String::new(), tool: None, tool_uploaded: None, tool_sel: false, tool_mats_last: vec![], driver_notes: vec![], upd: updates::State::default(), pending_version: String::new(), show_left: lay.left, show_right: lay.right, show_left_out: false, auto_dlg: None, conv_open: false, new_item: None, confirm: None, open_mode: dialogs::OpenMode::Normal, doc_dirty: HashMap::new(), new_vehicle: None, library_open: false, out_open: HashSet::new(), out_closed: HashSet::new(), out_init: String::new(), out_reveal: None, new_body: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: lay.dock,
               dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), sim_on: false, pose_cache: None, outl_cache: None, prof_acc: Default::default(), prof_n: 0, tpl: None, sim_state: Default::default(), aud: audio::State::new(), ctl_open: false, ctl_cap: None, ctl_auto: true, scripts_open: false, script_cur: None, script_disk: HashMap::new(), stat_closed: Default::default(), sound_cache: None, posed_mats: vec![], right_w: lay.right_w, left_w: lay.left_w, dock_h: lay.dock_h, layout_saved: lay, layout_epoch: 0, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
     }
 
@@ -272,7 +275,7 @@ impl App {
 
     /// Keep the previewed tool in step with the pick: load it when chosen, drop it when it no longer fits the open item, rebuild it after a reload of the scene.
     fn tool_sync(&mut self) {
-        if self.tool_id.is_empty() { self.tool = None; return; }
+        if self.tool_id.is_empty() { self.tool = None; self.tool_sel = false; return; }
         let carrier = self.project()["item"].clone();
         let st = self.st.lock().unwrap();
         let Some(choice) = toolview::choices(&st, &carrier).into_iter().find(|c| c.id == self.tool_id) else { drop(st); self.tool_id.clear(); self.tool = None; return };
@@ -1989,7 +1992,10 @@ impl App {
                         if let Some((_, i)) = near { hit = Some(i); }
                     }
                     let add = ui.input(|i| i.modifiers.command || i.modifiers.ctrl);
-                    match (hit, add) { (Some(h), true) => self.select_toggle(h), (h, _) => self.select_only(h) }
+                    // nothing of the machine under the pointer: the previewed tool may be
+                    let tool_hit = hit.is_none() && !add && self.tool.as_ref().map_or(false, |t| !self.tool_mats_last.is_empty() && t.scene.pick_hit_posed(o, d, Some(&self.tool_mats_last)).is_some());
+                    if tool_hit { self.select_only(None); self.tool_sel = true; }
+                    else { match (hit, add) { (Some(h), true) => self.select_toggle(h), (h, _) => self.select_only(h) } }
                 }
             }
         }
@@ -2008,9 +2014,14 @@ impl App {
         } else { None };
         let tool_pose: HashMap<String, f64> = self.pose.iter().filter_map(|(k, v)| k.strip_prefix("tool.").map(|k| (k.to_string(), *v))).collect();
         let tool_mats: Option<Vec<pose::Mat>> = self.tool.as_ref().and_then(|t| { let a = toolview::attach(&self.project()["item"], &body_m, t.item())?; Some(toolview::part_mats(t, &a, &tool_pose)) });
-        let hi: Vec<(usize, usize, [f32; 16])> = self.selection().iter().filter_map(|&i| self.scene.objects.get(i).map(|o| (o.first, o.count, obj_m.get(i).copied().unwrap_or(pose::IDENT)))).collect();
+        let mut hi: Vec<(usize, usize, [f32; 16])> = self.selection().iter().filter_map(|&i| self.scene.objects.get(i).map(|o| (o.first, o.count, obj_m.get(i).copied().unwrap_or(pose::IDENT)))).collect();
+        if let (true, Some(t)) = (self.tool_sel, &self.tool) {
+            let off = self.scene.soup.len() / 9;
+            for (i, o) in t.scene.objects.iter().enumerate().filter(|(i, _)| !t.left_out.contains(i)) { hi.push((o.first + off, o.count, self.tool_mats_last.get(i).copied().unwrap_or(pose::IDENT))); }
+        }
         self.prof("viewport: input and picking", t_input);
         let t_gl = Instant::now();
+        self.tool_mats_last = tool_mats.clone().unwrap_or_default();
         let mut models = if lay { Some(obj_m.clone()) } else if !self.scene.hidden.is_empty() || !self.scene.excluded.is_empty() || tool_mats.is_some() { Some(vec![pose::IDENT; self.scene.objects.len()]) } else { None };
         let mut ranges: Vec<(usize, usize)> = self.scene.objects.iter().enumerate().map(|(i, o)| (o.first, if self.scene.hidden.contains(&i) || self.scene.excluded.contains(&i) { 0 } else { o.count })).collect();
         if let (Some(t), Some(tm)) = (&self.tool, tool_mats) {

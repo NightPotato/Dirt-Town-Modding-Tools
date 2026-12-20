@@ -32,7 +32,7 @@ pub fn choices(st: &State, carrier: &Value) -> Vec<ToolChoice> {
 }
 
 /// The tool item as a thing to draw.
-pub struct ToolPreview { pub id: String, pub name: String, pub kind: &'static str, pub project: Value, pub rig: Value, pub scene: Scene, /// the parts its `[model]` leaves out
+pub struct ToolPreview { pub slot: usize, pub id: String, pub name: String, pub kind: &'static str, pub project: Value, pub rig: Value, pub scene: Scene, /// the parts its `[model]` leaves out
     pub left_out: HashSet<usize> }
 
 impl ToolPreview {
@@ -42,7 +42,9 @@ impl ToolPreview {
         let xf = Xf::for_scene(&s.scene, &s.project);
         let scene = Scene::build_xf(&s.scene, &s.geom, generation, xf);
         let left_out = model_left_out(&s.project, &scene.objects);
-        Some(ToolPreview { id: choice.id.clone(), name: choice.name.clone(), kind: choice.kind, project: s.project.clone(), rig: s.rig.clone(), scene, left_out })
+        let mut scene = scene;
+        scene.excluded = left_out.clone(); // what the item's model leaves out is neither drawn nor picked
+        Some(ToolPreview { slot: choice.slot, id: choice.id.clone(), name: choice.name.clone(), kind: choice.kind, project: s.project.clone(), rig: s.rig.clone(), scene, left_out })
     }
     pub fn item(&self) -> &Value { &self.project["item"] }
 }

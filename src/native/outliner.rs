@@ -218,7 +218,7 @@ impl App {
         v.sort_unstable();
         v
     }
-    pub(super) fn select_only(&mut self, i: Option<usize>) { self.sel = i; self.shape_sel = None; self.msel.clear(); if let Some(i) = i { self.msel.insert(i); } self.prop_row = None; }
+    pub(super) fn select_only(&mut self, i: Option<usize>) { self.tool_sel = false; self.sel = i; self.shape_sel = None; self.msel.clear(); if let Some(i) = i { self.msel.insert(i); } self.prop_row = None; }
     pub(super) fn select_toggle(&mut self, i: usize) {
         let mut cur = self.selection();
         if let Some(p) = cur.iter().position(|&x| x == i) { cur.remove(p); } else { cur.push(i); }
@@ -694,6 +694,18 @@ impl App {
         ui.add_space(6.0);
         ui.label(RichText::new(format!("{} bodies · {} joints · {} rams · {} controls · {} engines", n("body"), n("joint"), n("ram"), n("control"), n("engine"))).size(11.5));
         ui.add_space(6.0);
+        // the tool previewed on the machine (View → Tool on the machine), once it is clicked in the view
+        if let (true, Some(t)) = (self.tool_sel, &self.tool) {
+            let (name, slot) = (t.name.clone(), t.slot);
+            ui.add_space(8.0);
+            section_label(ui, "Tool on the machine");
+            ui.label(RichText::new(format!("{}: another item of this mod, drawn pinned on the machine. It is not part of this item: its rows, checks and files are its own.", name)).size(11.5).color(DIM));
+            ui.horizontal(|ui| {
+                if ui.button("Open this item").on_hover_text("Switch to the tool's own item to edit it").clicked() { match self.api(crate::server::Method::Post, "/api/item/switch", &json!({"index": slot})) { Ok(st) => self.adopt(st, None), Err(e) => self.say(e, true) } }
+                if ui.button("Take it off").on_hover_text("Stop drawing the tool on the machine").clicked() { self.tool_id.clear(); self.tool_sel = false; }
+            });
+            ui.add_space(6.0);
+        }
         if ui.button("New body…").clicked() { let first = names(&it, "body").first().cloned().unwrap_or_default(); self.new_body = Some(NewBody { name: "body".into(), parent: first, kind: 0, from_sel: false, wired: false }); }
     }
 }
