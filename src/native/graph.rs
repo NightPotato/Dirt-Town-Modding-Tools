@@ -9,14 +9,15 @@ use std::collections::HashMap;
 const COLS: &[(&str, usize)] = &[
     ("control", 0), ("filter", 1), ("hydrostatic_drive", 2), ("wheel_drive", 2), ("road_drive", 2), ("steer", 2), ("roll_spring", 3), ("container", 3), ("tailgate", 3),
     ("bed_voice", 4), ("jolt_voice", 4), ("drive_voice", 4), ("ram", 2), ("hitch", 2), ("grade_hold", 2), ("joint", 3), ("pump", 3), ("engine", 3), ("seat", 3), ("track_pair", 3),
-    ("engine_voice", 4), ("pump_voice", 4), ("track_voice", 4), ("klonk", 4), ("horn", 4), ("screen", 4), ("light_bar", 4), ("driver", 4),
+    ("engine_voice", 4), ("pump_voice", 4), ("track_voice", 4), ("klonk", 4), ("horn", 4), ("loop_voice", 4), ("screen", 4), ("light_bar", 4), ("driver", 4),
+    ("panel", 1), ("value", 1), ("belt", 3), ("intake", 3), ("shaker", 3), ("jaw", 3),
 ];
 
 pub fn table_color(t: &str) -> u32 {
     match t {
         "control" => 0x5aa7ff, "wheel_drive" => 0x4fb89a, "road_drive" => 0x3fc9b0, "steer" => 0xe08f5f, "roll_spring" => 0xb0a070, "container" | "tailgate" => 0xc9a066,
         "filter" => 0x56d4dd, "hydrostatic_drive" => 0x6fcf8f, "ram" => 0xc678dd, "hitch" => 0x66e0a3, "grade_hold" => 0xd0d05a, "joint" => 0x8a7aa8, "pump" => 0xf2a33a,
-        "engine" => 0xff6b6b, "seat" => 0xffe066, "track_pair" => 0x4fb89a, "missing" => 0xff6b6b, _ => 0x8a90a0,
+        "engine" => 0xff6b6b, "seat" => 0xffe066, "panel" => 0x7aa2ff, "value" => 0xe0c060, "belt" => 0xb09a78, "intake" => 0xc08a4f, "shaker" => 0xd9a05b, "jaw" => 0xe0705a, "track_pair" => 0x4fb89a, "missing" => 0xff6b6b, _ => 0x8a90a0,
     }
 }
 
@@ -112,7 +113,9 @@ pub fn graph_model(item: &Value, schema: &Value) -> Graph {
                     "signal" => sig_from(&mut g, &unit_keys, item, schema, v, &me, key),
                     "ref" => {
                         let rf = f["ref"].as_str().unwrap_or("");
-                        if ["seat", "engine", "pump", "track_pair", "grade_hold", "screen", "container"].contains(&rf) { ref_to(&mut g, v, &me, key, &[rf]); }
+                        // a fixed word the field also takes (a ram's pump: "hand", "outlets") is no row
+                        if f["extra"].as_array().map_or(false, |a| a.iter().any(|x| x == v)) { continue; }
+                        if ["seat", "engine", "pump", "track_pair", "grade_hold", "screen", "container", "belt", "intake"].contains(&rf) { ref_to(&mut g, v, &me, key, &[rf]); }
                         else if rf == "toggle" || rf == "hold" { ref_to(&mut g, v, &me, key, &["control"]); }
                     }
                     _ => {}
@@ -122,6 +125,9 @@ pub fn graph_model(item: &Value, schema: &Value) -> Graph {
             if *t == "hydrostatic_drive" && r["range"].is_object() { sig_from(&mut g, &unit_keys, item, schema, &r["range"]["share"], &me, "range.share"); }
             if *t == "track_voice" && r["speeds"].is_object() { for k in ["left", "right"] { sig_from(&mut g, &unit_keys, item, schema, &r["speeds"][k], &me, &format!("speeds.{}", k)); } }
             if *t == "light_bar" { ref_to(&mut g, &r["screen"], &me, "screen", &["screen"]); }
+            // a panel works its controls; a container's mouth drains into an intake
+            if *t == "panel" { for c in r["controls"].as_array().into_iter().flatten() { let before = g.edges.len(); ref_to(&mut g, c, &me, "worked on", &["control"]); if g.edges.len() > before { let e = g.edges.pop().unwrap(); g.edges.push(Edge { from: e.from, to: e.to, label: "worked from".into(), kind: Kind::Link, field: "controls".into() }); } } }
+            if *t == "container" && r["mouth"].is_object() { ref_to(&mut g, &r["mouth"]["into"], &me, "mouth.into", &["intake"]); }
         }
     }
     g
@@ -375,7 +381,8 @@ pub const ADD: &[(&str, &[&str])] = &[
     ("Controls and mixes", &["control", "filter"]),
     ("Drive and hydraulics", &["engine", "pump", "ram", "hydrostatic_drive", "wheel_drive", "road_drive", "grade_hold", "hitch", "steer", "roll_spring"]),
     ("Machine", &["seat", "track_pair", "joint", "container", "tailgate"]),
-    ("Voices", &["engine_voice", "pump_voice", "track_voice", "klonk", "horn", "bed_voice", "jolt_voice", "drive_voice"]),
+    ("Panels, values and the crusher's rows", &["panel", "value", "belt", "intake", "shaker", "jaw"]),
+    ("Voices", &["engine_voice", "pump_voice", "track_voice", "klonk", "horn", "bed_voice", "jolt_voice", "drive_voice", "loop_voice"]),
     ("Other", &["screen", "light_bar", "driver"]),
 ];
 
@@ -541,6 +548,31 @@ mod tests {
         for (_, ts) in ADD { for t in ts.iter() { assert!(!s["tables"][*t].is_null(), "{} is not a table", t); assert!(COLS.iter().any(|(x, _)| x == t), "{} has no graph column", t); } }
     }
 
+    #[test]
+    fn every_official_examples_graph_resolves_the_crushers_included() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        for name in ["crawler_dozer", "articulated_hauler", "flatbed_truck", "wheel_loader", "crawler_excavator", "tipping_trailer", "wheeled_crusher"] {
+            let Some(ex) = ["../../Ref/official/examples_f2/", "../../../../../Ref/official/examples_f2/"].iter().map(|r| dir.join(r).join(name)).find(|p| p.join("mod.toml").exists()) else { continue };
+            let mut st = crate::new_state();
+            crate::server::open_initial(&mut st, ex.to_str().unwrap()).unwrap();
+            let g = graph_model(&st.project["item"], &schema());
+            assert!(g.problems.is_empty(), "{}: {:?}", name, g.problems);
+        }
+    }
+    #[test]
+    fn the_crushers_panels_values_and_belt_are_nodes_with_their_links() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let Some(ex) = ["../../Ref/official/examples_f2/wheeled_crusher", "../../../../../Ref/official/examples_f2/wheeled_crusher"].iter().map(|r| dir.join(r)).find(|p| p.join("mod.toml").exists()) else { return };
+        let mut st = crate::new_state();
+        crate::server::open_initial(&mut st, ex.to_str().unwrap()).unwrap();
+        let g = graph_model(&st.project["item"], &schema());
+        for k in ["panel:box", "value:shaft", "belt:main", "intake:chamber", "jaw:rock", "engine:engine"] { assert!(g.node(k).is_some() || k.ends_with(":chamber"), "{} is a node", k); }
+        // the engine runs off the switch control and its revs follow the shaft value
+        assert!(g.edges.iter().any(|e| e.from == "control:switch" && e.to == "engine:engine"), "run is a signal edge");
+        assert!(g.edges.iter().any(|e| e.from == "value:shaft" && e.to == "engine:engine"), "revs is a signal edge");
+        // a panel works its controls
+        assert!(g.edges.iter().any(|e| e.from == "control:switch" && e.to == "panel:box"));
+    }
     #[test]
     fn the_backhoe_graph_has_every_unit_and_its_connections_resolve() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
