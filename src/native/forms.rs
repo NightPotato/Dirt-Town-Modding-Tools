@@ -281,7 +281,9 @@ fn field_row(ui: &mut egui::Ui, f: &Value, obj: &mut Map<String, Value>, refs: &
                 });
             }
             "ref" => {
-                let opts = refs.options(f["ref"].as_str().unwrap_or(""));
+                let mut opts = refs.options(f["ref"].as_str().unwrap_or(""));
+                // a field that also takes fixed words (a ram's pump: "outlets" and "hand")
+                for x in f["extra"].as_array().into_iter().flatten().filter_map(|x| x.as_str()) { opts.push(x.to_string()); }
                 let now = cur.as_ref().and_then(|c| c.as_str()).map(String::from).unwrap_or_default();
                 let missing = !now.is_empty() && !opts.contains(&now);
                 let r = egui::ComboBox::from_id_salt("r").selected_text(if now.is_empty() { if req { "—" } else { "(none)" } } else { now.as_str() }).width(wt.min(180.0)).show_ui(ui, |ui| {

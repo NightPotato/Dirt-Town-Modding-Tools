@@ -101,12 +101,12 @@ pub fn groups_of(table: &str, keys: &[(String, bool)]) -> Vec<(String, Vec<Strin
 /// The dock tabs' tables, under sub-headings: tab index -> [(heading, tables)].
 pub fn tab_groups(tab: usize) -> &'static [(&'static str, &'static [&'static str])] {
     match tab {
-        1 => &[("Engine and pump", &["engine_voice", "pump_voice", "track_voice"]), ("Drive and ground", &["drive_voice", "jolt_voice", "bed_voice", "ram_voice"]), ("One-shots", &["klonk", "horn"])],
+        1 => &[("Engine and pump", &["engine_voice", "pump_voice", "track_voice"]), ("Drive and ground", &["drive_voice", "jolt_voice", "bed_voice", "ram_voice"]), ("One-shots", &["klonk", "horn"]), ("Loops", &["loop_voice"])],
         3 => &[("Bodies", &["body"]), ("Joints", &["joint", "plane"]), ("Hydraulics", &["pump", "ram"]), ("Steering and suspension", &["steer", "roll_spring"])],
         4 => &[("Seat and engine", &["seat", "passenger_seat", "engine"]), ("Tracks", &["track_pair", "hydrostatic_drive"]), ("Wheels and axles", &["wheels", "axle", "bogie", "wheel_drive", "road_drive"]),
                ("Towing and tools", &["hitch", "tow_eye", "winch", "bracket", "grade_hold"])],
-        5 => &[("Controls", &["control"]), ("Signal filters", &["filter"])],
-        6 => &[("Couplers and hooks", &["coupler", "s_pins", "catch", "hose", "hose_look", "hooks", "bucket"]), ("Loads and recovery", &["deck", "rings", "container", "tailgate", "recovery"]),
+        5 => &[("Controls", &["control"]), ("Panels", &["panel"]), ("Values", &["value"]), ("Signal filters", &["filter"])],
+        6 => &[("Couplers and hooks", &["coupler", "s_pins", "catch", "hose", "hose_look", "hooks", "bucket"]), ("Loads and recovery", &["deck", "rings", "container", "tailgate", "recovery"]), ("Belts, intakes, shakers and the jaw", &["belt", "intake", "shaker", "jaw"]),
                ("Lights and cab", &["lamp", "wipers", "exhaust", "warning_light", "tell_tale", "key_fob", "driver", "screen", "light_bar"])],
         _ => &[],
     }
