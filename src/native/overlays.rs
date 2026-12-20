@@ -73,6 +73,29 @@ pub fn markers(item: &Value, show: &Show) -> Vec<Marker> {
 }
 
 /// The marker nearest a screen point, within `reach` pixels.
+/// The body whose frame a row of `table` stands in (as it is drawn): a joint's and a plane's parent, a container's, seat's, hitch's or tow point's body. None for a table with no frame of its own.
+pub fn owner_body(item: &Value, table: &str, index: usize) -> Option<String> {
+    let first = item["body"][0]["name"].as_str().unwrap_or("");
+    let row = &item[table][index];
+    let name = match table {
+        "joint" | "plane" => row["parent"].as_str()?,
+        "seat" | "hitch" | "recovery" | "container" | "panel" | "intake" | "shaker" | "jaw" | "belt" => row["body"].as_str().unwrap_or(first),
+        _ => return None,
+    };
+    Some(name.to_string())
+}
+
+/// The marker nearest a screen point when the machine is posed: each marker is seen in the frame of its owner body, where the pose has put it.
+pub fn marker_at_posed(ms: &[Marker], item: &Value, bodies: &HashMap<String, Mat>, cam: &Camera, rect: Rect, pt: Pos2, reach: f32) -> Option<Marker> {
+    ms.iter().filter_map(|m| {
+        // a row with no frame of its own (a lamp, a key fob) is not picked while posed: where the pose puts it is not worked out
+        let frame = owner_body(item, m.table, m.index).and_then(|b| bodies.get(&b).copied());
+        if owner_body(item, m.table, m.index).is_none() { return None; }
+        let s = cam.in_frame(frame).project(m.at, rect)?;
+        let d = s.distance(pt); (d <= reach).then(|| (d, m.clone()))
+    }).min_by(|a, b| a.0.partial_cmp(&b.0).unwrap()).map(|x| x.1)
+}
+
 pub fn marker_at(ms: &[Marker], cam: &Camera, rect: Rect, pt: Pos2, reach: f32) -> Option<Marker> {
     ms.iter().filter_map(|m| { let s = cam.project(m.at, rect)?; let d = s.distance(pt); (d <= reach).then(|| (d, m.clone())) }).min_by(|a, b| a.0.partial_cmp(&b.0).unwrap()).map(|x| x.1)
 }
@@ -884,9 +907,10 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
     for (i, s) in item["seat"].as_array().into_iter().flatten().enumerate().filter(|_| show.points) { pen.xf.set(bm(s["body"].as_str().unwrap_or(""))); if let Some(e) = v3(&s["eye"]) { pen.dot(e, 0.16, if cx.is("seat", i) { white } else { hex(0xffe066) }); } }
     for (i, h) in item["hitch"].as_array().into_iter().flatten().enumerate().filter(|_| show.hitch) { pen.xf.set(bm(h["body"].as_str().unwrap_or(""))); if let Some(e) = v3(&h["at"]) { pen.dot(e, 0.13, if cx.is("hitch", i) { white } else { hex(0x66e0a3) }); } }
     pen.xf.set(IDENT);
-    if let Some(ji) = sel_ji { if (show.joints || show.rams) && !cx.posed { draw_handles(p, cam, rect, &joint_handles(item, ji), cx.hot_handle); } }
-    if let (Some(("plane", pi)), true) = (cx.hl, show.joints && !cx.posed) { draw_handles(p, cam, rect, &plane_handles(item, pi), cx.hot_handle); }
-    if let (Some(("container", ci)), true) = (cx.hl, show.boxes && !cx.posed) { draw_handles(p, cam, rect, &container_handles(item, ci), cx.hot_handle); }
+    let frame_of = |table: &str, i: usize| owner_body(item, table, i).and_then(|b| cx.bodies.get(&b).copied());
+    if let Some(ji) = sel_ji { if show.joints || show.rams { draw_handles(p, &cam.in_frame(frame_of("joint", ji)), rect, &joint_handles(item, ji), cx.hot_handle); } }
+    if let (Some(("plane", pi)), true) = (cx.hl, show.joints) { draw_handles(p, &cam.in_frame(frame_of("plane", pi)), rect, &plane_handles(item, pi), cx.hot_handle); }
+    if let (Some(("container", ci)), true) = (cx.hl, show.boxes) { draw_handles(p, &cam.in_frame(frame_of("container", ci)), rect, &container_handles(item, ci), cx.hot_handle); }
     // tow points
     for (i, r) in item["recovery"].as_array().into_iter().flatten().enumerate().filter(|_| show.tow) {
         pen.xf.set(bm(r["body"].as_str().unwrap_or("")));
@@ -1301,5 +1325,35 @@ mod posed_fitting_tests {
         let cx1 = Cx { susp: &susp, rig: &rig, objs: &rest, hl: None, hot_handle: None, bodies: &bodies, posed: false, mats: &[], rest: &[] };
         assert_eq!(cx1.place("boom", [0.0, 0.5, 0.0]), Some([0.0, 1.5, 0.0]));
         assert_eq!(cx.place("nothing", [0.0; 3]), None);
+    }
+}
+
+#[cfg(test)]
+mod posed_pick_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_rows_owner_is_the_body_whose_frame_it_is_drawn_in() {
+        let item = json!({"body": [{"name": "hull"}, {"name": "arm"}], "joint": [{"name": "j", "parent": "hull", "child": "arm"}], "seat": [{"body": "arm"}], "hitch": [{}], "plane": [{"parent": "arm", "child": "hull"}]});
+        assert_eq!(owner_body(&item, "joint", 0).as_deref(), Some("hull"));
+        assert_eq!(owner_body(&item, "seat", 0).as_deref(), Some("arm"));
+        assert_eq!(owner_body(&item, "hitch", 0).as_deref(), Some("hull"), "a row with no body is on the first");
+        assert_eq!(owner_body(&item, "plane", 0).as_deref(), Some("arm"));
+        assert_eq!(owner_body(&item, "hose", 0), None);
+    }
+
+    #[test]
+    fn a_marker_is_picked_where_the_pose_put_it() {
+        let item = json!({"body": [{"name": "hull"}, {"name": "arm"}], "seat": [{"body": "arm", "eye": [0.0, 1.0, 0.0]}]});
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 600.0));
+        let cam = Camera::new();
+        let mut bodies: HashMap<String, Mat> = HashMap::new();
+        bodies.insert("arm".into(), pose::translation([2.0, 0.0, 0.0]));
+        let ms = vec![Marker { table: "seat", index: 0, at: [0.0, 1.0, 0.0] }];
+        let there = cam.project([2.0, 1.0, 0.0], rect).unwrap();
+        assert!(marker_at_posed(&ms, &item, &bodies, &cam, rect, there, 5.0).is_some(), "found where the arm carried it");
+        let rest = cam.project([0.0, 1.0, 0.0], rect).unwrap();
+        assert!(marker_at_posed(&ms, &item, &bodies, &cam, rect, rest, 5.0).is_none(), "not where it was modelled");
     }
 }

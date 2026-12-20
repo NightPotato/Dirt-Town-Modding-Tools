@@ -175,7 +175,10 @@ fn poly_dist(cam: &Camera, rect: Rect, pts: &[V3], p: Pos2) -> f32 {
 
 /// The box shape whose edge is nearest a screen point (within `reach` pixels): (body, shape).
 /// The box edge nearest a screen point within `reach` px: (body, shape). `only` limits it to one body; `usize::MAX` looks at every body.
-pub fn shape_at(item: &Value, only: usize, cam: &Camera, rect: Rect, p: Pos2, reach: f32) -> Option<(usize, usize)> {
+pub fn shape_at(item: &Value, only: usize, cam: &Camera, rect: Rect, p: Pos2, reach: f32) -> Option<(usize, usize)> { shape_at_d(item, only, cam, rect, p, reach).map(|x| (x.1, x.2)) }
+
+/// `shape_at` with the screen distance of the edge it found.
+pub fn shape_at_d(item: &Value, only: usize, cam: &Camera, rect: Rect, p: Pos2, reach: f32) -> Option<(f32, usize, usize)> {
     let mut best: Option<(f32, usize, usize)> = None;
     for (bi, b) in item["body"].as_array().into_iter().flatten().enumerate() {
         if only != usize::MAX && bi != only { continue; }
@@ -191,7 +194,7 @@ pub fn shape_at(item: &Value, only: usize, cam: &Camera, rect: Rect, p: Pos2, re
             } } }
         }
     }
-    best.map(|x| (x.1, x.2))
+    best
 }
 
 /// The handle under a screen point for the mode (0 move, 1 size, 2 rotate).

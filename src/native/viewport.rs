@@ -35,9 +35,15 @@ fn look_at(eye: V3, at: V3, up: V3) -> [f32; 16] {
 /// An orbit camera around `target`.
 #[derive(Clone)]
 pub struct Camera { pub target: V3, pub yaw: f32, pub pitch: f32, pub dist: f32, /// Set in the cab view: the eye stays here while orbit and zoom turn the head.
-    pub head: Option<V3> }
+    pub head: Option<V3>,
+    /// A body's matrix while the machine is posed: what is given to `project` and what `ray` returns is in that body's rest frame, so a handle or a pick on a posed part is worked out where the part was modelled.
+    pub frame: Option<[f32; 16]> }
 impl Camera {
-    pub fn new() -> Self { Camera { target: [0.0, 1.0, 0.0], yaw: 0.6, pitch: 0.35, dist: 9.0, head: None } }
+    pub fn new() -> Self { Camera { target: [0.0, 1.0, 0.0], yaw: 0.6, pitch: 0.35, dist: 9.0, head: None, frame: None } }
+    /// This camera seeing a body's rest frame as the pose carries it (None or the identity: as it is).
+    pub fn in_frame(&self, m: Option<[f32; 16]>) -> Camera { let mut c = self.clone(); c.frame = m.filter(|m| !super::pose::is_identity(m)); c }
+    /// The eye in the frame the camera is in.
+    pub fn eye_local(&self) -> V3 { match &self.frame { Some(m) => super::pose::point(&super::pose::inverse_rigid(m), self.eye()), None => self.eye() } }
     pub fn eye(&self) -> V3 {
         let (cp, sp) = (self.pitch.cos(), self.pitch.sin());
         add(self.target, mul([cp * self.yaw.sin(), sp, cp * self.yaw.cos()], self.dist))
@@ -82,6 +88,7 @@ impl Camera {
     }
     /// A world point on the screen (None behind the camera).
     pub fn project(&self, p: V3, rect: Rect) -> Option<Pos2> {
+        let p = match &self.frame { Some(m) => super::pose::point(m, p), None => p };
         let m = self.view_proj(rect.width() / rect.height().max(1.0));
         let c = [0, 1, 2, 3].map(|r| m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r]);
         if c[3] <= 1e-4 { return None; }
@@ -93,7 +100,8 @@ impl Camera {
         let t = (Self::FOV / 2.0).tan();
         let nx = (pt.x - rect.center().x) / (rect.height() * 0.5);
         let ny = (rect.center().y - pt.y) / (rect.height() * 0.5);
-        (self.eye(), norm(add(f, add(mul(r, nx * t), mul(u, ny * t)))))
+        let (o, d) = (self.eye(), norm(add(f, add(mul(r, nx * t), mul(u, ny * t)))));
+        match &self.frame { Some(m) => { let inv = super::pose::inverse_rigid(m); let o2 = super::pose::point(&inv, o); (o2, norm(sub(super::pose::point(&inv, add(o, d)), o2))) } None => (o, d) }
     }
 }
 
@@ -407,4 +415,28 @@ pub fn callback(rect: Rect, gl: SharedGl, d: Draw) -> egui::PaintCallback {
     egui::PaintCallback { rect, callback: Arc::new(eframe::egui_glow::CallbackFn::new(move |_info, _painter| {
         if let (Some(d), Some(g)) = (d.lock().unwrap().take(), gl.lock().unwrap().as_mut()) { g.paint(&d); }
     })) }
+}
+
+#[cfg(test)]
+mod frame_tests {
+    use super::*;
+
+    #[test]
+    fn a_camera_in_a_posed_frame_sees_rest_points_where_the_pose_put_them_and_its_rays_come_back_to_rest() {
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 600.0));
+        let cam = Camera::new();
+        let m = super::super::pose::translation([1.5, 0.0, 0.5]);
+        let moved = cam.in_frame(Some(m));
+        let rest = [0.0f32, 1.0, 0.0];
+        let seen = moved.project(rest, rect).unwrap();
+        let direct = cam.project([1.5, 1.0, 0.5], rect).unwrap();
+        assert!(seen.distance(direct) < 1e-3, "{:?} {:?}", seen, direct);
+        // the ray under that pixel passes through the rest point in the rest frame
+        let (o, d) = moved.ray(seen, rect);
+        let t = dot(sub(rest, o), d);
+        let near = add(o, mul(d, t));
+        assert!(dot(sub(near, rest), sub(near, rest)) < 1e-6, "{:?}", near);
+        // no frame, or the identity: the camera as it is
+        assert!(cam.in_frame(Some(super::super::pose::IDENT)).frame.is_none());
+    }
 }

@@ -156,6 +156,8 @@ A body collides as a set of boxes, not as your mesh. Click a body in the Outline
 
 Select a joint in the Outliner (under its child body), in the signal graph, or by clicking its point in the viewport.
 
+Posed machines can be edited where the pose stands: select and drag shapes, joint handles and pivots, seat eyes and the like at the pose (not while *Simulate* is on). Rows with no body of their own (lamps and so on) wait for the rest pose.
+
 The Pose tab (left, under the outliner) has a row of buttons for a machine with posed joints, such as the crusher's legs and pads or a trailer's jack: *At start* (pads level, jack wound in), *Lowest* and *Highest*.
 
 **New items.** *Mod Info → New item → From the selected parts* can start with a flap on a hinge or two jaws on hinges (a claw), each with its control and ram; the jaws' hinges turn in opposite directions, as a claw's `[catch]` needs.
