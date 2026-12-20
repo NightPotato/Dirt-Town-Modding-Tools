@@ -204,6 +204,10 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
     if mname.is_empty() || mname.len() > 64 { o.err("mod", "mod name must be 1 to 64 bytes".into()); }
     if s(mod_info, "author").len() > 64 { o.err("mod", "author is over 64 bytes".into()); }
     match mod_info["version"].as_i64() { Some(v) if (0..=2147483647).contains(&v) => {}, _ => o.err("mod", "version must be a whole number, 0 to 2147483647".into()) }
+    if let Some(nb) = mod_info.get("needs_build") {
+        if ctx.branch == "stable" { o.err("mod", Gate { schema, branch: ctx.branch }.why("needs_build")); }
+        if !nb.as_i64().map_or(false, |n| (1..=99999999999).contains(&n)) { o.err("mod", "needs_build is a whole number, 1 to 99999999999: the oldest game build that can read the mod".into()); }
+    }
     if !id_ok(item_id) { o.err("mod", format!("item id '{}' is not an id (1 to 32 characters from a-z, 0-9 and _, first one a letter, and no ending of _ plus digits such as _2, which the game uses for a second machine)", item_id)); }
     if RESERVED_ITEM_IDS.contains(&item_id) { o.err("mod", format!("item id '{}' is the game's own", item_id)); }
     match item["name"].as_str() { None => o.err("item", "name is missing".into()), Some(n) if n.is_empty() || n.len() > 64 => o.err("item", "name must be 1 to 64 bytes".into()), _ => {} }
@@ -2215,6 +2219,22 @@ mod crusher_tests {
     fn has(e: &[String], n: &str) -> bool { e == ["SKIP"] || e.iter().any(|x| x.contains(n)) }
 
     #[test] fn the_wheeled_crusher_passes_on_staging() { let e = ex(|_| {}); assert!(e == ["SKIP"] || e.is_empty(), "{:?}", e); }
+    #[test] fn needs_build_is_a_whole_number_and_staging_only() {
+        let dir = Path::new(ROOT); if !dir.is_dir() { return; }
+        let mt: toml::Value = std::fs::read_to_string(dir.join("mod.toml")).unwrap().parse().unwrap(); let mt = serde_json::to_value(&mt).unwrap();
+        let t: toml::Value = std::fs::read_to_string(dir.join(mt["item"][0]["file"].as_str().unwrap())).unwrap().parse().unwrap();
+        let item = serde_json::to_value(&t).unwrap();
+        let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap(); let files = HashMap::new();
+        let run = |branch: &str, nb: Value| {
+            let mut m = mt.clone(); m["needs_build"] = nb;
+            let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch };
+            check(&item, &m, mt["item"][0]["id"].as_str().unwrap(), &ctx).iter().filter(|x| x["level"] == "error").map(|x| x["msg"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+        };
+        assert!(!has(&run("staging", json!(20263512248i64)), "needs_build"), "a build number is fine");
+        assert!(has(&run("staging", json!(0)), "needs_build is a whole number"));
+        assert!(has(&run("staging", json!("new")), "needs_build is a whole number"));
+        assert!(has(&run("stable", json!(20263512248i64)), "needs_build"), "stable does not read it");
+    }
     #[test] fn every_new_row_is_refused_on_stable() {
         let e = errs("stable", |_| {});
         for what in ["[[panel]]", "[[value]]", "[[belt]]", "[[intake]]", "[[shaker]]", "[[jaw]]", "[[loop_voice]]", "[tow_eye]", "a posed part", "posed in a joint", "run in an engine", "a container's mouth", "a container's own hopper"] { assert!(has(&e, what), "{} not refused on stable: {:?}", what, e); }

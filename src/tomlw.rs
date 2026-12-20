@@ -112,8 +112,10 @@ pub fn emit_mod(m: &Value, items: &[(String, String)]) -> String {
         format!("name = {}", val(&Value::String(s("name", &s("id", ""))))),
         format!("author = {}", val(&Value::String(s("author", "")))),
         format!("version = {}", m["version"].as_i64().unwrap_or(1)),
-        String::new(),
     ];
+    // the oldest game build that can read the mod: the game writes it when a preview is published
+    if let Some(n) = m["needs_build"].as_i64().filter(|n| *n > 0) { o.push(format!("needs_build = {}", n)); }
+    o.push(String::new());
     for (i, f) in items {
         o.push("[[item]]".into());
         o.push(format!("id = {}", val(&Value::String(i.clone()))));
@@ -182,3 +184,19 @@ pub fn emit_plain(v: &Value, comment: &str) -> String {
 }
 
 fn is_rows(v: &Value) -> bool { v.as_array().map(|a| !a.is_empty() && a.iter().all(|x| x.is_object())).unwrap_or(false) }
+
+#[cfg(test)]
+mod needs_build_tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn a_mod_that_needs_a_build_says_so_and_one_that_does_not_stays_as_it_was() {
+        let items = vec![("a".to_string(), "a.toml".to_string())];
+        let plain = emit_mod(&json!({"id": "m", "name": "M", "author": "me", "version": 3}), &items);
+        assert!(!plain.contains("needs_build"), "{}", plain);
+        let preview = emit_mod(&json!({"id": "m", "name": "M", "author": "me", "version": 3, "needs_build": 20263512248i64}), &items);
+        assert!(preview.contains("version = 3\nneeds_build = 20263512248\n"), "{}", preview);
+        let t: toml::Value = preview.parse().unwrap();
+        assert_eq!(t["needs_build"].as_integer(), Some(20263512248));
+    }
+}

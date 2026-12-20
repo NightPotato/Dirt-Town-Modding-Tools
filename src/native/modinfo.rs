@@ -72,6 +72,14 @@ impl App {
             ui.label(RichText::new("Version").size(11.5).color(DIM));
             let mut ver = m["version"].as_i64().unwrap_or(1);
             if ui.add(egui::DragValue::new(&mut ver).range(0..=9999)).changed() { proj["mod"]["version"] = json!(ver.max(0)); changed = true; }
+            // the oldest game build that can read the mod; the game writes it when a preview is published to the Workshop (an older game then lists the mod as inactive)
+            ui.label(RichText::new("Needs game build").size(11.5).color(DIM));
+            let mut nb = m["needs_build"].as_i64().map(|n| n.to_string()).unwrap_or_default();
+            if ui.add(egui::TextEdit::singleline(&mut nb).desired_width(150.0).hint_text("none")).on_hover_text("The oldest game build that can read this mod. Leave it empty: the game writes it when you publish a preview (a change that uses what only a newer game reads). A game with a lower build lists the mod as inactive, \"needs a newer game\", without reading the rest of it. Staging only.").changed() {
+                let t = nb.trim();
+                if t.is_empty() { if let Some(o) = proj["mod"].as_object_mut() { o.remove("needs_build"); } changed = true; }
+                else if let Ok(n) = t.parse::<i64>() { proj["mod"]["needs_build"] = json!(n); changed = true; }
+            }
             ui.label(RichText::new("These belong to the whole mod, shared by all its items. Ids are 1 to 32 of a-z 0-9 _, starting with a letter; only a tail of _ and digits such as _2 is refused.").size(10.5).color(DIM));
             if proj["conversion"].is_object() {
                 ui.add_space(4.0);

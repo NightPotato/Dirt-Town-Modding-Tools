@@ -127,6 +127,7 @@ pub fn import_mod(dir: &Path, want_item: Option<&str>, branch: &str) -> Result<(
     let mut p = blank(item["name"].as_str().unwrap_or("Imported"));
     if let Some(c) = conversion { p["conversion"] = c; }
     p["mod"] = json!({"id": mt["id"], "name": mt["name"], "author": mt["author"], "version": mt["version"].as_i64().unwrap_or(1)});
+    if let Some(n) = mt["needs_build"].as_i64() { p["mod"]["needs_build"] = json!(n); }
     p["itemId"] = it["id"].clone();
     let ids: Vec<Value> = items.iter().map(|i| i["id"].clone()).collect();
     p["source"] = json!({"kind": "mesh", "path": dir.to_string_lossy(), "mesh": item["model"]["file"], "forward": "NEG_Y", "scale": 1.0, "shift": [0, 0, 0], "items": ids});
