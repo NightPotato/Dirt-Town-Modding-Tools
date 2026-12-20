@@ -1305,12 +1305,15 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
     // the rig file's loops
     let rig_loops: Option<Vec<String>> = item["model"]["rig"].as_str().and_then(|f| find_file(ctx, f)).and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| t.parse::<toml::Value>().ok())
         .map(|t| t.get("loop").and_then(|l| l.as_table()).map(|l| l.keys().cloned().collect()).unwrap_or_default());
+    let rig_json: Option<Value> = item["model"]["rig"].as_str().and_then(|f| find_file(ctx, f)).and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| t.parse::<toml::Value>().ok()).and_then(|t| serde_json::to_value(&t).ok());
+    if let Some(r) = &rig_json { if crate::beltloop::too_many_loops(r) { o.err("belt", format!("the rig file has more than {} loops", crate::beltloop::MAX_LOOPS)); } }
     let belts = arr(item, "belt");
     for b in belts {
         let bn = s(b, "name");
         if !has_model || item["model"]["rig"].is_null() { o.err("belt", format!("[[belt]] '{}' needs [model] with a rig holding its loop", bn)); }
         if !has_step { o.err("belt", format!("[[belt]] '{}' and no [scripts] step: its step script runs it (Belt:run), so nothing would ever start it", bn)); }
         if let (Some(loops), Some(l)) = (&rig_loops, b["loop"].as_str()) { if !loops.iter().any(|x| x == l) { o.err("belt", format!("[[belt]] '{}' loop = '{}' names no [loop.{}] of the rig file", bn, l, l)); } }
+        if let Some(l) = b["loop"].as_str() { if let Some(rig) = &rig_json { for p in crate::beltloop::problems(rig, l, &|n| part_known(n)) { o.err("belt", format!("[[belt]] '{}': {}", bn, p)); } } }
         if let Some(h) = b.get("hood") { let ok = ["front", "foot"].iter().all(|k| h[*k].as_f64().map(|x| (-5.0..=5.0).contains(&x)).unwrap_or(false)); if !ok { o.err("belt", "hood is { front, foot }, each -5 to 5 m, both required".into()); } }
     }
     let on_belt = |n: &str| belts.iter().any(|b| s(b, "name") == n);
@@ -2252,6 +2255,26 @@ mod crusher_tests {
     fn ex(f: impl Fn(&mut Value)) -> Vec<String> { errs("staging", f) }
     fn has(e: &[String], n: &str) -> bool { e == ["SKIP"] || e.iter().any(|x| x.contains(n)) }
 
+    /// The crusher checked with its rig file's text changed.
+    fn with_rig(edit: impl Fn(&str) -> String) -> Vec<String> {
+        let dir = Path::new(ROOT); if !dir.is_dir() { return vec!["SKIP".into()]; }
+        let mt: toml::Value = std::fs::read_to_string(dir.join("mod.toml")).unwrap().parse().unwrap(); let mt = serde_json::to_value(&mt).unwrap();
+        let id = mt["item"][0]["id"].as_str().unwrap().to_string();
+        let t: toml::Value = std::fs::read_to_string(dir.join(mt["item"][0]["file"].as_str().unwrap())).unwrap().parse().unwrap();
+        let item = serde_json::to_value(&t).unwrap();
+        let rig = item["model"]["rig"].as_str().unwrap().to_string();
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let tmp = std::env::temp_dir().join(format!("dt-rig-{}-{}.toml", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        std::fs::write(&tmp, edit(&std::fs::read_to_string(dir.join(&rig)).unwrap())).unwrap();
+        let mut files = HashMap::new(); files.insert(rig, tmp);
+        let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap();
+        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch: "staging" };
+        check(&item, &mt, &id, &ctx).iter().filter(|x| x["level"] == "error").map(|x| x["msg"].as_str().unwrap().to_string()).collect()
+    }
+    #[test] fn a_belt_loop_without_its_drive_support_is_refused() { assert!(has(&with_rig(|t| t.replace("kind = \"drive\"", "kind = \"idler\"")), "no \"drive\" support")); }
+    #[test] fn a_belt_loop_with_two_segments_is_refused() {
+        assert!(has(&with_rig(|t| format!("{}\n[[main_segment]]\nnode = \"a\"\nindex = 900\n", t.replace("[[main_segment]]", "[[other_segment]]"))), "at least 3"));
+    }
     #[test] fn the_wheeled_crusher_passes_on_staging() { let e = ex(|_| {}); assert!(e == ["SKIP"] || e.is_empty(), "{:?}", e); }
     #[test] fn a_machine_has_at_most_32_state_slots() {
         let e = ex(|i| { let vs: Vec<Value> = (0..30).map(|n| json!({"name": format!("v{}", n)})).collect(); i["value"] = json!(vs); });
