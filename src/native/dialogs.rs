@@ -62,7 +62,7 @@ impl App {
             let mut open = true;
             egui::Window::new(title).id(egui::Id::new("browser")).open(&mut open).collapsible(false).resizable(true).default_size([560.0, 440.0]).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    if ui.add_enabled(b.parent.is_some(), egui::Button::new("Up")).clicked() { if let Some(p) = &b.parent { act = Some(Act::Go(p.clone())); } }
+                    if ui.add_enabled(b.parent.is_some(), egui::Button::new("Back")).on_hover_text("Go to the parent folder").clicked() { if let Some(p) = &b.parent { act = Some(Act::Go(p.clone())); } }
                     if ui.button("Home").clicked() { act = Some(Act::Go(b.home.clone())); }
                     for r in b.roots.clone() { if ui.button(&r).clicked() { act = Some(Act::Go(r)); } }
                     let te = ui.add(egui::TextEdit::singleline(&mut b.path_edit).desired_width(f32::INFINITY));
