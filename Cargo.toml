@@ -20,7 +20,7 @@ toml = { version = "0.8", features = ["preserve_order"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 # Flate streams in a PDF spec sheet (already here through zip)
 flate2 = "1"
-eframe = { version = "0.38.0", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"], optional = true }
+eframe = { version = "0.38.0", default-features = false, features = ["glow", "default_fonts", "clipboard", "x11", "wayland"], optional = true }
 # gamepads, joysticks and wheels for the Controls window (reads the devices; on Linux it needs libudev to build)
 gilrs = { version = "0.11", optional = true }
 tracing = { version = "0.1.45", default-features = false }
