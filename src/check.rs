@@ -1203,6 +1203,20 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
           if arr(item, "bogie").iter().any(|b| b["axles"].as_array().map(|x| x.iter().any(|n| n == &a["name"])).unwrap_or(false)) { o.err("axle", format!("axle '{}' oscillates and is a bogie's: an oscillating axle is no bogie's", s(a, "name"))); }
       } }
     for st in seats { for k in ["face_between", "tool_forward"] { if let Some(n) = st[k].as_str() { if !bnames.contains(&n) { o.err("seat", format!("{} '{}' names no [[body]]", k, n)); } } } }
+    // ---- the state slots a machine's saves and other players' games carry: at most 32
+    {
+        let mut slots = 0usize;
+        for j in joints {
+            slots += match s(j, "kind") {
+                "hinge" | "slider" => 1,
+                "gimbal" => arr(j, "axes").iter().filter(|a| a["set"] != true).count(),
+                "articulation" => 2,
+                _ => 0,
+            };
+        }
+        slots += 2 * arr(item, "bogie").len() + axles.iter().filter(|a| a.get("oscillate").is_some()).count() + arr(item, "road_drive").len() + arr(item, "value").len();
+        if slots > 32 { o.err("joint", format!("{} state slots: a machine has at most 32 (a hinge or slider one, each ram axis of a gimbal one, an articulation two, a bogie two, an oscillating axle one, a road drive one, each [[value]] one)", slots)); }
+    }
     // ---- the tow eye: a towed machine, the other side of a pin hitch (it replaced the drawbar of the game's release of 2026-12-18)
     if item.get("drawbar").is_some() { o.err("drawbar", "[drawbar] is replaced by [tow_eye]: the game refuses an item with a [drawbar]. The eye, reach, draw_rate and the turn limits stay; the drawbar is a box of the frame's shape, the jack a foot body on a slider joint moved by a [[ram]] with pump = \"hand\" and asked by a control on a [[panel]], the tipping ram's pump = \"outlets\", brake_torque is [wheels]'s".into()); }
     if let Some(te) = item.get("tow_eye") {
@@ -2219,6 +2233,12 @@ mod crusher_tests {
     fn has(e: &[String], n: &str) -> bool { e == ["SKIP"] || e.iter().any(|x| x.contains(n)) }
 
     #[test] fn the_wheeled_crusher_passes_on_staging() { let e = ex(|_| {}); assert!(e == ["SKIP"] || e.is_empty(), "{:?}", e); }
+    #[test] fn a_machine_has_at_most_32_state_slots() {
+        let e = ex(|i| { let vs: Vec<Value> = (0..30).map(|n| json!({"name": format!("v{}", n)})).collect(); i["value"] = json!(vs); });
+        assert!(has(&e, "state slots: a machine has at most 32"), "{:?}", e);
+        let ok = ex(|i| { let vs: Vec<Value> = (0..5).map(|n| json!({"name": format!("w{}", n)})).collect(); i["value"] = json!(vs); });
+        assert!(!has(&ok, "state slots") || ok == ["SKIP"], "{:?}", ok);
+    }
     #[test] fn needs_build_is_a_whole_number_and_staging_only() {
         let dir = Path::new(ROOT); if !dir.is_dir() { return; }
         let mt: toml::Value = std::fs::read_to_string(dir.join("mod.toml")).unwrap().parse().unwrap(); let mt = serde_json::to_value(&mt).unwrap();
