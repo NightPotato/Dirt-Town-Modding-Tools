@@ -175,16 +175,18 @@ pub struct Handle { pub joint: usize, pub kind: HKind, pub pos: V3, pub label: S
 
 /// A hopper container's two heights over the rails: how high the load may heap (`crown`) and where its weight acts (`load_rise`). `Handle::joint` holds the container's index.
 /// The height of the rails of the hopper a container sits over.
-pub fn container_rail_y(item: &Value, ci: usize) -> Option<f32> {
+/// The hopper a container carries over: its own `hopper` table, or the hopper shape of its body.
+pub fn container_hopper<'a>(item: &'a Value, ci: usize) -> Option<&'a serde_json::Map<String, Value>> {
     let c = &item["container"][ci];
+    if let Some(h) = c["hopper"].as_object() { return Some(h); }
     let body = item["body"].as_array().and_then(|a| a.iter().find(|b| b["name"] == c["body"]))?;
-    body["shape"].as_array()?.iter().find_map(|s| s["hopper"]["rail_y"].as_f64()).map(|v| v as f32)
+    body["shape"].as_array()?.iter().find_map(|s| s["hopper"].as_object())
 }
+pub fn container_rail_y(item: &Value, ci: usize) -> Option<f32> { container_hopper(item, ci)?.get("rail_y")?.as_f64().map(|v| v as f32) }
 
 pub fn container_handles(item: &Value, ci: usize) -> Vec<Handle> {
     let c = &item["container"][ci];
-    let body = item["body"].as_array().and_then(|a| a.iter().find(|b| b["name"] == c["body"]));
-    let Some(h) = body.and_then(|b| b["shape"].as_array()).and_then(|a| a.iter().find_map(|s| s["hopper"].as_object())) else { return vec![] };
+    let Some(h) = container_hopper(item, ci) else { return vec![] };
     let g = |k: &str| h.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
     let (ry, fz, lz) = (g("rail_y"), g("front_z"), g("lip_z"));
     let (crown, rise) = (c["crown"].as_f64().unwrap_or(0.0) as f32, c["load_rise"].as_f64().unwrap_or(0.0) as f32);
@@ -464,6 +466,19 @@ fn draw_rows(pen: &Pen, item: &Value, cx: &Cx) {
     }
     pen.xf.set(IDENT);
 }
+/// A hopper's cross-sections, walls and lip: the body's hopper shape, or a container's own `hopper`.
+fn draw_hopper(pen: &Pen, h: &serde_json::Map<String, Value>, col: Color32, w: f32) {
+    let g = |k: &str| h.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+    let (fhw, rhw, fy, ky, ry, fz, cz, lz, rise) = (g("floor_half_width"), g("rail_half_width"), g("floor_y"), g("knee_y"), g("rail_y"), g("front_z"), g("chute_z"), g("lip_z"), g("lip_rise"));
+    let lean = g("front_lean_deg").to_radians().tan() * (ry - fy);
+    // the cross-section (floor, sloped sides, walls) at the headboard's foot and at the chute, joined along the length; the side profile on each wall
+    let section = |z: f32| vec![[-fhw, fy, z], [fhw, fy, z], [rhw, ky, z], [rhw, ry, z], [-rhw, ry, z], [-rhw, ky, z], [-fhw, fy, z]];
+    pen.poly(&section(fz), col, w); pen.poly(&section(cz), col, w);
+    for k in 0..6 { let (a, b) = (section(fz)[k], section(cz)[k]); pen.line(a, b, alpha(col, 160), w); }
+    for s in [-1.0f32, 1.0] { pen.poly(&[[s * rhw, ry, fz + lean], [s * rhw, ky, fz], [s * rhw, fy, fz], [s * rhw, fy, cz], [s * rhw, fy + rise, lz], [s * rhw, ry, lz]], col, w); }
+    pen.line([-rhw, ry, fz + lean], [rhw, ry, fz + lean], alpha(col, 200), w);
+    pen.line([-rhw, fy + rise, lz], [rhw, fy + rise, lz], alpha(col, 200), w);
+}
 fn yz(v: &Value) -> Option<(f32, f32)> { let a = v.as_array()?; if a.len() != 2 { return None; } Some((a[0].as_f64()? as f32, a[1].as_f64()? as f32)) }
 /// A claw's catch: each jaw drawn pin, belly, tip, the line between the tips, and the carrier body's weld point between the pins. The jaws follow their poses.
 fn draw_catch(pen: &Pen, item: &Value, cx: &Cx) {
@@ -497,17 +512,7 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
         let col = if sel { white } else { hex(BODY_COLORS[bi % BODY_COLORS.len()]) };
         for sh in b["shape"].as_array().into_iter().flatten().filter(|_| show.boxes) {
             if let Some(h) = sh["hopper"].as_object() {
-                let g = |k: &str| h.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
-                let (fhw, rhw, fy, ky, ry, fz, cz, lz, rise) = (g("floor_half_width"), g("rail_half_width"), g("floor_y"), g("knee_y"), g("rail_y"), g("front_z"), g("chute_z"), g("lip_z"), g("lip_rise"));
-                let lean = g("front_lean_deg").to_radians().tan() * (ry - fy);
-                let w = if sel { 1.6 } else { 1.0 };
-                // the cross-section (floor, sloped sides, walls) at the headboard's foot and at the chute, joined along the length; the side profile on each wall
-                let section = |z: f32| vec![[-fhw, fy, z], [fhw, fy, z], [rhw, ky, z], [rhw, ry, z], [-rhw, ry, z], [-rhw, ky, z], [-fhw, fy, z]];
-                pen.poly(&section(fz), col, w); pen.poly(&section(cz), col, w);
-                for k in 0..6 { let (a, b) = (section(fz)[k], section(cz)[k]); pen.line(a, b, alpha(col, 160), w); }
-                for s in [-1.0f32, 1.0] { pen.poly(&[[s * rhw, ry, fz + lean], [s * rhw, ky, fz], [s * rhw, fy, fz], [s * rhw, fy, cz], [s * rhw, fy + rise, lz], [s * rhw, ry, lz]], col, w); }
-                pen.line([-rhw, ry, fz + lean], [rhw, ry, fz + lean], alpha(col, 200), w);
-                pen.line([-rhw, fy + rise, lz], [rhw, fy + rise, lz], alpha(col, 200), w);
+                draw_hopper(&pen, h, col, if sel { 1.6 } else { 1.0 });
                 continue;
             }
             let at = v3(&sh["at"]).unwrap_or([0.0; 3]);
@@ -540,12 +545,11 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
         for (ci, c) in item["container"].as_array().into_iter().flatten().enumerate() {
             if c["box"].is_null() {
                 // over a hopper: how high the load may heap (crown) and where its weight acts (load_rise), over the rails
-                let body = item["body"].as_array().and_then(|a| a.iter().find(|b| b["name"] == c["body"]));
-                let hop = body.and_then(|b| b["shape"].as_array()).and_then(|a| a.iter().find_map(|s| s["hopper"].as_object()));
-                if let Some(h) = hop {
+                if let Some(h) = container_hopper(item, ci) {
                     let g = |k: &str| h.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
                     pen.xf.set(bm(c["body"].as_str().unwrap_or("")));
                     let col = if cx.is("container", ci) { white } else { hex(0xffa63c) };
+                    if c["hopper"].is_object() { draw_hopper(&pen, h, col, 1.0); }
                     let (rhw, ry, fz, lz) = (g("rail_half_width"), g("rail_y"), g("front_z"), g("lip_z"));
                     let crown = c["crown"].as_f64().unwrap_or(0.0) as f32;
                     let rise = c["load_rise"].as_f64().unwrap_or(0.0) as f32;
@@ -974,6 +978,9 @@ mod tests {
         assert!(count(scoop, Show::default()) > count(json!({"body": [{"name": "b"}]}), Show::default()) + 40, "a bucket draws its fill, edge and hook ears");
         let hop = json!({"body": [{"name": "bed", "shape": [{"hopper": {"floor_half_width": 0.8, "rail_half_width": 1.2, "floor_y": 1.0, "knee_y": 1.4, "rail_y": 2.0, "front_z": 2.0, "chute_z": -1.0, "lip_z": -2.0, "lip_rise": 0.5, "front_lean_deg": 10.0, "thickness": 0.1}}]}], "container": [{"name": "load", "body": "bed", "crown": 1.0, "load_rise": 0.5}]});
         assert!(count(hop, Show::default()) > count(json!({"body": [{"name": "bed"}]}), Show::default()) + 25, "a hopper and its heap draw");
+        let own = json!({"body": [{"name": "bed"}], "container": [{"name": "load", "body": "bed", "crown": 1.0, "load_rise": 0.5, "hopper": {"floor_half_width": 0.8, "rail_half_width": 1.2, "floor_y": 1.0, "knee_y": 1.4, "rail_y": 2.0, "front_z": 2.0, "chute_z": -1.0, "lip_z": -2.0, "lip_rise": 0.5, "front_lean_deg": 10.0}}]});
+        assert!(count(own.clone(), Show::default()) > count(json!({"body": [{"name": "bed"}]}), Show::default()) + 25, "a container's own hopper draws");
+        assert!(container_handles(&own, 0).len() == 2 && container_rail_y(&own, 0) == Some(2.0), "its crown and load point can be dragged");
         let bog = json!({"body": [{"name": "x"}], "axle": [{"name": "m", "body": "x", "track": 2.0, "y": 0.5, "z": 0.0}, {"name": "r", "body": "x", "track": 2.0, "y": 0.5, "z": -1.4}], "bogie": [{"name": "t", "axles": ["m", "r"], "pitch_max_deg": 20}]});
         assert!(count(bog.clone(), Show::default()) > count(json!({"body": [{"name": "x"}], "axle": bog["axle"].clone()}), Show::default()) + 3, "a bogie draws its beams");
         let mk = |n: &str, o: V3| Obj { name: n.into(), parent: None, first: 0, count: 0, bbox: [o, o], origin: o, aim: [0.0, 0.0, 1.0], len: 0.0 };
