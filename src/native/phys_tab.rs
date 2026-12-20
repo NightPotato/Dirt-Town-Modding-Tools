@@ -78,6 +78,8 @@ struct Phys {
     plan: Option<Plan>,
     plan_for: Option<(u64, Pick, Ratings)>,
     sheet_from: String,
+    /// setup sections to open or close once (a step that finishes one's job and moves on to the next)
+    open_next: Vec<(&'static str, bool)>,
 }
 
 impl Default for Phys {
@@ -87,7 +89,7 @@ impl Default for Phys {
             panel: true, tune: BTreeMap::new(), rows: HashMap::new(), load_on: false, load_body: String::new(), load_t: 0.0, density: 1.6, nudge: [0.0; 3], use_pose: true,
             limits: Limits::General, tyres: Tyres::Dual, pin: None, vs_pin: false,
             ratings: Ratings::default(), rt_read: Value::Null, rt_text: Default::default(), checks: vec![], checks_for: None, fit_notes: vec![], fit_lines: vec![],
-            sheet_src: String::new(), sheet: None, sheet_job: None, sheet_err: None, pick: Pick::default(), plan: None, plan_for: None, sheet_from: String::new() }
+            sheet_src: String::new(), sheet: None, sheet_job: None, sheet_err: None, pick: Pick::default(), plan: None, plan_for: None, sheet_from: String::new(), open_next: vec![] }
     }
 }
 
@@ -226,8 +228,11 @@ fn plan(p: &Painter, r: Rect, rig: &Rig, loads: &[f64], refs: &[f64], poly: &[(f
     for b in &rig.bodies {
         let at = f.p(b.com.x, b.com.z);
         let load = b.name == "load" && b.inertia_from == "the load's box";
-        p.circle_stroke(at, 2.5 + 5.0 * (b.mass / heavy).sqrt() as f32, Stroke::new(if load { 1.5 } else { 1.0 }, if load { WARN } else { LINE2 }));
-        p.text(at + vec2(8.0, -2.0), egui::Align2::LEFT_BOTTOM, if load { format!("load {:.1} t", b.mass / 1000.0) } else { b.name.clone() }, egui::FontId::proportional(9.5), if load { WARN } else { DIM });
+        let rad = 2.5 + 5.0 * (b.mass / heavy).sqrt() as f32;
+        p.circle_stroke(at, rad, Stroke::new(if load { 1.5 } else { 1.0 }, if load { WARN } else { LINE2 }));
+        // the load sits on its body's centre: its label goes under its ring (the bodies' go up and right), clear of the other and of the wheels
+        if load { p.text(at + vec2(0.0, rad + 2.0), egui::Align2::CENTER_TOP, format!("load {:.1} t", b.mass / 1000.0), egui::FontId::proportional(9.5), WARN); }
+        else { p.text(at + vec2(8.0, -2.0), egui::Align2::LEFT_BOTTOM, b.name.clone(), egui::FontId::proportional(9.5), DIM); }
     }
     if let Some(a) = &rig.artic { let c = f.p(a.at.x, a.at.z); p.add(egui::Shape::convex_polygon(vec![c + vec2(0.0, -5.0), c + vec2(5.0, 0.0), c + vec2(0.0, 5.0), c + vec2(-5.0, 0.0)], LINE2, Stroke::NONE)); }
     for (i, w) in rig.wheels.iter().enumerate() {
@@ -330,7 +335,6 @@ struct Extra { changes: Vec<Change>, against: &'static str, road: Option<(Vec<Gr
 
 fn figures(ui: &mut egui::Ui, rep: &Report, x: &Extra) {
     let r = &rep.rig;
-    ui.add(egui::Label::new(RichText::new("At a standstill on level ground, worked out from the item alone. Wheel loads and tip angles are mechanics; how the game reads the drive keys is an assumption where it was not measured.").size(10.5).color(DIM)).wrap_mode(egui::TextWrapMode::Wrap));
     if !x.changes.is_empty() {
         section_bar(ui, &format!("Changed from {}", x.against));
         egui::Grid::new("ph-changes").num_columns(4).spacing([12.0, 3.0]).striped(true).show(ui, |ui| {
@@ -526,9 +530,12 @@ impl App {
             ui.add_space(12.0);
             for (i, s) in ["Standing", "Test drive"].iter().enumerate() { tab(ui, &mut p.sub, i, s); }
             let s = &rep.stance;
-            let fr = rep.front_pct.map_or(String::new(), |f| format!("   front / rear {:.0} / {:.0}", f, 100.0 - f));
-            ui.label(RichText::new(format!("{:.0} kg   centre of mass {:.2} m up{}   left / right {:.1} / {:.1}", s.mass, s.h, fr, rep.left_pct, 100.0 - rep.left_pct)).size(11.0).color(DIM));
-            if !p.var.is_plain() { ui.label(RichText::new(format!("   {}", p.describe())).size(11.0).color(WARN)).on_hover_text("Changed here, not in the item (Tune's Apply writes changed keys into it)"); }
+            let mut parts = vec![format!("{:.0} kg", s.mass), format!("centre of mass {:.2} m up", s.h)];
+            if let Some(f) = rep.front_pct { parts.push(format!("front / rear {:.0} / {:.0}", f, 100.0 - f)); }
+            parts.push(format!("left / right {:.1} / {:.1}", rep.left_pct, 100.0 - rep.left_pct));
+            ui.add_space(4.0);
+            ui.label(RichText::new(parts.join("   ·   ")).size(11.0).color(DIM)).on_hover_text("At a standstill on level ground, worked out from the item alone. Wheel loads and tip angles are mechanics; how the game reads the drive keys is an assumption where it was not measured.");
+            if !p.var.is_plain() { ui.label(RichText::new(format!("   ·   {}", p.describe())).size(11.0).color(WARN)).on_hover_text("Changed here, not in the item (Tune's Apply writes changed keys into it)"); }
             button_row(ui, |ui| {
                 ui.add_space(10.0);
                 if ui.button("Copy report").on_hover_text("The figures as Markdown, with what is changed here, the road limits and the last test drive").clicked() {
@@ -543,7 +550,7 @@ impl App {
                     }
                     ui.ctx().copy_text(md);
                 }
-                if ui.selectable_label(p.panel, "Setup").on_hover_text("Load, pose, tune and compare").clicked() { p.panel = !p.panel; }
+                if ui.selectable_label(p.panel, "Setup").on_hover_text("The spec sheet, ratings, a load, the pose, tuned keys and what to compare against").clicked() { p.panel = !p.panel; }
             });
         });
         ui.add_space(2.0);
@@ -709,17 +716,28 @@ fn test_drive(ui: &mut egui::Ui, p: &mut Phys, rep: &Report, h: f32) {
                 ui.add(egui::Label::new(RichText::new(&run.verdict).size(12.5).color(FG)).wrap_mode(egui::TextWrapMode::Wrap));
                 if p.run_gen != p.gen && p.pending.is_none() { ui.label(small(if p.auto { "Changed since this run: it runs again when you let go." } else { "Changed since this run: run it again." }).color(WARN)); }
                 let ghost = p.ghost.clone().filter(|g| p.show_ghost && g.setup.test == run.setup.test);
-                egui::Grid::new("ph-sum").num_columns(2).spacing([10.0, 2.0]).show(ui, |ui| {
-                    for (k, v) in &run.summary {
-                        ui.label(RichText::new(k).size(11.0).color(DIM));
-                        let before = ghost.as_ref().and_then(|g| g.summary.iter().find(|x| &x.0 == k)).map(|x| x.1.clone()).filter(|b| b != v);
-                        ui.vertical(|ui| {
+                ui.add_space(4.0);
+                // a figure on one line when it fits (its value to the right), else its label over its value: a narrow value column wrapped
+                // "363.1 kN of 363.1 kN" over three lines
+                for (i, (k, v)) in run.summary.iter().enumerate() {
+                    let before = ghost.as_ref().and_then(|g| g.summary.iter().find(|x| &x.0 == k)).map(|x| x.1.clone()).filter(|b| b != v);
+                    let kw = ui.painter().layout_no_wrap(k.clone(), egui::FontId::proportional(11.0), DIM).size().x;
+                    let vw = ui.painter().layout_no_wrap(v.clone(), egui::FontId::proportional(11.5), FG).size().x;
+                    let row = egui::Frame::NONE.fill(if i % 2 == 0 { BG.gamma_multiply(0.6) } else { Color32::TRANSPARENT }).corner_radius(3.0).inner_margin(egui::Margin::symmetric(4, 2));
+                    row.show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        if kw + vw + 14.0 <= ui.available_width() {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(k).size(11.0).color(DIM));
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(small(v)));
+                            });
+                        } else {
+                            ui.label(RichText::new(k).size(11.0).color(DIM));
                             ui.add(egui::Label::new(small(v)).wrap_mode(egui::TextWrapMode::Wrap));
-                            if let Some(b) = before { ui.add(egui::Label::new(RichText::new(format!("was {}", b)).size(10.0).color(DIM)).wrap_mode(egui::TextWrapMode::Wrap)); }
-                        });
-                        ui.end_row();
-                    }
-                });
+                        }
+                        if let Some(b) = before { ui.add(egui::Label::new(RichText::new(format!("was {}", b)).size(10.0).color(DIM)).wrap_mode(egui::TextWrapMode::Wrap)); }
+                    });
+                }
                 if let Some(g) = &ghost { if g.verdict != run.verdict { ui.add(egui::Label::new(RichText::new(format!("Run before: {}", g.verdict)).size(10.5).color(DIM)).wrap_mode(egui::TextWrapMode::Wrap)); } }
                 for n in &run.notes { ui.add(egui::Label::new(RichText::new(n).size(10.5).color(DIM)).wrap_mode(egui::TextWrapMode::Wrap)); }
             }

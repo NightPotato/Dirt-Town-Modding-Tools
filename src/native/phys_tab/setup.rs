@@ -3,8 +3,16 @@
 //! they came from) are kept in the project, not the item.
 use super::*;
 
-fn head(ui: &mut egui::Ui, id: &str, title: String, open: bool, add: impl FnOnce(&mut egui::Ui)) {
-    egui::CollapsingHeader::new(RichText::new(title).size(12.0).strong()).id_salt(id).default_open(open).show(ui, add);
+/// A section: its header says what it is on hover (the panel keeps the help out of the way), and a step elsewhere can open or close it once.
+fn head(ui: &mut egui::Ui, id: &str, title: String, open: bool, force: Option<bool>, help: &str, add: impl FnOnce(&mut egui::Ui)) {
+    let r = egui::CollapsingHeader::new(RichText::new(title).size(12.0).strong()).id_salt(id).default_open(open).open(force).show(ui, add);
+    if !help.is_empty() { r.header_response.on_hover_text(help); }
+}
+
+/// A one-off open or close asked for a section (taken once, so the header is the user's again after it).
+fn force(p: &mut Phys, id: &str) -> Option<bool> {
+    let i = p.open_next.iter().position(|x| x.0 == id)?;
+    Some(p.open_next.remove(i).1)
 }
 
 fn note(ui: &mut egui::Ui, s: impl Into<String>) {
@@ -43,9 +51,13 @@ fn cell(ui: &mut egui::Ui, w: f32, text: &str, col: Color32, tip: &str) {
 /// the project with the sheet they came from, its keys into Tune.
 fn sheet(ui: &mut egui::Ui, p: &mut Phys) -> Option<(Ratings, Value)> {
     let mut out = None;
-    let title = if p.sheet_job.is_some() { "Spec sheet  (reading...)".to_string() } else if let Some(s) = &p.sheet { format!("Spec sheet  ({})", s.title.split_whitespace().take(3).collect::<Vec<_>>().join(" ")) } else { "Spec sheet".to_string() };
-    head(ui, "ph-s-sheet", title, p.sheet.is_some() || p.sheet_job.is_some(), |ui| {
-        note(ui, "The maker's spec sheet (PDF), from a link or a file, or dropped on the window. A Volvo model-range sheet is read by its tables; any other by the labels it knows, to check.");
+    let title = if p.sheet_job.is_some() { "Spec sheet  (reading...)".to_string() } else if let Some(s) = &p.sheet {
+        let short = s.title.split_whitespace().take(3).collect::<Vec<_>>().join(" ");
+        if !p.sheet_from.is_empty() && p.sheet_from.starts_with(&s.title) { format!("Spec sheet  ({}, in use)", short) } else { format!("Spec sheet  ({})", short) }
+    } else { "Spec sheet".to_string() };
+    let f = force(p, "ph-s-sheet");
+    head(ui, "ph-s-sheet", title, p.sheet.is_some() || p.sheet_job.is_some(), f, "The maker's spec sheet (PDF), from a link or a file, or dropped on the window. A Volvo model-range sheet is read by its tables; any other by the labels it knows, for you to tick. Use these puts its ratings in the project and its keys in Tune.", |ui| {
+        if p.sheet.is_none() && p.sheet_job.is_none() { note(ui, "Paste a link or a file path and press Read, or drop the PDF on the window."); }
         ui.horizontal(|ui| {
             let r = ui.add_sized(vec2(212.0, 20.0), egui::TextEdit::singleline(&mut p.sheet_src).hint_text("https://...pdf, or a file"));
             let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -125,18 +137,21 @@ fn sheet(ui: &mut egui::Ui, p: &mut Phys) -> Option<(Ratings, Value)> {
         });
         let Some(pl) = p.plan.clone() else { return };
         if !pl.rows.is_empty() {
+            ui.add_space(4.0);
+            ui.label(small("What it gives").color(DIM)).on_hover_text("Grey: as it is already. White: what Use these sets (now → from the sheet)");
             egui::Grid::new("ph-sheet-plan").num_columns(2).spacing([8.0, 2.0]).striped(true).show(ui, |ui| {
                 for r in &pl.rows {
                     let tip = format!("{}: {}\nnow {}, from the sheet {}", r.what, r.sheet, r.now, r.new);
                     cell(ui, 104.0, &r.what, DIM, &tip);
-                    let same = r.now == r.new;
-                    ui.label(small(if same { r.new.clone() } else { format!("{}  ->  {}", r.now, r.new) }).color(if same { DIM } else { FG })).on_hover_text(&tip);
+                    let (txt, col) = if r.now == r.new { (r.new.clone(), DIM) } else if r.now == "-" { (r.new.clone(), FG) } else { (format!("{}  →  {}", r.now, r.new), FG) };
+                    ui.label(small(txt).color(col)).on_hover_text(&tip);
                     ui.end_row();
                 }
             });
         }
         if !pl.checks.is_empty() {
-            ui.label(small("Against the item:").color(DIM));
+            ui.add_space(4.0);
+            ui.label(small("Against the item").color(DIM)).on_hover_text("The item's own shape against the sheet: nothing here is changed by Use these");
             egui::Grid::new("ph-sheet-checks").num_columns(3).spacing([8.0, 2.0]).striped(true).show(ui, |ui| {
                 for c in &pl.checks {
                     let tip = format!("{}: the item {}, the sheet {}{}{}", c.label, c.now, c.rating, if c.note.is_empty() { "" } else { "\n" }, c.note);
@@ -147,14 +162,19 @@ fn sheet(ui: &mut egui::Ui, p: &mut Phys) -> Option<(Ratings, Value)> {
                 }
             });
         }
+        ui.add_space(2.0);
         for n in &pl.notes { note(ui, n.clone()); }
+        ui.add_space(4.0);
         ui.horizontal(|ui| {
             let has = (p.pick.ratings && !pl.ratings.is_empty()) || !pl.set.is_empty();
-            if ui.add_enabled(has, egui::Button::new(small("Use these"))).on_hover_text("The ratings go to the project (Undo takes them back); the keys go into Tune, to look at and Apply").clicked() {
+            if ui.add_enabled_ui(has, |ui| primary(ui, "Use these")).inner.on_hover_text("The ratings go to the project (Undo takes them back); the keys go into Tune, to look at and Apply").clicked() && has {
+                // its job is done: fold it away and show where its figures went
+                p.open_next.push(("ph-s-sheet", false));
+                p.open_next.push(("ph-s-rate", true));
                 let mut r = p.ratings.clone();
                 for k in physics::ratings::KEYS { if let Some(v) = pl.ratings.get(k) { r.set(k, Some(v)); } }
                 p.tune.extend(pl.set.clone());
-                p.fit_notes = vec!["From the sheet. Next: Fit the masses, then Load to GVM and Fit springs for GVM.".into()];
+                p.fit_notes = vec!["The sheet's figures are in: fit the item to them with 1, 2 and 3.".into()];
                 p.fit_lines.clear();
                 let mut picked = vec![];
                 if let Some(c) = s.columns.get(p.pick.column) { picked.push(format!("{:.0} mm wheelbase", c)); }
@@ -164,7 +184,7 @@ fn sheet(ui: &mut egui::Ui, p: &mut Phys) -> Option<(Ratings, Value)> {
                 let src = if s.source.starts_with("http") { s.source.clone() } else { std::path::Path::new(&s.source).file_name().map_or(String::new(), |f| f.to_string_lossy().into_owned()) };
                 out = Some((r, serde_json::json!({"title": s.title, "ref": s.reference, "source": src, "picked": picked.join(", ")})));
             }
-            if ui.small_button("Forget the sheet").clicked() { p.sheet = None; p.plan = None; p.sheet_err = None; }
+            if ui.small_button("Forget the sheet").on_hover_text("Close it here; ratings already used stay in the project").clicked() { p.sheet = None; p.plan = None; p.sheet_err = None; }
         });
     });
     out
@@ -178,8 +198,8 @@ fn ratings(ui: &mut egui::Ui, p: &mut Phys, rep: &Report) -> Option<Ratings> {
     let over = p.checks.iter().filter(|c| c.ok == -1).count();
     let unfitted = p.checks.iter().any(|c| c.ok == 0 && c.label.starts_with("Tare"));
     let title = if p.ratings.is_empty() { "Ratings".to_string() } else if over > 0 { format!("Ratings  ({} over)", over) } else if unfitted { "Ratings  (masses to fit)".to_string() } else { "Ratings  (ok)".to_string() };
-    head(ui, "ph-s-rate", title, !p.ratings.is_empty(), |ui| {
-        note(ui, "The real machine's figures from its maker's sheet, in tonnes. Kept in the project (.dtproj), not the mod: the game has no such keys.");
+    let f = force(p, "ph-s-rate");
+    head(ui, "ph-s-rate", title, !p.ratings.is_empty(), f, "The real machine's figures from its maker's sheet, in tonnes (typed, or from Spec sheet). Kept in the project (.dtproj), not the mod: the game has no such keys. The buttons fit the item to them; the checks show how it measures up.", |ui| {
         if !p.sheet_from.is_empty() { note(ui, format!("From the sheet: {}", p.sheet_from)); }
         egui::Grid::new("ph-rate").num_columns(3).spacing([8.0, 3.0]).show(ui, |ui| {
             for (i, k) in physics::ratings::KEYS.iter().enumerate() {
@@ -199,22 +219,24 @@ fn ratings(ui: &mut egui::Ui, p: &mut Phys, rep: &Report) -> Option<Ratings> {
             }
         });
         let base = p.tune.clone();
+        ui.add_space(2.0);
+        ui.label(small("Fit the item to them, in order:").color(DIM));
         ui.horizontal_wrapped(|ui| {
             let has_tare = p.ratings.tare.is_some() || p.ratings.tare_front.is_some();
-            if ui.add_enabled(has_tare, egui::Button::new(small("Fit the masses")).small()).on_hover_text("The heaviest body's mass for the tare, and its centre of mass along the machine for the tare on the front. Goes into Tune.").clicked() {
+            if ui.add_enabled(has_tare, egui::Button::new(small("1  Fit the masses")).small()).on_hover_text("The heaviest body's mass for the tare, and its centre of mass along the machine for the tare on the front. Goes into Tune.").clicked() {
                 match physics::ratings::fit_mass(&p.item, &p.id, &base, &p.ratings) {
                     Ok(f) => { p.fit_notes = f.notes; p.fit_lines.clear(); p.tune.extend(f.set); }
                     Err(e) => { p.fit_notes = vec![e]; p.fit_lines.clear(); }
                 }
             }
             let gross = Ratings::label("gvm", towed);
-            if ui.add_enabled(p.ratings.gvm.is_some(), egui::Button::new(small(format!("Load to {}", gross))).small()).on_hover_text(format!("Put the payload that brings it to its {} in the bed", gross)).clicked() {
+            if ui.add_enabled(p.ratings.gvm.is_some(), egui::Button::new(small(format!("2  Load to {}", gross))).small()).on_hover_text(format!("Put the payload that brings it to its {} in the bed", gross)).clicked() {
                 match physics::ratings::to_gvm(&p.item, &p.id, &base, &p.ratings, p.density) {
                     Some(l) => { p.load_on = true; p.load_body = l.body; p.load_t = (l.mass / 10.0).round() / 100.0; p.nudge = [0.0; 3]; p.fit_notes.clear(); p.fit_lines.clear(); }
                     None => { p.fit_notes = vec![format!("It already weighs its {} empty: no room for a payload.", gross)]; p.fit_lines.clear(); }
                 }
             }
-            if ui.add_enabled(p.ratings.gvm.is_some(), egui::Button::new(small(format!("Fit springs for {}", gross))).small()).on_hover_text("One spring set for every axle (the game has one [wheels] table), sized for the axle the payload loads most. Goes into Tune.").clicked() {
+            if ui.add_enabled(p.ratings.gvm.is_some(), egui::Button::new(small(format!("3  Fit springs for {}", gross))).small()).on_hover_text("One spring set for every axle (the game has one [wheels] table), sized for the axle the payload loads most. Goes into Tune.").clicked() {
                 match physics::ratings::springs(&p.item, &p.id, &base, &p.ratings, p.density) {
                     Ok(f) => { p.fit_notes = f.notes; p.fit_lines = f.lines; p.tune.extend(f.set); }
                     Err(e) => { p.fit_notes = vec![e]; p.fit_lines.clear(); }
@@ -254,11 +276,12 @@ fn ratings(ui: &mut egui::Ui, p: &mut Phys, rep: &Report) -> Option<Ratings> {
 
 fn load(ui: &mut egui::Ui, p: &mut Phys, rep: &Report) {
     let title = if p.load_on && p.load_t > 0.0 { format!("Load  ({:.1} t)", p.load_t) } else { "Load".to_string() };
-    head(ui, "ph-s-load", title, true, |ui| {
+    let f = force(p, "ph-s-load");
+    head(ui, "ph-s-load", title, true, f, "A payload in the bed (or riding a body), with the road axle-group limits it is judged against. The game rates its springs on the empty machine at rest, so a load sags them more: the figures show it.", |ui| {
         let bodies: Vec<String> = p.item["body"].as_array().map(|b| b.iter().filter_map(|x| x["name"].as_str().map(String::from)).collect()).unwrap_or_default();
         if bodies.is_empty() { note(ui, "No bodies to carry a load."); return; }
-        ui.checkbox(&mut p.load_on, small("Carry a payload")).on_hover_text("A load riding a body: in its bed when it has one (a [[container]]), filled from the floor up");
-        if !p.load_on { note(ui, "Empty, as the item stands. Tick to put a load in the bed and see the loads, tip angles and road limits move."); }
+        let what = if p.load_on { "Carry a payload" } else { "Carry a payload  (empty now)" };
+        ui.checkbox(&mut p.load_on, small(what)).on_hover_text("A load riding a body: in its bed when it has one (a [[container]]), filled from the floor up. The loads, tip angles and road limits move with it.");
         if p.load_on {
             let bed = p.beds.iter().find(|b| b.body == p.load_body).cloned();
             egui::Grid::new("ph-load").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
@@ -298,7 +321,6 @@ fn load(ui: &mut egui::Ui, p: &mut Phys, rep: &Report) {
                     ui.end_row();
                 }
             });
-            note(ui, "The game rates its springs on the empty machine at rest, so a load sags them more: the figures show it.");
         }
         if physics::road::applies(&rep.rig) {
             ui.add_space(4.0);
@@ -320,7 +342,8 @@ fn load(ui: &mut egui::Ui, p: &mut Phys, rep: &Report) {
 
 fn posing(ui: &mut egui::Ui, p: &mut Phys, pose: &mut HashMap<String, f64>, axes: &[pose::PoseAxis]) {
     let moved = axes.iter().filter(|a| pose.get(&a.key).map_or(false, |v| v.abs() > 1e-9)).count();
-    head(ui, "ph-s-pose", if moved > 0 { format!("Pose  ({} moved)", moved) } else { "Pose".into() }, false, |ui| {
+    let f = force(p, "ph-s-pose");
+    head(ui, "ph-s-pose", if moved > 0 { format!("Pose  ({} moved)", moved) } else { "Pose".into() }, false, f, "The joints moved (a tipped bed, a boom out): the studio's own pose, so the 3D view and the Pose panel move with it.", |ui| {
         if axes.is_empty() { note(ui, "No joints to pose: the bodies stand as the file has them."); return; }
         ui.checkbox(&mut p.use_pose, small("Work it out posed")).on_hover_text("The bodies stand where their joints put them: a tipped bed, a boom out, a blade up. The load rides its body.");
         egui::Grid::new("ph-pose").num_columns(2).spacing([8.0, 3.0]).show(ui, |ui| {
@@ -333,19 +356,16 @@ fn posing(ui: &mut egui::Ui, p: &mut Phys, pose: &mut HashMap<String, f64>, axes
                 ui.end_row();
             }
         });
-        ui.horizontal(|ui| {
-            if ui.add_enabled(moved > 0, egui::Button::new(small("Rest pose")).small()).clicked() { for a in axes { pose.remove(&a.key); } }
-            note(ui, "The 3D view and the Pose panel move with it.");
-        });
+        if ui.add_enabled(moved > 0, egui::Button::new(small("Rest pose")).small()).on_hover_text("Every joint back where the file has it (a double-click on a slider does one)").clicked() { for a in axes { pose.remove(&a.key); } }
     });
 }
 
 fn tune(ui: &mut egui::Ui, p: &mut Phys) -> bool {
     let mut apply = false;
     let n = p.tune.len();
-    head(ui, "ph-s-tune", if n > 0 { format!("Tune  ({} changed)", n) } else { "Tune".into() }, false, |ui| {
+    let f = force(p, "ph-s-tune");
+    head(ui, "ph-s-tune", if n > 0 { format!("Tune  ({} changed)", n) } else { "Tune".into() }, false, f, "Drag a key: the figures follow at once and the test runs again when you let go. The item is not changed until you Apply (one undo step). A double-click on a slider puts it back.", |ui| {
         if p.knobs.is_empty() { note(ui, "Nothing to tune yet: give it bodies and wheels."); return; }
-        note(ui, "Drag a key: the figures follow at once and the test runs again when you let go. The item is not changed until you Apply.");
         let mut groups: Vec<&'static str> = vec![];
         for k in &p.knobs { if !groups.contains(&k.group) { groups.push(k.group); } }
         for g in groups {
@@ -395,7 +415,7 @@ fn tune(ui: &mut egui::Ui, p: &mut Phys) -> bool {
             }
             ui.horizontal(|ui| {
                 if primary(ui, "Apply to the item").on_hover_text("Write these keys into the item: one step, Ctrl+Z takes it back").clicked() { apply = true; }
-                if ui.button("Reset all").clicked() { p.tune.clear(); }
+                if ui.small_button("Reset all").on_hover_text("Every key back to the item's").clicked() { p.tune.clear(); }
             });
         }
     });
@@ -403,7 +423,8 @@ fn tune(ui: &mut egui::Ui, p: &mut Phys) -> bool {
 }
 
 fn compare(ui: &mut egui::Ui, p: &mut Phys, rep: &Report) {
-    head(ui, "ph-s-cmp", "Compare".into(), false, |ui| {
+    let f = force(p, "ph-s-cmp");
+    head(ui, "ph-s-cmp", if p.vs_pin && p.pin.is_some() { "Compare  (against the pin)".into() } else { "Compare".into() }, false, f, "What changed figures are judged against, and the run before drawn behind the test-drive charts.", |ui| {
         note(ui, "Changed figures are listed against:");
         ui.radio_value(&mut p.vs_pin, false, small("the item as it is"));
         ui.add_enabled_ui(p.pin.is_some(), |ui| { ui.radio_value(&mut p.vs_pin, true, small(match &p.pin { Some((_, what)) => format!("the pinned snapshot ({})", what), None => "a pinned snapshot".into() })); });
