@@ -569,6 +569,7 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
             if p == "outlets" || p == "hand" {
                 // `outlets`: the carrier's rear outlets work it while the item is coupled; `hand`: a hand works it where it stands (a jack, a hand pump)
                 if !newest { o.err(&w, gate.why(&format!("pump = \"{}\"", p))); }
+                if hooked { o.err(&w, format!("a ram with pump = \"{}\" is not an attachment's: an attachment's rams name no pump", p)); }
                 for k in ["brake", "rise_s", "grip_hold_deg", "own_flow", "revs", "float_relief", "float_carry", "float_damping"] { if r.get(k).is_some() { o.err(&w, format!("a ram with pump = \"{}\" has no {}", p, k)); } }
                 if p == "outlets" {
                     if item.get("tow_eye").is_none() { o.err(&w, "pump = \"outlets\" needs a [tow_eye]: the carrier's rear outlets work a coupled machine's ram".into()); }
@@ -1342,6 +1343,19 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
             if !ok { o.err("jaw", "draw has fixed_top, fixed_foot, swing_top and swing_foot, each [y, z]".into()); }
             if let Some(sw) = d["swing"].as_str() { if !has_model { o.err("jaw", "draw.swing needs [model]".into()); } else if !part_known(sw) { o.err("jaw", format!("draw.swing '{}' names no part of the model", sw)); } }
         }
+    }
+    // no two voice rows share a name (what machine.voice finds them by); a ram voice and a bed voice are never both
+    {
+        let mut seen: Vec<(String, &str)> = vec![];
+        for t in ["engine_voice", "klonk", "loop_voice"] {
+            for v in arr(item, t) {
+                let n = s(v, "name");
+                if n.is_empty() { continue; }
+                if let Some((_, other)) = seen.iter().find(|(x, o2)| x == n && *o2 != t) { o.err(t, format!("voice '{}' is named by [[{}]] and by [[{}]]: no two voice rows share a name", n, other, t)); }
+                seen.push((n.to_string(), t));
+            }
+        }
+        if has("ram_voice") && has("bed_voice") { o.err("ram_voice", "[[ram_voice]] and [[bed_voice]] exclude each other".into()); }
     }
     {
         let mut seen: Vec<&str> = vec![];
@@ -2351,6 +2365,7 @@ mod crusher_tests {
     #[test] fn passes_is_rocks_or_grains() { assert!(has(&ex(|i| i["body"][0]["shape"][0]["passes"] = json!(["water"])), "passes is [\"rocks\"]")); }
     #[test] fn a_radius_is_within_the_least_half_extent() { assert!(has(&ex(|i| { i["body"][0]["shape"][0]["box"] = json!([0.01, 1.0, 1.0]); i["body"][0]["shape"][0]["radius"] = json!(0.05); }), "within the box's least half extent")); }
     #[test] fn gripped_is_true_or_false() { assert!(has(&ex(|i| i["body"][0]["gripped"] = json!(3)), "gripped")); }
+    #[test] fn a_klonk_does_not_take_a_loop_voices_name() { assert!(has(&ex(|i| i["klonk"] = json!([{"name": i["loop_voice"][0]["name"].clone()}])), "no two voice rows share a name")); }
     #[test] fn two_loop_voices_do_not_share_a_name() { assert!(has(&ex(|i| i["loop_voice"][1]["name"] = i["loop_voice"][0]["name"].clone()), "two loop voices")); }
     #[test] fn the_voices_of_a_seatless_machine_need_no_seat_but_a_horn_does() {
         let e = ex(|_| {});
