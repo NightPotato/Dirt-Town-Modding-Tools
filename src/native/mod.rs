@@ -768,18 +768,6 @@ impl App {
             if ui.add_enabled(!self.undo.is_empty(), egui::Button::new("Undo").shortcut_text("Ctrl+Z")).clicked() { ui.close(); self.step(true); }
             if ui.add_enabled(!self.redo.is_empty(), egui::Button::new("Redo").shortcut_text("Ctrl+Shift+Z")).clicked() { ui.close(); self.step(false); }
         });
-        stay_open_menu(ui, "View".into(), |ui| {
-            if ui.add(egui::Button::new("Frame all").shortcut_text("F")).clicked() { ui.close(); if let Some(b) = self.scene.bounds { self.cam.frame(b, self.view_aspect); } }
-            if ui.add_enabled(!self.scene.hidden.is_empty(), egui::Button::new("Show all parts").shortcut_text("Alt+H")).clicked() { ui.close(); self.scene.hidden.clear(); }
-            ui.separator();
-            ui.checkbox(&mut self.show_left, "Outliner and checks");
-            ui.checkbox(&mut self.show_right, "Properties");
-            ui.checkbox(&mut self.dock_open, "Bottom panel");
-            if self.project()["source"]["kind"] == "blend" { ui.checkbox(&mut self.show_left_out, "Show parts left out of the model"); }
-            if ui.button("Reset layout").clicked() { ui.close(); self.show_left = true; self.show_right = true; self.dock_open = true; self.right_w = 0.0; self.left_w = 0.0; self.dock_h = 0.0; self.layout_epoch += 1; }
-            ui.separator();
-            self.view_switches(ui);
-        });
         ui.menu_button("Tools", |ui| {
             if ui.button("Scripts…").on_hover_text("Edit the item's step, render and cab scripts").clicked() { ui.close(); self.scripts_open = true; }
             if ui.button("Controls…").on_hover_text("Set the keys, gamepad and joystick inputs of each control").clicked() { ui.close(); self.ctl_open = true; }
@@ -2125,7 +2113,18 @@ impl App {
                 ui.spacing_mut().item_spacing.x = 3.0;
                 ui.spacing_mut().button_padding = egui::vec2(8.0, 2.0);
                 ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
-                stay_open_menu(ui, RichText::new("View").size(11.5).into(), |ui| { ui.set_min_width(210.0); self.view_switches(ui); });
+                stay_open_menu(ui, RichText::new("View").size(11.5).into(), |ui| {
+                    ui.set_min_width(210.0); self.view_switches(ui);
+                    ui.separator();
+                    if ui.add(egui::Button::new("Frame all").shortcut_text("F")).clicked() { ui.close(); if let Some(b) = self.scene.bounds { self.cam.frame(b, self.view_aspect); } }
+                    if ui.add_enabled(!self.scene.hidden.is_empty(), egui::Button::new("Show all parts").shortcut_text("Alt+H")).clicked() { ui.close(); self.scene.hidden.clear(); }
+                    ui.separator();
+                    ui.checkbox(&mut self.show_left, "Outliner and checks");
+                    ui.checkbox(&mut self.show_right, "Properties");
+                    ui.checkbox(&mut self.dock_open, "Bottom panel");
+                    if self.project()["source"]["kind"] == "blend" { ui.checkbox(&mut self.show_left_out, "Show parts left out of the model"); }
+                    if ui.button("Reset layout").clicked() { ui.close(); self.show_left = true; self.show_right = true; self.dock_open = true; self.right_w = 0.0; self.left_w = 0.0; self.dock_h = 0.0; self.layout_epoch += 1; }
+                });
                 if ui.add(egui::Button::new(RichText::new("Frame").size(11.5))).on_hover_text("Fit the model in view (F)").clicked() { if let Some(b) = self.scene.bounds { self.cam.frame(b, self.view_aspect); } }
                 let eye = self.project()["item"]["seat"].as_array().and_then(|a| a.iter().find_map(|s| overlays::v3(&s["eye"])));
                 if ui.add_enabled(eye.is_some(), egui::Button::new(RichText::new("Cab").size(11.5))).on_hover_text("Look out from the driver's eye (the seat's eye point); drag to turn your head").on_disabled_hover_text("The item has no seat with an eye point").clicked() { if let Some(e) = eye { self.cam.cab(e); } }
