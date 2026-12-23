@@ -60,6 +60,13 @@ static TABLES: &[(&str, &[Group])] = &[
     ("winch", &[("Mounting", &["mount", "remote_mount", "lever"]), ("Rope", &["rated", "rate", "free_rate", "slack_n", "spool_n", "max_length", "rope_radius", "rope_kg_m", "rope_kn", "home_m", "home_ease_s"])]),
     ("steer", &[("General", &["name", "joint", "engine"]), ("Drive", &["torque", "rate_deg", "ask", "held"])]),
     ("roll_spring", &[("General", &["name", "joint", "body", "axle"]), ("Spring", &["k", "from_deg", "to_deg", "max"])]),
+    ("wheel", &[("General", &["name", "like", "on", "at", "radius", "width", "mass"]), ("Mount", &["strut", "tyre"]), ("Grip", &["friction", "longitudinal_friction", "lateral_friction", "keyed", "tyre_pressure", "flat_length"]), ("Ground", &["wear", "shear_gain", "slide_shear", "compact_depth", "rolling_resistance", "ride_damping"])]),
+    ("frame", &[("General", &["name", "like", "parent", "at", "rot_deg"]), ("Motion", &["turn", "slide", "ask", "rate", "free"])]),
+    ("track", &[("General", &["name", "like", "path"]), ("Belt", &["inertia", "damping", "longitudinal_friction", "lateral_friction"])]),
+    ("motor", &[("General", &["name", "like", "engine", "out", "throttle"]), ("Torque", &["torque", "torque_curve", "torque_peak_at", "inertia"])]),
+    ("gear", &[("General", &["name", "like", "in", "out"]), ("Ratio", &["ratio", "ratios", "select"]), ("Self-shifting box", &["shift_up_frac", "shift_down_idle", "shift_hold_s"])]),
+    ("diff", &[("General", &["name", "like", "in", "out", "ratio"]), ("Slip", &["limited_slip", "lock"])]),
+    ("brake", &[("General", &["name", "like", "on"]), ("Braking", &["torque", "ask", "unseated"])]),
     ("grade_hold", &[("General", &["name", "body", "engine"]), ("Blade", &["edge", "tilt_lock", "step", "offset_max", "releases"])]),
 ];
 
@@ -103,7 +110,7 @@ pub fn tab_groups(tab: usize) -> &'static [(&'static str, &'static [&'static str
     match tab {
         1 => &[("Engine and pump", &["engine_voice", "pump_voice", "track_voice"]), ("Drive and ground", &["drive_voice", "jolt_voice", "bed_voice", "ram_voice"]), ("One-shots", &["klonk", "horn"]), ("Loops", &["loop_voice"])],
         3 => &[("Bodies", &["body"]), ("Joints", &["joint", "plane"]), ("Hydraulics", &["pump", "ram"]), ("Steering and suspension", &["steer", "roll_spring"])],
-        4 => &[("Seat and engine", &["seat", "passenger_seat", "engine"]), ("Tracks", &["track_pair", "hydrostatic_drive"]), ("Wheels and axles", &["wheels", "axle", "bogie", "wheel_drive", "road_drive"]),
+        4 => &[("Seat and engine", &["seat", "passenger_seat", "engine"]), ("Tracks", &["track_pair", "hydrostatic_drive"]), ("Wheels and axles", &["wheels", "axle", "bogie", "wheel_drive", "road_drive"]), ("Running gear", &["wheel", "frame", "track"]), ("Drivetrain", &["motor", "gear", "diff", "clutch", "brake"]),
                ("Towing and tools", &["hitch", "tow_eye", "winch", "bracket", "grade_hold"])],
         5 => &[("Controls", &["control"]), ("Panels", &["panel"]), ("Values", &["value"]), ("Signal filters", &["filter"])],
         6 => &[("Couplers and hooks", &["coupler", "s_pins", "catch", "hose", "hose_look", "hooks", "bucket"]), ("Loads and recovery", &["deck", "rings", "container", "tailgate", "recovery"]), ("Belts, intakes, shakers and the jaw", &["belt", "intake", "shaker", "jaw"]),

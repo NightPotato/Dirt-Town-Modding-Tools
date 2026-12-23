@@ -552,6 +552,76 @@ fn draw_mass(pen: &Pen, item: &Value, cx: &Cx) {
     pen.line(com, [com[0], 0.0, com[2]], alpha(col, 150), 1.0);
     pen.label(com, &format!("machine {} kg · centre at x {} y {} z {}", fmt_num(total as f64), fmt_num(com[0] as f64), fmt_num(com[1] as f64), fmt_num(com[2] as f64)), col, egui::vec2(8.0, 10.0));
 }
+/// The running gear's rows in the view (item frame at rest, then the pose): each wheel a ring pair on its mount (a strut drawn from its top to the hub), each frame its origin
+/// and axis, each track a loop through its stations. A frame's pose angle (`frame.<name>` in the pose, degrees or metres) moves the wheels on it about its axis.
+fn draw_running_gear(pen: &Pen, item: &Value, cx: &Cx) {
+    let item = &crate::running_gear::resolve(item).0;
+    let frames: Vec<&Value> = item["frame"].as_array().into_iter().flatten().collect();
+    if item["wheel"].as_array().map_or(true, |a| a.is_empty()) { return; }
+    let find = |n: &str| frames.iter().find(|f| f["name"] == n).copied();
+    let angle = |f: &Value| cx.susp.get(&format!("frame.{}", f["name"].as_str().unwrap_or(""))).copied().unwrap_or(0.0) as f32;
+    // leaf to root
+    let chain = |on: &str| -> Vec<&Value> { let mut v = vec![]; let mut cur = on.to_string(); while let Some(f) = find(&cur) { if v.len() > 70 { break; } v.push(f); cur = f["parent"].as_str().unwrap_or("").to_string(); } v };
+    let body_of = |on: &str| -> String { chain(on).last().map(|f| f["parent"].as_str().unwrap_or("").to_string()).unwrap_or_else(|| on.to_string()) };
+    // a vector given in a mount's axes, in the item's frame at rest: each rot_deg of the chain, the leaf's first
+    let rest = |on: &str, v: V3| -> V3 { chain(on).iter().fold(v, |v, f| v3(&f["rot_deg"]).map_or(v, |r| rot_xyz(v, r))) };
+    let axis_of = |f: &Value| -> V3 { let m = if f.get("turn").is_some() { &f["turn"] } else { &f["slide"] }; let a = v3(&m["axis"]).unwrap_or([0.0, 1.0, 0.0]); let a = if dot(a, a) > 1e-9 { norm(a) } else { [0.0, 1.0, 0.0] }; rest(f["parent"].as_str().unwrap_or(""), rot_xyz_opt(a, &f["rot_deg"])) };
+    // a point, or a direction, moved by the frames on its chain (the leaf's first) and then carried by the body
+    let moved = |on: &str, p: V3, as_dir: bool| -> V3 {
+        let mut p = p;
+        for f in chain(on) {
+            let Some(at) = v3(&f["at"]) else { continue };
+            let a = angle(f);
+            if a == 0.0 { continue; }
+            if f.get("turn").is_some() { let ax = axis_of(f); p = if as_dir { rot_about(p, ax, a) } else { add(at, rot_about(sub(p, at), ax, a)) }; }
+            else if f.get("slide").is_some() && !as_dir { p = add(p, mul(axis_of(f), a)); }
+        }
+        let m = cx.bodies.get(&body_of(on)).copied().unwrap_or(IDENT);
+        if as_dir { sub(pose::point(&m, add(p, [0.0; 3])), pose::point(&m, [0.0; 3])) } else { pose::point(&m, p) }
+    };
+    pen.xf.set(IDENT);
+    let mut hubs: HashMap<String, V3> = HashMap::new();
+    for (wi, w) in item["wheel"].as_array().into_iter().flatten().enumerate() {
+        let (Some(at), Some(r)) = (v3(&w["at"]), w["radius"].as_f64()) else { continue };
+        let r = r as f32; let half = w["width"].as_f64().unwrap_or(0.3) as f32 / 2.0;
+        let on = w["on"].as_str().unwrap_or("");
+        let sel = cx.is("wheel", wi);
+        let col = if sel { Color32::WHITE } else { hex(0x6fb1ff) };
+        let drop = w["strut"]["travel"].as_array().map(|t| (t[0].as_f64().unwrap_or(0.05) + t[1].as_f64().unwrap_or(0.35)) as f32 / 2.0).unwrap_or(if w.get("strut").is_some() { 0.2 } else { 0.0 });
+        let (axl, up, fwd) = (rest(on, [1.0, 0.0, 0.0]), rest(on, [0.0, 1.0, 0.0]), rest(on, [0.0, 0.0, 1.0]));
+        let hub = add(at, mul(up, -drop));
+        let ring = |side: f32| -> Vec<V3> { (0..=20).map(|k| { let a = k as f32 / 20.0 * std::f32::consts::TAU; moved(on, add(hub, add(mul(axl, side * half), add(mul(up, r * a.cos()), mul(fwd, r * a.sin())))), false) }).collect() };
+        pen.poly(&ring(-1.0), alpha(col, 220), 1.2); pen.poly(&ring(1.0), alpha(col, 220), 1.2);
+        let h = moved(on, hub, false);
+        hubs.insert(w["name"].as_str().unwrap_or("").to_string(), h);
+        if w.get("strut").is_some() { pen.line(moved(on, at, false), h, alpha(col, 200), 1.6); }
+        pen.dot(h, 0.04, col);
+        if sel { pen.label(h, w["name"].as_str().unwrap_or("wheel"), col, egui::vec2(6.0, -4.0)); }
+    }
+    for (fi, f) in frames.iter().enumerate() {
+        let Some(at) = v3(&f["at"]) else { continue };
+        let moving = f.get("turn").is_some() || f.get("slide").is_some();
+        let sel = cx.is("frame", fi);
+        let col = if sel { Color32::WHITE } else if f.get("free").is_some() { hex(0xd9a05b) } else if moving { hex(0xa0c0ff) } else { hex(0x808aa0) };
+        let parent = f["parent"].as_str().unwrap_or("");
+        let o = moved(parent, at, false);
+        pen.dot(o, 0.05, col);
+        if moving { let ax = axis_of(f); let d = moved(parent, ax, true); pen.line(sub(o, mul(d, 0.35)), add(o, mul(d, 0.35)), alpha(col, 220), if f.get("turn").is_some() { 2.0 } else { 3.0 }); }
+        pen.label(o, f["name"].as_str().unwrap_or("frame"), alpha(col, 200), egui::vec2(6.0, -4.0));
+    }
+    for (ti, t) in item["track"].as_array().into_iter().flatten().enumerate() {
+        let pts: Vec<V3> = t["path"].as_array().into_iter().flatten().filter_map(|n| n.as_str().and_then(|n| hubs.get(n).copied())).collect();
+        if pts.len() < 2 { continue; }
+        let col = if cx.is("track", ti) { Color32::WHITE } else { hex(0x4fb89a) };
+        let mut closed = pts.clone(); closed.push(pts[0]);
+        pen.poly(&closed, alpha(col, 200), 2.0);
+        pen.label(pts[0], &format!("track {}", t["name"].as_str().unwrap_or("")), alpha(col, 220), egui::vec2(6.0, -4.0));
+    }
+    pen.xf.set(IDENT);
+}
+/// `rot_xyz` of a vector by a row's optional `rot_deg`.
+fn rot_xyz_opt(v: V3, rot: &Value) -> V3 { v3(rot).map_or(v, |r| rot_xyz(v, r)) }
+
 /// A claw's catch: each jaw drawn pin, belly, tip, the line between the tips, and the carrier body's weld point between the pins. The jaws follow their poses.
 fn draw_catch(pen: &Pen, item: &Value, cx: &Cx) {
     // the labels only while the catch's own row is selected: in a small view they run over the machine's own
@@ -669,6 +739,7 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
         }
     }
     if show.catch && item["catch"].is_object() { draw_catch(&pen, item, cx); }
+    if show.wheels && item["wheel"].is_array() { draw_running_gear(&pen, item, cx); }
     if show.mass { draw_mass(&pen, item, cx); }
     if show.rows && has_rows(item) { draw_rows(&pen, item, cx); }
     // hoses: drawn-only lines between two model parts; each fitting sits at its offset from the part's origin (turned with the part when posed), a curve leaves along `out`

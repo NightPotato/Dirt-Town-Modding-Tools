@@ -237,6 +237,13 @@ pub fn pose_axes(item: &Value) -> Vec<PoseAxis> {
     if let Some(deg) = item["s_pins"]["stand_deg"].as_f64().filter(|d| d.abs() > 1e-9) {
         out.push(PoseAxis { key: "stand".into(), joint: "stand".into(), label: format!("let go (stand_deg {})", deg), lo: deg.min(0.0), hi: deg.max(0.0), unit: "°" });
     }
+    // the running gear's frames: each moving one turns or slides the wheels on it (free ones too: a pod or a walking beam to see)
+    for f in crate::running_gear::resolve(item).0["frame"].as_array().into_iter().flatten() {
+        let name = f["name"].as_str().unwrap_or("").to_string();
+        let (lo, hi, unit) = if f.get("turn").is_some() { (f["turn"]["min_deg"].as_f64().unwrap_or(0.0), f["turn"]["max_deg"].as_f64().unwrap_or(0.0), "°") } else if f.get("slide").is_some() { (f["slide"]["min"].as_f64().unwrap_or(0.0), f["slide"]["max"].as_f64().unwrap_or(0.0), " m") } else { continue };
+        if lo == hi { continue; }
+        out.push(PoseAxis { key: format!("frame.{}", name), joint: name.clone(), label: format!("frame {}", name), lo, hi, unit });
+    }
     // the struts: each axle that hangs on a spring slides its wheels through the travel the game allows
     for a in item["axle"].as_array().into_iter().flatten().filter(|a| a["mount"].as_str().unwrap_or("strut") == "strut") {
         let name = a["name"].as_str().unwrap_or("").to_string();
