@@ -58,7 +58,7 @@ The start screen has **Open…** (a `.blend`, a `.dtproj` project, a `.zip` or a
 **File → New vehicle from .blend…** first asks which **game build** the vehicle is for, then which Blender file:
 
 * **staging**: the newest build. Everything the developers' latest README describes, the excavator and drawbar drops included: `[[plane]]`, the S70 `[coupler]` and its `[s_pins]` tools, `[[hose]]`s, hinges that `turns`, the pump's shared `power`, and a towed trailer's `[tow_eye]` with a container's `box` and `gate`, and an attachment or tool with several bodies on joints, a `[catch]`, `stand_deg`, a control's `like` and `ride_damping` (the rock claw drop), and machines with no seat worked from `[[panel]]`s, posed parts, belts, intakes, shakers and a jaw (the wheeled crusher drop).
-* **stable**: the public build. Since build `8bc760ee0dcf` it is the same build as staging, so the editor shows no build choice and a project that names stable is read as the newest. When a newer staging build comes out and the two differ again, the choice comes back and stable refuses what only staging reads.
+* **stable**: the public build (`8bc760ee0dcf`). It lacks what only the newest README added (the running gear's rows `[[wheel]]`, `[[frame]]`, `[[track]]` and the drivetrain, a towed machine on several axle lines, a tow eye's yaw past 89 degrees), so the editor refuses those and does not offer them. The two builds were one for a while, and become one again when the public build catches up; then the choice is hidden.
 
 ### A mod written for format 1, or a mod loader's package
 

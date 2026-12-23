@@ -1,6 +1,6 @@
 [package]
 name = "dt-studio"
-version = "0.3.3"
+version = "0.4.0"
 edition = "2021"
 description = "Dirt Town Mod Suite: turn a Blender model into a Dirt Town vehicle mod and edit it visually"
 publish = false
