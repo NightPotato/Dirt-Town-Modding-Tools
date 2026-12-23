@@ -409,7 +409,7 @@ mod branch_name_tests {
     #[test] fn the_newest_build_is_staging_and_the_old_name_still_reads() {
         assert_eq!(norm_branch("staging"), Some("staging"));
         assert_eq!(norm_branch("staging2"), Some("staging"));
-        assert_eq!(norm_branch("stable"), Some("staging"), "while the public build is the newest, stable is staging");
+        assert_eq!(norm_branch("stable"), Some("stable"), "the public build is behind the newest again");
         assert_eq!(norm_branch("beta"), None);
     }
     #[test] fn a_project_saved_for_staging2_is_checked_as_staging() {
@@ -425,14 +425,12 @@ mod branch_catch_up_tests {
     use serde_json::json;
 
     #[test]
-    fn a_project_that_names_stable_is_for_the_newest_build_while_they_are_one() {
-        let mut p = json!({"branch": "stable"});
-        fix_branch(&mut p);
-        assert_eq!(p["branch"], "staging");
-        let mut q = json!({"name": "no branch yet"}); fix_branch(&mut q); assert!(q["branch"].is_null());
+    fn stable_is_read_as_the_newest_build_only_while_the_two_builds_are_one() {
         let schema = crate::server::schema();
-        assert!(!builds_differ(&schema));
-        let mut apart = schema.clone(); apart["branches"]["stable"]["build"] = json!("27290801");
-        assert!(builds_differ(&apart), "the switch is still there for when they differ again");
+        assert!(builds_differ(&schema), "the public build is behind the newest again");
+        let mut p = json!({"branch": "stable"}); fix_branch(&mut p); assert_eq!(p["branch"], "stable");
+        let mut q = json!({"name": "no branch yet"}); fix_branch(&mut q); assert!(q["branch"].is_null());
+        let mut same = schema.clone(); same["branches"]["stable"]["build"] = same["branches"]["staging"]["build"].clone();
+        assert!(!builds_differ(&same), "the one-build case is still recognised");
     }
 }

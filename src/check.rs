@@ -196,6 +196,10 @@ const AXES: [(&str, [f64; 3]); 6] = [("left", [1.0, 0.0, 0.0]), ("right", [-1.0,
 
 pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Value> {
     let mut o = Out(vec![]);
+    // the running gear's rows copy an earlier row of their kind by `like`: checked as they read
+    let (resolved, like_errs) = crate::running_gear::resolve(item);
+    let item = &resolved;
+    for m in like_errs { o.err("like", m); }
     let schema = ctx.schema;
     // ---- mod.toml and ids
     let mid = s(mod_info, "id");
@@ -232,7 +236,9 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
     }
 
     // the newer drops' rules: stable keeps the older ones, unless the public build has caught up with the newest
-    let newest = ctx.branch != "stable" || !crate::project::builds_differ(schema);
+    // `newest`: the drops up to build 8bc760ee0dcf (the public build has them since it caught up); `latest`: the running gear drop (c0b48cb517ec) on
+    let newest = ctx.branch != "stable" || schema["branches"]["stable"]["build"] != "27290801";
+    let latest = ctx.branch != "stable" || !crate::project::builds_differ(schema);
     let hooked = item.get("hooks").is_some() || item.get("s_pins").is_some(); // an attachment: its one body may cut even as the root
     let coupler_body: Option<String> = item.get("coupler").and_then(|c| c["body"].as_str()).map(String::from); // the S70 coupler: a body with no shapes of its own
     let has = |t: &str| top.get(t).map(|v| !v.is_null() && v != &json!([]) && v != &json!({})).unwrap_or(false);
@@ -575,9 +581,10 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
                 for k in ["brake", "rise_s", "grip_hold_deg", "own_flow", "revs", "float_relief", "float_carry", "float_damping"] { if r.get(k).is_some() { o.err(&w, format!("a ram with pump = \"{}\" has no {}", p, k)); } }
                 if p == "outlets" {
                     if item.get("tow_eye").is_none() { o.err(&w, "pump = \"outlets\" needs a [tow_eye]: the carrier's rear outlets work a coupled machine's ram".into()); }
-                    if r.get("ask").is_some() { o.err(&w, "an outlets ram has no ask: the carrier's spool works it".into()); }
                     if let Some(j) = found { if s(j, "kind") == "gimbal" || j["turns"] == true || !(s(j, "kind") == "hinge" || s(j, "kind") == "slider") { o.err(&w, "an outlets ram is on a hinge or a slider with stops, not a gimbal's axis or a joint that turns".into()); } }
-                    if rams.iter().filter(|x| s(x, "pump") == "outlets").count() > 1 && s(&rams[rams.iter().position(|x| s(x, "pump") == "outlets").unwrap()], "name") != s(r, "name") { o.err(&w, "one outlets ram an item".into()); }
+                    if r.get("ask").is_some() && !latest { o.err(&w, gate.why("an outlets ram with an ask")); }
+                    // the carrier has one spool: one outlets ram with no ask is its; every other takes an ask
+                    if r.get("ask").is_none() && rams.iter().filter(|x| s(x, "pump") == "outlets" && x.get("ask").is_none()).count() > 1 && s(&rams[rams.iter().position(|x| s(x, "pump") == "outlets" && x.get("ask").is_none()).unwrap()], "name") != s(r, "name") { o.err(&w, "one outlets ram an item has no ask (the carrier has one spool): give the others an ask".into()); }
                 }
             } else if !pumps.iter().any(|x| s(x, "name") == p) { o.err(&w, format!("pump '{}' names no [[pump]]", p)); }
         }
@@ -632,7 +639,7 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
     if !seats.is_empty() {
         let st = &seats[0];
         if engines.is_empty() { o.err("seat", format!("[[seat]] '{}' with no [[engine]]: every seat has its engine", seat_name)); }
-        if pairs.is_empty() && arr(item, "wheel_drive").is_empty() && arr(item, "road_drive").is_empty() { o.err("seat", format!("[[seat]] '{}': this machine has no [[track_pair]], [[wheel_drive]] or [[road_drive]], so there is nothing for the seat to drive", seat_name)); }
+        if pairs.is_empty() && arr(item, "wheel_drive").is_empty() && arr(item, "road_drive").is_empty() && arr(item, "motor").is_empty() { o.err("seat", format!("[[seat]] '{}': this machine has no [[track_pair]], [[wheel_drive]], [[road_drive]] or [[motor]], so there is nothing for the seat to drive", seat_name)); }
         if !bnames.contains(&s(st, "body")) { o.err("seat", format!("body '{}' names no [[body]]", s(st, "body"))); }
         if st.get("part").is_some() && st.get("spring").is_none() { o.err("seat", "the seat's part needs spring".into()); }
         if st.get("part").is_some() && !has_model { o.err("seat", "the seat's part needs [model]".into()); }
@@ -655,7 +662,12 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
     } else {
         // no seat: on the newest build an engine is started by its `run` signal and a control is worked from a [[panel]]
         for e in engines { if e.get("run").is_none() || !newest { o.err("engine", if newest { "an engine with no seat needs a run: nothing would start it".to_string() } else { "an engine needs the seat: it is cranked when a player takes it".to_string() }); } }
-        if !controls.is_empty() && !(hooked && newest) {
+        // an attachment's controls are its carrier's seat's, and so are a towed item's off its panels
+        if item.get("tow_eye").is_some() && !hooked && !latest && !controls.is_empty() {
+            let on_panel: Vec<&str> = arr(item, "panel").iter().flat_map(|p| p["controls"].as_array().into_iter().flatten().filter_map(|x| x.as_str())).collect();
+            for c in controls { if !on_panel.contains(&s(c, "name")) { o.err("control", gate.why(&format!("a towed item's control '{}' off its panels", s(c, "name")))); } }
+        }
+        if !controls.is_empty() && !((hooked || (item.get("tow_eye").is_some() && latest)) && newest) {
             if !newest { o.err("control", "controls need a [[seat]]".into()); }
             else {
                 let on_panel: Vec<&str> = arr(item, "panel").iter().flat_map(|p| p["controls"].as_array().into_iter().flatten().filter_map(|x| x.as_str())).collect();
@@ -668,11 +680,15 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
     }
     let on_road = !arr(item, "road_drive").is_empty();
     let has_drive = on_road || !drives.is_empty() || !arr(item, "wheel_drive").is_empty();
+    let motor_engines: Vec<&str> = arr(item, "motor").iter().map(|m| s(m, "engine")).collect();
     for e in engines {
         let (has_seat_key, has_run) = (e.get("seat").is_some(), e.get("run").is_some());
         if on_road {
             if e.get("power").is_some() { o.err("engine", "an engine on a road drive has no power key; the road drive's engine_torque supplies the push".into()); }
             if e.get("governor").is_some() { o.err("engine", "a road drive's engine has no governor: its revs are its wheels' spin through the gear".into()); }
+        } else if motor_engines.contains(&s(e, "name")) {
+            // a motor's engine: its torque is the motor's, not a power; the README gives power to a hydrostatic or wheel drive alone
+            if e.get("power").is_some() { o.warn("engine", "an engine a [[motor]] drives has no power key: power is for a hydrostatic or wheel drive".into()); }
         } else if e.get("power").is_none() && (has_drive || has_seat_key) { o.err("engine", "engine power is missing".into()); }
         if !has_seat_key && !has_run { o.err("engine", "engine has neither a seat nor a run: nothing would start it; an engine is started by its seat's taking or by its run signal".into()); }
         if has_seat_key && has_run { o.err("engine", "engine has both a seat and a run: an engine is started from its seat or by a signal, not both".into()); }
@@ -799,8 +815,9 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
     }
     if !axles.is_empty() {
         let lines = axles.iter().filter(|a| !in_bogie.contains(&s(a, "name"))).count() + bogies.len();
-        let want = if item.get("tow_eye").is_some() { 1 } else { 2 };
-        if lines != want { o.err("axle", format!("{} need exactly {} (a lone axle counts as one, so does a bogie); this item has {}", if want == 1 { "a towed machine's wheels" } else { "wheels" }, if want == 1 { "one axle line".to_string() } else { "two axle lines".to_string() }, lines)); }
+        let want = if item.get("tow_eye").is_some() { 0 } else { 2 }; // a towed item stands on any number of lines (a tandem, a tridem, a bogie beside a tag axle)
+        if item.get("tow_eye").is_some() && lines > 1 && !latest { o.err("axle", gate.why("a towed machine on more than one axle line")); }
+        if want != 0 && lines != want { o.err("axle", format!("{} need exactly {} (a lone axle counts as one, so does a bogie); this item has {}", if want == 1 { "a towed machine's wheels" } else { "wheels" }, if want == 1 { "one axle line".to_string() } else { "two axle lines".to_string() }, lines)); }
     }
     for sp in springs {
         // on the first axle line: the first axle row, or its bogie's other axle
@@ -1218,16 +1235,17 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
                 _ => 0,
             };
         }
-        slots += 2 * arr(item, "bogie").len() + axles.iter().filter(|a| a.get("oscillate").is_some()).count() + arr(item, "road_drive").len() + arr(item, "value").len();
+        slots += 2 * arr(item, "bogie").len() + axles.iter().filter(|a| a.get("oscillate").is_some()).count() + arr(item, "road_drive").len() + arr(item, "value").len() + arr(item, "frame").iter().filter(|f| f.get("turn").is_some() || f.get("slide").is_some()).count();
         if slots > 32 { o.err("joint", format!("{} state slots: a machine has at most 32 (a hinge or slider one, each ram axis of a gimbal one, an articulation two, a bogie two, an oscillating axle one, a road drive one, each [[value]] one)", slots)); }
     }
     // ---- the tow eye: a towed machine, the other side of a pin hitch (it replaced the drawbar of the game's release of 2026-12-18)
     if item.get("drawbar").is_some() { o.err("drawbar", "[drawbar] is replaced by [tow_eye]: the game refuses an item with a [drawbar]. The eye, reach, draw_rate and the turn limits stay; the drawbar is a box of the frame's shape, the jack a foot body on a slider joint moved by a [[ram]] with pump = \"hand\" and asked by a control on a [[panel]], the tipping ram's pump = \"outlets\", brake_torque is [wheels]'s".into()); }
     if let Some(te) = item.get("tow_eye") {
         if !newest { o.err("tow_eye", gate.why("[tow_eye]")); }
+        if !latest && te["yaw_max_deg"].as_f64().map_or(false, |y| y > 89.0) { o.err("tow_eye", gate.why("a tow eye's yaw_max_deg over 89")); }
         if !seats.is_empty() { o.err("tow_eye", "a towed machine has no [[seat]]: it is worked from its carrier's seat while it is coupled".into()); }
         if !pairs.is_empty() { o.err("tow_eye", "a towed machine has no [[track_pair]]: nothing drives it".into()); }
-        if axles.is_empty() { o.err("tow_eye", "a [tow_eye] needs an axle: a towed machine stands on one axle line, one [[axle]] or one [[bogie]]'s two".into()); }
+        if axles.is_empty() { o.err("tow_eye", "a [tow_eye] needs an axle: a towed machine stands on one axle line or more, any mix of [[axle]] and [[bogie]] rows".into()); }
         let z_of = |a: &Value| a["z"].as_f64().unwrap_or(0.0);
         if !axles.is_empty() {
             let mid = axles.iter().map(z_of).sum::<f64>() / axles.len() as f64;
@@ -1744,7 +1762,7 @@ mod wheel_tests {
     #[test]
     fn bogie_needs_neighbours() { assert!(has(&mutated(|i| i["bogie"][0]["axles"] = json!(["front_axle", "rear_axle"])), "neighbouring")); }
     #[test]
-    fn seat_on_axles_needs_a_drive() { assert!(has(&mutated(|i| { i.as_object_mut().unwrap().remove("wheel_drive"); }), "no [[track_pair]], [[wheel_drive]] or [[road_drive]]")); }
+    fn seat_on_axles_needs_a_drive() { assert!(has(&mutated(|i| { i.as_object_mut().unwrap().remove("wheel_drive"); }), "so there is nothing for the seat to drive")); }
     #[test]
     fn motored_axis_needs_a_steer() { assert!(has(&mutated(|i| { i.as_object_mut().unwrap().remove("steer"); }), "has no [[steer]]")); }
     #[test]
@@ -1811,7 +1829,7 @@ mod truck_tests {
         }
     }
     #[test] fn truck_untouched_is_clean() { let e = mutated(|_| {}); assert!(e == ["SKIP"] || e.is_empty(), "{:?}", e); }
-    #[test] fn seat_with_no_drive() { assert!(has(&mutated(|i| { i.as_object_mut().unwrap().remove("road_drive"); }), "no [[track_pair]], [[wheel_drive]] or [[road_drive]]")); }
+    #[test] fn seat_with_no_drive() { assert!(has(&mutated(|i| { i.as_object_mut().unwrap().remove("road_drive"); }), "so there is nothing for the seat to drive")); }
     #[test] fn road_engine_has_no_power() { assert!(has(&mutated(|i| i["engine"][0]["power"] = json!(100000)), "has no power")); }
     #[test] fn engine_needs_power_off_the_road() { assert!(has(&mutated(|i| { i.as_object_mut().unwrap().remove("road_drive"); }), "engine power is missing")); }
     #[test] fn road_axles_in_the_first_order() { assert!(has(&mutated(|i| { let a = i["road_drive"][0]["axles"].as_array().unwrap().clone(); i["road_drive"][0]["axles"] = json!([a[1], a[0]]); }), "must come first among the machine's wheels")); }
@@ -2119,12 +2137,12 @@ mod drawbar_tests {
     #[test] fn nothing_hangs_from_the_jacks_leg() { assert!(has(&ex(|i| { let mut j = i["joint"][1].clone(); j["name"] = json!("on_leg"); j["parent"] = json!("jack"); j["child"] = json!("tailgate"); let mut js = i["joint"].as_array().unwrap().clone(); js.retain(|x| x["name"] != "gate"); js.push(j); i["joint"] = json!(js); }), "nothing hangs from the jack's leg")); }
     #[test] fn a_drawbar_is_refused_naming_the_tow_eye() { assert!(has(&ex(|i| i["drawbar"] = json!({"eye": [0.0, 0.5, 3.0]})), "replaced by [tow_eye]")); }
     #[test] fn the_brake_torque_is_the_tow_eyes() { assert!(has(&ex(|i| { i.as_object_mut().unwrap().remove("tow_eye"); }), "brake_torque is only beside [tow_eye]")); }
-    #[test] fn an_outlets_ram_has_no_ask() { assert!(has(&ex(|i| i["ram"][1]["ask"] = json!("jack.value")), "has no ask")); }
-    #[test] fn one_outlets_ram_an_item() { assert!(has(&ex(|i| { let mut r = i["ram"][0].clone(); r["name"] = json!("another"); r["pump"] = json!("outlets"); r["joint"] = json!("gate"); i["ram"] = json!([i["ram"][0].clone(), i["ram"][1].clone(), r]); }), "one outlets ram an item")); }
+    #[test] fn an_outlets_ram_may_have_an_ask_and_only_the_spools_has_none() { assert!(!has(&ex(|i| i["ram"][1]["ask"] = json!("jack.value")), "outlets ram")); }
+    #[test] fn one_outlets_ram_an_item() { assert!(has(&ex(|i| { let mut r = i["ram"][1].clone(); r["name"] = json!("another"); r["joint"] = json!("gate"); i["ram"] = json!([i["ram"][0].clone(), i["ram"][1].clone(), r]); }), "one outlets ram an item")); }
     #[test] fn an_outlets_ram_needs_a_tow_eye() { assert!(has(&ex(|i| { i.as_object_mut().unwrap().remove("tow_eye"); }), "needs a [tow_eye]")); }
     #[test] fn a_hand_ram_is_for_the_newest_build_only() { assert!(has(&errs("stable", |_| {}), "pump = \"hand\"")); }
     #[test] fn a_pump_is_not_named_hand() { assert!(has(&ex(|i| i["ram"][0]["pump"] = json!("nowhere")), "names no [[pump]]")); }
-    #[test] fn a_trailer_stands_on_one_axle_line() { assert!(has(&ex(|i| { i["axle"][1]["name"] = json!("rear_axle"); i.as_object_mut().unwrap().remove("bogie"); }), "one axle line")); }
+    #[test] fn a_trailer_may_stand_on_two_axle_lines() { assert!(!has(&ex(|i| { let mut a = i["axle"][0].clone(); a["name"] = json!("tag"); a["z"] = json!(-1.25); i["axle"][0]["z"] = json!(1.25); i["axle"] = json!([i["axle"][0].clone(), a]); i.as_object_mut().unwrap().remove("bogie"); }), "axle line")); }
     #[test] fn the_axle_line_is_at_the_frames_origin() { assert!(has(&ex(|i| { i["axle"][0]["z"] = json!(1.5); i["axle"][1]["z"] = json!(0.5); }), "the line's z is 0")); }
     #[test] fn the_hubs_stand_a_radius_up() { assert!(has(&ex(|i| { i["axle"][0]["y"] = json!(0.5); i["axle"][1]["y"] = json!(0.5); }), "radius up")); }
     #[test] fn the_tyres_are_on_the_frame() { assert!(has(&ex(|i| i["axle"][0]["mount"] = json!("strut")), "tyre-mounted")); }
@@ -2346,7 +2364,7 @@ mod crusher_tests {
     #[test] fn a_flood_box_is_at_and_half() { assert!(has(&ex(|i| i["engine"][0]["flood"] = json!({"at": [0.0, 1.0, 0.0]})), "flood is {")); }
     // panels and their controls
     #[test] fn a_seatless_machines_control_is_on_a_panel() { assert!(has(&ex(|i| i["panel"][1]["controls"] = json!(["legs", "switch"])), "which [[panel]]")); }
-    #[test] fn a_control_with_no_panel_is_refused() { assert!(has(&ex(|i| i["panel"] = json!([i["panel"][0].clone(), i["panel"][1].clone()])), "is on no [[panel]]")); }
+    #[test] fn a_control_with_no_panel_is_refused() { assert!(has(&ex(|i| { i.as_object_mut().unwrap().remove("tow_eye"); i["panel"] = json!([i["panel"][0].clone(), i["panel"][1].clone()]); }), "is on no [[panel]]")); }
     #[test] fn a_panel_has_one_axis_or_hold() { assert!(has(&ex(|i| { i["control"][2]["kind"] = json!("hold"); i["panel"][1]["controls"] = json!(["legs", "jack"]); i["panel"][2]["controls"] = json!(["jack"]); }), "which [[panel]]")); }
     #[test] fn a_panel_names_a_control() { assert!(has(&ex(|i| i["panel"][0]["controls"] = json!(["nothing"])), "is no [[control]]")); }
     #[test] fn needs_names_an_output() { assert!(has(&ex(|i| i["control"][1]["needs"] = json!("engine.runing")), "names no output of engine")); }
@@ -2395,17 +2413,16 @@ pub fn test_schema() -> Value {
 }
 
 #[cfg(test)]
-mod stable_has_caught_up_tests {
+mod stable_after_the_running_gear_tests {
     use super::*;
 
-    /// Every official example, checked on "stable" against the schema as shipped: the public build is the newest one now, so nothing is refused.
-    #[test]
-    fn every_official_example_passes_on_stable_as_the_schema_ships() {
+    /// Every official item checked on "stable" against the schema as shipped. The public build (8bc760ee0dcf) has everything up to the running gear drop, so the older
+    /// examples pass; the drop's own (the running gear, the semi-trailer, the three-axle tipper) are refused for what the public build does not read yet.
+    fn on_stable() -> Vec<(String, Vec<String>)> {
         let root = Path::new("../../Ref/official/examples_f2");
-        let Ok(rd) = std::fs::read_dir(root) else { return };
+        let Ok(rd) = std::fs::read_dir(root) else { return vec![] };
         let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap();
-        assert!(!crate::project::builds_differ(&schema), "the two builds are one");
-        let mut seen = 0;
+        let mut out = vec![];
         for ex in rd.flatten().filter(|e| e.path().join("mod.toml").is_file()) {
             let dir = ex.path();
             let mt: toml::Value = std::fs::read_to_string(dir.join("mod.toml")).unwrap().parse().unwrap(); let mt = serde_json::to_value(&mt).unwrap();
@@ -2414,11 +2431,23 @@ mod stable_has_caught_up_tests {
                 let t: toml::Value = std::fs::read_to_string(dir.join(it["file"].as_str().unwrap())).unwrap().parse().unwrap();
                 let item = serde_json::to_value(&t).unwrap(); let files = HashMap::new();
                 let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(&dir), files: &files, branch: "stable" };
-                let errs: Vec<String> = check(&item, &mt, &id, &ctx).iter().filter(|x| x["level"] == "error").map(|x| x["msg"].as_str().unwrap().to_string()).collect();
-                assert!(errs.is_empty(), "{}/{}: {:?}", ex.file_name().to_string_lossy(), id, errs);
-                seen += 1;
+                out.push((id.clone(), check(&item, &mt, &id, &ctx).iter().filter(|x| x["level"] == "error").map(|x| x["msg"].as_str().unwrap().to_string()).collect()));
             }
         }
-        assert!(seen == 0 || seen >= 7, "{} items checked", seen);
+        out
+    }
+
+    #[test]
+    fn the_older_official_examples_pass_on_stable_and_the_drops_own_are_refused() {
+        let all = on_stable();
+        if all.is_empty() { return; }
+        for (id, errs) in &all {
+            let new = ["half_track", "quad_track", "bogie_carrier", "semi_trailer", "three_axle_trailer"].contains(&id.as_str());
+            if new { assert!(!errs.is_empty(), "{} should be refused on stable", id); } else { assert!(errs.is_empty(), "{}: {:?}", id, errs); }
+        }
+        let find = |id: &str| all.iter().find(|x| x.0 == id).map(|x| x.1.clone()).unwrap_or_default();
+        assert!(find("half_track").iter().any(|m| m.contains("[[wheel]]")), "{:?}", find("half_track"));
+        assert!(find("semi_trailer").iter().any(|m| m.contains("yaw_max_deg")), "{:?}", find("semi_trailer"));
+        assert!(find("three_axle_trailer").iter().any(|m| m.contains("more than one axle line")), "{:?}", find("three_axle_trailer"));
     }
 }

@@ -4,8 +4,8 @@
 /// Every `machine.<name>` of the README's call tables, in the order of the alphabet.
 pub const MACHINE_CALLS: &[&str] = &[
     "axis", "belt", "body", "brake_share", "braking", "chain_pull", "chains", "contacts", "coupled", "cut_force", "drive_load", "engine", "forward_speed", "grade", "hands", "impacts",
-    "intake", "is_copy", "jaw", "joint", "joint_ask", "joint_load", "joint_range", "joint_speed", "latch", "lever", "load", "occupied", "part", "pressed", "pump_load", "ram", "release",
-    "roller", "rpm", "running", "shaker", "speed", "stalled", "start_range", "stick", "stream_held", "throttle", "time", "toast", "top_speed", "touching", "towing", "track_speed",
+    "intake", "is_copy", "jaw", "joint", "joint_ask", "joint_load", "joint_range", "joint_speed", "latch", "lever", "load", "occupied", "part", "pin_load", "pressed", "pump_load", "ram", "rate", "release",
+    "roller", "rpm", "running", "shaker", "signal", "speed", "stalled", "start_range", "stick", "stream_held", "throttle", "time", "toast", "top_speed", "touching", "towing", "track_speed",
     "value", "voice", "walk", "wet", "worked",
 ];
 

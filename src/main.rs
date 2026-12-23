@@ -1,7 +1,7 @@
 //! Dirt Town Mod Suite: turn a Blender model into a Dirt Town vehicle mod and edit it in a viewport.
 #[cfg(feature = "native")]
 mod native;
-mod rename; mod beltloop; mod update; mod audio; mod mcp; mod tow; mod claw; mod scriptapi;
+mod running_gear; mod rename; mod beltloop; mod update; mod audio; mod mcp; mod tow; mod claw; mod scriptapi;
 mod log; mod snippets; mod repo; mod farcopy; mod hull; mod walkfit;
 mod convert; mod auto; mod blender; mod check; mod official; mod mesh; mod project; mod server; mod settings; mod tomlw;
 

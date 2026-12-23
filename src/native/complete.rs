@@ -85,7 +85,7 @@ mod tests {
     #[test]
     fn the_game_library_tuning_and_the_scripts_own_words_complete() {
         let c = candidates("machine.ra", "", &[], 8);
-        assert_eq!(c, vec!["machine.ram"]);
+        assert_eq!(c, vec!["machine.ram", "machine.rate"]);
         assert!(candidates("math.cl", "", &[], 8).contains(&"math.clamp".to_string()));
         assert_eq!(candidates("tune.ho", "", &["hold_gain".into(), "other".into()], 8), vec!["tune.hold_gain"]);
         assert!(candidates("fu", "", &[], 8).contains(&"function".to_string()));
