@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 pub use crate::snippets::{fill, parse, Template};
 
-const BUILT_IN: [&str; 5] = [include_str!("../../assets/templates/wheel_spin.luau"), include_str!("../../assets/templates/ram_limit_toast.luau"), include_str!("../../assets/templates/seatless_run.luau"), include_str!("../../assets/templates/attachment_toast.luau"), include_str!("../../assets/templates/tow_jack.luau")];
+const BUILT_IN: [&str; 7] = [include_str!("../../assets/templates/wheel_spin.luau"), include_str!("../../assets/templates/ram_limit_toast.luau"), include_str!("../../assets/templates/seatless_run.luau"), include_str!("../../assets/templates/attachment_toast.luau"), include_str!("../../assets/templates/tow_jack.luau"), include_str!("../../assets/templates/gearbox_lever.luau"), include_str!("../../assets/templates/semi_tractor_fifth_wheel.luau")];
 
 fn folder() -> PathBuf { crate::settings::templates_dir() }
 
@@ -67,7 +67,7 @@ mod tests {
     #[test]
     fn the_built_in_templates_parse_and_name_their_slot_and_figures() {
         let all: Vec<Template> = BUILT_IN.iter().filter_map(|t| parse(t, true)).collect();
-        assert_eq!(all.len(), 5);
+        assert_eq!(all.len(), 7);
         let w = &all[0];
         assert_eq!((w.name.as_str(), w.slot.as_str()), ("Wheel spin", "render"));
         assert_eq!(w.params.len(), 2);
