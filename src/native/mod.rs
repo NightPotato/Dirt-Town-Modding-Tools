@@ -550,7 +550,7 @@ impl eframe::App for App {
             let t = Instant::now();
             self.viewport(ui, rect, &resp);
             self.prof("viewport", t);
-            if self.scene.objects.is_empty() && self.job.is_none() { self.welcome(ui, rect); }
+            if self.scene.objects.is_empty() && self.job.is_none() && self.project()["source"]["kind"].as_str().unwrap_or("none") == "none" { self.welcome(ui, rect); }
         });
 
         self.dialogs(ctx);
