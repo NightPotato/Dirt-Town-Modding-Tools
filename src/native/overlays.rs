@@ -37,8 +37,10 @@ pub struct Show { pub boxes: bool, pub joints: bool, pub rams: bool, pub wheels:
     /// The wheeled crusher's rows: panels (with their reach), intake, shaker and jaw boxes, a container's mouth.
     pub rows: bool,
     /// The machine's mass: each body's centre of mass, sized by its kilograms, and the whole machine's.
-    pub mass: bool }
-impl Default for Show { fn default() -> Self { Show { boxes: true, joints: true, rams: true, wheels: true, points: true, hitch: true, tow: true, grid: true, hoses: true, catch: true, rows: true, mass: false } } }
+    pub mass: bool,
+    /// The `[[plane]]` squares (an excavator's boom, stick and bucket stay in them), with their handles and pivots: their own switch, apart from the joints.
+    pub planes: bool }
+impl Default for Show { fn default() -> Self { Show { boxes: true, joints: true, rams: true, wheels: true, points: true, hitch: true, tow: true, grid: true, hoses: true, catch: true, rows: true, mass: false, planes: true } } }
 
 /// What the drawing needs beside the item: the rig file (cylinders), the scene's parts (their origins are the cylinders' pins) and the row
 /// the user has selected in a form, drawn white.
@@ -67,7 +69,7 @@ pub fn markers(item: &Value, show: &Show) -> Vec<Marker> {
     if show.hitch {
         for (i, h) in item["hitch"].as_array().into_iter().flatten().enumerate() { if let Some(at) = v3(&h["at"]) { out.push(Marker { table: "hitch", index: i, at }); } }
     }
-    if show.joints { for (i, p) in item["plane"].as_array().into_iter().flatten().enumerate() { if let Some(at) = v3(&p["at"]) { out.push(Marker { table: "plane", index: i, at }); } } }
+    if show.planes { for (i, p) in item["plane"].as_array().into_iter().flatten().enumerate() { if let Some(at) = v3(&p["at"]) { out.push(Marker { table: "plane", index: i, at }); } } }
     if show.joints { for (i, j) in item["joint"].as_array().into_iter().flatten().enumerate() { if let Some(at) = v3(&j["at"]) { out.push(Marker { table: "joint", index: i, at }); } } }
     out
 }
@@ -643,7 +645,7 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
         }
     }
     // a plane (an excavator's boom, stick and bucket stay in it): a square through its point, square to its normal, carried by the parent body
-    if show.joints {
+    if show.planes {
         for (pi, pl) in item["plane"].as_array().into_iter().flatten().enumerate() {
             let (Some(at), Some(n)) = (v3(&pl["at"]), v3(&pl["normal"])) else { continue };
             if dot(n, n) < 1e-9 { continue; }
@@ -915,7 +917,7 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
     pen.xf.set(IDENT);
     let frame_of = |table: &str, i: usize| owner_body(item, table, i).and_then(|b| cx.bodies.get(&b).copied());
     if let Some(ji) = sel_ji { if show.joints || show.rams { draw_handles(p, &cam.in_frame(frame_of("joint", ji)), rect, &joint_handles(item, ji), cx.hot_handle); } }
-    if let (Some(("plane", pi)), true) = (cx.hl, show.joints) { draw_handles(p, &cam.in_frame(frame_of("plane", pi)), rect, &plane_handles(item, pi), cx.hot_handle); }
+    if let (Some(("plane", pi)), true) = (cx.hl, show.planes) { draw_handles(p, &cam.in_frame(frame_of("plane", pi)), rect, &plane_handles(item, pi), cx.hot_handle); }
     if let (Some(("container", ci)), true) = (cx.hl, show.boxes) { draw_handles(p, &cam.in_frame(frame_of("container", ci)), rect, &container_handles(item, ci), cx.hot_handle); }
     // tow points
     for (i, r) in item["recovery"].as_array().into_iter().flatten().enumerate().filter(|_| show.tow) {

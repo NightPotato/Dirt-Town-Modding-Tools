@@ -1927,7 +1927,7 @@ impl App {
         if hover_sh.is_some() { ctx.set_cursor_icon(CursorIcon::Grab); }
         // the selected joint's handles: the two ends of its travel and its axis
         let handles = if (self.show.joints || self.show.rams) && !locked { sel_ji.map(|ji| overlays::joint_handles(&self.project()["item"], ji)).unwrap_or_default() } else { vec![] };
-        let handles = if let (Some((t, i)), true) = (hl.as_ref(), self.show.joints && !locked) { if t == "plane" { overlays::plane_handles(&self.project()["item"], *i) } else { handles } } else { handles };
+        let handles = if let (Some((t, i)), true) = (hl.as_ref(), self.show.planes && !locked) { if t == "plane" { overlays::plane_handles(&self.project()["item"], *i) } else { handles } } else { handles };
         let handles = if let (Some((t, i)), true) = (hl.as_ref(), self.show.boxes && !locked) { if t == "container" { overlays::container_handles(&self.project()["item"], *i) } else { handles } } else { handles };
         let hover_h = match ptr { Some(p) if rect.contains(p) && self.gz.is_none() && self.jh.is_none() && self.pick.is_none() => overlays::handle_at(&handles, &self.edit_cam, rect, p, 10.0), _ => None };
         self.hot_handle = self.jh.as_ref().and_then(|h| handles.iter().position(|x| x.kind == h.kind && x.joint == h.joint && x.ax == h.ax)).or(hover_h);
@@ -2169,6 +2169,7 @@ impl App {
         ui.checkbox(&mut self.show.boxes, "Collision shapes").on_hover_text("Each body's shapes and its centre of mass");
         ui.checkbox(&mut self.show.joints, "Joints").on_hover_text("Pivots and the axis a hinge turns about or a slider runs along");
         ui.checkbox(&mut self.show.rams, "Joint travel and rams").on_hover_text("Each joint's range (green when a ram drives it, purple when it swings free) and the rig's cylinder pins");
+        if !self.project()["item"]["plane"].as_array().map_or(true, |a| a.is_empty()) { ui.checkbox(&mut self.show.planes, "Planes").on_hover_text("The squares of the item's [[plane]] rows (an excavator's boom, stick and bucket stay in them), with their handles"); }
         ui.checkbox(&mut self.show.wheels, "Wheels and tracks").on_hover_text("Axle wheels and the track pair's stations");
         ui.checkbox(&mut self.show.points, "Seat eye and marks").on_hover_text("The driver's eye point and the model's marks, parts with no shape of their own");
         ui.checkbox(&mut self.show.hitch, "Hitch pin").on_hover_text("The pin a trailer couples to");

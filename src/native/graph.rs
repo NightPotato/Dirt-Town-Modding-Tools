@@ -11,13 +11,15 @@ const COLS: &[(&str, usize)] = &[
     ("bed_voice", 4), ("jolt_voice", 4), ("drive_voice", 4), ("ram", 2), ("hitch", 2), ("grade_hold", 2), ("joint", 3), ("pump", 3), ("engine", 3), ("seat", 3), ("track_pair", 3),
     ("engine_voice", 4), ("pump_voice", 4), ("track_voice", 4), ("klonk", 4), ("horn", 4), ("loop_voice", 4), ("screen", 4), ("light_bar", 4), ("driver", 4),
     ("panel", 1), ("value", 1), ("belt", 3), ("intake", 3), ("shaker", 3), ("jaw", 3),
+    ("motor", 2), ("gear", 2), ("diff", 2), ("clutch", 2), ("brake", 2), ("frame", 3), ("wheel", 4), ("track", 4),
 ];
 
 pub fn table_color(t: &str) -> u32 {
     match t {
         "control" => 0x5aa7ff, "wheel_drive" => 0x4fb89a, "road_drive" => 0x3fc9b0, "steer" => 0xe08f5f, "roll_spring" => 0xb0a070, "container" | "tailgate" => 0xc9a066,
         "filter" => 0x56d4dd, "hydrostatic_drive" => 0x6fcf8f, "ram" => 0xc678dd, "hitch" => 0x66e0a3, "grade_hold" => 0xd0d05a, "joint" => 0x8a7aa8, "pump" => 0xf2a33a,
-        "engine" => 0xff6b6b, "seat" => 0xffe066, "panel" => 0x7aa2ff, "value" => 0xe0c060, "belt" => 0xb09a78, "intake" => 0xc08a4f, "shaker" => 0xd9a05b, "jaw" => 0xe0705a, "track_pair" => 0x4fb89a, "missing" => 0xff6b6b, _ => 0x8a90a0,
+        "engine" => 0xff6b6b, "seat" => 0xffe066, "panel" => 0x7aa2ff, "value" => 0xe0c060, "belt" => 0xb09a78, "intake" => 0xc08a4f, "shaker" => 0xd9a05b, "jaw" => 0xe0705a, "track_pair" => 0x4fb89a,
+        "wheel" => 0x6fb1ff, "frame" => 0xa0a8c0, "track" => 0x4fb89a, "motor" => 0xff8a5f, "gear" => 0xe0b04f, "diff" => 0xc9a066, "clutch" => 0x9aa86a, "brake" => 0xe06f6f, "missing" => 0xff6b6b, _ => 0x8a90a0,
     }
 }
 
@@ -128,6 +130,32 @@ pub fn graph_model(item: &Value, schema: &Value) -> Graph {
             // a panel works its controls; a container's mouth drains into an intake
             if *t == "panel" { for c in r["controls"].as_array().into_iter().flatten() { let before = g.edges.len(); ref_to(&mut g, c, &me, "worked on", &["control"]); if g.edges.len() > before { let e = g.edges.pop().unwrap(); g.edges.push(Edge { from: e.from, to: e.to, label: "worked from".into(), kind: Kind::Link, field: "controls".into() }); } } }
             if *t == "container" && r["mouth"].is_object() { ref_to(&mut g, &r["mouth"]["into"], &me, "mouth.into", &["intake"]); }
+            // the running gear: a frame sits on a frame, a wheel on a frame, a track runs over its wheels
+            if *t == "frame" { ref_to(&mut g, &r["parent"], &me, "on", &["frame"]); }
+            if *t == "wheel" { ref_to(&mut g, &r["on"], &me, "on", &["frame"]); }
+            if *t == "track" { for w in r["path"].as_array().into_iter().flatten() { ref_to(&mut g, w, &me, "runs on", &["wheel"]); } }
+        }
+    }
+    // the drivetrain's shafts: a row's `out` is the next row's `in`, a wheel or a track's name is where a shaft ends
+    {
+        let drives = ["motor", "gear", "diff", "clutch"];
+        let key_of = |t: &str, r: &Value| format!("{}:{}", t, r["name"].as_str().unwrap_or(""));
+        let mut made: HashMap<String, String> = HashMap::new();
+        for t in drives { for r in item[t].as_array().into_iter().flatten() { let outs: Vec<String> = match &r["out"] { Value::String(s) => vec![s.clone()], Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(String::from)).collect(), _ => vec![] }; for o in outs { made.insert(o, key_of(t, r)); } } }
+        let ends: HashMap<String, String> = ["wheel", "track"].iter().flat_map(|t| item[*t].as_array().into_iter().flatten().filter_map(move |r| r["name"].as_str().map(|n| (n.to_string(), format!("{}:{}", t, n))))).collect();
+        for t in drives { for r in item[t].as_array().into_iter().flatten() {
+            let me = key_of(t, r);
+            if let Some(i) = r["in"].as_str() { if let Some(src) = made.get(i) { if g.node(src).is_some() { g.edges.push(Edge { from: src.clone(), to: me.clone(), label: format!("shaft {}", i), kind: Kind::Link, field: "in".into() }); } } }
+            let outs: Vec<String> = match &r["out"] { Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(String::from)).collect(), _ => vec![] };
+            for o in outs { if let Some(end) = ends.get(&o) { if g.node(end).is_some() { g.edges.push(Edge { from: me.clone(), to: end.clone(), label: "drives".into(), kind: Kind::Link, field: "out".into() }); } } }
+            if let Some(o) = r["out"].as_str() { if let Some(end) = ends.get(o) { if g.node(end).is_some() { g.edges.push(Edge { from: me.clone(), to: end.clone(), label: "drives".into(), kind: Kind::Link, field: "out".into() }); } } }
+        } }
+        for r in item["brake"].as_array().into_iter().flatten() {
+            let me = key_of("brake", r);
+            for s in r["on"].as_array().into_iter().flatten().filter_map(|x| x.as_str()) {
+                let to = ends.get(s).or_else(|| made.get(s));
+                if let Some(to) = to { if g.node(to).is_some() { g.edges.push(Edge { from: me.clone(), to: to.clone(), label: "holds".into(), kind: Kind::Link, field: "on".into() }); } }
+            }
         }
     }
     g
@@ -381,6 +409,8 @@ pub const ADD: &[(&str, &[&str])] = &[
     ("Controls and mixes", &["control", "filter"]),
     ("Drive and hydraulics", &["engine", "pump", "ram", "hydrostatic_drive", "wheel_drive", "road_drive", "grade_hold", "hitch", "steer", "roll_spring"]),
     ("Machine", &["seat", "track_pair", "joint", "container", "tailgate"]),
+    ("Running gear (wheels, frames, tracks)", &["wheel", "frame", "track"]),
+    ("Drivetrain (motor to wheels)", &["motor", "gear", "diff", "clutch", "brake"]),
     ("Panels, values and the crusher's rows", &["panel", "value", "belt", "intake", "shaker", "jaw"]),
     ("Voices", &["engine_voice", "pump_voice", "track_voice", "klonk", "horn", "bed_voice", "jolt_voice", "drive_voice", "loop_voice"]),
     ("Other", &["screen", "light_bar", "driver"]),
