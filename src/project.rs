@@ -319,11 +319,14 @@ pub fn export(p: &Value, schema: &Value, blender_bin: Option<&Path>, outdir: &Pa
         if let Some(why) = crate::check::jpeg_problem(Path::new(pic)) { log.push(format!("Warning: the picture {}: the card would be drawn plain", why)); }
         else { copy_file(Path::new(pic), &outdir.join(format!("{}.jpg", id)))?; files.push(format!("{}.jpg", id)); }
     }
+    let mut bound_rig = false;
     // manual part bindings on an opened mod: each part joins the numbered frame of the body it rides, as a [[posed]] row in the rig file
     if kind == "mesh" && ok {
         if let (Some(map), Some(rig_name)) = (p["bind"].as_object().filter(|m| !m.is_empty()), item["model"]["rig"].as_str().map(String::from)) {
             let src = src_dir.clone().unwrap_or_default().join(&rig_name);
-            match std::fs::read_to_string(&src).ok().and_then(|t| t.parse::<toml::Value>().ok()).and_then(|v| serde_json::to_value(&v).ok()) {
+            // the project's own rig file (the Rig tab) when it has one, else the mod's
+            let own = crate::rigrams::has_own(p).then(|| p["rigFile"].clone());
+            match own.or_else(|| std::fs::read_to_string(&src).ok().and_then(|t| t.parse::<toml::Value>().ok()).and_then(|v| serde_json::to_value(&v).ok())) {
                 Some(mut rig) => {
                     let mut frames = item["model"]["frames"].as_array().cloned().unwrap_or_default();
                     let other = ["rigid_axle", "beam", "chain", "pinned_ram", "road_wheel"];
@@ -347,9 +350,31 @@ pub fn export(p: &Value, schema: &Value, blender_bin: Option<&Path>, outdir: &Pa
                     rig_obj.insert("posed".into(), Value::Array(posed));
                     item["model"]["frames"] = Value::Array(frames);
                     if let Err(e) = std::fs::write(outdir.join(&rig_name), tomlw::emit_plain(&rig, "The rig file, with part bindings added by Dirt Town Mod Suite.")) { log.push(format!("ERROR: {}: {}", rig_name, e)); ok = false; }
-                    else { log.push(format!("Wrote {} part binding(s) into {} as [[posed]] rows", map.len(), rig_name)); }
+                    else { bound_rig = true; log.push(format!("Wrote {} part binding(s) into {} as [[posed]] rows", map.len(), rig_name)); }
                 }
                 None => log.push(format!("Warning: the rig file {} could not be read: part bindings were not written", rig_name)),
+            }
+        }
+    }
+    // the project's own rig file (the Rig tab): written as the item's rig, a new `<id>_rig.toml` named in [model] rig when the item has none; an emptied rig
+    // is left out and [model] no longer names it. (With part bindings the block above has already written it, bindings added.)
+    if ok && crate::rigrams::has_own(p) && !bound_rig {
+        let own = p["rigFile"].clone();
+        let empty = own.as_object().map_or(true, |o| o.is_empty());
+        let existing = item["model"]["rig"].as_str().map(String::from);
+        if !item["model"].is_object() { if !empty { log.push("Warning: the rig file was not written: the item has no [model] for it to draw on".into()); } }
+        else if empty {
+            if let Some(n) = &existing { let _ = std::fs::remove_file(outdir.join(n)); files.retain(|f| f != n); if let Some(m) = item["model"].as_object_mut() { m.remove("rig"); } log.push(format!("The rig file {} is empty, so it is left out", n)); }
+        } else {
+            let rig_name = existing.clone().unwrap_or_else(|| format!("{}_rig.toml", id));
+            match std::fs::write(outdir.join(&rig_name), tomlw::emit_plain(&own, "The rig file, written by Dirt Town Mod Suite.")) {
+                Ok(()) => {
+                    if existing.is_none() { item["model"]["rig"] = json!(rig_name.clone()); }
+                    if !files.contains(&rig_name) { files.push(rig_name.clone()); }
+                    let rows: usize = own.as_object().unwrap().values().map(|v| v.as_array().map_or(1, |a| a.len())).sum();
+                    log.push(format!("Wrote the rig file {} ({} row(s), {} drawn ram(s))", rig_name, rows, own["pinned_ram"].as_array().map_or(0, |a| a.len())));
+                }
+                Err(e) => { log.push(format!("ERROR: {}: {}", rig_name, e)); ok = false; }
             }
         }
     }

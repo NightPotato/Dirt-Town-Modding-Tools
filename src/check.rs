@@ -130,6 +130,31 @@ fn check_table(o: &mut Out, gate: &Gate, spec: &Value, d: &Value, path: &str, tn
     }
 }
 
+/// A rig file (the project's own copy, `rigFile`) against the rig tables of `rig_schema.json`: unknown tables, row counts, and every key's type, range and
+/// presence as `check_table` checks an item's. What a row names (parts, frames, hubs) is checked by `crate::rigrams::references`.
+pub fn check_rig(rig_schema: &Value, schema: &Value, doc: &Value) -> Vec<Value> {
+    let mut o = Out(vec![]);
+    let gate = Gate { schema, branch: "staging" };
+    let Some(m) = doc.as_object() else { return vec![json!({"level": "error", "where": "rig", "msg": "the rig file must be a table"})] };
+    // belt loops (`[loop.<name>]` with `[[<name>_segment]]`, `_support`, `_pulley`) are the belt's, checked by `beltloop` as the [[belt]] row is
+    let loops: Vec<String> = m.get("loop").and_then(|l| l.as_object()).map(|l| l.keys().cloned().collect()).unwrap_or_default();
+    if crate::beltloop::too_many_loops(doc) { o.err("rig.loop", format!("the rig file has more than {} loops", crate::beltloop::MAX_LOOPS)); }
+    for l in &loops { for p in crate::beltloop::problems(doc, l, &|_| true) { o.err(&format!("rig.loop.{}", l), p); } }
+    for (t, v) in m {
+        if t == "loop" || loops.iter().any(|l| [format!("{}_segment", l), format!("{}_support", l), format!("{}_pulley", l)].contains(t)) { continue; }
+        let w = format!("rig.{}", t);
+        let Some(spec) = rig_schema["tables"].get(t) else { o.err(&w, format!("[{}] is not a rig file table", t)); continue };
+        if spec["array"] == true {
+            let rows = v.as_array().cloned().unwrap_or_default();
+            if !v.is_array() { o.err(&w, format!("[[{}]] must be a list of rows", t)); continue; }
+            let mx = spec["max"].as_u64().unwrap_or(64);
+            if rows.len() as u64 > mx { o.err(&w, format!("{} [[{}]] rows: at most {}", rows.len(), t, mx)); }
+            for (i, r) in rows.iter().enumerate() { check_table(&mut o, &gate, spec, r, &format!("rig.{}[{}]", t, i), t); }
+        } else { check_table(&mut o, &gate, spec, v, &w, t); }
+    }
+    o.0
+}
+
 /// (rate Hz, channels, bits, seconds, bytes)
 fn wav_info(p: &Path) -> Result<(u32, u16, u16, f64, u64), String> {
     let d = std::fs::read(p).map_err(|e| e.to_string())?;

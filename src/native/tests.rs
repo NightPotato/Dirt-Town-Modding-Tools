@@ -674,6 +674,35 @@ fn the_official_digging_buckets_model_stands_on_its_shapes() {
     for k in 0..3 { assert!(bucket.bbox[0][k] as f64 > lo[k] - 0.2 && (bucket.bbox[1][k] as f64) < hi[k] + 0.2, "axis {}: part {:?}..{:?} against shapes {}..{}", k, bucket.bbox[0][k], bucket.bbox[1][k], lo[k], hi[k]); }
 }
 
+/// Every rig table draws in the Rig tab's forms: on the excavator's real rig file and on an empty one, and after a row is added to each.
+#[test]
+fn every_rig_table_draws() {
+    let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Ref/official/examples_f2/crawler_excavator/crawler_excavator_rig.toml");
+    let real = std::fs::read_to_string(&here).ok().map(|t| serde_json::to_value(t.parse::<toml::Value>().unwrap()).unwrap()).unwrap_or(json!({}));
+    let rs = crate::rigrams::rig_schema();
+    let schema = json!({"tables": rs["tables"].clone(), "branches": crate::server::schema()["branches"].clone()});
+    let profile = schema["branches"]["staging"].clone();
+    let parts: Vec<String> = ["boom_barrel_l", "boom_rod_l", "bucket", "stick"].iter().map(|s| s.to_string()).collect();
+    let names: Vec<String> = rs["order"].as_array().unwrap().iter().filter_map(|x| x.as_str().map(String::from)).collect();
+    for start in [real, json!({})] {
+        let mut doc = start;
+        for pass in 0..2 {
+            let refs = forms::Refs::new(&doc, &schema, parts.clone());
+            let br = forms::Branch { profile: &profile };
+            frame(|ui| { for n in &names { let _ = forms::table(ui, n, &mut doc, &schema, &refs, &br); } });
+            if pass == 0 {
+                for n in &names {
+                    let spec = &schema["tables"][n];
+                    let existing: Vec<Value> = doc[n.as_str()].as_array().cloned().unwrap_or_default();
+                    let refs = forms::Refs::new(&doc, &schema, parts.clone());
+                    let row = forms::new_row(n, spec, &existing, &doc, &refs);
+                    if spec["array"] == true { doc.as_object_mut().unwrap().entry(n.as_str()).or_insert_with(|| json!([])).as_array_mut().unwrap().push(row); } else { doc[n.as_str()] = row; }
+                }
+            }
+        }
+    }
+}
+
 /// The look does not depend on the system theme: Windows reports light or dark after start-up, and egui keeps a style for each; both must be ours.
 #[test]
 fn the_look_is_the_same_under_a_light_system_theme() {

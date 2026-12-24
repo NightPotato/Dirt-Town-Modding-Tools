@@ -4,6 +4,8 @@
 mod dialogs;
 mod audio;
 mod bodytools;
+mod rigview;
+mod jsonedit;
 mod controls;
 mod pads;
 mod shapes;
@@ -178,6 +180,9 @@ struct App {
     ctl_cap: Option<Cap>,
     ctl_auto: bool,
     scripts_open: bool,
+    /// The field the Scripts window's Data tab edits as JSON, and whether that tab (rather than a script) is shown.
+    json_edit: Option<jsonedit::JsonEdit>,
+    json_mode: bool,
     script_cur: Option<String>,
     script_disk: HashMap<String, String>,
     stat_closed: std::collections::HashSet<String>,
@@ -198,7 +203,7 @@ struct App {
     want_frame: bool,
 }
 
-const DOCK_TABS: [&str; 7] = ["Signals", "Audio", "Paint", "Joints", "Drive", "Controls", "Extras"];
+const DOCK_TABS: [&str; 8] = ["Signals", "Audio", "Paint", "Joints", "Drive", "Controls", "Extras", "Rig"];
 /// A menu button whose menu stays open while switches in it are clicked (it closes on a click outside it or Esc), so several can be set in one visit.
 fn stay_open_menu(ui: &mut egui::Ui, label: egui::WidgetText, content: impl FnOnce(&mut egui::Ui)) {
     let cfg = egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
@@ -245,7 +250,7 @@ impl App {
         let state = call(&st, Method::Get, "/api/state", &Value::Null).unwrap_or(Value::Null);
         let lay = crate::settings::Layout::load();
         App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, msel: Default::default(), notes: vec![], pads: pads::Pads::new(), pads_key: None, script_find: String::new(), script_hit: None, color_mode: 0, last_color_mode: 0, shape_sel: None, shape_mode: 0, shape_drag: None, dock_tools: lay.dock_tools, view_rect: None, pick_mode: 0, shape_extra: vec![], shape_extra0: vec![], marquee: None, driver_open: false, console: Default::default(), show_tool: false, tool_id: String::new(), tool: None, tool_uploaded: None, tool_sel: false, rename_memo: Default::default(), edit_cam: Camera::new(), shapes_off: Default::default(), tool_mats_last: vec![], driver_notes: vec![], upd: updates::State::default(), pending_version: String::new(), show_left: lay.left, show_right: lay.right, show_left_out: false, auto_dlg: None, conv_open: false, new_item: None, confirm: None, open_mode: dialogs::OpenMode::Normal, doc_dirty: HashMap::new(), new_vehicle: None, library_open: false, out_open: HashSet::new(), out_closed: HashSet::new(), out_init: String::new(), out_reveal: None, new_body: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: lay.dock,
-              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), sim_on: false, pose_cache: None, outl_cache: None, prof_acc: Default::default(), prof_n: 0, tpl: None, sim_state: Default::default(), aud: audio::State::new(), ctl_open: false, ctl_cap: None, ctl_auto: true, scripts_open: false, script_cur: None, script_disk: HashMap::new(), stat_closed: Default::default(), sound_cache: None, posed_mats: vec![], right_w: lay.right_w, left_w: lay.left_w, dock_h: lay.dock_h, layout_saved: lay, layout_epoch: 0, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
+              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, json_edit: None, json_mode: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), sim_on: false, pose_cache: None, outl_cache: None, prof_acc: Default::default(), prof_n: 0, tpl: None, sim_state: Default::default(), aud: audio::State::new(), ctl_open: false, ctl_cap: None, ctl_auto: true, scripts_open: false, script_cur: None, script_disk: HashMap::new(), stat_closed: Default::default(), sound_cache: None, posed_mats: vec![], right_w: lay.right_w, left_w: lay.left_w, dock_h: lay.dock_h, layout_saved: lay, layout_epoch: 0, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
     }
 
     // ---- state ----
@@ -384,6 +389,7 @@ impl App {
                 let model_changed = old_model != new["item"]["model"] || old_source != new["source"];
                 self.state["project"] = new;
                 if let Some(f) = v.get("findings") { self.state["findings"] = f.clone(); }
+                if let Some(r) = v.get("rig") { self.state["rig"] = r.clone(); }
                 self.dirty = true;
                 if model_changed { let sel = self.sel; self.reload_scene(false); self.sel = sel; }
             }
@@ -401,6 +407,7 @@ impl App {
                 // the mesh is read again when what undo or redo brought back changes where parts stand: a moved ram pin, the model's axes or offset
                 if pins_changed { if let Err(e) = self.api(Method::Post, "/api/rescene", &json!({})) { self.say(e, true); } }
                 if pins_changed || model_changed { let sel = self.sel; self.reload_scene(false); self.sel = sel; }
+                if let Some(r) = v.get("rig") { self.state["rig"] = r.clone(); }
                 if let Some(f) = v.get("findings") { self.state["findings"] = f.clone(); }
                 self.dirty = true;
             }
@@ -555,6 +562,7 @@ impl eframe::App for App {
 
         self.dialogs(ctx);
         self.link_window(ctx);
+        self.take_json_req(ctx);
         self.scripts_window(ctx);
         self.template_window(ctx);
         self.controls_window(ctx);
@@ -594,6 +602,7 @@ fn tab_of_where(w: &str) -> Option<(bool, usize)> {
         "model" | "item" | "mod" | "scripts" | "tune" => (true, 1),
         "engine_voice" | "pump_voice" | "track_voice" | "klonk" | "horn" | "bed_voice" | "jolt_voice" | "drive_voice" | "ram_voice" | "sound" => (false, 1),
         "body" | "joint" | "ram" | "pump" | "plane" | "steer" | "roll_spring" => (false, 3),
+        "rig" => (false, 7),
         "seat" | "passenger_seat" | "engine" | "track_pair" | "wheels" | "axle" | "bogie" | "hydrostatic_drive" | "wheel_drive" | "road_drive" | "grade_hold" | "hitch" | "winch" | "bracket" => (false, 4),
         "control" | "filter" => (false, 5),
         "" => return None,
@@ -624,6 +633,7 @@ impl App {
     /// The dock's body: the tab's tables as forms (the tabs not ported yet say so).
     fn dock_body(&mut self, ui: &mut egui::Ui) {
         if self.dtab == 0 { self.signals_tab(ui); return; }
+        if self.dtab == 7 { egui::ScrollArea::vertical().id_salt("rigbody").auto_shrink([false, false]).show(ui, |ui| { egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 0)).show(ui, |ui| self.rig_tab(ui)); }); return; }
         if self.dtab == 2 { self.paint_tab(ui); return; }
         if self.dtab == 1 { self.audio_tab(ui); return; }
         let groups = groups::tab_groups(self.dtab);
@@ -645,6 +655,7 @@ impl App {
                     if !same { section_bar(ui, heading); }
                     if self.dtab == 3 && *heading == "Hydraulics" { self.ram_overview(ui); }
                     self.edit_tables(ui, tables);
+                    if self.dtab == 3 && *heading == "Hydraulics" { self.rig_rams_pointer(ui); }
                 }
                 if attachment && shown == 0 { ui.add_space(6.0); ui.label(RichText::new("An attachment or a coupler's tool has no seat, engine, pump or drive of its own: the carrier's seat and pump work its rams and controls while it is pinned.").color(DIM)); }
                 ui.add_space(12.0);
@@ -1260,10 +1271,12 @@ impl App {
         let last_bottom: Option<f32> = ctx.data(|d| d.get_temp(win_key));
         let win = tool_win(egui::Window::new("Scripts").id(egui::Id::new("scripts-win")).open(&mut open).default_size([760.0, 520.0]), self.dock_tools.then_some(self.view_rect).flatten()).show(ctx, |ui| {
             ui.horizontal(|ui| {
-                for (k, f) in &slots { if ui.selectable_label(cur.as_deref() == Some(k.as_str()), format!("{}  ·  {}", k, f)).clicked() { pick = Some(k.clone()); } }
+                for (k, f) in &slots { if ui.selectable_label(!self.json_mode && cur.as_deref() == Some(k.as_str()), format!("{}  ·  {}", k, f)).clicked() { pick = Some(k.clone()); self.json_mode = false; } }
+                if let Some(j) = &self.json_edit { let lab = format!("Data  ·  {}", j.req.label); if ui.selectable_label(self.json_mode, lab).on_hover_text("A field that holds JSON, opened from its Edit… button").clicked() { self.json_mode = true; } }
                 for k in scripts::KEYS.iter().filter(|k| !slots.iter().any(|s| s.0 == **k)) { if ui.add(egui::Button::new(format!("+ {}", k)).small()).on_hover_text("Start a script for this with a template").clicked() { add = Some(*k); } }
                 if ui.add(egui::Button::new("Templates…").small()).on_hover_text("Start a script from a template (yours or the built-in ones), or save this one as a template").clicked() { want_templates = true; }
             });
+            if self.json_mode && self.json_edit.is_some() { ui.separator(); self.json_editor(ui); return; }
             let Some(f) = &file else { ui.add_space(8.0); ui.label(RichText::new("No script yet. Add one with a + button above.").color(DIM)); return; };
             let edited = proj["scriptsText"][f.as_str()].is_string();
             let hints = scripts::hint(&proj["item"], cur.as_deref().unwrap_or(""));

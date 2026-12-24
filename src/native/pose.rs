@@ -565,7 +565,7 @@ pub fn rig_mats(proj: &Value, rig: &Value, objs: &[Obj], bodies: &HashMap<String
         // the frame the ram's up is read in: a named frame's body, else the world
         let frame_up = |rest: bool| -> V3 {
             let ax = match r["up"].as_str() { Some("x") => [1.0, 0.0, 0.0], Some("z") => [0.0, 0.0, 1.0], _ => up_y };
-            let body = item["model"]["frames"][r["frame"].as_str().unwrap_or("")]["body"].as_str().and_then(|b| bodies.get(b));
+            let body = item["model"]["frames"][r["frame"].as_u64().map_or(usize::MAX, |f| f as usize)]["body"].as_str().and_then(|b| bodies.get(b));
             match (body, rest) { (Some(bm), false) => norm(dir(bm, ax)), _ => ax }
         };
         // `along`: the ram's up is that axis of the barrel's parent itself (the game's claw rolls its jaw rams so); `rod_on`: the rod's pin rides that part

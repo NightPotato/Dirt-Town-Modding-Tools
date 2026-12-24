@@ -64,6 +64,21 @@ pub fn findings_of(p: &Value, mesh_info: &Value) -> Vec<Value> {
     let branch = p["branch"].as_str().and_then(project::norm_branch).unwrap_or("staging");
     let ctx = check::Ctx { schema: &schema, parts, areas, mod_dir: mod_dir.as_deref(), files: &files, branch };
     let mut f = check::check(&p["item"], &p["mod"], p["itemId"].as_str().unwrap_or(""), &ctx);
+    // the project's own rig file (`rigFile`, written as the item's rig on export): every row against the rig tables, and what each names against the
+    // model's parts, the item's [model] frames and its wheel hubs
+    if crate::rigrams::has_own(p) {
+        let rs = crate::rigrams::rig_schema();
+        let d = &p["rigFile"];
+        f.extend(check::check_rig(&rs, &schema, d));
+        let names: Vec<String> = p["parts"].as_array().into_iter().flatten().filter_map(|x| x["name"].as_str().map(String::from)).collect();
+        let frames = p["item"]["model"]["frames"].as_array().map_or(0, |a| a.len());
+        for (w, m) in crate::rigrams::references(d, &rs, &names, frames, crate::rigrams::hub_count(&p["item"])) {
+            f.push(json!({"level": "error", "where": w, "msg": m}));
+        }
+        if !p["item"]["model"].is_object() && d.as_object().map_or(false, |o| !o.is_empty()) {
+            f.push(json!({"level": "warn", "where": "rig", "msg": "the rig file draws on the model: this item has no [model], so it is not written"}));
+        }
+    }
     // the part layout (blend source): what the exporter will refuse
     if p["source"]["kind"] == "blend" {
         let parts = p["parts"].as_array().cloned().unwrap_or_default();
@@ -336,7 +351,7 @@ fn audio_path(st: &State, b: &Value) -> Result<PathBuf, String> {
 
 fn state_json(st: &State) -> Value {
     json!({"project": st.project, "docs": docs_json(st), "doc": st.doc, "items": items_json(st), "activeItem": st.active, "path": st.path.as_ref().map(|p| p.to_string_lossy().to_string()), "findings": findings(st),
-           "mesh": st.mesh_info, "rig": st.rig, "hasScene": st.scene["objects"].as_array().map(|a| !a.is_empty()).unwrap_or(false),
+           "mesh": st.mesh_info, "rig": crate::rigrams::effective(&st.project, &st.rig), "hasScene": st.scene["objects"].as_array().map(|a| !a.is_empty()).unwrap_or(false),
            "blender": blender::find(st.settings.blender.as_deref()).map(|p| p.to_string_lossy().to_string()),
            "official": {"tools": official::find_tools(st.settings.official_tools.as_deref()).map(|p| p.to_string_lossy().to_string()), "uv": official::find_uv().map(|p| p.to_string_lossy().to_string())},
            "settings": {"checkUpdates": st.settings.check_updates.unwrap_or(true), "hideLeftOut": st.settings.hide_left_out.unwrap_or(false), "undoSteps": st.settings.undo_steps.unwrap_or(50), "panByDistance": st.settings.pan_by_distance.unwrap_or(true), "repoUrl": st.settings.repo_url.clone().unwrap_or_else(|| "http://127.0.0.1:8787".into()), "blender": st.settings.blender, "lastDir": st.settings.last_dir, "officialTools": st.settings.official_tools,
@@ -379,7 +394,7 @@ pub fn handle(st: &Mutex<State>, method: &Method, url: &str, body: &[u8]) -> Rep
         (Method::Get, "/api/scene") => json_reply(s.scene.clone()),
         (Method::Get, "/api/geom") => (200, "application/octet-stream", s.geom.clone()),
         (Method::Get, "/api/fs") => json_reply(list_dir(q.get("path").map(|x| x.as_str()).unwrap_or(""), &s)),
-        (Method::Post, "/api/project") => { s.project = b; sync_mod(&mut s); json_reply(json!({"findings": findings(&s)})) }
+        (Method::Post, "/api/project") => { s.project = b; sync_mod(&mut s); json_reply(json!({"findings": findings(&s), "rig": crate::rigrams::effective(&s.project, &s.rig)})) }
         (Method::Post, "/api/item/switch") => { switch_item(&mut s, b["index"].as_u64().unwrap_or(u64::MAX) as usize)?; json_reply(state_json(&s)) }
         (Method::Post, "/api/item/add") => { let n = add_items(&mut s, b["path"].as_str(), b["fromActive"].as_str())?; let mut v = state_json(&s); v["notes"] = json!(n); json_reply(v) }
         (Method::Post, "/api/item/remove") => { remove_item(&mut s, b["index"].as_u64().unwrap_or(u64::MAX) as usize)?; json_reply(state_json(&s)) }
@@ -612,6 +627,70 @@ mod end_to_end_tests {
         assert!(errors_of(&out).is_empty(), "it reads back clean: {:?}", errors_of(&out));
         let _ = std::fs::remove_dir_all(&out);
     }
+    fn rig_of(path: &Path) -> Value { serde_json::to_value(std::fs::read_to_string(path).expect("the rig file is there").parse::<toml::Value>().expect("it reads as TOML")).unwrap() }
+    #[test] fn drawn_rams_edited_in_the_editor_are_drawn_at_once_and_written_into_the_rig_file() {
+        let Some(src) = example("articulated_hauler") else { return };
+        let st = Mutex::new(crate::new_state());
+        load_mod_dir(&mut st.lock().unwrap(), &src).expect("the example opens");
+        let rig_name = st.lock().unwrap().project["item"]["model"]["rig"].as_str().expect("the hauler has a rig file").to_string();
+        let before = rig_of(&src.join(&rig_name));
+        let rams = before["pinned_ram"].as_array().cloned().expect("the hauler's rig draws rams");
+        assert!(rams.len() >= 2);
+        // keep the first, roll it along y, drop the rest
+        let mut row = rams[0].clone();
+        crate::rigrams::set_mode(&mut row, "along");
+        row["along"] = json!("y");
+        {
+            let mut s = st.lock().unwrap();
+            assert_eq!(state_json(&s)["rig"]["pinned_ram"].as_array().map(|a| a.len()), Some(rams.len()), "untouched, the rig file's rows are drawn");
+            s.project["rigFile"] = crate::rigrams::with_rows(before.clone(), vec![row.clone()]);
+            assert_eq!(state_json(&s)["rig"]["pinned_ram"], json!([row.clone()]), "the window draws the project's rows");
+            assert!(!findings(&s).iter().any(|f| f["msg"].as_str().unwrap_or("").starts_with("drawn ram")), "{:?}", findings(&s));
+        }
+        let (code, _, body) = handle(&st, &Method::Post, "/api/project", { let p = st.lock().unwrap().project.clone(); p }.to_string().as_bytes());
+        let reply: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(code, 200);
+        assert_eq!(reply["rig"]["pinned_ram"], json!([row.clone()]), "an edit's reply carries the rig to draw");
+        let out = temp("rigrams");
+        let (code, _, body) = handle(&st, &Method::Post, "/api/export", json!({"outdir": out.to_string_lossy()}).to_string().as_bytes());
+        let reply: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!((code, reply["ok"].clone()), (200, json!(true)), "{}", reply["log"]);
+        let after = rig_of(&out.join(&rig_name));
+        assert_eq!(after["pinned_ram"], json!([row]), "the rig file holds the edited rows");
+        let keys = |v: &Value| { let mut k: Vec<String> = v.as_object().unwrap().keys().cloned().collect(); k.sort(); k };
+        assert_eq!(keys(&after), keys(&before), "the rig's other rows are kept");
+        assert!(errors_of(&out).is_empty(), "it reads back clean: {:?}", errors_of(&out));
+        // a row naming a part the model lacks is a finding
+        let mut s = st.lock().unwrap();
+        s.project["rigFile"] = crate::rigrams::with_rows(before.clone(), vec![json!({"barrel": rams[0]["barrel"].clone(), "rod": "no_such_part", "across": "x"})]);
+        assert!(findings(&s).iter().any(|f| f["where"] == "rig.pinned_ram[0]" && f["msg"].as_str().unwrap_or("").contains("no_such_part")), "{:?}", findings(&s));
+        let _ = std::fs::remove_dir_all(&out);
+    }
+    #[test] fn drawn_rams_on_an_item_without_a_rig_file_make_one() {
+        let Some(src) = example("flatbed_truck") else { return };
+        let st = Mutex::new(crate::new_state());
+        load_mod_dir(&mut st.lock().unwrap(), &src).expect("the example opens");
+        let (barrel, rod) = {
+            let mut s = st.lock().unwrap();
+            let parts: Vec<String> = s.project["parts"].as_array().unwrap().iter().filter_map(|p| p["name"].as_str().map(String::from)).collect();
+            assert!(parts.len() > 3);
+            if let Some(m) = s.project["item"]["model"].as_object_mut() { m.remove("rig"); m.remove("frames"); }
+            let (b, r) = (parts[1].clone(), parts[2].clone());
+            s.project["rigFile"] = json!({"pinned_ram": [{"barrel": b, "rod": r, "across": "x"}]});
+            (b, r)
+        };
+        let out = temp("rigrams-new");
+        let (_, _, body) = handle(&st, &Method::Post, "/api/export", json!({"outdir": out.to_string_lossy()}).to_string().as_bytes());
+        let reply: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(reply["ok"], true, "{}", reply["log"]);
+        let id = items_of(&out)[0].clone();
+        let item: toml::Value = std::fs::read_to_string(out.join(format!("{}.toml", id))).unwrap().parse().unwrap();
+        let name = format!("{}_rig.toml", id);
+        assert_eq!(item["model"]["rig"].as_str(), Some(name.as_str()), "[model] names the new rig file");
+        assert_eq!(rig_of(&out.join(&name))["pinned_ram"], json!([{"barrel": barrel, "rod": rod, "across": "x"}]));
+        assert!(errors_of(&out).is_empty(), "it reads back clean: {:?}", errors_of(&out));
+        let _ = std::fs::remove_dir_all(&out);
+    }
     #[test] fn an_old_drawbar_trailer_is_converted_as_it_is_opened_and_exports_clean() {
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Ref/official/drawbar_drop");
         if !src.join("mod.toml").is_file() { return; }
@@ -645,7 +724,7 @@ mod end_to_end_tests {
     /// A model made in Blender: opened (Blender scans it), set up by the auto-setup, exported and read back. Needs Blender and the example .blend, so it does nothing without them.
     #[test] fn a_blend_goes_through_auto_setup_export_and_check() {
         let here = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let Some(blend) = ["../../SM_Projects/trencher/trencher.blend", "../../../../../SM_Projects/trencher/trencher.blend"].iter().map(|r| here.join(r)).find(|p| p.is_file()) else { return };
+        let Some(blend) = std::env::var("DT_TEST_BLEND").ok().map(PathBuf::from).into_iter().chain(["../../SM_Projects/trencher/trencher.blend", "../../../../../SM_Projects/trencher/trencher.blend"].iter().map(|r| here.join(r))).find(|p| p.is_file()) else { return };
         if crate::blender::find(None).is_none() { return; }
         let st = Mutex::new(crate::new_state());
         let call = |url: &str, body: Value| -> (u16, Value) {
@@ -669,6 +748,57 @@ mod end_to_end_tests {
         // what came out opens again, and the checker finds no mesh error
         let mut again = crate::new_state();
         load_mod_dir(&mut again, &out).expect("the exported folder opens again");
+        for (id, _, mesh_err) in all_findings(&again) { assert!(mesh_err.is_none(), "{}: mesh: {:?}", id, mesh_err); }
+        let _ = std::fs::remove_dir_all(&out);
+    }
+    /// A rig file made in the editor for a .blend: two objects made parts of their own (at their origins, on the parts they were in), a drawn ram between
+    /// them, exported: the item names a new rig file, the rig holds the ram, and the packed mesh has the two parts. Needs Blender and the .blend.
+    #[test] fn a_blend_gets_a_rig_file_made_in_the_editor() {
+        let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let Some(blend) = std::env::var("DT_TEST_BLEND").ok().map(PathBuf::from).into_iter().chain(["../../SM_Projects/trencher/trencher.blend", "../../../../../SM_Projects/trencher/trencher.blend"].iter().map(|r| here.join(r))).find(|p| p.is_file()) else { return };
+        if crate::blender::find(None).is_none() { return; }
+        let st = Mutex::new(crate::new_state());
+        let call = |url: &str, body: Value| -> (u16, Value) {
+            let (code, _, b) = handle(&st, &Method::Post, url, body.to_string().as_bytes());
+            (code, serde_json::from_slice(&b).unwrap_or(Value::Null))
+        };
+        let (code, opened) = call("/api/open", json!({"path": blend.to_string_lossy()}));
+        assert_eq!(code, 200, "opening the .blend: {}", opened);
+        let (code, _) = call("/api/auto", json!({"template": "tracked"}));
+        assert_eq!(code, 200);
+        let (barrel, rod) = {
+            let mut s = st.lock().unwrap();
+            // two objects of the model that are in it (assigned to a part), each with geometry
+            let objs: Vec<(String, [f32; 3])> = s.scene["objects"].as_array().unwrap().iter()
+                .filter(|o| s.project["assign"][o["name"].as_str().unwrap_or("")]["part"].is_string())
+                .filter_map(|o| Some((o["name"].as_str()?.to_string(), [o["origin"][0].as_f64()? as f32, o["origin"][1].as_f64()? as f32, o["origin"][2].as_f64()? as f32]))).take(2).collect();
+            assert_eq!(objs.len(), 2, "the model has objects to pin");
+            let mut p = s.project.clone();
+            let b = crate::rigrams::split_part(&mut p, &objs[0].0, objs[0].1).expect("the first object becomes a part");
+            let r = crate::rigrams::split_part(&mut p, &objs[1].0, objs[1].1).expect("the second object becomes a part");
+            p["rigFile"] = json!({"pinned_ram": [{"barrel": b, "rod": r, "across": "x"}]});
+            s.project = p;
+            let rig_findings: Vec<Value> = findings(&s).into_iter().filter(|f| f["where"].as_str().unwrap_or("").starts_with("rig")).collect();
+            assert!(rig_findings.is_empty(), "the rig is clean: {:?}", rig_findings);
+            assert_eq!(state_json(&s)["rig"]["pinned_ram"][0]["barrel"], json!(b), "the view draws it");
+            (b, r)
+        };
+        let out = temp("blend-rig");
+        let (code, reply) = call("/api/export", json!({"outdir": out.to_string_lossy(), "force": true}));
+        assert_eq!(code, 200, "export: {}", reply);
+        assert_eq!(reply["ok"], true, "the export did not finish: {}", reply);
+        let id = items_of(&out)[0].clone();
+        let item: toml::Value = std::fs::read_to_string(out.join(format!("{}.toml", id))).unwrap().parse().unwrap();
+        let name = format!("{}_rig.toml", id);
+        assert_eq!(item["model"]["rig"].as_str(), Some(name.as_str()), "[model] names the new rig file");
+        assert_eq!(rig_of(&out.join(&name))["pinned_ram"], json!([{"barrel": barrel.clone(), "rod": rod.clone(), "across": "x"}]));
+        // the packed mesh has the two parts the rig names, and the rig reads back clean against it
+        let mut again = crate::new_state();
+        load_mod_dir(&mut again, &out).expect("the exported folder opens again");
+        let parts: Vec<String> = again.project["parts"].as_array().unwrap().iter().filter_map(|p| p["name"].as_str().map(String::from)).collect();
+        assert!(parts.contains(&barrel) && parts.contains(&rod), "the mesh has {} and {}: {:?}", barrel, rod, parts);
+        let refs = crate::rigrams::references(&rig_of(&out.join(&name)), &crate::rigrams::rig_schema(), &parts, 0, 64);
+        assert!(refs.is_empty(), "{:?}", refs);
         for (id, _, mesh_err) in all_findings(&again) { assert!(mesh_err.is_none(), "{}: mesh: {:?}", id, mesh_err); }
         let _ = std::fs::remove_dir_all(&out);
     }

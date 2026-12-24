@@ -348,18 +348,16 @@ fn field_row(ui: &mut egui::Ui, f: &Value, obj: &mut Map<String, Value>, refs: &
                 });
             }
             "any" => {
-                // data without a form (bindings, inertia, frames…): edited as JSON text that applies while it parses
-                let id = ui.id().with("json");
-                let mut text: String = ui.data_mut(|d| d.get_temp::<String>(id)).unwrap_or_else(|| cur.as_ref().map(|c| json_text(c)).unwrap_or_default());
-                let bad = !text.trim().is_empty() && serde_json::from_str::<Value>(&text).is_err();
-                // a short value is one line; a longer one is laid out over several, so a table of bindings or frames can be read and edited
-                let rows = text.lines().count().clamp(1, 12);
-                let r = if rows > 1 { ui.add(egui::TextEdit::multiline(&mut text).desired_width(wt).desired_rows(rows).font(egui::TextStyle::Monospace)) } else { ui.add(egui::TextEdit::singleline(&mut text).desired_width(wt).font(egui::TextStyle::Monospace)) };
-                if bad { mark_bad(ui, &r); }
-                if r.changed() {
-                    if text.trim().is_empty() { set(obj, None, &mut out); } else if let Ok(v) = serde_json::from_str::<Value>(&text) { set(obj, Some(v), &mut out); }
+                // data without a form of its own (a governor, a spring, bindings, frames, belt points …): a short summary and Edit…, which opens it as JSON in
+                // the Scripts window's Data tab (`jsonedit.rs`); a key not set yet is made empty first
+                let summary = cur.as_ref().map(json_summary).unwrap_or_else(|| "not set".into());
+                let tip = cur.as_ref().map(|c| { let t = serde_json::to_string_pretty(c).unwrap_or_default(); if t.len() > 600 { format!("{}…", &t[..t.char_indices().take_while(|(i, _)| *i < 600).last().map_or(0, |x| x.0)]) } else { t } }).unwrap_or_default();
+                if ui.button("Edit…").on_hover_text("Edit it as JSON in the Scripts window").clicked() {
+                    if cur.is_none() { set(obj, Some(json!({})), &mut out); }
+                    let root = ui.ctx().data(|d| d.get_temp::<String>(root_id())).unwrap_or_else(|| "item".into());
+                    ui.ctx().data_mut(|d| d.insert_temp(json_req_id(), JsonReq { root, row: rowp.to_string(), key: key.clone(), label: format!("{} \u{2013} {}", human_row(rowp), lab_text.to_lowercase()) }));
                 }
-                if r.has_focus() { ui.data_mut(|d| d.insert_temp(id, text)); } else { ui.data_mut(|d| d.remove_temp::<String>(id)); }
+                ui.add(egui::Label::new(RichText::new(summary).size(11.5).color(DIM)).truncate()).on_hover_text(tip);
             }
             _ => { // str, id
                 let mut t = cur.as_ref().and_then(|c| c.as_str()).unwrap_or("").to_string();
@@ -543,5 +541,40 @@ mod json_text_tests {
         let long = json!({"first_binding": "keyboard W / S", "second_binding": "gamepad -LS y", "third": [1, 2, 3]});
         assert!(json_text(&long).lines().count() > 3);
         assert_eq!(serde_json::from_str::<Value>(&json_text(&long)).unwrap(), long);
+    }
+}
+
+/// A request to edit a field that holds JSON in the Scripts window's Data tab: which document it is in (`root`: "item", or "rig" for the Rig tab), the row's
+/// path inside it (`seat/0`, `model`), the key, and a label for the tab. Put in egui's temp data by the field's Edit… button; taken by the app.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct JsonReq { pub root: String, pub row: String, pub key: String, pub label: String }
+pub fn json_req_id() -> egui::Id { egui::Id::new("dt-jsonreq") }
+/// Which document the forms being drawn edit: "item" unless the caller (the Rig tab) says "rig" here.
+pub fn root_id() -> egui::Id { egui::Id::new("dt-form-root") }
+
+/// A JSON value in a few words: `3 keys: hz, damping, travel`, `list of 4`, `[1.2, 0, 3]`, or the value itself when it is short.
+pub fn json_summary(v: &Value) -> String {
+    match v {
+        Value::Object(m) if m.is_empty() => "empty".into(),
+        Value::Object(m) => {
+            let ks: Vec<&str> = m.keys().map(|k| k.as_str()).collect();
+            let shown = ks.iter().take(4).copied().collect::<Vec<_>>().join(", ");
+            format!("{} key{}: {}{}", ks.len(), if ks.len() == 1 { "" } else { "s" }, shown, if ks.len() > 4 { ", …" } else { "" })
+        }
+        Value::Array(a) if a.len() <= 4 && a.iter().all(|x| x.is_number() || x.is_string()) => serde_json::to_string(v).unwrap_or_default().replace(',', ", "),
+        Value::Array(a) => format!("list of {}", a.len()),
+        _ => { let t = serde_json::to_string(v).unwrap_or_default(); if t.chars().count() > 40 { format!("{}…", t.chars().take(40).collect::<String>()) } else { t } }
+    }
+}
+
+#[cfg(test)]
+mod json_summary_tests {
+    use super::*;
+    #[test] fn summaries() {
+        assert_eq!(json_summary(&json!({"hz": 1.6, "damping": 0.35, "travel": 0.1})), "3 keys: hz, damping, travel");
+        assert_eq!(json_summary(&json!({})), "empty");
+        assert_eq!(json_summary(&json!([1, 2])), "[1, 2]");
+        assert_eq!(json_summary(&json!([[1, 2], [3, 4]])), "list of 2");
+        assert_eq!(json_summary(&json!({"a": 1, "b": 2, "c": 3, "d": 4, "e": 5})), "5 keys: a, b, c, d, …");
     }
 }
