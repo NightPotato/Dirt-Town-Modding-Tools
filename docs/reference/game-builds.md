@@ -1,0 +1,38 @@
+# Game builds
+
+Dirt Town has a public build and a newer test build, and their mod readers can differ. The Mod Suite keeps a profile of each, and every vehicle says which one it is made for.
+
+| Build | Id | Reads |
+|---|---|---|
+| **staging** (default) | `c0b48cb517ec` | Everything the developers' latest README describes, the running gear drop included |
+| **stable** | `8bc760ee0dcf` | Everything except what the newest README added (below) |
+
+## What stable lacks
+
+- The running gear and drivetrain tables: `[[wheel]]`, `[[frame]]`, `[[track]]`, `[[motor]]`, `[[gear]]`, `[[diff]]`, `[[clutch]]`, `[[brake]]`.
+- A towed machine on more than one axle line.
+- Rams with `pump = "outlets"` that have an `ask`.
+- A towed item's own controls.
+- A tow eye's `yaw_max_deg` past 89°.
+- The mod's `needs_build` key.
+
+Everything else, including the excavator, drawbar and rock claw drops (planes, the S70 coupler and its tools, hoses, hinges that turn, shared pump power, tow eyes, a claw's catch) and the crusher drop (panels, belts, intakes, shakers, a jaw), is read by both.
+
+## Choosing the build
+
+- **File → New vehicle from .blend…** and **File → Open a built mod…** ask first.
+- **Mod Info → Game build** changes it at any time, for every item of the mod.
+- `dt-studio check <mod> --branch stable` checks a mod for the public build.
+
+When the two builds read the same thing, the choice is hidden. It comes back when they differ again.
+
+## How the editor holds you to the build
+
+On **stable**:
+
+- Tables only staging reads are not offered in **+ Add** or the graph's *Add a unit* list. A form that has one says *Not in the stable build: only staging reads it. Set the game build under Mod Info to use it.*
+- Keys only staging reads are left out of a row's *add a key* list.
+- The checker refuses those tables and keys, with a message saying to take them out or switch to staging.
+- A format 1 mod is converted for the build you picked.
+
+The profiles are made by `scripts/branch_profile.js` from the developers' two published READMEs, the newer and the older, and stored in `schema.json` under `branches`.
