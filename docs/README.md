@@ -28,4 +28,4 @@ You need **Blender 3.6 or newer** to open a `.blend`. Nothing else is required. 
 
 ## Game builds
 
-These pages describe version **0.4.0**, which supports two game builds: **stable** (`8bc760ee0dcf`) and **staging** (`c0b48cb517ec`). See [Game Builds](reference/game-builds.md).
+These pages describe version **0.4.0**, which supports two game builds: **stable** (`8bc760ee0dcf`) and **staging** (`778e4f870e24`). See [Game Builds](reference/game-builds.md).

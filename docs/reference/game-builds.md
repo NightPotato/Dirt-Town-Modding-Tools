@@ -4,7 +4,7 @@ Dirt Town has a public build and a newer test build, and their mod readers can d
 
 | Build | Id | Reads |
 |---|---|---|
-| **staging** (default) | `c0b48cb517ec` | Everything the developers' latest README describes, the running gear drop included |
+| **staging** (default) | `778e4f870e24` | Everything the developers' latest README describes, the running gear drop included |
 | **stable** | `8bc760ee0dcf` | Everything except what the newest README added (below) |
 
 ## What stable lacks

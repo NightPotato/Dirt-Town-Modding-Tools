@@ -324,7 +324,7 @@ a place on the machine where a player on foot works some of its controls (a crus
 - `suspension_damping` : num range 0..5 — default 0.6
 - `tyre_freq` : num range 0.1..20
 - `tyre_damping` : num range 0..5
-- `ride_damping` : num range 0..2 — how much a wheel's bounce is calmed, as a share of critical: 0 none (default), the large loader's 0.6, the hauler's and the truck's 0.3
+- `ride_damping` : num range 0..2 — how much a wheel's bounce is calmed, as a share of critical: 0 none (default), the large loader's 0.3, the hauler's and the truck's 0.15
 - `rim_radius` : num range 0.01..3 — under radius; default 0.3
 - `friction` : num range 0.1..3
 - `keyed` : num range 0..1 default 0 — how far the tread bites rather than slips: 0 plain tyre, 1 chained

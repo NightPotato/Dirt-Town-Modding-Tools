@@ -2,7 +2,7 @@
 
 One page for each part of the program, describing what every button, menu, switch and key does. If you are new to the Mod Suite, start with the **[step-by-step guide](../how-to-use.md)**: it takes one model from `.blend` to an exported mod. Use these pages when you need the details of one feature.
 
-The pages cover version **0.4.0** with both game builds: **stable** (`8bc760ee0dcf`) and **staging** (`c0b48cb517ec`). A feature that only works on staging says so. See [Game builds](game-builds.md).
+The pages cover version **0.4.0** with both game builds: **stable** (`8bc760ee0dcf`) and **staging** (`778e4f870e24`). A feature that only works on staging says so. See [Game builds](game-builds.md).
 
 > Nothing in these pages has been tried in Dirt Town itself: the game cannot run on the development machine. Where these pages say the program "checks" something, it means the program applies the rule from the developers' mod README. What a machine *does* in the game is only known once you load it.
 
