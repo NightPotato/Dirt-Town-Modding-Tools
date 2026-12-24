@@ -32,8 +32,7 @@ Contents
 | Need | Why |
 |---|---|
 | **Blender 3.6 or newer** | It reads your `.blend` and writes the mesh. The program runs it in the background; you never have to open it. |
-| *Optional:* **the developers' tools folder** (`mod_build.py`, `mod_walk.py`, `mod_coarse.py`) | Not needed: this program packs the mesh itself. If you have the folder, the program uses its `mod_build.py` to pack (Automatic mode) and its other two scripts for the walk surface and far copy. It looks in a `tools` folder beside the program, in the folder named by the `DT_OFFICIAL_TOOLS` environment variable, and in the folder set under Settings; set it there once. |
-| **`uv`, a C/C++ compiler and `make`** (optional) | Only for the two optional extras: the walk surface (`mod_walk.py`) and the far copy (`mod_coarse.py`). `nix develop` provides them. |
+| *Optional:* **the developers' tools folder** (`mod_build.py`, `mod_walk.py`, `mod_coarse.py`) | Not needed: this program packs the mesh itself. If you have the folder, the program uses its `mod_build.py` to pack (Automatic mode). The walk surface and far copy are made by the program itself either way. It looks in a `tools` folder beside the program, in the folder named by the `DT_OFFICIAL_TOOLS` environment variable, and in the folder set under Settings; set it there once. |
 | The game | To try the result. |
 
 Your model should already be built as parts you can name (a hull, an arm, a bucket ...) with the machine standing at rest. It does not need to be set up in any special way: this program is where you describe the machine.
@@ -284,8 +283,8 @@ Set the options below, then press **Export mod…** and pick the folder to write
 | Option | What it does |
 |---|---|
 | **Mesh packer** | **Automatic** (the default) uses the developers' `mod_build.py` when it is on this computer, and this program's own writer otherwise. **Built-in writer** always uses the program's own. **Developers' tools** (offered only when they are found) always uses theirs and refuses if they vanish. Either packer refuses a model the game would refuse, with the reason; closed pieces wound inside out are turned round automatically. For the test model both give byte-identical meshes. |
-| **Make the walk surface** | Only offered when the developers' tools and `uv` are present. Runs `mod_walk.py`: lets a player on foot stand on the machine. |
-| **Make the far copy** | Only offered when the developers' tools and `uv` are present. Runs `mod_coarse.py`: a cheaper model for distance. Needs `uv` and a C++ compiler. It is made again whenever the mesh changes, because the game refuses a far copy made from another mesh. |
+| **Make the walk surface** | Made by the program itself (no developers' tools or `uv` needed): lets a player on foot stand on the machine. The item's `[model]` needs `walk = "<name>.walk.toml"`. |
+| **Make the far copy** | Made by the program itself (no developers' tools, `uv` or compiler needed): a cheaper model for distance. It is made again whenever the mesh changes, because the game refuses a far copy made from another mesh. |
 | **Keep the GLB** | Leaves the intermediate `.glb` beside the mesh. |
 
 The report lists what was written: `mod.toml`, the item's `.toml`, the `.mesh`, any sounds, scripts and extra files. Check the log for warnings.
@@ -329,7 +328,6 @@ Copy the exported folder into the game's mods folder and start the game. If the 
 | A mistake you cannot find | **Edit → Undo** steps back through your edits (how many it keeps is **Settings → Undo steps**). |
 | A long parts list is slow to scroll | It is drawn a window at a time, so thousands of parts are fine. **Settings → Outliner** can hide the *Left out of the model* section entirely. |
 | A sound is refused | Audio tab: use **Convert to game format**. |
-| Walk surface or far copy "skipped" | Install `uv` (and a C++ compiler for the far copy), or run inside `nix develop`. |
 | The check says a name is not an id | Ids are 1 to 32 of `a-z 0-9 _`, starting with a letter, not ending in `_` or a digit. |
 
 If you change your Blender file later, save it in Blender and press **Mod Info → Re-read .blend**; bodies and settings stay, parts keep their assignments by name.

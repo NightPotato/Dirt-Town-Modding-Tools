@@ -20,11 +20,13 @@ Turn a Blender model into a **Dirt Town** machine mod, and edit it visually: bod
 - **Trucks too**: the game's road drive (steered front axle, geared rear), passenger seats, winch, deck, tow rings, cab belts and the driver's steering-wheel hands are all supported and checked, with the developers' pickup truck as one of the test cases.
 - **Undo and redo** (Edit menu, Ctrl+Z), with how many steps to keep set in Settings.
 - **Checks as you go** against the game's documented rules, with the same refusal reasons the game gives.
-- **Exports a complete mod folder** (`mod.toml`, the item file, the `.mesh`, sounds, scripts). The mesh is packed by this program's own writer, which checks it against the game's limits, so **nothing else has to be installed**. If you happen to have the developers' tools (`mod_build.py` and friends), the program can use them instead, and can make the optional walk surface and far copy with them.
+- **Exports a complete mod folder** (`mod.toml`, the item file, the `.mesh`, sounds, scripts). The mesh is packed by this program's own writer, which checks it against the game's limits, so **nothing else has to be installed**. If you happen to have the developers' tools (`mod_build.py` and friends), the program can use them for packing instead. The optional walk surface and far copy are made by the program itself.
 
 ## Get started
 
 **AI coding agents** can use the checker and the schema through [`dt-studio mcp`](docs/agents-and-mcp.md).
+
+**Documentation:** the [docs site](docs/README.md) (a docsify site in `docs/`, see [Documentation site](#documentation-site)) has a [page for each feature](docs/reference/README.md).
 
 **New to it? Read the [step-by-step guide](docs/how-to-use.md)**: it takes one `.blend` all the way to an exported mod, with screenshots. **[Format 2 by example](docs/format2-by-example.md)** says what each part of a mod does and which of the developers' released examples shows it.
 
@@ -40,8 +42,7 @@ Turn a Blender model into a **Dirt Town** machine mod, and edit it visually: bod
 ### What you need
 
 - **Blender 3.6 or newer**, to open a `.blend` (not needed to edit a mod that is already built). It is found on `PATH` and in the usual install folders; set it under **Settings** if it is not.
-- **Nothing else is required.** *Optional:* the developers' tools folder (`mod_build.py`, `mod_walk.py`, `mod_coarse.py` from their mod zip) if you have it: set it under **Settings**, and the Export tab offers to use it for packing and to make the walk surface and far copy.
-- **`uv`, a C/C++ compiler and `make`**, only for the two optional extras (walk surface and far copy). `nix develop` provides them.
+- **Nothing else is required.** *Optional:* the developers' tools folder (`mod_build.py`, `mod_walk.py`, `mod_coarse.py` from their mod zip) if you have it: set it under **Settings**, and the Export tab offers to use it for packing. The walk surface and far copy are made by the program itself.
 
 ### Command line
 
@@ -97,6 +98,12 @@ Layout: `src/` (`native/` is the window, the rest is the API, the checker, the T
 ## Branches
 
 `main` is the egui program. The earlier Tauri (webview) program is kept as the branch `legacy-tauri` and the tags `v0.2.1` and `option-a-tauri`, for reference only: it is not developed or built any more.
+
+## Documentation site
+
+`docs/` is a [docsify](https://docsify.js.org) site in the look of the Dirt Town unofficial modding wiki: `index.html`, `style.css`, `_sidebar.md` and `_navbar.md` around the Markdown pages, which also read normally on GitHub. To publish it, turn on GitHub Pages for this repository with the `docs/` folder of the branch as the source (it has a `.nojekyll`). To look at it locally, serve the folder with any static server, for example `python3 -m http.server -d docs`, and open it in a browser (docsify loads from a CDN).
+
+`docs/reference/tables.md` is generated: run `scripts/gen-table-reference.sh` after changing `schema.json`.
 
 ## Licence
 
