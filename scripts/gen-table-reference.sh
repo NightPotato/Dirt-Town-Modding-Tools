@@ -17,7 +17,7 @@ tables=$(call '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"d
   echo
   echo "## Contents"
   echo
-  for t in $tables; do echo "- [\`$t\`](#$t)"; done
+  first=1; for t in $tables; do if [ $first = 1 ]; then first=0; else printf " · "; fi; printf "[\`%s\`](#%s)" "$t" "$t"; done; echo
   echo
   for t in $tables; do
     echo "<a id=\"$t\"></a>"
