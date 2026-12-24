@@ -2,7 +2,7 @@
 
 The **Audio** tab (bottom panel) is the one place for sound. It has two columns: **Voices** on the left and **Sounds** on the right.
 
-![The Audio tab on the crawler dozer: its voices and sound files](../images/15-audio.png)
+![The Audio tab on the crawler dozer: voices on the left, their sound files on the right](../images/focus/audio-tab.png)
 
 ## Voices
 
@@ -54,3 +54,17 @@ The **Stats** tab shows the sound size against the 16 MB limit ([Checks, stats a
 ## Sounds from scripts
 
 Scripts reach sounds through voice rows (`machine.voice`), so give every sound a script uses a voice row here. A format 1 mod's sounds played by a script cannot be converted ([Opening files and projects](opening-and-projects.md#format-1-mods)).
+
+## Common issues
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| A sound is refused (stereo, 24-bit, float) | The game takes mono 16-bit PCM only. | **Convert to game format** writes a fixed copy and uses it. |
+| A sound is refused for its length or size | Under 0.05 s, over 30 s, or over 4 MB. | Trim it in an audio editor. The player already plays only the first 30 s. |
+| *the voice rows use N different WAV files* / over 16 MB | The mod's sound total is over the limit. | Reuse files across voices, shorten loops, lower the sample rate. |
+| **Play** does nothing | No system player was found (`pw-play`, `paplay` or `aplay` on Linux). | Install one (PipeWire, PulseAudio or ALSA utilities). |
+| *the sound is not in the project's files or a mod folder* | The voice names a file the program cannot find. | **Assign…** or **Replace…** with the file, or **Add a WAV to the mod…**. |
+| *[[…]] needs a seat: every voice row requires a seat* | Voices belong to a machine with a seat. | Add the seat, or remove the voice. |
+| *[[jolt_voice]] and [[klonk]] exclude each other* (likewise ram and bed voices) | Only one of each pair. | Keep one. |
+| *give at least one of hydraulic_raise and hydraulic_lower* | A ram voice with no sounds. | Assign a raise or lower sound. |
+| *voice '…' is named by … and by …* | Two voice rows share a name. | Rename one. |

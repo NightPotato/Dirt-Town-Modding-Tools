@@ -2,7 +2,7 @@
 
 The **Mod Info** tab (right panel) holds everything about the mod itself and about the item you are editing.
 
-![Mod Info](../images/10-mod-info.png)
+![The Mod Info tab](../images/focus/mod-info.png)
 
 ## Mod
 
@@ -69,3 +69,15 @@ The item's `[scripts]` table, and the **Tuning** figures (`[tune]`). See [Script
 ## Conversion report
 
 When the item was converted, a note says so (*This item was converted from mod format 1*, or *This item's [drawbar] was converted to a [tow_eye]*), and **Conversion report…** opens the report again. **Copy the report** copies it as text. See [Format 1 mods](opening-and-projects.md#format-1-mods).
+
+## Common issues
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| *two items are called '…'* | Item ids are unique in a mod. | Give each item its own **Item id**. |
+| The check says a name is not an id | Ids are 1 to 32 of `a-z 0-9 _`, starting with a letter; a tail of `_` and digits (`_2`) is refused. | Rename (`loader_b`, not `loader_2`). |
+| **Auto-setup…** wiped my work | It replaces the parts and the item. | `Ctrl+Z`. Run auto-setup before you start editing. |
+| Changes in Blender do not show | The `.blend` is read when opened. | Save in Blender, then **Re-read .blend**. Bodies and settings stay; parts keep their bodies by name. |
+| A renamed Blender object lost its body | Parts are matched by name on re-read. | Bind it again (drag it onto the body). |
+| *needs_build* is refused | The stable build does not read it. | Leave **Needs game build** empty: the game writes it when you publish. |
+| **Remove this item** removed the wrong one | The click was on another row. | `Ctrl+Z`. Files on disk are never touched. |

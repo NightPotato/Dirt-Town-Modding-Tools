@@ -6,7 +6,7 @@ Areas live in the item's `[model.paint]` (name → colour). A material outside e
 
 The **Paint** tab is in the bottom panel.
 
-![The Paint tab](../images/06-paint.png)
+![The Paint tab: the flatbed truck's ten paint areas](../images/focus/paint-tab.png)
 
 ## Paint areas
 
@@ -37,3 +37,15 @@ How vertex colour and paint combine in the game has not been tried in the game.
 ## How a `.blend` gets its areas
 
 Auto-setup guesses each material's slot from its name, and groups materials into areas by colour. When there would be more than 32 areas, the least-used are folded into the nearest colour. Check the guesses here. See [Auto-setup](auto-setup.md).
+
+## Common issues
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| A part that should be repaintable keeps a fixed colour | Its material is in no paint area, or its slot is not `paint`. | Put the material in an area (its drop-down, or select the parts → **Assign to area…**), and set its slot to `paint`. |
+| Two parts change colour together when they should not | Their materials share an area. | Give one material its own area (**+ Add**, then move it). |
+| A colour looks right here but different in the game | The view shows Painted colours; vertex colour and paint combine in the game in ways not tried here. | Check the **Vertex colours** setting (fixed / all / none) and try it in the game. |
+| Glass, lamps or tyres look wrong | Their slot was guessed from the material's name. | Set the slot (`glass`, `lamp`, `rubber` ...) in the material's drop-down. |
+| **+ Add** is missing | Only a `.blend` project can make new areas (a built mod's areas are in its mesh). | Edit the colours of the existing areas. |
+| More than 32 areas | A model has at most 32. | Merge areas; auto-setup folds the least-used into the nearest colour. |
+| The view shows Blender's colours, not the paint | **View → Colours** is on *Original*. | Switch to *Painted*. |

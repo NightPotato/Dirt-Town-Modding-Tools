@@ -2,6 +2,8 @@
 
 The Outliner (top of the left panel) is the machine as a tree. It shows what rides what, and it is the quickest way to move parts between bodies.
 
+![The Outliner: the chassis body with its three boxes and the parts that ride it](../images/focus/outliner.png)
+
 ## What it lists
 
 | Section | Rows |
@@ -82,3 +84,15 @@ A part rides one body. The program decides which, in this order:
 2. For a built mod, the rig file's layout of that part.
 3. A body whose `part` key names the part, or names one of the part's ancestors in the model's tree.
 4. Otherwise the first body.
+
+## Common issues
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| A `.blend` object is missing from the bodies | Objects hidden in Blender start out *Left out of the model*. | Open that section and drag the object onto a body. **View → Show parts left out of the model** draws them. |
+| The *Left out of the model* section is gone | **Settings → Leave "Left out of the model" out of the outliner** is on. | Turn the setting off. |
+| Parts are hidden in the view but still listed | They were hidden with `H` or *Hide its parts*. Hiding only changes the view. | `Alt+H` or **View → Show all parts**. |
+| **Delete body** refuses on the first body | The first body is the root; others hang from it. | Delete the other bodies first, or make another body the root by changing the joints. |
+| Deleting a body also removed rams | A body's joint goes with it, and so do the rams on that joint. | `Ctrl+Z` brings them back. |
+| **Select all with a similar name** picks too much or too little | It matches the first word of the name (up to `_`, `.` or space). | Use the Filter box and `Ctrl+click`, or `Shift+drag` in the view. |
+| Drag and drop does nothing | Only parts can be dropped, and only onto a body row. | Select the parts first, then drag them onto the body's name. |

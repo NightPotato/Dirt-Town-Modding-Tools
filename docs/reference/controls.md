@@ -2,7 +2,7 @@
 
 **Tools → Controls…** opens a table of the item's `[[control]]` rows, one row per control, with its bindings for three kinds of device: **Keyboard and mouse**, **Gamepad**, and **Joystick and wheel**. The table follows the window's size. With **Tools → Dock tools in the view** on, it opens in the view's place instead of floating.
 
-![The Controls window](../images/08-controls-window.png)
+![The Controls window: one row per control, with its keyboard, gamepad and joystick bindings](../images/focus/controls-window.png)
 
 ## Kinds of control
 
@@ -42,3 +42,17 @@ The binding grammar follows the Controls section of the developers' README.
 ## Trying the bindings
 
 The Pose tab's **Simulate** switch drives the machine's rams from the keyboard and gamepad bindings you set here. See [Simulate](joints-rams-pose.md#simulate-experimental).
+
+## Common issues
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| Shift, Ctrl or Alt alone cannot be bound | A lone modifier cannot be caught as a key press. | Use the **Left Shift** (and similar) buttons in the prompt, or type `Left Shift + W`. |
+| A gamepad shows `axis 4` instead of `RS x` | The system has no mapping for the pad, so it is read as a raw joystick. | Install an SDL mapping for it, or type the name the game uses (`RS x`). |
+| A stick binds the wrong direction | You pushed toward the negative end. | Bind again pushing toward the positive end, or add or remove the leading `-`. |
+| A binding is refused or leaves the device unbound | The text does not follow the game's grammar, or is over 64 bytes. | Pick the input from the prompt's list instead of typing. |
+| *control '…' needs a label* | Every control (except a select) needs a label for the game's settings. | Give it a label. |
+| *N controls: at most 32 and one select* | More than 32 channels. | Remove or merge controls. |
+| *a select cannot have a label, ends or bindings* | A select stands for the game's built-in speed-range controls. | Remove those keys from the select. |
+| *controls need a [[seat]]* / *is on no [[panel]]* | A control needs someone to work it: a seat, or a panel on a seatless machine. | Add the seat, or put the control on a panel. |
+| A control does nothing in Simulate | Simulate reads keyboard, gamepad and joystick bindings; a control with none reads 0. | Bind it here first. |

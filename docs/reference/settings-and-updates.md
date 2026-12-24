@@ -70,3 +70,14 @@ The updater needs `curl`, which Windows 10 and 11 and most Linux systems already
 | `DT_LOG` | How much the log keeps: `trace`, `debug`, `info` (default), `warn`, `error` |
 | `DT_UPDATE_URL`, `DT_UPDATE_TARGET` | Point the updater elsewhere (for tests) |
 | `DT_FRAMES` | Print where each frame's time goes (for development) |
+
+## Common issues
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| *Blender was not found* | It is not in any place listed above. | Set the path, or `DT_BLENDER`. `dt-studio blender` shows what is found. |
+| The Export tab does not offer the developers' packer | `mod_build.py` is not in any place listed above, or `DT_NO_OFFICIAL` is set. | Set the folder under Settings. |
+| *Update now* is not offered | The release has no download for this platform or no checksum for it. | Download it from the release page by hand. |
+| The update check fails | No network, or no `curl`. | Install `curl`, or turn the check off. |
+| After an update on Windows a `.exe.old` file is left | It is removed at the next start. | Start the program once more. |
+| The layout looks wrong after a change of screen | The saved layout is for the old size. | **View → Reset layout**. |

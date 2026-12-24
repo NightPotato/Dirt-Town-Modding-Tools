@@ -36,3 +36,12 @@ On **stable**:
 - A format 1 mod is converted for the build you picked.
 
 The profiles are made by `scripts/branch_profile.js` from the developers' two published READMEs, the newer and the older, and stored in `schema.json` under `branches`.
+
+## Common issues
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| *… is not in the stable build, only in newer ones* | The vehicle is set to stable and uses a staging-only table or key. | Remove it, or **Mod Info → Game build → staging**. |
+| A table you expected is not offered | Stable is selected. | Switch to staging. |
+| The build picker does not appear | The two builds read the same thing at the moment. | Nothing to do; it comes back when they differ. |
+| A mod works on staging but the public game refuses it | It uses what only staging reads. | `dt-studio check <mod> --branch stable` lists what to remove. |

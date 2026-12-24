@@ -2,7 +2,7 @@
 
 The **Export** tab (right panel) checks the item and writes the mod folder the game loads. **File → Export mod…** does the same.
 
-![The Export tab](../images/11-export.png)
+![The Export tab: the verdict, the options and the Export button](../images/focus/export-tab.png)
 
 ## The verdict
 
@@ -69,3 +69,19 @@ The program never writes into the game's folders. Copy the exported folder into 
 ## After exporting
 
 Start the game. If the mod is refused, the game's Mods page and its log say which line and why. Fix it in the editor and export again. The game reports one problem per launch, so a few rounds are normal.
+
+## Common issues
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| **Export mod…** says there are problems | The checker found errors. | Fix them (click each in the Checks list), or **Export anyway** if you know better. |
+| *Blender was not found* | A `.blend` project needs Blender to export its model. | Set its path under Settings ([How Blender is found](settings-and-updates.md#how-blender-is-found)). |
+| *You chose the developers' packer, but their tools were not found* | **Mesh packer** is *Developers' tools* and the folder is gone. | Set the folder under Settings, or choose *Automatic* or *Built-in writer*. |
+| The packer says a piece is wound inside out | Closed pieces are turned round automatically; this one has flipped faces inside one object. | Recalculate the normals in Blender (Mesh → Normals → Recalculate Outside), save, re-read. |
+| The mesh is over 16 MB | Too much detail. | Leave out parts you do not need (Outliner → *Leave out of the model*), or decimate in Blender. |
+| Too many parts or primitives | The game allows 1024 parts and 2048 primitives. | Join small objects in Blender. |
+| The game refuses the far copy | It was made from another mesh: a far copy is tied to the mesh's exact bytes. | Tick **Make the far copy** and export again (or `dt-studio far <mod>`). |
+| The walk surface is not made | The item's `[model]` lacks `walk = "<name>.walk.toml"`. | Add the key in Mod Info → This item → Model. |
+| Players fall through parts of the machine | Those parts were left out of the walk surface, or are not in it. | Check **Leave out parts**; list bucket-like bodies in **Bodies held to their drawn shape**. |
+| A sound or script is missing from the folder | The voice or `[scripts]` row does not name it, or the file cannot be found. | Assign it in the Audio tab or Scripts window. |
+| The game does not list the mod | The folder is not in the game's mods folder. | Copy the exported folder there yourself; the program never writes into the game's folders. |

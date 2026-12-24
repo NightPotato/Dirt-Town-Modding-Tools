@@ -10,7 +10,7 @@ An item can have up to three Luau scripts, named in its `[scripts]` table:
 
 **Tools → Scripts…** opens the script editor. With **Tools → Dock tools in the view** on, it opens in the view's place instead of floating.
 
-![The Scripts window](../images/09-scripts-window.png)
+![The Scripts window with the crawler dozer's step script](../images/focus/scripts-window.png)
 
 ## The editor
 
@@ -89,3 +89,19 @@ local wheel = machine.part("{{left_part}}")
 ### Online templates
 
 The **Online** list asks a template repository for its templates (**Refresh**). **Add** downloads one into your templates. The repository's address is set under Settings (`http://127.0.0.1:8787` by default). The server is part of this program: see [`dt-studio repo`](command-line.md#dt-studio-repo). It is read-only: there is no upload and no sharing. The curated set, in the `tools/script-repo` folder, has *Float while held*, *Pump overload warning*, *Ram stop klonk*, *Engine load voice*, *Steering wheel* and *Rev needle*.
+
+## Common issues
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| *the … script calls machine.…, which is not a call in the developers' README* | A typo, or a call from a newer build than the editor knows. | Check the spelling against the README's call tables. The script would stop at that line in the game. |
+| *calls :…(…), which no handle … has* | A method typo. | Check the method name. A real method on the wrong kind of handle is not caught. |
+| A script reads `tune.x` and the checker warns | `x` is not in `[tune]`. | **Mod Info → Tuning → Add the missing figures**. |
+| *[tune] … at most 64* / *figure name '…'* | Too many figures, or a bad name (1 to 64 of `A-Z a-z 0-9 _`, not starting with a digit). | Remove figures or rename. |
+| *… is over 64 KB* | A script file is too big. | Split it, or trim comments. |
+| *an attachment has no cab script* | The cab script belongs to a seat. | Remove the cab slot from the attachment. |
+| A belt, intake, shaker, jaw or value never starts | They are run by the step script (*… and no [scripts] step*). | Add a step script; the *Seatless machine* template is a start. |
+| My edits are not in the mod's folder | Edits live in the project and are written on **export**. The original file is never changed. | Export, or copy the text out. |
+| **Use in the … script** replaced my script | A template replaces the slot's text. | `Ctrl+Z` brings it back. |
+| The **Online** list is empty | No template server at the address in Settings. | Run `dt-studio repo`, or set the address under **Settings → Template repository**. |
+| Renaming a ram did not update a script | Only quoted calls such as `machine.ram("lift_ram")` in loaded scripts are updated. | Search the script for the old name. |

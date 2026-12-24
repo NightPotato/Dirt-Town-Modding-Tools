@@ -2,7 +2,7 @@
 
 The view draws the model in the game's frame, in metres: **+x to the machine's left, +y up, +z to its front**. The coloured letters at the top (`x left`, `y up`, `z front`) use Blender's colours: red X, blue up, green front. The machine's rows (bodies' boxes, joints, wheels, tow points ...) are drawn over the model.
 
-![The View menu open over the crawler dozer](../images/17-view-menu.png)
+![The View menu](../images/focus/view-menu.png)
 
 ## Camera
 
@@ -62,6 +62,8 @@ Select a point (a tow point, a joint pivot, a seat eye, a hitch pin, a hose fitt
 
 ### Shape handles (boxes)
 
+![Size mode on the flatbed truck's chassis box](../images/focus/box-size-handles.png)
+
 Select a box by clicking its row in the Outliner, or by clicking its edge in the view while its body is selected. The toolbar then offers three modes:
 
 | Mode | Key | Handles |
@@ -73,6 +75,8 @@ Select a box by clicking its row in the Outliner, or by clicking its edge in the
 While you drag, a face snaps to a face of another box within 3 cm. Hold `Alt` to drag without that, and `Shift` for a 5 cm grid. `Delete` removes the box, `Ctrl+D` duplicates it. See [Bodies, parts and collision shapes](bodies-and-shapes.md).
 
 ### Joint handles
+
+![The wheel loader's lift hinge selected: the axis arrow, the min and max travel handles, and the rams' pins](../images/focus/joint-handles.png)
 
 The selected joint shows a handle at the tip of its axis and one at each end of its travel. Drag the tip to turn the axis, and an end handle to set `min_deg` / `max_deg`. See [Joints, rams and the pose preview](joints-rams-pose.md).
 
@@ -118,3 +122,17 @@ The selected row is drawn white.
 The mesh is drawn through the item's `[model] axes` and `offset`, as the game draws it. It is redrawn when you edit those keys. For a `.blend` project, the front axis, scale and shift under **Mod Info → Model source** also apply. See [Mod Info and items](mod-info-and-items.md#model-source).
 
 For a mod with a rig file, the parts the rig poses (rams' barrels and rods, rocker links, driveshafts) are drawn where the rig puts them and follow the pose. The rig's `[[cylinder]]` rows are placed from their parts' frames.
+
+## Common issues
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| The machine faces backwards or sideways | The `.blend`'s front axis is wrong. | **Mod Info → Model source → Front faces** ([Mod Info and items](mod-info-and-items.md#model-source)). |
+| Boxes and points do not sit on the model | The item's `[model] axes` or `offset` was changed, or (for a `.blend`) the scale or shift. | Check those keys. The view redraws the mesh through them, as the game does. |
+| Clicks select the wrong thing | Overlays sit in front of the part. | Set **Pick:** to the kind you want, or switch overlays off in the View menu. |
+| Too much is drawn to see anything | Every overlay is on. | Turn off what you do not need in the View menu (lamps and marks are under *Seat eye and marks*). |
+| A target button pick does nothing | The click missed the model, or `Esc` cancelled. | Click on the surface (the cursor is a crosshair while it waits). |
+| A tow point got no side | The clicked surface faced up or down. | Click a surface that faces front, rear, left or right, or set `side` by hand. |
+| Handles do not appear | Nothing of that kind is selected, or Simulate is on. | Select the point, box or joint; turn Simulate off. |
+| The view is black or very slow | The program draws with OpenGL; a virtual machine or old driver may lack it. | Update the graphics driver. On Linux, `LIBGL_ALWAYS_SOFTWARE=1` forces software drawing (slow but works). |
+| Panning is too slow up close | Panning slows as the camera gets closer. | **Settings → Panning slows down as the camera gets closer**: off. |

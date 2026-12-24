@@ -42,3 +42,14 @@ With an empty item the graph says *Nothing to connect yet* and points you to the
 ## Connections on every form
 
 Every unit's form in **Properties** also lists its connections: what it reads, and what reads it. Click one to jump to that unit. An empty required input is flagged by the checker.
+
+## Common issues
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| A **red** (broken) line | A key names a unit or output that does not exist (a typo, or a unit removed outside the editor). | Hover the problem count for the list; right-click the line → **Disconnect**, then link it again by dragging. |
+| A **yellow dotted** line (read a step late) | The signal comes from a unit worked later in the step, so it arrives one step late. | Usually harmless. If timing matters, read the signal from a unit worked earlier (controls and mixes come first). |
+| Dragging a link shows no inputs | The target has no input that takes that kind of output. | Link to another unit, or check the target's form for the field you want. |
+| A unit is missing from **Add a unit** | The item cannot take it (one per machine, a stable-only limit, or the maximum rows). | Check the [game build](game-builds.md) and whether the item already has one. |
+| Deleting a joint also deleted rams | A ram without its joint is a broken row, so they go together. | `Ctrl+Z`. |
+| The graph is a tangle | Nodes were moved by hand. | **Auto layout** puts every node back in its column; **Fit** shows all of it. |

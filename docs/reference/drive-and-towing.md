@@ -8,7 +8,9 @@ The **Drive** tab of the bottom panel holds what makes the machine move and what
 
 Everything is a chain of **units** that read each other's outputs as **signals** named `unit.output`. For a tracked machine, for example: the stick control (`travel.value`) feeds a travel mix (`[[filter]]`), the mix's `left` and `right` feed the hydrostatic drive, and the drive turns the track pair. The [signal graph](signal-graph.md) draws the chain. The checker flags a required input that is left empty.
 
-The **Drive** tab starts with a wiring view: every connected unit, with what it reads and what reads it, each a link to that unit. Every unit's form in Properties has the same list for that unit.
+The **Drive** tab starts with **How the drive is wired**: every connected unit, with what it reads and what reads it, each a link to that unit. Every unit's form in Properties has the same list for that unit.
+
+![How the drive is wired, on the crawler dozer](../images/focus/drive-wiring.png)
 
 A machine has **one** drive. It stands **either** on the older rows (`[wheels]`, `[[axle]]`, `[[bogie]]`, `[[track_pair]]`) **or** on the running gear's `[[wheel]]` rows, never both.
 
@@ -104,3 +106,25 @@ To see a tool or attachment on its machine, put both in one mod as two items and
 ## Seatless machines
 
 A machine with no seat (the wheeled crusher) is worked from `[[panel]]`s, where a player on foot works controls. It can have posed parts, `[[belt]]`s, `[[intake]]`s, `[[shaker]]`s, a `[jaw]` and `[[value]]`s that its step script sets. **View → Crusher rows** draws panels with their reach, the intake and shaker boxes, the jaw's mouth and dies, and a container's mouth. The *Seatless machine* script template runs a belt and an intake from the engine.
+
+## Common issues
+
+In-game behaviour rows are worked out from the developers' README rules and have not been tried in the game.
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| *[[seat]] '…' with no [[engine]]* | Every seat has its engine. | Add an `[[engine]]` (graph: right-click → *Drive and hydraulics → Engine*). |
+| *this machine has no [[track_pair]], [[wheel_drive]], [[road_drive]] or [[motor]], so there is nothing for the seat to drive* | A seat with nothing to drive. | Add tracks and a hydrostatic drive, axles and a wheel or road drive, or (staging) wheels with a motor. |
+| *engine has neither a seat nor a run* / *has both* | An engine starts from its seat **or** from a `run` signal, never both or neither. | Keep one. A seatless machine (a crusher) uses `run`. |
+| *an engine on a road drive has no power key* / *has no governor* | A road drive's push is its own `engine_torque` through the gear ratios. | Remove `power` and the governor from that engine. |
+| The machine does not move although it starts | The drive's `throttle` (or `left` / `right` for tracks) reads nothing, or the travel mix is not wired. | Check **How the drive is wired** at the top of the Drive tab, and link the drive's inputs in the graph. |
+| A tracked machine drives in circles or turns the wrong way | The mix's `left` and `right` are swapped, or a control's ends are reversed. | Swap the drive's `left` / `right` signals, or the control's `ends`. |
+| A wheeled machine will not steer | Format 2 axles do not steer by themselves. | Use a road drive (its first axle steers), an articulation with a `[[steer]]`, or on staging a turning `[[frame]]`. |
+| A road drive is refused about its axles | `axles` must list the steered axle first, then the driven ones, and they must be the machine's first axles in file order. | Reorder the `[[axle]]` rows, or the list. |
+| The machine is sluggish or tops out low | Engine power or torque, gear ratios, or masses. | Tune `power` (or a road drive's `engine_torque` and `gear_ratios`); check the masses in Stats. |
+| A trailer does not couple | The hitch's `couple` signal never rises past 0.5, or the eye stands further from the pin than `reach` / `reach_y`. | Wire `couple` to a press control's value; raise `reach` on the trailer's `[tow_eye]`. |
+| *pump = "outlets" needs a [tow_eye]* | Only a towed machine's rams take the carrier's outlets. | Add the `[tow_eye]`, or give the ram its own pump. |
+| A tow eye, outlets ram with an ask, or a towed item's control is refused on stable | Stable lacks those ([Game builds](game-builds.md)). | Switch the build to staging, or leave them out. |
+| A running-gear table is not offered | The vehicle is set to stable. | **Mod Info → Game build → staging**. |
+| *a grade hold needs a step script* | The hold measures; a script moves the rams. | Add a step script (the dozer's or a template). |
+| A tool or attachment does not show on the machine | It is not an item of the same mod, or it lacks `[s_pins]` / `[hooks]`. | Add it with **Mod Info → + Add item**, then **View → Tool on the machine**. |

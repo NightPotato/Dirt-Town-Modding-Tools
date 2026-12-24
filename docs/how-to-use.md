@@ -145,7 +145,7 @@ A body collides as a set of boxes, not as your mesh. Click a body in the Outline
 * **Fit boxes** (under *Shape tools* at the bottom of the body's form) replaces the body's boxes with boxes fitted to the parts that ride it. Choose how many (an arm bent in the middle wants two or three) and which axis the arm bends about (x for a side view).
 * Click a box's row in the Outliner, or its edge in the viewport (with the body selected), and the toolbar **Move / Size / Rotate** appears: arrows to move it, a handle on each face to resize it (the opposite face stays put), a ring per axis to turn it. **Shift** snaps. In Properties, **Duplicate** and **Remove** act on it, and **Shape ← selected parts** sets it to the box round the selected parts.
 * The fields of every box (size, position, turn, and the other shape kinds the game has) are in the body's form above the tools.
-* Overlapping boxes are allowed (up to 32 on a body) but they count twice towards the body's mass and centre of mass. Set `center_of_mass` and `inertia` yourself if that matters.
+* Overlapping boxes are allowed (up to 64 on a body) but they count twice towards the body's mass and centre of mass. Set `center_of_mass` and `inertia` yourself if that matters.
 
 **Snapping.** Dragging a box (its centre handle or a face handle) snaps a face to a face of another box that stands within 3 cm; hold Alt to drag without it, Shift for a 5 cm grid.
 

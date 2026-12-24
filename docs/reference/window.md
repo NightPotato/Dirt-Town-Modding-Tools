@@ -61,6 +61,8 @@ The open, save and export entries are greyed out while a long job (opening, expo
 
 ### Tools
 
+![The Tools menu](../images/focus/tools-menu.png)
+
 | Entry | Opens |
 |---|---|
 | **Scripts…** | The script editor ([Scripts](scripts.md)). |
@@ -70,6 +72,8 @@ The open, save and export entries are greyed out while a long job (opening, expo
 | **Dock tools in the view** | A switch. When it is on, these four windows open in the 3D view's place instead of floating over it. |
 
 ### View
+
+![The View menu](../images/focus/view-menu.png)
 
 The **View** menu sits at the right of the view's tab bar. It stays open while you tick switches.
 
@@ -104,3 +108,13 @@ While **Simulate** is on, the keys bound to the machine's controls drive the mac
 ## Opening files by dropping them
 
 Drop a `.blend`, `.dtproj`, `.zip` or mod folder onto the window to open it. A second project opens beside the first, as a new tab above the view.
+
+## Common issues
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| A panel has disappeared | It was hidden from the View menu, or dragged to nothing. | View → tick it again, or **Reset layout**. |
+| A tool window opens inside the view | **Tools → Dock tools in the view** is on. | Untick it. |
+| Shortcuts do nothing | The cursor is in a text box (Undo then undoes typing), or Simulate is on. | Click the view first; turn Simulate off. |
+| Menus are greyed out | A long job (open, export) is running. | Wait for it; the status bar shows progress. |
+| Quit lost my changes | Quit does not ask about unsaved changes. | Save first (`Ctrl+S`). |

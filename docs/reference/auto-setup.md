@@ -48,3 +48,15 @@ Each material's slot is guessed from its name, and materials are grouped into pa
 - Fit the boxes ([Bodies, parts and collision shapes](bodies-and-shapes.md)).
 - Move the pivots onto the pins and set the stops ([Joints, rams and the pose preview](joints-rams-pose.md)).
 - Tune masses, power and rates, then export and try it in the game.
+
+## Common issues
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| It built tracks for a wheeled truck (or the opposite) | The names did not give it away. | **Auto-setup…** and pick the right template. Name tyres *tire* / *tyre* and tracks *track* / *tread* / *crawler*. |
+| *no objects named track, tread or crawler: the tracks are sized from the hull* | No track objects. | Set the track pair's `x`, width, radius and spacing under Drive. |
+| *no arm and bucket objects were recognised: built a plain tracked machine* | Arms and bucket were not found by name. | Name them *arm* / *boom* / *lift* and *bucket* / *bkt*, re-read, run auto-setup again; or add the joints by hand. |
+| A spare wheel became a wheel | Only wheels on the ground count, but a low spare may stand near it. | Leave the spare out of the model, or move it in Blender. |
+| Pivots are off by some centimetres | Pivots are guessed from the parts' boxes. | Use the joint's target button and click the real pin ([Joints](joints-rams-pose.md#placing-a-joint)). |
+| The wheeled machine drives straight only | Format 2 axles do not steer; the rigid template makes no steering. | Use the articulated template, or add a road drive ([Drive](drive-and-towing.md)). |
+| Wrong paint areas or slots | Guessed from material names and colours. | Fix them in the [Paint](paint.md) tab. |

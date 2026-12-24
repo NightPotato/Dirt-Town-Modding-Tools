@@ -75,3 +75,14 @@ Serves the script-template repository that the Scripts window's *Online* list re
 - `--seed FOLDER` first adds the templates in `FOLDER` that the data folder does not have yet. An edited copy already in the data folder is never overwritten. A template with a bad header is refused and named, and the command exits with code 2.
 
 The server is **read-only**: there is no upload and no sharing. Add a template by putting its `.luau` file in the data folder. The curated set lives in `tools/script-repo/templates`, with `run.sh` (seed, then serve) and `check.sh`.
+
+## Common issues
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| *this build has no window* | The command-line build (`dt-studio-cli-*`) cannot open the editor. | Use the desktop program, or one of the commands above. |
+| `check` exits with 2 | The folder could not be read as a mod (no `mod.toml`). | Point it at the folder that holds `mod.toml`. |
+| `export` of a `.blend` project fails with *Blender was not found* (exit 2) | A `.blend` project needs Blender to pack its model. | Set `DT_BLENDER` or the path in Settings. |
+| `walk` says the item has no walk file | The item's `[model]` lacks `walk = …`. | Add it, then run again. |
+| `repo --seed` exits with 2 | A template has a bad header. | The refused file is named; fix its `-- template:` and `-- slot:` lines. |
+| `repo` is not reachable from another machine | It listens on `127.0.0.1` by default. | `--listen 0.0.0.0:8787`. |

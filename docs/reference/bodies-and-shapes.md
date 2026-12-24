@@ -33,12 +33,14 @@ At the bottom of a body's form, under **Shape tools**:
 |---|---|
 | **Add a box by clicking** | Click the model: a small box is added to the body at that point, ready to move and size |
 | **Fit boxes** | Replaces all of the body's shapes with boxes fitted to the parts that ride it. Choose how many (1 to 12, three by default) and the axis the piece bends about (x for an arm seen from the side). Works at the rest pose only. |
-| **Duplicate** / **Remove** | Act on the selected shape. A body must keep at least one shape and can hold at most 32. |
+| **Duplicate** / **Remove** | Act on the selected shape. A body must keep at least one shape. The game allows 64 boxes a body (its own and its posed parts' together), but in 0.4.0 these tools stop at 32: see Common issues. |
 | **Shape ← selected parts** | Sets the selected shape to the box round the selected parts |
 
 Pick a shape by clicking its row in the Outliner, or its edge in the view while the body is selected.
 
 ### Moving, sizing and turning a box in the view
+
+![A box in Size mode: a handle on each face (red x, blue y, green z), and the Move / Size / Rotate toolbar](../images/focus/box-size-handles.png)
 
 The selected box gets handles. `W` / `E` / `R` switch between them:
 
@@ -73,4 +75,25 @@ The **Stats** tab lists the total mass and the heaviest body ([Checks, stats and
 
 When you open a built mod, its parts start out on the bodies the mod's own files name. The rig file decides for the parts it lays out. You only need to bind parts by hand when you want to change that, or for a `.blend`.
 
-The checker applies the developers' rules for bodies and shapes (for example at most 32 shapes on a body). See [Checks, stats and the console](checks-and-stats.md).
+The checker applies the developers' rules for bodies and shapes (for example at most 64 boxes on a body, counting its posed parts'). See [Checks, stats and the console](checks-and-stats.md).
+
+## Common issues
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| Parts do not move with their body in the Pose tab | They ride another body. | Select them, **Ride a body → Bind selected**, or drag them onto the body in the Outliner. **View → Colours → By body** shows who rides what. |
+| **Fit boxes**: *This body has no model parts riding it yet* | No part rides the body. | Move parts onto it first. |
+| **Fit boxes**: *Rest pose first* | Boxes are fitted at rest. | Press **Rest pose** in the Pose tab. |
+| The machine sinks into the ground, or floats | Its boxes do not match the model's underside, or the wrong body bears on the ground. In format 2 only a body with `hull = true` bears on the ground as a solid. | Fit the boxes, check the bottom box reaches the tracks or tyres, and set `hull` on the body that should bear. |
+| The machine tips over easily or feels wrong | Overlapping boxes count twice towards mass and centre of mass; or the masses are auto-setup guesses. | **View → Mass and balance** shows each centre. Set `center_of_mass` and `inertia` yourself, and real masses. |
+| *body '…' has no shape* | A body needs at least one box (or profile). | **Add a box by clicking** or **Fit boxes**. |
+| *body mass is missing* | Every body needs `mass`. | Type it in kg. |
+| *body '…' part = '…' names no part of the model* | The `part` names a part that is not in the mesh (renamed in Blender, or a typo). | Pick the part from the list; the message lists the model's parts. |
+| *body '…' cuts (or bears): every box half size is at least 0.02* | A box is too thin on a cutting or bearing body. | Make each half size 0.02 m or more. |
+| *hull cannot be set on a body that cuts, bears, or never touches the ground* | `hull` on the wrong body. | Move `hull` to the body that rides on the ground. |
+| *body '…': its shapes must agree on ground contact* | Some boxes touch the ground and some are marked not to. | Make them all agree (unless the body cuts). |
+| *N boxes on body '…': at most 64* | Too many boxes, counting the body's posed parts. | Merge boxes; refit with fewer. |
+| **Duplicate** or **Fit boxes** refuses past 32 boxes | Known issue in 0.4.0: these tools still use the older limit of 32. The game and the checker allow 64. | Type extra boxes into the body's `shape` list, or merge boxes. |
+| `Delete` will not remove a box | It is the body's cut face or load box. | Remove the `cut` key or the container instead. |
+| A box cannot be dragged | Simulate is on, or the pick mode excludes shapes. | Turn Simulate off; set **Pick: Shapes** or **Everything**. |
+| Renaming a body broke a script | A script that names the body some way other than in a quoted call was not updated. | Search the script for the old name ([Renaming](#renaming)). |

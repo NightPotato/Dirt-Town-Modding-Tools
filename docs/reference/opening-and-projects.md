@@ -72,3 +72,16 @@ A **`.dtproj`** is your project, stored as JSON. It keeps every item of the mod,
 A project with one item is written as a plain project. A project with several items is written as `{ "dtprojVersion": 2, "activeItem": …, "items": [ … ] }`.
 
 The header shows a dot while the project has unsaved changes. **Quit does not ask** about unsaved changes, so save first.
+
+## Common issues
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| *Blender was not found* when opening a `.blend` | Blender is not on `PATH` or in the usual folders. | Set its path under Settings. |
+| Opening a `.blend` takes a long time | Blender reads every object in the background. | Wait; a big file takes a minute. Hidden objects that you do not need can be deleted in Blender. |
+| A `.zip` is refused | Paths that escape the folder, or more than 512 MB unpacked. | Unpack it yourself and open the folder. |
+| A loader package opens the wrong `mod.toml` | Rare: the inner mod could not be found. | Open the inner `official/<id>/` folder directly. |
+| A format 1 mod's report has fewer entries than expected | Known issue in 0.4.0: the dialog leaves out *added* and *changed* entries. | **Copy the report** has every entry. |
+| A converted trailer no longer attaches | Format 2 has no mounts. | Rebuild the coupling with a `[tow_eye]` and the carrier's `[[hitch]]`. |
+| Unsaved work was lost | **Quit** and the window's close button do not ask. | Save often (`Ctrl+S`). |
+| Undo history vanished | Switching project tabs starts the history again. | Finish an edit before switching. |

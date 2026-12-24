@@ -4,7 +4,7 @@
 
 The window needs a model (an item with no `[model]` has nothing to rig) and a seat (add one in the Drive tab first).
 
-![The Driver rigging window on the flatbed truck](../images/13-driver-rigging.png)
+![The Driver rigging window on the flatbed truck: all five marks found, and the driver row below](../images/focus/driver-rigging.png)
 
 ## Creating the driver
 
@@ -44,3 +44,16 @@ The lower part of the window lists every hand and foot target with a tick, or a 
 **View → Seat eye and marks** draws the model's marks as purple dots. Click one to see where it is. The marks have no position of their own to drag (each is a part's origin), so you edit them in Blender.
 
 The checker runs the same test as the window: a hand or foot whose part or mark the model lacks is an error that names the node to add. A grip hand's `roller` and `thumb` keys (an excavator's stick) are checked too.
+
+## Common issues
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| The window says the item has no model | The driver is drawn from the model's marks. | Open the item from a `.blend` or a built mod with a mesh. |
+| *The driver sits in the seat: add a seat first* | No `[[seat]]`. | Add one in the Drive tab. |
+| *No hand marks found* | The model has no empty nodes named `<part>_grip` or `<part>_knob`. | Add them in Blender (empties parented to the lever or wheel), save, then **Mod Info → Re-read .blend** and **Detect again**. |
+| *No pedal pads found* | No `<pedal>_pad` nodes. | Add them the same way. |
+| A cross beside a hand or foot target | The model lacks that node; the checker reports the same as an error naming it. | Add the node, or remove that hand or foot. |
+| *A rim needs a road drive* | Hands on a steering wheel's rim follow a road drive's steer. | Add a road drive, or leave the hands on the marks. |
+| *the driver's on must be the seat's part, and the seat needs a spring for it* | The figure sits on the seat's part. | Set `on` to the seat's part, and give the seat a spring (`travel = 0` on a plain bench). |
+| A mark is in the wrong place | Marks are a part's origin, not a position in the item. | Move the empty in Blender and re-read the file. |

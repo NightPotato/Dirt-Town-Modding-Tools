@@ -4,7 +4,7 @@ A **joint** joins a child body to its parent. It can be a hinge (turns about an 
 
 Tables: `[[joint]]`, `[[ram]]`, `[[pump]]`, `[[steer]]`, `[[roll_spring]]`, `[[plane]]` ([table reference](tables.md#joint)). They are in the **Joints** tab of the bottom panel.
 
-![A joint's properties](../images/05-joint-properties.png)
+![The lift hinge selected in the view: its axis arrow, min and max handles, and the rams between their pins](../images/focus/joint-handles.png)
 
 ## Selecting a joint
 
@@ -15,6 +15,8 @@ Tables: `[[joint]]`, `[[ram]]`, `[[pump]]`, `[[steer]]`, `[[roll_spring]]`, `[[p
 - Click a rig cylinder's pin (the green and red dots): it selects the ram on the joint those pins span, or the joint when no ram drives it.
 
 ## Placing a joint
+
+![The joint's form in Properties: connection, pivot, axis, limits, and the Placement tools at the bottom](../images/focus/joint-properties.png)
 
 Under **Placement**, at the bottom of a joint's form:
 
@@ -40,6 +42,8 @@ A ram's form holds its joint, pump, ask, rate and relief:
 - On a gimbal, `joint` names one axis: `hip.lift`.
 
 ### Ram overview
+
+![The ram overview of the wheel loader: a locked roll axis, the steering, two rams and an axis set by the script](../images/focus/ram-overview.png)
 
 Under the **Hydraulics** heading of the **Joints** tab, a table covers every joint axis:
 
@@ -72,6 +76,8 @@ A project made from a `.blend` has no rig file, so this does not apply to it.
 
 ## The Pose tab
 
+![The Pose tab with the hitch steered, the arm raised and the bracket curled](../images/focus/pose-tab.png)
+
 The **Pose** tab (left panel, under the Outliner) has a slider for every joint axis. Moving one swings the body, and everything it carries follows: its parts, its boxes, the rams, rocker links and driveshafts of the rig file, the tow points and the other overlays.
 
 | Control | Does |
@@ -86,7 +92,7 @@ The **Pose** tab (left panel, under the Outliner) has a slider for every joint a
 
 Boxes are fitted at the rest pose only. **Fit boxes** asks you to press **Rest pose** first.
 
-![The wheel loader posed: front half steered, arm raised, colliders, rams and linkage following](../images/12-pose.png)
+![The same pose in the view: the arm, rams and linkage follow](../images/focus/pose-view.png)
 
 ### Simulate (experimental)
 
@@ -109,3 +115,51 @@ A `[[plane]]` keeps bodies in a plane. An excavator's boom, stick and bucket sta
 ## Hoses
 
 `[[hose]]` rows are drawn with **View → Hoses** as tubes between their two parts' fittings. Each tube leaves along its `out` direction and sags when it is longer than the gap. Click a fitting to move it. The hoses are drawn plain, not skinned as the game draws them.
+
+## Common issues
+
+The checker catches the ones the game refuses; the in-game behaviour rows are worked out from the developers' README rules and have not been tried in the game.
+
+### Rams
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| **A ram does not move at all** in the game | Its `ask` is empty, or names a signal nothing sends. Or it has an `ask` but no `pump` (the checker says *has an ask but no pump*). Or the pump's `engine` is not running: a pump turns with its engine, so nothing moves with the engine off. | Wire `ask` to the control's `value` (drag a link in the [signal graph](signal-graph.md)), give the ram a `pump`, and check the pump names the engine. The ram overview's **Asked by** column shows what each ram reads. |
+| **A ram moves the wrong way** (lever up, arm goes down) | The joint's axis points the other way to the one you meant: positive turn about the axis is the right-hand rule. | Select the joint and press **flip** (under Placement), or swap the control's ends (`ends`). Flipping changes the sign of `min_deg` / `max_deg` meaning, so check the stops after. |
+| **A ram stops short**, or does not reach the pose you modelled | The joint's `min_deg` / `max_deg` are too tight (zero is the pose the model is built in). | Drag the joint's min and max handles in the view, or type the stops, then try the range with the Pose slider: the slider stops where the game stops. |
+| **A ram stalls under load** (the arm sags or stops lifting a full bucket) | `relief` is too low for the load: it is the most torque (N·m on a hinge) or force (N on a slider) the ram pushes with. | Raise `relief`, or give `force` and `lever` (the relief is their product). Without a relief the ram just holds. |
+| **A ram is too slow or too fast** | `rate_deg` (hinge) or `rate` (slider) is its speed at a full lever, times the seat's Hydraulic speed. | Change the rate. The ram overview's **Full stroke** column shows the time for the whole range. Several rams on one pump share it; `own_flow` gives a ram (a swing, a thumb) its own circuit when the pump states `power`. |
+| **A ram wobbles or bounces** with a light tool | Too little damping for the tool's inertia. | Raise `damping` (1 is critical). |
+| **The arm drifts down** when the lever is let go | `yields = true` lets the ram give to an overload while nothing is asked. | Leave `yields` out unless you want a wheel loader's give. |
+| *a hinge or gimbal-axis ram needs rate_deg* / *a slider ram needs rate* | The rate key does not match the joint kind. | Use `rate_deg` on a hinge or gimbal axis, `rate` on a slider. |
+| *one ram a joint axis: '…' has two* | Two rams drive the same joint axis. | One ram per axis: remove one, or move it to another joint. |
+| *'…' names no ram axis of the gimbal* | On a gimbal, `joint` must name the axis: `hip.lift`. | Write `<joint>.<axis>`. The joint's list offers the axes. |
+| *pump '…' names no [[pump]]* | The pump was renamed or removed outside the editor. | Pick the pump from the list. (Renaming inside the editor updates every ram.) |
+
+### Rams in the preview
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| The ram's barrel and rod do not line up with the model, or a rod pokes out of its barrel | The rig's pins (the parts' origins) are not where the pins are on the model. | Drag the green and red pins in the view to the real pin centres ([Moving a ram's pins](#moving-a-rams-pins)). **Mod Info → Moved ram pins** has a reset for each. |
+| A ram is not drawn at all | It has no rig `[[cylinder]]` or `[[pinned_ram]]` row (a project from a `.blend` has no rig file), or **View → Joint travel and rams** is off. | Switch the view on. For a `.blend`, the ram exists in the item but its drawn cylinder comes from a rig file. |
+| A ram is drawn right at rest but rolls or flips once posed | The rig frame's `up` axis or the part's modelled direction. | Check the rig's `up` key for that cylinder. This preview follows the rig's rules as the README describes them, but the game is the final word. |
+
+### Joints
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| Moving a joint's slider does not move some parts | Those parts ride another body. | Select them and use **Ride a body → Bind selected**, or drag them onto the body in the Outliner. Switch **View → Colours → By body** to see which body each part rides. |
+| The pivot cannot be dragged | **Simulate** is on, or Pick mode excludes joints. | Turn Simulate off; set **Pick: Joints** or **Everything**. |
+| *parent '…' must be the first body or the child of an earlier joint* | Joints are read in order: a joint can only hang from a body that is already placed. | Reorder the joints (the parent's joint first) or change the parent. |
+| *body '…' hangs from no joint* / *is the child of more than one joint* | Every body but the first hangs from exactly one joint. | Add a joint for it, or remove the duplicate. |
+| *ram axis '…' needs min_deg and max_deg* | A gimbal axis worked by a ram has no stops. | Set both stops on that axis. |
+| *axis '…' is marked set but the item has no step script* | The axis is set by a script that does not exist. | Add a step script ([Scripts](scripts.md)), or drive the axis with a ram instead. |
+| *… joint axes: a machine has at most 32* | Too many moving axes. | Merge or fix some joints. |
+
+### Pose tab and Simulate
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| **Fit boxes** says *Rest pose first* | Boxes are fitted to the model at rest. | Press **Rest pose**, then fit. |
+| A ram does not move in Simulate | Simulate moves rams whose `ask` reads a control's `value` that has a **keyboard** binding (or a gamepad/joystick one). Toggles and presses work between steps; a ram asked by a mix or a script does not move. | Give the control a key in the [Controls window](controls.md). Simulate is a preview of the wiring, not the game. |
+| The editor's shortcut keys stop working | Simulate takes the keys bound to controls. | Turn Simulate off. |
