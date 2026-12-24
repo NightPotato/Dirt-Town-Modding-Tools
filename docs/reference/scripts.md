@@ -51,6 +51,23 @@ Either would stop the script in the game. Method names are checked together acro
 
 The program cannot run the scripts: how a script behaves is only known in the game.
 
+## The Data tab (JSON fields)
+
+Fields that hold JSON have no form of their own: a governor, a seat's spring, a chase camera's focus, a driver's hands and feet, gears, `[model] frames`, an inertia box, a rig row's points or lines. A form shows each as a short summary (*6 keys: range, range_rpm, load_rpm, …*, *list of 4*) with an **Edit…** button. Pressing it opens the Scripts window on a **Data** tab with that field.
+
+![The Data tab with an engine's governor](../images/focus/json-editor.png)
+
+- The tab is labelled with the row and the field (*Data · engine 1 – governor*). Click a script's tab to go back to it, and **Data** to return.
+- The editor has line numbers and JSON colouring: keys, strings, numbers, and true, false and null.
+- **Valid JSON is applied as you type.** It is one undo step per burst of typing, like any edit, so `Ctrl+Z` undoes it.
+- Text that does not parse changes nothing, and the tab says where it breaks (*line 7, column 19: key must be a string*).
+- **Format** lays the JSON out again, indented.
+- When the field changes elsewhere (undo, another form) while you are not typing in it, the text follows.
+- If the row is removed, the tab says the field is gone.
+- **Edit…** on a field that is not set yet creates it empty (`{}`) first.
+
+Fields of the rig file (the [Rig tab](rig.md)) open the same way and write into the project's rig.
+
 ## Templates
 
 **Templates…** opens the template window. A template is a `.luau` script with a few blanks (a part's name, a ram's name) and some tuning figures. Pick one, fill in its blanks, and press **Use in the <slot> script**. That replaces the script's text (`Ctrl+Z` brings it back) and adds the tuning figures it reads, keeping figures you already have.

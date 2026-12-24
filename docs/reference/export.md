@@ -54,7 +54,7 @@ The Export tab remembers *Last exported to …*.
 | `mod.toml` | The mod's id, name, author, version, and the list of its items |
 | `<item id>.toml` | Each item's tables |
 | `<name>.mesh` | The packed model (for a built mod, its mesh, with any [moved ram pins](joints-rams-pose.md#moving-a-rams-pins) applied) |
-| the rig file | When the item has one. Parts you bound to bodies by hand are written as `[[posed]]` rows. |
+| the rig file | The mod's, or your own from the [Rig tab](rig.md) (a new `<id>_rig.toml` when the item names none). Parts you bound to bodies by hand are written as `[[posed]]` rows. |
 | sounds | Every WAV a voice row names ([Audio](audio.md)) |
 | scripts | Each `.luau` the item names, with your edits ([Scripts](scripts.md)) |
 | `<name>.walk.toml`, `<name>.coarse` | When those options are on |

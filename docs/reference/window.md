@@ -12,7 +12,7 @@ The Mod Suite is one window with five areas around the 3D view. Every panel can 
 | **Project tabs** | above the view | One tab for each open project. Click to switch. **File → Close this project** closes the current one (it asks first when there are unsaved changes). The tab bar also holds the camera buttons and the **View** menu (see [3D viewport](viewport.md)). |
 | **Left panel** | left | The **[Outliner](outliner.md)** on top (with a *Filter…* box), and below it three tabs: **Checks** (the checker's findings), **Pose** (the joint sliders) and **Stats** (sizes against the game's limits). See [Checks, stats and the console](checks-and-stats.md) and [Joints, rams and the pose preview](joints-rams-pose.md). |
 | **Right panel** | right | Three tabs: **Properties** (whatever is selected), **Mod Info** ([Mod Info and items](mod-info-and-items.md)) and **Export** ([Export](export.md)). |
-| **Bottom panel** | under the view | Seven tabs: **Signals** ([graph](signal-graph.md)), **Audio** ([audio](audio.md)), **Paint** ([paint](paint.md)), **Joints**, **Drive**, **Controls** and **Extras**. The last four hold the item's tables as forms. The arrow at its right folds it away. |
+| **Bottom panel** | under the view | Eight tabs: **Signals** ([graph](signal-graph.md)), **Audio** ([audio](audio.md)), **Paint** ([paint](paint.md)), **Joints**, **Drive**, **Controls**, **Extras** and **Rig** ([rig file](rig.md)). Joints, Drive, Controls and Extras hold the item's tables as forms. The arrow at its right folds it away. |
 | **Status bar** | bottom | The last message (an open, a save, an error). With nothing to say it shows the error and warning count, in red when there are errors in a saved project. |
 
 ### Resizing and the saved layout
@@ -32,7 +32,7 @@ The panels that are open, their sizes, and the *Dock tools in the view* switch a
 
 A finding in the Checks list opens the tab that holds its table when you click it.
 
-Every form is built from the schema. Labels are readable names in sentence case. Hover a label to see the game's own key (for example *Center of mass* is `center_of_mass`). The unit (`kg`, `m`, `°`, `Hz`) is shown inside the field. A table's keys are sorted into named groups such as "Mass and balance" or "Gearbox". Keys the row does not have yet are in an *add a key* list under the row. Each row of a list table has **Duplicate** and **Remove**. On the stable build, a key or table that only staging reads is not offered.
+Every form is built from the schema. Labels are readable names in sentence case. Hover a label to see the game's own key (for example *Center of mass* is `center_of_mass`). The unit (`kg`, `m`, `°`, `Hz`) is shown inside the field. A table's keys are sorted into named groups such as "Mass and balance" or "Gearbox". Keys the row does not have yet are in an *add a key* list under the row. Each row of a list table has **Duplicate** and **Remove**. A field that holds JSON (a governor, a spring, a chase camera's focus, a driver's hands, frames, a rig row's points) shows a short summary and **Edit…**, which opens it in the Scripts window's [Data tab](scripts.md#the-data-tab-json-fields). On the stable build, a key or table that only staging reads is not offered.
 
 ## Menus
 

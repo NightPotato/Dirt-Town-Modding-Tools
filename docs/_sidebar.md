@@ -19,6 +19,7 @@
     * [Paint](/reference/paint.md)
     * [Audio](/reference/audio.md)
     * [Scripts](/reference/scripts.md)
+    * [Rig File](/reference/rig.md)
     * [Mod Info and Items](/reference/mod-info-and-items.md)
 * Checking and Exporting
     * [Checks, Stats and Console](/reference/checks-and-stats.md)

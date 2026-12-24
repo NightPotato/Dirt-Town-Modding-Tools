@@ -39,6 +39,8 @@ shot w_scripts crawler_dozer TOOLS click 300 47 wait 2
 shot w_controls crawler_dozer TOOLS click 300 75 wait 2
 shot w_driver flatbed_truck TOOLS click 300 103 wait 2
 shot w_console flatbed_truck TOOLS click 300 131 wait 2
+shot rig crawler_excavator click 638 652 wait 1 drag 830 634 830 120 wait 1
+shot json crawler_excavator click 774 868 wait 1 click 1445 380 wait 2
 crop joint 900x390+480+140 joint-handles;      crop joint 295x885+1405+75 joint-properties
 crop pose 840x470+560+90 pose-view;            crop pose 258x220+0+632 pose-tab
 crop ram 800x245+262+495 ram-overview
@@ -51,5 +53,6 @@ crop modinfo 295x920+1405+40 mod-info;         crop export 295x500+1405+40 expor
 crop stats 258x345+0+632 stats-tab
 crop w_scripts 770x530+8+8 scripts-window;     crop w_controls 912x530+8+8 controls-window
 crop w_driver 560x560+300+88 driver-rigging;   crop w_console 725x380+258+140 console
+crop rig 1150x560+258+300 rig-drawn-rams;    crop json 820x420+16+50 json-editor
 cp "$TMP/joint.png" "$HERE/docs/images/05-joint-properties.png"; cp "$TMP/pose.png" "$HERE/docs/images/12-pose.png"
 rm -rf "$TMP"

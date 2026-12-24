@@ -18,7 +18,8 @@ Turn a Blender model into a **Dirt Town** machine mod, and edit it visually: bod
 - **Edit the machine as a graph**: every unit (controls, mixes, rams, pump, engine, drive ...) is a node you can move, add, and link by dragging; every unit also lists what it reads and what reads it.
 - **Controls window**: click a binding and press the key, mouse button, gamepad stick or joystick input; it writes the game's binding text for you.
 - **Audio tool**: voices and their sound files side by side, with a waveform, a player, and a one-click conversion to the game's WAV format. Playback uses your system's audio player (`pw-play`, `paplay` or `aplay` on Linux), not the window's own media engine.
-- **Script window**: a basic editor for the step, cab and render scripts, with Luau colouring.
+- **Script window**: a basic editor for the step, cab and render scripts, with Luau colouring. Fields that hold JSON open in its **Data** tab from an **Edit…** button.
+- **Rig file editor** (the **Rig** tab): the rams drawn between their pins, posed parts, wheels, axles, linkages, chains and belt shoes, made and edited in the program, for a `.blend` project as for a built mod; export writes the rig file.
 - **Trucks too**: the game's road drive (steered front axle, geared rear), passenger seats, winch, deck, tow rings, cab belts and the driver's steering-wheel hands are all supported and checked, with the developers' pickup truck as one of the test cases.
 - **Undo and redo** (Edit menu, Ctrl+Z), with how many steps to keep set in Settings.
 - **Checks as you go** against the game's documented rules, with the same refusal reasons the game gives.

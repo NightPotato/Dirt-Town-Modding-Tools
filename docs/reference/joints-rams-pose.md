@@ -61,7 +61,7 @@ Under the **Hydraulics** heading of the **Joints** tab, a table covers every joi
 
 With **Joint travel and rams** on, each joint's travel is drawn: an arc for a hinge, a line for a slider, an arc per axis for a gimbal. It is green when a ram drives the joint and purple when the joint swings free.
 
-For a built mod with a rig file, the rig's `[[cylinder]]` and `[[pinned_ram]]` rows are drawn with their barrel and rod between the two pins (green base, red end). They follow the pose, including rocker links and dog-bone linkages that keep their length, and pinned rams that roll past upright.
+The rig file's `[[cylinder]]` and `[[pinned_ram]]` rows (made and edited in the [Rig tab](rig.md), for a `.blend` project too) are drawn with their barrel and rod between the two pins (green base, red end). They follow the pose, including rocker links and dog-bone linkages that keep their length, and pinned rams that roll past upright.
 
 ### Moving a ram's pins
 
@@ -141,7 +141,7 @@ The checker catches the ones the game refuses; the in-game behaviour rows are wo
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | The ram's barrel and rod do not line up with the model, or a rod pokes out of its barrel | The rig's pins (the parts' origins) are not where the pins are on the model. | Drag the green and red pins in the view to the real pin centres ([Moving a ram's pins](#moving-a-rams-pins)). **Mod Info → Moved ram pins** has a reset for each. |
-| A ram is not drawn at all | It has no rig `[[cylinder]]` or `[[pinned_ram]]` row (a project from a `.blend` has no rig file), or **View → Joint travel and rams** is off. | Switch the view on. For a `.blend`, the ram exists in the item but its drawn cylinder comes from a rig file. |
+| A ram is not drawn at all | It has no rig `[[pinned_ram]]` or `[[cylinder]]` row, or **View → Joint travel and rams** is off. | Add a drawn ram in the [Rig tab](rig.md#drawn-rams) (select the barrel and the rod, **+ From the 2 selected parts**); switch the view on. |
 | A ram is drawn right at rest but rolls or flips once posed | The rig frame's `up` axis or the part's modelled direction. | Check the rig's `up` key for that cylinder. This preview follows the rig's rules as the README describes them, but the game is the final word. |
 
 ### Joints
