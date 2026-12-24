@@ -26,7 +26,7 @@ Turn a Blender model into a **Dirt Town** machine mod, and edit it visually: bod
 
 **AI coding agents** can use the checker and the schema through [`dt-studio mcp`](docs/agents-and-mcp.md).
 
-**Documentation:** the [docs site](docs/README.md) (a docsify site in `docs/`, see [Documentation site](#documentation-site)) has a [page for each feature](docs/reference/README.md).
+**Documentation:** the [docs site](https://nightpotato.github.io/Dirt-Town-Modding-Tools/) (a docsify site in `docs/`, see [Documentation site](#documentation-site)) has a [page for each feature](docs/reference/README.md).
 
 **New to it? Read the [step-by-step guide](docs/how-to-use.md)**: it takes one `.blend` all the way to an exported mod, with screenshots. **[Format 2 by example](docs/format2-by-example.md)** says what each part of a mod does and which of the developers' released examples shows it.
 
@@ -101,7 +101,7 @@ Layout: `src/` (`native/` is the window, the rest is the API, the checker, the T
 
 ## Documentation site
 
-`docs/` is a [docsify](https://docsify.js.org) site in the look of the Dirt Town unofficial modding wiki: `index.html`, `style.css`, `_sidebar.md` and `_navbar.md` around the Markdown pages, which also read normally on GitHub. To publish it, turn on GitHub Pages for this repository with the `docs/` folder of the branch as the source (it has a `.nojekyll`). To look at it locally, serve the folder with any static server, for example `python3 -m http.server -d docs`, and open it in a browser (docsify loads from a CDN).
+`docs/` is a [docsify](https://docsify.js.org) site in the look of the Dirt Town unofficial modding wiki: `index.html`, `style.css`, `_sidebar.md` and `_navbar.md` around the Markdown pages, which also read normally on GitHub. It is published with GitHub Pages from the `docs/` folder of `main` at <https://nightpotato.github.io/Dirt-Town-Modding-Tools/> (it has a `.nojekyll`); a push to `main` rebuilds it in a minute or two. To look at it locally, serve the folder with any static server, for example `python3 -m http.server -d docs`, and open it in a browser (docsify loads from a CDN).
 
 `docs/reference/tables.md` is generated: run `scripts/gen-table-reference.sh` after changing `schema.json`.
 
