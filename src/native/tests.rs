@@ -673,3 +673,18 @@ fn the_official_digging_buckets_model_stands_on_its_shapes() {
     assert!(bucket.origin[0].abs() < 0.01 && bucket.origin[2].abs() < 0.05, "origin {:?}", bucket.origin);
     for k in 0..3 { assert!(bucket.bbox[0][k] as f64 > lo[k] - 0.2 && (bucket.bbox[1][k] as f64) < hi[k] + 0.2, "axis {}: part {:?}..{:?} against shapes {}..{}", k, bucket.bbox[0][k], bucket.bbox[1][k], lo[k], hi[k]); }
 }
+
+/// The look does not depend on the system theme: Windows reports light or dark after start-up, and egui keeps a style for each; both must be ours.
+#[test]
+fn the_look_is_the_same_under_a_light_system_theme() {
+    let ctx = egui::Context::default();
+    super::theme::apply(&ctx);
+    let ours = ctx.global_style().visuals.override_text_color;
+    assert_eq!(ours, Some(super::theme::FG));
+    for t in [egui::Theme::Light, egui::Theme::Dark] {
+        let v = ctx.style_of(t).visuals.clone();
+        assert_eq!(v.override_text_color, ours, "{:?}: the text colour is ours", t);
+        assert_eq!(v.widgets.inactive.fg_stroke.color, super::theme::FG, "{:?}: a button's or field's text is ours", t);
+        assert_eq!(v.panel_fill, super::theme::BG2, "{:?}", t);
+    }
+}

@@ -59,7 +59,11 @@ pub fn apply(ctx: &egui::Context) {
     v.widgets.open.bg_fill = BG4;
     v.widgets.open.weak_bg_fill = BG4;
     v.widgets.open.corner_radius = r;
-    ctx.set_visuals(v);
+    // one look whatever the system theme says: egui follows the system's light or dark setting (Windows reports it after start-up) and keeps a style
+    // for each, so a style set for the current theme alone left the other on egui's own grey-on-dark text. Pin dark and give both slots ours.
+    ctx.set_theme(egui::ThemePreference::Dark);
+    ctx.set_visuals_of(egui::Theme::Dark, v.clone());
+    ctx.set_visuals_of(egui::Theme::Light, v);
 
     ctx.all_styles_mut(|s| {
         s.spacing.item_spacing = egui::vec2(6.0, 4.0);
