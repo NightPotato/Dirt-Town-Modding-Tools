@@ -1,0 +1,183 @@
+@import url('https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&display=swap');
+
+/* Look taken from the game's own UI: flat grey paper sheets, thick black rules,
+   square black outlines, cream buttons, green / pink-red state colours. */
+:root {
+    --theme-color: #348c44;   /* game "Loaded" green */
+    --dt-red: #cd4e4e;        /* game "Refused" pink-red */
+    --dt-ink: #161616;
+    --dt-sheet: #e1cd88;      /* mean colour of the game paper */
+    --dt-cream: #efe3c3;      /* menu buttons / bottom strip */
+    --dt-cream-dk: #dccb9f;
+    --dt-backdrop: #2e261c;   /* dark brown paper behind the sheets */
+    --dt-yellow: #f5c21b;     /* logo yellow */
+}
+
+:root { color-scheme: light only; }
+html, body {
+    background-color: var(--dt-backdrop);
+    background-image: repeating-linear-gradient(90deg, rgba(255, 230, 170, .035) 0 1px, transparent 1px 5px);
+}
+body {
+    font-family: 'Nunito', 'Source Sans Pro', 'Helvetica Neue', Arial, sans-serif;
+    color: var(--dt-ink);
+}
+
+/* ---------- Sidebar: the cream strip ---------- */
+.sidebar {
+    background: #d6c493;
+    border-right: 3px solid var(--dt-ink);
+    padding-top: 40px;
+    display: flex;
+    flex-direction: column;
+}
+.sidebar > .app-name { order: -2; margin: 0 auto 1rem; }
+.sidebar > .search { order: -1; }
+.app-name-link img { max-width: 240px; width: 100%; margin-top: 12px; }
+.sidebar-toggle { background-color: #d6c493; border-top: 2px solid var(--dt-ink); }
+.sidebar-toggle span { background-color: var(--dt-ink); }
+
+.sidebar::-webkit-scrollbar { width: 8px; }
+.sidebar::-webkit-scrollbar-thumb,
+.sidebar:hover::-webkit-scrollbar-thumb { background: var(--dt-ink); border-radius: 0; }
+.sidebar:hover::-webkit-scrollbar-track { background: transparent; }
+
+/* search box */
+.search { border-bottom: 3px solid var(--dt-ink); padding: 6px 15px 12px; }
+input[type=search] {
+    background: rgba(255,255,255,.45); border: 2px solid var(--dt-ink); border-radius: 0;
+    color: var(--dt-ink); font-family: inherit;
+}
+.search .results-panel, .search .matching-post a { color: var(--dt-ink); }
+.search .matching-post { border-bottom: 2px solid var(--dt-ink) !important; }
+.search .search-keyword { color: var(--theme-color); }
+
+/* sidebar entries */
+.sidebar-nav > ul > li,
+.sidebar li > p {
+    color: var(--dt-ink); font-weight: 800; text-transform: uppercase;
+    letter-spacing: .08em; font-size: .8em; margin-top: .6em;
+}
+.sidebar ul li a { color: var(--dt-ink); font-weight: 600; }
+.sidebar ul li a:hover { color: var(--theme-color); text-decoration: none; }
+.sidebar ul li.active > a {
+    color: var(--theme-color); border-right: 4px solid var(--dt-ink); font-weight: 800;
+}
+
+/* ---------- Top navbar: menu buttons ---------- */
+.app-nav a {
+    background: var(--dt-cream); color: var(--dt-ink);
+    border: 2px solid var(--dt-ink); padding: 3px 12px; margin: 0 .3rem;
+    font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: .1em;
+}
+.app-nav a:hover { background: var(--dt-yellow); color: var(--dt-ink); }
+.app-nav a.active { background: var(--dt-ink); color: var(--dt-cream); border-bottom: 2px solid var(--dt-ink); }
+
+/* ---------- Content: the grey sheet ---------- */
+.content { background: transparent; }
+.markdown-section {
+    background: var(--dt-sheet); color: var(--dt-ink);
+    max-width: min(1280px, calc(100% - 48px)); margin: 20px auto 40px; padding: 30px 44px 44px;
+    box-shadow: 0 2px 0 rgba(0,0,0,.25), 0 8px 24px rgba(0,0,0,.28);
+}
+.markdown-section h1, .markdown-section h2, .markdown-section h3,
+.markdown-section h4, .markdown-section h5, .markdown-section h6,
+.markdown-section strong { color: var(--dt-ink); font-family: inherit; }
+.markdown-section h1 { font-weight: 700; border-bottom: 4px solid var(--dt-ink); padding-bottom: .15em; margin-bottom: 1em; }
+.markdown-section h2 { font-weight: 700; border-bottom: 3px solid var(--dt-ink); padding-bottom: .1em; }
+.markdown-section h3 { font-weight: 800; }
+.markdown-section a { color: var(--theme-color); font-weight: 700; }
+.markdown-section a:hover { color: var(--dt-ink); }
+.anchor span { color: inherit; }
+.markdown-section hr { border-bottom: 3px solid var(--dt-ink); }
+
+/* code: thick outlined frames like the game's cards */
+.markdown-section code {
+    background: rgba(255,255,255,.45); color: var(--dt-ink);
+    border: 1px solid var(--dt-ink); border-radius: 0; padding: .1em .35em;
+}
+.markdown-section pre { background: rgba(255,255,255,.35); border: 3px solid var(--dt-ink); border-radius: 0; }
+.markdown-section pre > code { background: transparent; border: 0; color: var(--dt-ink); }
+.token.comment, .token.prolog, .token.doctype, .token.cdata { color: #666; }
+.token.string, .token.attr-value { color: #1f6b30; }
+.token.number, .token.boolean, .token.constant { color: #a33; }
+.token.keyword, .token.function, .token.builtin { color: #2b4a8b; }
+.token.property, .token.key, .token.table, .token.class-name { color: #7a4a00; }
+.token.punctuation, .token.operator { color: var(--dt-ink); }
+.docsify-copy-code-button {
+    background: var(--dt-cream) !important; color: var(--dt-ink) !important;
+    border: 2px solid var(--dt-ink); border-radius: 0 !important; font-weight: 800;
+}
+
+/* tables and quotes */
+.markdown-section td, .markdown-section th { border: 2px solid var(--dt-ink); }
+.markdown-section tr { border-top: 2px solid var(--dt-ink); }
+.markdown-section tr:nth-child(2n) { background-color: rgba(255,255,255,.28); }
+.markdown-section th { background: var(--dt-cream); color: var(--dt-ink); }
+.markdown-section blockquote {
+    background: rgba(255,255,255,.3); border-left: 5px solid var(--dt-ink); color: var(--dt-ink);
+}
+
+.progress { background-color: var(--dt-ink); }
+
+.alert { display: block; padding: 1em 1.8em; font-size: .9em; margin: .4em 0; border: 3px solid var(--dt-ink); }
+.alert-error { background: var(--dt-red); color: var(--dt-ink); }
+
+/* Sidebar entries wrap instead of being cut off with "..." */
+.sidebar ul li a {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    line-height: 1.35;
+    padding: .35em 12px .35em 0;
+}
+.sidebar .sidebar-nav { line-height: 1.35; }
+
+/* ---------- Clipboard paper, as on the game's mod sheet ---------- */
+.markdown-section {
+    background-color: var(--dt-sheet);
+    background-image: url(_media/paper.png);   /* patch of the game's own paper, mirrored to tile */
+    margin-top: 46px;
+}
+/* the grey clip at the top edge */
+.markdown-section::before {
+    content: '';
+    position: absolute;
+    top: -22px; left: 50%;
+    width: 150px; height: 34px;
+    transform: translateX(-50%);
+    background:
+        linear-gradient(var(--dt-ink), var(--dt-ink)) center 14px / 70% 3px no-repeat,
+        linear-gradient(180deg, #a9a8a2, #86857f);
+    border: 2px solid #5b5a55;
+    border-radius: 4px 4px 2px 2px;
+    box-shadow: 0 3px 4px rgba(0,0,0,.35);
+}
+.markdown-section th { background: var(--dt-cream-dk); }
+.markdown-section tr:nth-child(2n) { background-color: rgba(255,255,255,.3); }
+.markdown-section pre,
+.markdown-section code { background-color: rgba(255,255,255,.35); }
+.markdown-section pre > code { background-color: transparent; }
+.markdown-section em, .markdown-section blockquote { color: #4b4228; }
+
+/* Search clear button: the game's red X in a black-outlined box, centred on the input */
+.search .input-wrap { display: flex; align-items: center; }
+.search .clear-button {
+    flex: 0 0 auto;
+    width: 32px; height: 32px; padding: 0; margin: 0 0 0 8px; top: 0;
+    position: relative;
+    background: var(--dt-cream); border: 2px solid var(--dt-ink);
+    cursor: pointer;
+}
+.search .clear-button svg { display: none; }
+/* the X is two bars rotated 45deg about the exact middle of the box */
+.search .clear-button::before,
+.search .clear-button::after {
+    content: '';
+    position: absolute; left: 50%; top: 50%;
+    width: 16px; height: 3px; margin: -1.5px 0 0 -8px;
+    background: #c0302a;
+}
+.search .clear-button::before { transform: rotate(45deg); }
+.search .clear-button::after  { transform: rotate(-45deg); }
+.search .clear-button:hover { background: var(--dt-yellow); }
