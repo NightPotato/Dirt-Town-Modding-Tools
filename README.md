@@ -6,6 +6,8 @@ Turn a Blender model into a **Dirt Town** machine mod, and edit it visually: bod
 
 > **Work in progress.** The rules the program checks come from the developers' mod README, but nothing here can run the game. A machine's *behaviour* (its drive, hydraulics, sounds) is only known once you load it, and the numbers auto-setup starts you with are guesses to tune. See [Status](#status).
 
+> **Not affiliated with the Dirt Town developers.** The Dirt Town Mod Suite and its wiki are an independent community project, not made, endorsed or supported by the developers of Dirt Town. Dirt Town and its name belong to their owners.
+
 ## What it does
 
 - **Opens a `.blend`** (Blender reads it for you in the background), draws it in a 3D viewport, and builds a starter machine from it: parts, bodies, a hull box, a seat, an engine, tracks or wheels, controls and a drive, paint areas and material slots.

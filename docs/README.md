@@ -4,6 +4,8 @@ The **Dirt Town Mod Suite** turns a Blender model into a Dirt Town machine mod, 
 
 ![The Mod Suite with the developers' flatbed truck example open](images/02-opened.png)
 
+> **Not affiliated with the Dirt Town developers.** This wiki and the Dirt Town Mod Suite are an independent community project. They are not made, endorsed or supported by the developers of Dirt Town, and Dirt Town and its name belong to their owners. Please do not take questions about this program or wiki to the developers.
+
 > **Unofficial, and a work in progress.** The rules the program checks come from the developers' mod README, but the program cannot run the game. What a machine *does* (its drive, hydraulics, sounds) is only known once you load it, and the figures auto-setup starts you with are guesses to tune.
 
 ## Where to start

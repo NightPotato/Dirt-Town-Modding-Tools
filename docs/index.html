@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="//cdn.jsdelivr.net/npm/docsify@4/lib/themes/vue.css">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/sushantrahate/docsify-darkly-theme/css/darkly.min.css">
   <link rel="icon" href="_media/logo.png" />
-  <link rel="stylesheet" href="style.css?v=13">
+  <link rel="stylesheet" href="style.css?v=14">
 </head>
 <body>
   <div id="app"></div>
@@ -28,6 +28,11 @@
       subMaxLevel: 2,
       search: { depth: 3, placeholder: 'Search' },
       copyCode: { buttonText: 'Copy', errorText: 'Error', successText: 'Copied' },
+      plugins: [function (hook) {
+        // the same notice under every page
+        var note = '<footer class="dt-notice"><strong>Not affiliated with the Dirt Town developers.</strong> This wiki and the Dirt Town Mod Suite are an independent community project: they are not made, endorsed or supported by the developers of Dirt Town. Dirt Town and its name belong to their owners.</footer>';
+        hook.afterEach(function (html) { return html + note; });
+      }],
     }
   </script>
   <script src="//cdn.jsdelivr.net/npm/docsify@4"></script>

@@ -181,3 +181,11 @@ input[type=search] {
 .search .clear-button::before { transform: rotate(45deg); }
 .search .clear-button::after  { transform: rotate(-45deg); }
 .search .clear-button:hover { background: var(--dt-yellow); }
+
+/* the notice under every page: not affiliated with the game's developers */
+.markdown-section .dt-notice {
+    margin-top: 3em; padding: .8em 1.1em;
+    border: 3px solid var(--dt-ink); background: var(--dt-cream);
+    font-size: .85em; line-height: 1.5; color: var(--dt-ink);
+}
+.markdown-section .dt-notice strong { color: var(--dt-red); }
