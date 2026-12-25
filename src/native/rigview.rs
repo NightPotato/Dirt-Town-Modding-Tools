@@ -248,7 +248,8 @@ impl App {
             }
         }
         if let Some(i) = show {
-            let pick: Vec<usize> = ["barrel", "rod"].iter().filter_map(|k| rows[i][*k].as_str()).filter_map(|n| names.iter().position(|x| x == n)).collect();
+            let objs_of = rigrams::part_objects(&p2);
+            let pick: Vec<usize> = ["barrel", "rod"].iter().filter_map(|k| rows[i][*k].as_str()).map(|n| objs_of.get(n).cloned().unwrap_or_else(|| n.to_string())).filter_map(|n| names.iter().position(|x| *x == n)).collect();
             if !pick.is_empty() { self.msel = pick.iter().copied().collect(); self.sel = pick.first().copied(); self.prop_row = None; }
         }
         if rows != rigrams::rows(&proj, &self.state["rig"]) || p2 != proj { p2["rigFile"] = rigrams::with_rows(doc, rows); }

@@ -942,7 +942,13 @@ impl App {
         let (msg, err) = (msg.clone(), *err);
         egui::Area::new(egui::Id::new("toast")).anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -34.0)).order(egui::Order::Tooltip).show(ctx, |ui| {
             egui::Frame::new().fill(BG3).stroke(Stroke::new(1.0, if err { ERR } else { LINE2 })).corner_radius(6).inner_margin(egui::Margin::symmetric(12, 7)).show(ui, |ui| {
-                ui.label(RichText::new(msg).color(if err { ERR } else { FG }));
+                // an Area has no width of its own, so a label in it wrapped at almost nothing (a saved path came out one letter a line): give it the
+                // message's own width, up to 60% of the window, and let a longer one wrap there
+                let font = egui::TextStyle::Body.resolve(ui.style());
+                let one_line = ui.fonts_mut(|f| f.layout_no_wrap(msg.clone(), font, FG).size().x);
+                let w = one_line.min(ctx.viewport_rect().width() * 0.6).max(160.0_f32.min(one_line));
+                ui.set_width(w);
+                ui.add(egui::Label::new(RichText::new(msg).color(if err { ERR } else { FG })).wrap());
             });
         });
     }

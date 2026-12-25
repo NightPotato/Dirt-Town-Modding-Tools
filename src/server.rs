@@ -181,6 +181,7 @@ fn uniquify(taken: &[String], p: &mut Value) {
 fn slot_for(st: &mut State, mut proj: Value) -> Result<Slot, String> {
     project::fix_branch(&mut proj);
     project::strip_nulls(&mut proj["item"]);
+    crate::rigrams::repair_part_names(&mut proj);
     match proj["source"]["kind"].as_str() {
         Some("blend") => { st.project = proj; scan(st)?; Ok(Slot { project: std::mem::take(&mut st.project), scene: std::mem::take(&mut st.scene), geom: std::mem::take(&mut st.geom), mesh_info: Value::Null, rig: Value::Null }) }
         Some("mesh") => {

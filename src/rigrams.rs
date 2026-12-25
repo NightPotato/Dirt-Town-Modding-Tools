@@ -28,7 +28,62 @@ pub fn doc(project: &Value, rig: &Value) -> Value {
 pub fn rows(project: &Value, rig: &Value) -> Vec<Value> { doc(project, rig)["pinned_ram"].as_array().cloned().unwrap_or_default() }
 
 /// The rig as it is drawn: the project's own when it has one, else the mod's.
-pub fn effective(project: &Value, rig: &Value) -> Value { if has_own(project) { project["rigFile"].clone() } else { rig.clone() } }
+pub fn effective(project: &Value, rig: &Value) -> Value {
+    if !has_own(project) { return rig.clone(); }
+    let mut r = project["rigFile"].clone();
+    // a .blend project is drawn per Blender object, and a part made from one object is named as the exporter names it ("Reach • barrel" is the
+    // part "Reach _ barrel"): the drawn rig names the object, so the preview finds it
+    if project["source"]["kind"] == "blend" {
+        let map = part_objects(project);
+        if !map.is_empty() { rename_strings(&mut r, &|s| map.get(s).cloned()); }
+    }
+    r
+}
+
+/// A model part's name as the exporter writes it (`blender/export.py` clean): printable ASCII kept, anything else `_`, trimmed, at most 31 characters,
+/// "unnamed" when nothing is left. The rig must name the part so, or it names no part of the mesh.
+pub fn part_name(raw: &str) -> String {
+    let s: String = raw.chars().map(|c| if (32..127).contains(&(c as u32)) { c } else { '_' }).collect();
+    let s = s.trim();
+    let s = if s.is_empty() { "unnamed" } else { s };
+    s.chars().take(31).collect()
+}
+
+/// The parts of a .blend project that hold exactly one object, by part name -> object name, where the two differ.
+pub fn part_objects(project: &Value) -> std::collections::HashMap<String, String> {
+    let mut count: std::collections::HashMap<String, (usize, String)> = Default::default();
+    for (o, a) in project["assign"].as_object().into_iter().flatten() { if let Some(p) = a["part"].as_str() { let e = count.entry(p.to_string()).or_insert((0, o.clone())); e.0 += 1; } }
+    count.into_iter().filter(|(p, (n, o))| *n == 1 && p != o).map(|(p, (_, o))| (p, o)).collect()
+}
+
+/// Every string in `v` (keys left alone) that `f` maps, replaced.
+fn rename_strings(v: &mut Value, f: &dyn Fn(&str) -> Option<String>) {
+    match v {
+        Value::String(s) => { if let Some(n) = f(s) { *s = n; } }
+        Value::Array(a) => { for x in a { rename_strings(x, f); } }
+        Value::Object(m) => { for x in m.values_mut() { rename_strings(x, f); } }
+        _ => {}
+    }
+}
+
+/// Parts an earlier version made from a .blend object with a name cut byte by byte ("Reach â\u{80}¢ barrel" for "Reach • barrel"): renamed to the name
+/// the exporter gives the part, in the part list, its children's parents, the object's assignment and the rig. Returns how many were renamed.
+pub fn repair_part_names(proj: &mut Value) -> usize {
+    if proj["source"]["kind"] != "blend" { return 0; }
+    let old_cut = |o: &str| -> String { let s: String = o.chars().filter(|c| !c.is_control()).collect::<String>().bytes().take(31).map(|b| b as char).collect(); s.trim().to_string() };
+    let mut renames: std::collections::HashMap<String, String> = Default::default();
+    for (o, a) in proj["assign"].as_object().into_iter().flatten() {
+        let Some(p) = a["part"].as_str() else { continue };
+        let good = part_name(o);
+        if p != good && p == old_cut(o) && p != o { renames.insert(p.to_string(), good); }
+    }
+    if renames.is_empty() { return 0; }
+    let f = |s: &str| renames.get(s).cloned();
+    for p in proj["parts"].as_array_mut().into_iter().flatten() { for k in ["name", "parent"] { if let Some(n) = p.get(k).and_then(|x| x.as_str()).and_then(&f) { p[k] = json!(n); } } }
+    for a in proj["assign"].as_object_mut().into_iter().flatten().map(|(_, a)| a) { if let Some(n) = a.get("part").and_then(|x| x.as_str()).and_then(&f) { a["part"] = json!(n); } }
+    if let Some(r) = proj.get_mut("rigFile") { rename_strings(r, &f); }
+    renames.len()
+}
 
 /// `doc` with `rows` as its `[[pinned_ram]]` rows (none removes the table).
 pub fn with_rows(mut doc: Value, rows: Vec<Value>) -> Value {
@@ -170,9 +225,7 @@ pub fn split_part(proj: &mut Value, object: &str, origin: [f32; 3]) -> Result<St
     if proj["source"]["kind"] != "blend" { return Ok(object.to_string()); }
     let a = proj["assign"][object].clone();
     if a["exclude"] == true { return Err(format!("'{}' is left out of the model: put it back first", object)); }
-    let name: String = object.chars().filter(|c| !c.is_control()).collect::<String>().bytes().take(31).map(|b| b as char).collect();
-    let name = name.trim().to_string();
-    if name.is_empty() { return Err("the object has no usable name".into()); }
+    let name = part_name(object);
     let parts = proj["parts"].as_array().cloned().unwrap_or_default();
     if parts.iter().any(|p| p["name"] == name.as_str()) {
         if a["part"] == name.as_str() { return Ok(name); }
@@ -278,6 +331,26 @@ mod tests {
         if here.is_dir() { assert!(seen >= 6, "the examples' rig files were read"); }
     }
 
+    #[test] fn part_names_follow_the_exporter_and_old_cut_names_are_repaired() {
+        assert_eq!(part_name("Reach \u{2022} barrel"), "Reach _ barrel");
+        assert_eq!(part_name("  "), "unnamed");
+        assert_eq!(part_name(&"a".repeat(40)).len(), 31);
+        // split: the part is named as the exporter will, and the drawn rig names the object so the preview finds it
+        let mut p = json!({"source": {"kind": "blend"}, "parts": [{"name": "house", "parent": null}], "assign": {"Reach \u{2022} barrel": {"part": "house"}}});
+        let n = split_part(&mut p, "Reach \u{2022} barrel", [0.0; 3]).unwrap();
+        assert_eq!(n, "Reach _ barrel");
+        p["rigFile"] = json!({"pinned_ram": [{"barrel": n, "rod": "house", "across": "x"}]});
+        assert_eq!(effective(&p, &Value::Null)["pinned_ram"][0]["barrel"], "Reach \u{2022} barrel");
+        // a project saved by the version that cut names byte by byte
+        let bad: String = "Reach \u{2022} barrel".bytes().map(|b| b as char).collect();
+        let mut old = json!({"source": {"kind": "blend"}, "parts": [{"name": "house", "parent": null}, {"name": bad.clone(), "parent": "house"}], "assign": {"Reach \u{2022} barrel": {"part": bad.clone()}},
+            "rigFile": {"pinned_ram": [{"barrel": bad.clone(), "rod": "house", "across": "x"}]}});
+        assert_eq!(repair_part_names(&mut old), 1);
+        assert_eq!(old["parts"][1]["name"], "Reach _ barrel");
+        assert_eq!(old["assign"]["Reach \u{2022} barrel"]["part"], "Reach _ barrel");
+        assert_eq!(old["rigFile"]["pinned_ram"][0]["barrel"], "Reach _ barrel");
+        assert_eq!(repair_part_names(&mut old), 0, "nothing left to repair");
+    }
     #[test] fn a_blend_object_becomes_its_own_part_on_the_same_body() {
         let mut p = json!({"source": {"kind": "blend"}, "parts": [{"name": "house", "parent": null}], "assign": {"boom_barrel": {"part": "house"}, "gone": {"exclude": true}}});
         assert_eq!(split_part(&mut p, "boom_barrel", [0.5, 1.0, 2.0]).unwrap(), "boom_barrel");
