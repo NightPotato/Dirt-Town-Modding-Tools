@@ -274,7 +274,9 @@ impl App {
 
     /// Rebuild the drawn scene from the backend's (after an open, an item switch or a re-scene).
     fn reload_scene(&mut self, frame: bool) {
-        self.gen += 1;
+        // a number no scene has had: the view uploads the model again only when it changes, and a scene bumps its own number when it is recoloured, so
+        // counting reloads alone could hand a new project the number the old one had reached (and the view kept drawing the old model under the new rows)
+        self.gen = self.gen.max(self.scene.generation) + 1;
         let (scene, geom) = { let s = self.st.lock().unwrap(); (s.scene.clone(), s.geom.clone()) };
         let xf = viewport::Xf::for_scene(&scene, self.project());
         self.scene = Scene::build_xf(&scene, &geom, self.gen, xf);

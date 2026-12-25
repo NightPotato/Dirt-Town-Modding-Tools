@@ -18,6 +18,16 @@ pub fn norm_branch(b: &str) -> Option<&'static str> {
 pub fn builds_differ(schema: &Value) -> bool { schema["branches"]["stable"]["build"] != schema["branches"]["staging"]["build"] }
 
 /// A project that names "stable" while stable is the newest build is for "staging", as the rest of the program knows it.
+/// Drop every `null` member of the item, at any depth: TOML has no null, so a null is only ever a leftover (an older build's rename wrote `axes = null` into
+/// every joint, which the checker read as an empty table). Projects saved with them heal as they are opened.
+pub fn strip_nulls(v: &mut Value) {
+    match v {
+        Value::Object(m) => { m.retain(|_, x| !x.is_null()); for x in m.values_mut() { strip_nulls(x); } }
+        Value::Array(a) => { for x in a.iter_mut() { strip_nulls(x); } }
+        _ => {}
+    }
+}
+
 pub fn fix_branch(p: &mut Value) { if let Some(b) = p["branch"].as_str().and_then(norm_branch) { if p["branch"] != b { p["branch"] = json!(b); } } }
 
 pub fn fwd_vec(f: &str) -> [f64; 3] {

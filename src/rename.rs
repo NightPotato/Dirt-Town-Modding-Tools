@@ -21,6 +21,10 @@ fn renamed(old: &Value, new: &Value) -> Vec<(String, usize, String, String)> {
     out
 }
 
+/// The rows of `v[k]` to change in place. `get_mut`, never `v[k]` on a mutable value: indexing a missing key that way writes a `null` there, which the
+/// checker then reads as an empty table (a joint renamed once left every joint with `axes = null`, "0 axes: 1 to 4 of them").
+fn rows_mut<'a>(v: &'a mut Value, k: &str) -> impl Iterator<Item = &'a mut Value> { v.get_mut(k).and_then(|x| x.as_array_mut()).into_iter().flatten() }
+
 fn swap_str(v: &mut Value, old: &str, new: &str) -> bool { if v.as_str() == Some(old) { *v = json!(new); true } else { false } }
 /// `old.rest` or `not old.rest` become `new.rest`: a signal that reads one of the item's rows.
 fn swap_signal(v: &mut Value, old: &str, new: &str) -> bool {
@@ -54,15 +58,15 @@ pub fn rewrite(item: &mut Value, schema: &Value, table: &str, old: &str, new: &s
     }
     // the ram's own joint (`joint` or `joint.axis`) and a gimbal axis's `reads`
     if table == "joint" {
-        for r in item["ram"].as_array_mut().into_iter().flatten() {
+        for r in rows_mut(item, "ram") {
             if let Some(s) = r["joint"].as_str().map(String::from) {
                 if s == old { r["joint"] = json!(new); n += 1; } else if let Some(rest) = s.strip_prefix(&format!("{}.", old)) { r["joint"] = json!(format!("{}.{}", new, rest)); n += 1; }
             }
         }
-        for j in item["joint"].as_array_mut().into_iter().flatten() { for a in j["axes"].as_array_mut().into_iter().flatten() { if swap_str(&mut a["reads"], old, new) { n += 1; } } }
+        for j in rows_mut(item, "joint") { for a in rows_mut(j, "axes") { if let Some(r) = a.get_mut("reads") { if swap_str(r, old, new) { n += 1; } } } }
     }
     // a control's prompts name signals in their conditions
-    if unit { for c in item["control"].as_array_mut().into_iter().flatten() { for p in c["prompts"].as_array_mut().into_iter().flatten() { if swap_signal(&mut p["when"], old, new) { n += 1; } } } }
+    if unit { for c in rows_mut(item, "control") { for p in rows_mut(c, "prompts") { if let Some(w) = p.get_mut("when") { if swap_signal(w, old, new) { n += 1; } } } } }
     n
 }
 
@@ -126,6 +130,16 @@ pub fn cascade(old: &Value, mut new: Value, schema: &Value, memo: &mut Memo) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Renaming a joint, a control or a body writes no key the item did not have: no `axes = null` on every joint, no `ram = null` on an item without rams.
+    #[test] fn a_rename_adds_no_keys() {
+        let mut item = json!({"body": [{"name": "a"}, {"name": "b"}], "joint": [{"name": "j", "kind": "hinge", "parent": "a", "child": "b"}], "control": [{"name": "c", "kind": "axis"}]});
+        let before = item.clone();
+        for (t, o, n) in [("joint", "j", "k"), ("control", "c", "d"), ("body", "b", "e")] { rewrite(&mut item, &schema(), t, o, n); }
+        let keys = |v: &Value| serde_json::to_string(v).unwrap().matches("null").count();
+        assert_eq!(keys(&item), 0, "no nulls written: {}", item);
+        assert_eq!(item["joint"][0].as_object().unwrap().len(), before["joint"][0].as_object().unwrap().len());
+        assert!(item.get("ram").is_none() && item.get("pump").is_none());
+    }
     fn schema() -> Value { serde_json::from_str(include_str!("../schema.json")).unwrap() }
     fn project() -> Value {
         json!({"item": {

@@ -180,6 +180,7 @@ fn uniquify(taken: &[String], p: &mut Value) {
 /// An item's scene and geometry from its project (a .blend is read by Blender, an opened mod is read from its folder). Uses `st`'s fields as scratch.
 fn slot_for(st: &mut State, mut proj: Value) -> Result<Slot, String> {
     project::fix_branch(&mut proj);
+    project::strip_nulls(&mut proj["item"]);
     match proj["source"]["kind"].as_str() {
         Some("blend") => { st.project = proj; scan(st)?; Ok(Slot { project: std::mem::take(&mut st.project), scene: std::mem::take(&mut st.scene), geom: std::mem::take(&mut st.geom), mesh_info: Value::Null, rig: Value::Null }) }
         Some("mesh") => {
@@ -813,5 +814,19 @@ mod end_to_end_tests {
         assert!(reply["findings"].as_array().map_or(false, |f| f.iter().any(|x| x["level"] == "error")));
         assert!(!out.join("mod.toml").exists(), "nothing is written while a check fails");
         let _ = std::fs::remove_dir_all(&out);
+    }
+}
+#[cfg(test)]
+mod null_tests {
+    use super::*;
+    /// A project saved by an older build with `axes = null` on its joints (and a null elsewhere) opens without them, and its checks pass on that score.
+    #[test] fn nulls_are_dropped_as_a_project_opens() {
+        let mut st = crate::new_state();
+        let proj = json!({"source": {"kind": "none"}, "item": {"name": "x", "body": [{"name": "a", "mass": 100, "shape": [{"box": [1, 1, 1], "at": [0, 1, 0]}]}, {"name": "b", "mass": 100, "shape": [{"box": [1, 1, 1], "at": [0, 1, 0]}]}],
+            "joint": [{"name": "j", "kind": "hinge", "parent": "a", "child": "b", "at": [0, 1, 0], "axis": [1, 0, 0], "axes": null}], "ram": null}});
+        let s = slot_for(&mut st, proj).unwrap();
+        assert!(s.project["item"]["joint"][0].get("axes").is_none() && s.project["item"].get("ram").is_none(), "{}", s.project["item"]);
+        let f = findings_of(&s.project, &Value::Null);
+        assert!(!f.iter().any(|x| x["msg"].as_str().unwrap_or("").contains("axes")), "{:?}", f);
     }
 }

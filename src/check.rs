@@ -80,6 +80,7 @@ fn check_table(o: &mut Out, gate: &Gate, spec: &Value, d: &Value, path: &str, tn
     let kids = spec["children"].as_object().cloned().unwrap_or_default();
     let open = spec["open"] == true;
     for (k, v) in m {
+        if v.is_null() { continue; } // not a value TOML can hold: a leftover, read as absent
         if let Some(c) = kids.get(k) {
             if gate.lacks_key(&format!("{}.{}", tname, k), "*") { o.err(path, gate.why(&format!("[{}.{}]", tname, k))); continue; }
             if c["array"] == true {
