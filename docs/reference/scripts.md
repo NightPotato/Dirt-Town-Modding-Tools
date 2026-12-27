@@ -8,7 +8,7 @@ An item can have up to three Luau scripts, named in its `[scripts]` table:
 | **render** | Every drawn frame: moving parts that are only drawn (wheels on tag parts, needles) |
 | **cab** | The cab's gauges, screens and levers |
 
-**Tools → Scripts…** opens the script editor. With **Tools → Dock tools in the view** on, it opens in the view's place instead of floating.
+**Tools → Scripts…** opens the script editor as a pane: floating the first time, and dockable like any panel ([Docking](window.md#docking-arrange-the-panels-your-way)).
 
 ![The Scripts window with the crawler dozer's step script](../images/focus/scripts-window.png)
 

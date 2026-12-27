@@ -1,6 +1,6 @@
 # Window and menus
 
-The Mod Suite is one window with five areas around the 3D view. Every panel can be hidden, resized and brought back, and the layout is kept between runs.
+The Mod Suite is one window whose panels you can arrange: drag any panel by its tab to stack it with others, split a space, or float it in a window of its own ([Docking](#docking-arrange-the-panels-your-way)). The layout is kept between runs. Below is the layout it starts with.
 
 ![The window with the flatbed truck open](../images/02-opened.png)
 
@@ -9,17 +9,31 @@ The Mod Suite is one window with five areas around the 3D view. Every panel can 
 | Area | Where | Contents |
 |---|---|---|
 | **Header** | top | The menus (File, Edit, Tools), quick icons, the project's name and a dot when it has unsaved changes, and the window buttons (minimise, maximise, close). The window draws its own title bar: drag the header to move the window, double-click it to maximise, drag any edge to resize. |
-| **Project tabs** | above the view | One tab for each open project. Click to switch. **File → Close this project** closes the current one (it asks first when there are unsaved changes). The tab bar also holds the camera buttons and the **View** menu (see [3D viewport](viewport.md)). |
-| **Left panel** | left | The **[Outliner](outliner.md)** on top (with a *Filter…* box), and below it three tabs: **Checks** (the checker's findings), **Pose** (the joint sliders) and **Stats** (sizes against the game's limits). See [Checks, stats and the console](checks-and-stats.md) and [Joints, rams and the pose preview](joints-rams-pose.md). |
-| **Right panel** | right | Three tabs: **Properties** (whatever is selected), **Mod Info** ([Mod Info and items](mod-info-and-items.md)) and **Export** ([Export](export.md)). |
-| **Bottom panel** | under the view | Eight tabs: **Signals** ([graph](signal-graph.md)), **Audio** ([audio](audio.md)), **Paint** ([paint](paint.md)), **Joints**, **Drive**, **Controls**, **Extras** and **Rig** ([rig file](rig.md)). Joints, Drive, Controls and Extras hold the item's tables as forms. The arrow at its right folds it away. |
+| **Project tabs** | under the header | One tab for each open project. Click to switch. **File → Close this project** closes the current one (it asks first when there are unsaved changes). The camera buttons and the **View** menu are in the bar at the top of the View pane (see [3D viewport](viewport.md)). |
+| **Left** | left | The **[Outliner](outliner.md)** on top (with a *Filter…* box), and below it three tabs: **Checks** (the checker's findings), **Pose** (the joint sliders) and **Stats** (sizes against the game's limits). See [Checks, stats and the console](checks-and-stats.md) and [Joints, rams and the pose preview](joints-rams-pose.md). |
+| **Right** | right | Three tabs: **Properties** (whatever is selected), **Mod Info** ([Mod Info and items](mod-info-and-items.md)) and **Export** ([Export](export.md)). |
+| **Bottom** | under the view | Eight tabs: **Signals** ([graph](signal-graph.md)), **Audio** ([audio](audio.md)), **Paint** ([paint](paint.md)), **Joints**, **Drive**, **Controls**, **Extras** and **Rig** ([rig file](rig.md)). Joints, Drive, Controls and Extras hold the item's tables as forms. |
 | **Status bar** | bottom | The last message (an open, a save, an error). With nothing to say it shows the error and warning count, in red when there are errors in a saved project. |
 
-### Resizing and the saved layout
+### Docking: arrange the panels your way
 
-Drag the edge between a panel and the view to resize it. The left panel can be 210 px wide at least, and about a quarter of the window at most. The right panel can be 280 px up to half the window. Drag the top edge of the bottom panel to change its height.
+Every panel is a **pane** with a tab: the View, the Outliner, Checks, Pose, Stats, Properties, Mod Info, Export, the eight tool tabs (Signals to Rig), and the four tools from the Tools menu (Scripts, Key bindings, Driver rigging, Console). Drag a pane by its tab:
 
-The panels that are open, their sizes, and the *Dock tools in the view* switch are written to `layout.json` next to the settings file when they change. The file is written once a drag ends, not during it. **View → Reset layout** puts the default sizes back.
+| Drop it | Result |
+|---|---|
+| on another pane's tab bar | it joins that pane's tabs |
+| on an edge of another pane (the drop markers show where) | that pane is split, and it takes the new half |
+| away from any pane | it floats in a window of its own inside the editor; drag that window's tab back onto a pane to dock it again |
+
+- Drag the line between two panes to resize them.
+- The **×** on a tab closes the pane (the View cannot be closed). **View → Panels** has a tick for every pane: tick it to bring it back beside the panes it started with (or floating, when none of them is open).
+- **View → Reset layout** puts every pane back where it starts.
+- Jumping to a pane (clicking a finding in Checks, **Open the Rig tab**, adding an item) brings it to the front, opening it if it was closed.
+- The tools open as a floating pane the first time (**Tools → Scripts…** and the others); dock them like any pane.
+- Floating panes stay inside the editor, under the project tabs. Moving a pane onto a second screen is a later step.
+
+The arrangement is saved to `dock.json` next to the settings file when it changes (once a drag ends) and comes back at the next start.
+
 
 ### What the bottom tabs hold
 
@@ -63,13 +77,14 @@ The open, save and export entries are greyed out while a long job (opening, expo
 
 ![The Tools menu](../images/focus/tools-menu.png)
 
+Each opens as a pane: floating the first time, wherever you docked it after that.
+
 | Entry | Opens |
 |---|---|
 | **Scripts…** | The script editor ([Scripts](scripts.md)). |
 | **Controls…** | The binding table ([Controls window](controls.md)). |
 | **Driver rigging…** | The driver's hands and feet ([Driver rigging](driver-rigging.md)). |
 | **Console…** | The program's log ([Checks, stats and the console](checks-and-stats.md#console)). |
-| **Dock tools in the view** | A switch. When it is on, these four windows open in the 3D view's place instead of floating over it. |
 
 ### View
 
@@ -77,11 +92,10 @@ The open, save and export entries are greyed out while a long job (opening, expo
 
 The **View** menu sits at the right of the view's tab bar. It stays open while you tick switches.
 
-- **Outliner and checks**, **Properties**, **Bottom panel**: show or hide each panel.
 - **Show parts left out of the model** (a `.blend` project only): draws the objects you left out, so you can pick them and put them back.
 - **Frame all** (`F`): fits the machine in the view.
 - **Show all parts** (`Alt+H`): brings back parts you hid with `H` or from the Outliner.
-- **Reset layout**.
+- **Panels**: a tick for every pane, to close it or bring it back, and **Reset layout**, which puts every pane back where it starts ([Docking](#docking-arrange-the-panels-your-way)).
 - The drawing switches (collision shapes, joints, rams, wheels, tow points, mass ...), the colour mode, and the tool on the machine. These are described in [3D viewport](viewport.md#the-view-menus-switches).
 
 ## Keyboard shortcuts
@@ -113,8 +127,8 @@ Drop a `.blend`, `.dtproj`, `.zip` or mod folder onto the window to open it. A s
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| A panel has disappeared | It was hidden from the View menu, or dragged to nothing. | View → tick it again, or **Reset layout**. |
-| A tool window opens inside the view | **Tools → Dock tools in the view** is on. | Untick it. |
+| A panel has disappeared | Its tab was closed (×), or it is floating behind another window. | **View → Panels**: tick it again; or **View → Reset layout**. |
+| A floating pane is in the way | It floats above the others. | Drag its tab onto a pane's tab bar or edge to dock it. |
 | Shortcuts do nothing | The cursor is in a text box (Undo then undoes typing), or Simulate is on. | Click the view first; turn Simulate off. |
 | Menus are greyed out | A long job (open, export) is running. | Wait for it; the status bar shows progress. |
 | Quit lost my changes | Quit does not ask about unsaved changes. | Save first (`Ctrl+S`). |

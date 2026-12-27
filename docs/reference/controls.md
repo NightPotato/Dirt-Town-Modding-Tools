@@ -1,6 +1,6 @@
 # Controls window
 
-**Tools → Controls…** opens a table of the item's `[[control]]` rows, one row per control, with its bindings for three kinds of device: **Keyboard and mouse**, **Gamepad**, and **Joystick and wheel**. The table follows the window's size. With **Tools → Dock tools in the view** on, it opens in the view's place instead of floating.
+**Tools → Controls…** opens a table of the item's `[[control]]` rows, one row per control, with its bindings for three kinds of device: **Keyboard and mouse**, **Gamepad**, and **Joystick and wheel**. The table follows the window's size. It opens as a pane called **Key bindings**: floating the first time, and dockable like any panel ([Docking](window.md#docking-arrange-the-panels-your-way)).
 
 ![The Controls window: one row per control, with its keyboard, gamepad and joystick bindings](../images/focus/controls-window.png)
 
