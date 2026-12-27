@@ -13,7 +13,7 @@
 | **Press** | 1 for one tick | One input |
 | **Toggle** | latches on and off | One input |
 
-**+ New control** adds a row of the kind you pick. Rows can be renamed and reordered. The order is the control channel order, and an item has at most 32 channels.
+**+ New control** adds a row of the kind you pick. A press or toggle that a seat works can also say **`shows`** (staging): a condition, such as the `[[value]]` its step script flips. The control then gets a line on the seat card (its label in capitals), lit while the condition stands; clicking the line presses the control. Rows can be renamed and reordered. The order is the control channel order, and an item has at most 32 channels.
 
 Each device holds at most two bindings per control, stored as one text or a list of two. Each binding is at most 64 bytes. A text the game cannot read leaves that device unbound, and the checker says so.
 
@@ -38,6 +38,8 @@ A capture waits for one input: a button going down, or an axis moving more than 
 - Any other device gives `<device> x`, `<device> axis 3`, `<device> button 4`.
 
 The binding grammar follows the Controls section of the developers' README.
+
+**The right stick and the camera** (staging build `b9b1e6c63227` and later): a control whose own `pad` is `RS x` or `RS y` with nothing held before it takes the stick from the camera in the seat, while `"LB + RS y"` leaves the camera the stick until LB is held. A control that follows (`like`) the game loader's or dozer's arm, bucket or blade rows (`loader.lift`, `loader.curl`, `dozer.lift`, `dozer.curl`) shares the stick the way that seat does, by the player's Camera stick setting.
 
 ## Trying the bindings
 

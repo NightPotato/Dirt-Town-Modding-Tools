@@ -4,12 +4,13 @@ Dirt Town has a public build and a newer test build, and their mod readers can d
 
 | Build | Id | Reads |
 |---|---|---|
-| **staging** (default) | `778e4f870e24` | Everything the developers' latest README describes, the running gear drop included |
+| **staging** (default) | `d92831bb5c11` | Everything the developers' latest README describes, the running gear and drum roller drops included |
 | **stable** | `8bc760ee0dcf` | Everything except what the newest README added (below) |
 
 ## What stable lacks
 
 - The running gear and drivetrain tables: `[[wheel]]`, `[[frame]]`, `[[track]]`, `[[motor]]`, `[[gear]]`, `[[diff]]`, `[[clutch]]`, `[[brake]]`.
+- The drum roller drop: `[[exciter]]` (a roller drum's vibration), a seat's `pedals`, an engine's `revs_s`, a control's `shows`, a loop voice's `ease_s` and `start`, a driver hand's `press`.
 - A towed machine on more than one axle line.
 - Rams with `pump = "outlets"` that have an `ask`.
 - A towed item's own controls.

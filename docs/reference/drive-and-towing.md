@@ -67,9 +67,23 @@ The newest build adds a second way to stand and drive. The stable build refuses 
 | `[[gear]]` | One `ratio`, or a box of `ratios` with a `select` signal (0 is neutral). A box with no select shifts itself. |
 | `[[diff]]` | Splits a shaft between two (`out = [a, b]`) as an open differential, with optional `limited_slip` and `lock` |
 | `[[clutch]]` | Joins `in` and `out` while `engage` is 0.5 or more |
-| `[[brake]]` | Holds shafts against turning at `torque` × `ask`. `unseated` sets how much is on when nobody sits in the seat. |
+| `[[brake]]` | Holds shafts against turning at `torque` × `ask`. `unseated` sets how much is on when nobody sits in the seat. `rise_s` makes a whole ask come on over that many seconds. |
+| `[[exciter]]` | Vibrates a roller's drum (up to 8 an item): `on` names the drum wheels, `run` is a signal (running at 0.5 or over), `pack_s` how fast it packs the ground toward the vibrated density, `level_s` how fast it evens it across. It draws and sounds nothing itself: give it a `[[loop_voice]]` and shake the drawing with `Body:nudge` in the render script. |
 
 Each row can copy an earlier row of its table with `like` and change only what differs.
+
+### Rollers (drums, vibration, pedals)
+
+The game's single-drum roller (the developers' `drum_roller` example) is built on these rows:
+
+- **A drum** is a `[[wheel]]` with `drum = { berm, beside }`. It must stand on a `strut` (never a `tyre`) and in no track's path. A wide drum is two wheels side by side, each naming the other as `beside`: same `on` and `radius`, `at`s that differ along x only, faces that meet (their `at`s half their widths apart, within 1 cm). `berm` (0 to 1) is the share of the drum's pressure below which ground settles instead of being pushed aside.
+- **`tread`** (`smooth` or `none`) sets what a wheel prints in its lane: a plain band, or nothing (the roller's tyres that follow the drum).
+- **The rig** draws one drum part over both halves with `[[road_wheel]] wheels = [a, b]` ([Rig tab](rig.md)). On these rows the hub numbers are the `[[wheel]]` rows in order.
+- **`[[seat]] pedals = { throttle, brake, shuttle_brake }`**: on a machine driven by its `[[motor]]` rows alone, the throttle (an axis control) pushed against the roll brakes before driving back, and the player's Direction selector works. `brake` names a hold control; neither control may be on a panel.
+- **`[[engine]] revs`** may stand beside a motor: the engine settles toward it (over `revs_s`) instead of following the first motor, as the roller's script holds it at rated while it works.
+- A control's **`shows`** gives it a line on the seat card (the roller's Vibration), see [Controls](controls.md).
+
+The checker applies the running gear's rules and these, and all are refused on stable.
 
 In the editor:
 

@@ -37,7 +37,7 @@ Tables the tab does not edit (a crusher's belt loops, `[loop.<name>]` and its `_
 **Frames and hubs the item hands its rig** (fold it open) lists them by number:
 
 - **Frames**: the item's `[model] frames`, each with the body it rides. Edit them under **Mod Info → This item → Model → Frames** (a JSON field: **Edit…**).
-- **Hubs**: the item's wheels in the order the rig counts them: each track pair's stations first, then each body's axles, the right wheel before the left.
+- **Hubs**: the item's wheels in the order the rig counts them: each track pair's stations first, then each body's axles, the right wheel before the left. On the running gear's rows (`[[wheel]]`), the hubs are the `[[wheel]]` rows in their order.
 
 A row that names a frame or hub the item does not hand is a finding in the Checks list.
 
@@ -86,7 +86,7 @@ Below the drawn rams, every other rig table is a form like the item's, grouped:
 | Group | Tables |
 |---|---|
 | **Rams and cylinders** | `[[cylinder]]` (barrel and shaft stretched between a base and an end part), `[[telescope]]` (a telescopic ram's stages between two frames) |
-| **Parts placed by the machine** | `[[posed]]` (a whole part in a frame, such as a dump bed), `[[road_wheel]]` (a wheel part at a hub), `[[rigid_axle]]` (between two hubs), `[[beam]]` (a walking beam turned by one of the item's angles), `[[driveshaft]]` |
+| **Parts placed by the machine** | `[[posed]]` (a whole part in a frame, such as a dump bed), `[[road_wheel]]` (a wheel part at a hub, or one part between two hubs with `wheels = [a, b]`: a roller's drum over its two halves), `[[rigid_axle]]` (between two hubs), `[[beam]]` (a walking beam turned by one of the item's angles), `[[driveshaft]]` |
 | **Linkages and chains** | `[[rocker_link]]` (an excavator's bucket rocker and link), `[[tp_linkage]]` (a wheel loader's bellcrank and dog-bone), `[[chain]]` |
 | **Belt tracks** | `[path]` (the loop, side view), `[[track]]` (the shoes), `[[wheel]]` (the wheels the belt turns) |
 | **Skinned hoses** | `[[hose]]`, `[hoses]`. These are made by the developers' tools; edit with care. |

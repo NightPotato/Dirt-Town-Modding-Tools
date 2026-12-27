@@ -23,6 +23,7 @@ Detection looks for:
 - levers and sticks with a `grip` or `knob` mark, for the hands,
 - pedals with a `pad` mark, for the feet,
 - a shifter, which the right hand throws,
+- (staging) a thumb that presses the button on a stick: a `grip` hand with neither `roller` nor `thumb` may say `press = { reach_deg, bend_deg }` (each 0 to 120; the game's roller uses 60 and 70). The model needs the `<stick>_grip_thumb` mark, and the render script brings the thumb down with `Part:press`. Set it in the driver row's hands (JSON, **Edit…**),
 - the clip (`Drive_Dozer`, `Drive_Hauler`, `Drive_Truck`), picked from the drive the machine has.
 
 It then reports what it did (*Hands: …*, *Feet: …*, *Clip …, from the drive this machine has*), and what is missing:

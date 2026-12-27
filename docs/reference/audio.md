@@ -19,7 +19,7 @@ A voice is a row that says how a sound source behaves. The voice tables are:
 | `[[jolt_voice]]` | Jolts and landings |
 | `[[drive_voice]]` | The drive |
 | `[[ram_voice]]` | A ram moving |
-| `[[loop_voice]]` | A recording played round |
+| `[[loop_voice]]` | A recording played round. `ease_s` sets how fast its level follows the render script (0.3 s by default); `start = { file, gain, fade_s }` (staging) plays a take once each time the level rises from 0 and crossfades into the loop, as the roller's exciter spins up |
 
 Add a row for each source and fill in its settings. Lists of takes have their own add buttons: **+ loop**, **+ start**, **+ take (soft to hard)**, **+ hit take**, **+ jolt take**, **+ landing take**, **+ top take**.
 

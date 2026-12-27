@@ -6,7 +6,7 @@ Types: `str`, `num`, `int`, `bool`, `id` (a name of 1 to 32 of `a-z 0-9 _`), `re
 
 ## Contents
 
-[`scripts`](#scripts) · [`tune`](#tune) · [`body`](#body) · [`joint`](#joint) · [`plane`](#plane) · [`seat`](#seat) · [`passenger_seat`](#passenger_seat) · [`engine`](#engine) · [`control`](#control) · [`panel`](#panel) · [`filter`](#filter) · [`pump`](#pump) · [`ram`](#ram) · [`steer`](#steer) · [`roll_spring`](#roll_spring) · [`track_pair`](#track_pair) · [`wheels`](#wheels) · [`axle`](#axle) · [`bogie`](#bogie) · [`hydrostatic_drive`](#hydrostatic_drive) · [`wheel_drive`](#wheel_drive) · [`road_drive`](#road_drive) · [`wheel`](#wheel) · [`frame`](#frame) · [`track`](#track) · [`motor`](#motor) · [`gear`](#gear) · [`diff`](#diff) · [`clutch`](#clutch) · [`brake`](#brake) · [`grade_hold`](#grade_hold) · [`hitch`](#hitch) · [`tow_eye`](#tow_eye) · [`winch`](#winch) · [`deck`](#deck) · [`bracket`](#bracket) · [`hooks`](#hooks) · [`bucket`](#bucket) · [`coupler`](#coupler) · [`s_pins`](#s_pins) · [`catch`](#catch) · [`container`](#container) · [`tailgate`](#tailgate) · [`belt`](#belt) · [`intake`](#intake) · [`shaker`](#shaker) · [`jaw`](#jaw) · [`value`](#value) · [`recovery`](#recovery) · [`rings`](#rings) · [`model`](#model) · [`hose`](#hose) · [`hose_look`](#hose_look) · [`lamp`](#lamp) · [`wipers`](#wipers) · [`exhaust`](#exhaust) · [`warning_light`](#warning_light) · [`tell_tale`](#tell_tale) · [`key_fob`](#key_fob) · [`driver`](#driver) · [`screen`](#screen) · [`light_bar`](#light_bar) · [`engine_voice`](#engine_voice) · [`pump_voice`](#pump_voice) · [`track_voice`](#track_voice) · [`klonk`](#klonk) · [`horn`](#horn) · [`bed_voice`](#bed_voice) · [`jolt_voice`](#jolt_voice) · [`drive_voice`](#drive_voice) · [`ram_voice`](#ram_voice) · [`loop_voice`](#loop_voice)
+[`scripts`](#scripts) · [`tune`](#tune) · [`body`](#body) · [`joint`](#joint) · [`plane`](#plane) · [`seat`](#seat) · [`passenger_seat`](#passenger_seat) · [`engine`](#engine) · [`control`](#control) · [`panel`](#panel) · [`filter`](#filter) · [`pump`](#pump) · [`ram`](#ram) · [`steer`](#steer) · [`roll_spring`](#roll_spring) · [`track_pair`](#track_pair) · [`wheels`](#wheels) · [`axle`](#axle) · [`bogie`](#bogie) · [`hydrostatic_drive`](#hydrostatic_drive) · [`wheel_drive`](#wheel_drive) · [`road_drive`](#road_drive) · [`wheel`](#wheel) · [`frame`](#frame) · [`track`](#track) · [`motor`](#motor) · [`gear`](#gear) · [`diff`](#diff) · [`clutch`](#clutch) · [`brake`](#brake) · [`exciter`](#exciter) · [`grade_hold`](#grade_hold) · [`hitch`](#hitch) · [`tow_eye`](#tow_eye) · [`winch`](#winch) · [`deck`](#deck) · [`bracket`](#bracket) · [`hooks`](#hooks) · [`bucket`](#bucket) · [`coupler`](#coupler) · [`s_pins`](#s_pins) · [`catch`](#catch) · [`container`](#container) · [`tailgate`](#tailgate) · [`belt`](#belt) · [`intake`](#intake) · [`shaker`](#shaker) · [`jaw`](#jaw) · [`value`](#value) · [`recovery`](#recovery) · [`rings`](#rings) · [`model`](#model) · [`hose`](#hose) · [`hose_look`](#hose_look) · [`lamp`](#lamp) · [`wipers`](#wipers) · [`exhaust`](#exhaust) · [`warning_light`](#warning_light) · [`tell_tale`](#tell_tale) · [`key_fob`](#key_fob) · [`driver`](#driver) · [`screen`](#screen) · [`light_bar`](#light_bar) · [`engine_voice`](#engine_voice) · [`pump_voice`](#pump_voice) · [`track_voice`](#track_voice) · [`klonk`](#klonk) · [`horn`](#horn) · [`bed_voice`](#bed_voice) · [`jolt_voice`](#jolt_voice) · [`drive_voice`](#drive_voice) · [`ram_voice`](#ram_voice) · [`loop_voice`](#loop_voice)
 
 <a id="scripts"></a>
 
@@ -141,6 +141,7 @@ holds a child body in its parent's plane straight from it (an excavator's boom, 
 - `face_between` : ref — the seat turns to the heading half way between its own body's and this body's, so an articulated loader's driver watches the bucket through a turn
 - `tool_forward` : ref — the body that gives the chase camera its working direction (a loader's front half)
 - `cab_follow` : vec3 range -20..20 m — where the cab view rests when the player's follow-the-bucket option is on, in the frame of the attachment the bracket pins
+- `pedals` : any — driving aids on a machine driven by its [[motor]] rows alone: { throttle (an axis control), brake (a hold control), shuttle_brake (0 to 1, default 0) }; the throttle pushed against the roll brakes before driving back, and the Direction selector works; neither control on a [[panel]]
 
 
 <a id="passenger_seat"></a>
@@ -168,6 +169,7 @@ holds a child body in its parent's plane straight from it (an excavator's boom, 
 - `rated_rpm` : num range 500..10000 rpm — default 2200
 - `governor` : any — { range = "select.position", range_rpm = [...], demand = "drive.push", load_rpm, demand_free, demand_full }
 - `flood` : any — the box the engine draws its air from: { at = [x, y, z], half = [x, y, z] }, each half 0.01 to 10 m; water over it stalls the engine (the game crusher's { at = [0.0, 0.845, 0.75], half = [0.35, 0.075, 0.8] })
+- `revs_s` : num range 0.01..10 s default 0.4 — with revs: how long the revs take to close 63% of the way to it
 
 
 <a id="control"></a>
@@ -187,6 +189,7 @@ holds a child body in its parent's plane straight from it (an excavator's boom, 
 - `start` : int range 0..8 — select only: which range a new machine starts in
 - `needs` : str range null..80 — only on a control a [[panel]] works: it is worked there only while this condition stands (`unit.output` or `not unit.output`)
 - `prompts` : any — only on a control a [[panel]] works: 1 to 8 { when, text }, the first whose `when` (a condition, or up to 4 that must all stand) stands says its `text` (1 to 64 bytes; on an axis an array of two, in `ends` order)
+- `shows` : str range null..80 — only on a press or a toggle a seat works: a line on the seat card, its label in capitals, lit while this condition stands (`unit.output` or `not unit.output`); a click on it presses the control. Name what the switch works, such as the [[value]] a step script flips
 
 
 <a id="panel"></a>
@@ -480,6 +483,8 @@ the game's own wheel or track station: it bears on the ground, packs and shears 
 - `rolling_resistance` : num range 0..0.3 default 0.03 — the drag of its rolling, as a share of the weight it carries
 - `ride_damping` : num range 0..2 default 0 — how much its bounce is calmed, as a share of critical
 - `flat_length` : num range 0.05..3 m — the length of ground it stands on, a track station's share of the belt; left out, a tyre's patch is its load over its tyre_pressure
+- `drum` : any — makes the wheel a roller's steel drum: { berm (0 to 1, default 0.1: the share of its pressure below which ground settles instead of being pushed aside), beside (the other half of a wide drum, which names this one back) }; on a strut, in no track's path
+- `tread` : enum one of smooth|none — what it prints in its lane instead of its own pattern: a plain rolled band, or nothing
 
 
 <a id="frame"></a>
@@ -583,6 +588,19 @@ holds shafts against turning, through the ratios below them to their wheels and 
 - `torque` : num (required) range 0..1000000 N m — on each shaft at an ask of 1
 - `ask` : signal (required) range 0..1 — how much of it is on
 - `unseated` : num range 0..1 default 1 — how much is on while nobody sits in the seat, in place of ask: 1 a parking brake, 0 one that lets an empty machine roll; on a machine with no seat the ask alone
+- `rise_s` : num range 0..5 s default 0 — how long a whole ask takes to come on; let go, the brake is off at once
+
+
+<a id="exciter"></a>
+
+## [exciter] Exciters (a roller drum's vibration) (a list of rows)
+
+the eccentric shaft that vibrates roller drums: while it runs its drums pack the ground toward the density vibration reaches (and, with level_s, even it across); it draws and sounds nothing itself (give it a [[loop_voice]], and shake the drawing with Body:nudge); needs [[wheel]] rows
+- `name` : id (required)
+- `on` : strlist (required) — 1 to 8 drum wheels (both halves of a wide drum), each a wheel with drum and in one exciter at most
+- `run` : signal (required) range 0..1 — running while it stands at 0.5 or over
+- `pack_s` : num (required) range 0.01..10 s — how long it takes to close 63% of the gap to the vibrated density: shorter packs faster
+- `level_s` : num range 0.01..10 s — how long it takes to even most of the ground across under the drum; left out, it evens nothing
 
 
 <a id="grade_hold"></a>
@@ -1312,5 +1330,7 @@ a recording played round as recorded, at its gain times the share the render scr
 - `name` : id (required) — no other voice row's name; what machine.voice finds it by
 - `file` : str (required) range null..64 — a WAV beside the item
 - `gain` : num range 0..20 default 1 — its level at a share of 1
+- `ease_s` : num range 0.01..10 s default 0.3 — how long its level takes to come most of the way to what the render script last played
+- `start` : any — a take played once each time the script's level rises from 0, before the loop: { file (a WAV, required), gain (0 to 20, default 1), fade_s (0 to 10, default 0.2: the crossfade into the loop at the take's end) }
 
 
