@@ -133,7 +133,7 @@ impl App {
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(format!("Drawn rams (the rig file's [[pinned_ram]] rows): {}. They draw the cylinders the rams above move.", n)).size(11.0).color(DIM));
-            if ui.small_button("Open the Rig tab").clicked() { self.dtab = 7; }
+            if ui.small_button("Open the Rig tab").clicked() { self.go(super::dock::Pane::Rig); }
         });
     }
 

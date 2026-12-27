@@ -11,13 +11,14 @@ const LEVELS: [(&str, Level); 5] = [("Errors", Level::ERROR), ("Warnings", Level
 fn colour(l: Level) -> egui::Color32 { if l == Level::ERROR { ERR } else if l == Level::WARN { WARN } else if l == Level::INFO { FG } else { DIM } }
 
 impl super::App {
-    pub(super) fn console_window(&mut self, ctx: &egui::Context) {
-        if !self.console.open { return; }
+    /// The Console pane (Tools → Console…, or its tab).
+    pub(super) fn console_pane(&mut self, pane_ui: &mut egui::Ui) {
+        let ctx = &pane_ui.ctx().clone();
         let mut open = true;
         let mut st = std::mem::take(&mut self.console);
         let (mut copy, mut save, mut clear) = (false, false, false);
         ctx.request_repaint_after(std::time::Duration::from_millis(500));
-        super::tool_win(egui::Window::new("Console").id(egui::Id::new("console-win")).open(&mut open).collapsible(false).resizable(true).default_pos([260.0, 140.0]).default_size([720.0, 380.0]), self.dock_tools.then_some(self.view_rect).flatten()).show(ctx, |ui| {
+        pane_ui.scope(|ui| {
             ui.horizontal(|ui| {
                 egui::ComboBox::from_id_salt("console-level").selected_text(LEVELS[st.level].0).show_ui(ui, |ui| { for (i, (n, _)) in LEVELS.iter().enumerate() { ui.selectable_value(&mut st.level, i, *n); } });
                 ui.add(egui::TextEdit::singleline(&mut st.find).hint_text("find").desired_width(160.0));

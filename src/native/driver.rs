@@ -86,8 +86,9 @@ pub fn targets(d: &Value, parts: &[String]) -> Vec<(String, String, bool)> {
 }
 
 impl App {
-    pub(super) fn driver_window(&mut self, ctx: &egui::Context) {
-        if !self.driver_open { return; }
+    /// The Driver rigging pane (Tools → Driver rigging…, or its tab).
+    pub(super) fn driver_pane(&mut self, pane_ui: &mut egui::Ui) {
+        let ctx = &pane_ui.ctx().clone();
         let mut open = true;
         let proj = self.project().clone();
         let objs = self.scene.objects.clone();
@@ -95,7 +96,7 @@ impl App {
         let item = proj["item"].clone();
         let mut do_create: Option<bool> = None; // Some(true): detect, Some(false): empty
         let (mut detect_again, mut remove) = (false, false);
-        super::tool_win(egui::Window::new("Driver rigging").id(egui::Id::new("driver-win")).open(&mut open).collapsible(false).resizable(true).default_pos([300.0, 90.0]).default_size([560.0, 560.0]), self.dock_tools.then_some(self.view_rect).flatten()).show(ctx, |ui| {
+        pane_ui.scope(|ui| {
             if item.is_null() || proj["source"]["kind"] == "none" { ui.label(RichText::new("Open a model first.").color(DIM)); return; }
             if !item["model"].is_object() { ui.label(RichText::new("A driver is drawn from the model: this item has no [model], so there is nothing to rig.").color(DIM)); return; }
             if item["seat"].as_array().map_or(true, |a| a.is_empty()) { ui.label(RichText::new("The driver sits in the seat: add a seat first (Drive tab).").color(DIM)); return; }
@@ -121,7 +122,6 @@ impl App {
             ui.add_space(8.0);
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| { self.edit_tables(ui, &["driver"]); });
         });
-        if !open { self.driver_open = false; }
         if do_create.is_some() || detect_again || remove {
             let mut p = self.project().clone();
             if remove {

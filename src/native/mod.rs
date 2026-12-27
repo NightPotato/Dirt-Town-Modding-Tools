@@ -5,6 +5,7 @@ mod dialogs;
 mod audio;
 mod bodytools;
 mod rigview;
+mod dock;
 mod jsonedit;
 mod controls;
 mod pads;
@@ -183,6 +184,9 @@ struct App {
     /// The field the Scripts window's Data tab edits as JSON, and whether that tab (rather than a script) is shown.
     json_edit: Option<jsonedit::JsonEdit>,
     json_mode: bool,
+    /// The dock area's layout (taken while it is drawn), and the text last saved to dock.json.
+    dock: Option<egui_dock::DockState<dock::Pane>>,
+    dock_saved: String,
     script_cur: Option<String>,
     script_disk: HashMap<String, String>,
     stat_closed: std::collections::HashSet<String>,
@@ -250,7 +254,7 @@ impl App {
         let state = call(&st, Method::Get, "/api/state", &Value::Null).unwrap_or(Value::Null);
         let lay = crate::settings::Layout::load();
         App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, msel: Default::default(), notes: vec![], pads: pads::Pads::new(), pads_key: None, script_find: String::new(), script_hit: None, color_mode: 0, last_color_mode: 0, shape_sel: None, shape_mode: 0, shape_drag: None, dock_tools: lay.dock_tools, view_rect: None, pick_mode: 0, shape_extra: vec![], shape_extra0: vec![], marquee: None, driver_open: false, console: Default::default(), show_tool: false, tool_id: String::new(), tool: None, tool_uploaded: None, tool_sel: false, rename_memo: Default::default(), edit_cam: Camera::new(), shapes_off: Default::default(), tool_mats_last: vec![], driver_notes: vec![], upd: updates::State::default(), pending_version: String::new(), show_left: lay.left, show_right: lay.right, show_left_out: false, auto_dlg: None, conv_open: false, new_item: None, confirm: None, open_mode: dialogs::OpenMode::Normal, doc_dirty: HashMap::new(), new_vehicle: None, library_open: false, out_open: HashSet::new(), out_closed: HashSet::new(), out_init: String::new(), out_reveal: None, new_body: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: lay.dock,
-              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, json_edit: None, json_mode: false, export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), sim_on: false, pose_cache: None, outl_cache: None, prof_acc: Default::default(), prof_n: 0, tpl: None, sim_state: Default::default(), aud: audio::State::new(), ctl_open: false, ctl_cap: None, ctl_auto: true, scripts_open: false, script_cur: None, script_disk: HashMap::new(), stat_closed: Default::default(), sound_cache: None, posed_mats: vec![], right_w: lay.right_w, left_w: lay.left_w, dock_h: lay.dock_h, layout_saved: lay, layout_epoch: 0, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
+              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, json_edit: None, json_mode: false, dock: Some(dock::load()), dock_saved: String::new(), export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), sim_on: false, pose_cache: None, outl_cache: None, prof_acc: Default::default(), prof_n: 0, tpl: None, sim_state: Default::default(), aud: audio::State::new(), ctl_open: false, ctl_cap: None, ctl_auto: true, scripts_open: false, script_cur: None, script_disk: HashMap::new(), stat_closed: Default::default(), sound_cache: None, posed_mats: vec![], right_w: lay.right_w, left_w: lay.left_w, dock_h: lay.dock_h, layout_saved: lay, layout_epoch: 0, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
     }
 
     // ---- state ----
@@ -353,7 +357,7 @@ impl App {
                 self.say(if v["ok"] == true { "Exported." } else { "The export stopped: see the report." }, v["ok"] != true);
                 self.export_report = Some(v);
             }
-            (2, Ok(v)) => { self.rtab = 1; self.adopt(v, Some("Added the item.".into())); if self.project()["conversion"].is_object() { self.conv_open = true; } }
+            (2, Ok(v)) => { self.adopt(v, Some("Added the item.".into())); self.go(dock::Pane::ModInfo); if self.project()["conversion"].is_object() { self.conv_open = true; } }
             (4, Ok(_)) => { self.upd.stage = updates::Stage::Installed(std::mem::take(&mut self.pending_version)); }
             (3, Ok(_)) => { self.refresh(); self.reload_scene(false); self.say("Re-read the .blend.", false); }
             (_, Err(e)) => self.say(e, true),
@@ -503,8 +507,6 @@ impl eframe::App for App {
         let dropped: Vec<String> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_string_lossy().to_string()).filter(|p| !p.is_empty()).collect());
         for p in dropped { self.dropped_file(ctx, &p); }
         self.updates_tick(ctx);
-        self.driver_window(ctx);
-        self.console_window(ctx);
         self.keys(ctx);
         if self.sim_on && !ctx.egui_wants_keyboard_input() {
             let down = sim::keys_down(ctx);
@@ -524,50 +526,18 @@ impl eframe::App for App {
             ui.label(RichText::new("Left-drag orbit · right-drag pan · wheel zoom · F frame · click a part, a point or a shape edge to select (Alt skips shapes) · drag its arrows to move it (Shift snaps)").size(11.0).color(DIM));
         });
 
-        let panel_frame = egui::Frame::new().fill(BG2).stroke(Stroke::new(1.0, LINE));
-        let t = Instant::now();
-        if self.show_left { self.left_panel(root, panel_frame); }
-        self.prof("left panel", t);
-        let t = Instant::now();
-        if self.show_right { self.right_panel(root, panel_frame); }
-        self.prof("right panel", t);
-
-        // ---- bottom dock ----
-        let dock = egui::Panel::bottom(egui::Id::new(("dock", self.layout_epoch)));
-        let dock = if self.dock_open { dock.resizable(true).default_size(if self.dock_h > 1.0 { self.dock_h } else { (root.available_height() * 0.44).clamp(260.0, 640.0) }).size_range((root.available_height() * 0.36).clamp(220.0, 420.0)..=(root.available_height() * 0.7).clamp(260.0, 760.0)) } else { dock.resizable(false).exact_size(30.0) };
-        let dock_r = dock.frame(panel_frame).show(root, |ui| {
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.add_space(10.0);
-                for (i, t) in DOCK_TABS.iter().enumerate() { tab(ui, &mut self.dtab, i, t); }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.add_space(8.0);
-                    if icon_button(ui, if self.dock_open { Icon::Down } else { Icon::Up }, egui::vec2(24.0, 20.0), BG3, true).clicked() { self.dock_open = !self.dock_open; }
-                });
-            });
-            if self.dock_open { ui.separator(); self.dock_body(ui); }
+        // ---- the project tabs, then every panel as a pane of one dock area (`dock.rs`): drag a pane's tab to split, stack or float it
+        egui::Panel::top("vtabs").exact_size(28.0).frame(egui::Frame::new().fill(BG2).stroke(Stroke::new(1.0, LINE))).show(root, |ui| {
+            self.doc_tabs(ui);
         });
-        if self.dock_open { self.dock_h = dock_r.response.rect.height(); }
-
-        // ---- centre: tab strip + the 3D view ----
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(BG0)).show(root, |ui| {
-            egui::Panel::top("vtabs").exact_size(28.0).frame(egui::Frame::new().fill(BG2).stroke(Stroke::new(1.0, LINE))).show(ui, |ui| {
-                self.doc_tabs(ui);
-            });
-            let rect = ui.available_rect_before_wrap();
-            let resp = ui.allocate_rect(rect, Sense::click_and_drag());
-            let t = Instant::now();
-            self.viewport(ui, rect, &resp);
-            self.prof("viewport", t);
-            if self.scene.objects.is_empty() && self.job.is_none() && self.project()["source"]["kind"].as_str().unwrap_or("none") == "none" { self.welcome(ui, rect); }
-        });
+        let t = Instant::now();
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(BG0)).show(root, |ui| { self.dock_area(ui, ctx); });
+        self.prof("dock", t);
 
         self.dialogs(ctx);
         self.link_window(ctx);
         self.take_json_req(ctx);
-        self.scripts_window(ctx);
         self.template_window(ctx);
-        self.controls_window(ctx);
         self.new_body_window(ctx);
         self.auto_window(ctx);
         self.new_item_window(ctx);
@@ -746,7 +716,7 @@ impl App {
                         draw_icon(ui.painter(), cell.center(), icon, if resp.hovered() { Color32::WHITE } else { DIM });
                         if resp.clicked() && !busy { act = Some(k); }
                     }
-                    match act { Some(0) => self.save_or_ask(), Some(1) => { self.refresh(); self.ltab = 0; let (e, w) = self.counts(); self.say(if e + w == 0 { "All checks pass.".to_string() } else { format!("{} errors, {} warnings", e, w) }, e > 0); } Some(2) => self.open_dialog(dialogs::Kind::ExportDir), _ => {} }
+                    match act { Some(0) => self.save_or_ask(), Some(1) => { self.refresh(); self.go(dock::Pane::Checks); let (e, w) = self.counts(); self.say(if e + w == 0 { "All checks pass.".to_string() } else { format!("{} errors, {} warnings", e, w) }, e > 0); } Some(2) => self.open_dialog(dialogs::Kind::ExportDir), _ => {} }
                     drag(ui, ui.available_width())
                 } else { drag(ui, ui.available_width()) };
                 let (txt, col) = if let Some(j) = &self.job { (j.label.clone(), ACC) } else if self.dirty || self.path().is_none() { ("not saved".to_string(), DIM) } else { (String::new(), DIM) };
@@ -787,12 +757,10 @@ impl App {
             if ui.add_enabled(!self.redo.is_empty(), egui::Button::new("Redo").shortcut_text("Ctrl+Shift+Z")).clicked() { ui.close(); self.step(false); }
         });
         ui.menu_button("Tools", |ui| {
-            if ui.button("Scripts…").on_hover_text("Edit the item's step, render and cab scripts").clicked() { ui.close(); self.scripts_open = true; }
-            if ui.button("Controls…").on_hover_text("Set the keys, gamepad and joystick inputs of each control").clicked() { ui.close(); self.ctl_open = true; }
-            if ui.button("Driver rigging…").on_hover_text("Where the driver's hands and feet go: hands, feet, wheel").clicked() { ui.close(); self.driver_open = true; }
-            if ui.button("Console…").on_hover_text("The program's log: warnings and errors to copy into a bug report").clicked() { ui.close(); self.console.open = true; }
-            ui.separator();
-            ui.checkbox(&mut self.dock_tools, "Dock tools in the view").on_hover_text("Open these windows in the 3D view's slot instead of floating over it");
+            if ui.button("Scripts…").on_hover_text("Edit the item's step, render and cab scripts").clicked() { ui.close(); self.go(dock::Pane::Scripts); }
+            if ui.button("Controls…").on_hover_text("Set the keys, gamepad and joystick inputs of each control").clicked() { ui.close(); self.go(dock::Pane::Bindings); }
+            if ui.button("Driver rigging…").on_hover_text("Where the driver's hands and feet go: hands, feet, wheel").clicked() { ui.close(); self.go(dock::Pane::Driver); }
+            if ui.button("Console…").on_hover_text("The program's log: warnings and errors to copy into a bug report").clicked() { ui.close(); self.go(dock::Pane::Console); }
         });
     }
 
@@ -819,80 +787,59 @@ impl App {
         if now != self.layout_saved && !ctx.input(|i| i.pointer.any_down()) { now.save(); self.layout_saved = now; }
     }
 
-    fn left_panel(&mut self, root: &mut egui::Ui, frame: egui::Frame) {
-        let left_r = egui::Panel::left(egui::Id::new(("left", self.layout_epoch))).default_size(if self.left_w > 1.0 { self.left_w } else { (root.available_width() * 0.2).clamp(190.0, 260.0) }).size_range(210.0..=(root.available_width() * 0.28).clamp(150.0, 520.0)).frame(frame).show(root, |ui| {
-            ui.set_min_width(ui.available_width());
-            let h = ui.available_height();
-            ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), h * 0.62), Layout::top_down(Align::Min), |ui| {
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(8.0);
-                    section_label(ui, "Outliner");
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.add_space(6.0);
-                        ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("Filter…").desired_width(110.0));
-                    });
-                });
-                ui.add_space(2.0);
-                self.outliner(ui);
-            });
-            ui.separator();
-            ui.horizontal(|ui| { ui.add_space(8.0); for (i, t) in ["Checks", "Pose", "Stats"].iter().enumerate() { tab(ui, &mut self.ltab, i, t); } });
-            egui::ScrollArea::vertical().id_salt("chk").auto_shrink([false, false]).show(ui, |ui| {
-                if self.ltab == 0 {
-                    let findings = self.state["findings"].as_array().cloned().unwrap_or_default();
-                    let mut jump: Option<(bool, usize)> = None;
-                    if findings.is_empty() { ui.label(RichText::new("  All checks pass.").color(DIM)); }
-                    for f in &findings {
-                        let err = f["level"] == "error";
-                        // one wrapped block: a coloured dot, then the text, so a long message wraps under itself
-                        let mut job = egui::text::LayoutJob::default();
-                        job.wrap.max_width = ui.available_width() - 16.0;
-                        let font = egui::FontId::proportional(11.5);
-                        job.append("●  ", 0.0, egui::TextFormat::simple(font.clone(), if err { ERR } else { WARN }));
-                        job.append(&format!("[{}] {}", f["where"].as_str().unwrap_or(""), f["msg"].as_str().unwrap_or("")), 0.0, egui::TextFormat::simple(font, FG));
-                        let r = egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 0)).show(ui, |ui| ui.add(egui::Label::new(job).sense(Sense::click()))).inner;
-                        if r.on_hover_cursor(CursorIcon::PointingHand).clicked() { jump = tab_of_where(f["where"].as_str().unwrap_or("")); }
-                        ui.add_space(2.0);
-                    }
-                    if let Some((right, i)) = jump { if right { self.rtab = i; } else { self.dtab = i; self.dock_open = true; } }
-                } else if self.ltab == 1 {
-                    self.pose_tab(ui);
-                } else if self.ltab == 2 {
-                    self.stats_tab(ui);
-                }
-            });
-        });
-        self.left_w = left_r.response.rect.width();
+    /// The Outliner pane: its heading with the filter box, then the tree.
+    fn outliner_pane(&mut self, ui: &mut egui::Ui) {
+        ui.set_min_width(ui.available_width());
+        ui.add_space(6.0);
+        // the pane's tab names it: only the filter box above the tree
+        ui.horizontal(|ui| { ui.add_space(8.0); ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("Filter parts…").desired_width(ui.available_width() - 14.0)); });
+        ui.add_space(2.0);
+        self.outliner(ui);
     }
 
-    fn right_panel(&mut self, root: &mut egui::Ui, frame: egui::Frame) {
-        if self.right_w < 1.0 { self.right_w = (root.available_width() * 0.27).clamp(250.0, 340.0); }
-        self.right_w = self.right_w.clamp(280.0, (root.available_width() * 0.5).max(280.0));
-        egui::Panel::right("right").exact_size(self.right_w).frame(frame).show(root, |ui| {
-            // the panel is as wide as `right_w` says (egui's own auto-sizing let it shrink under its content); its left edge drags
-            let edge = egui::Rect::from_min_size(ui.max_rect().left_top(), egui::vec2( 8.0, ui.max_rect().height()));
-            ui.set_min_width(ui.available_width()); // a side panel otherwise shrinks to its content until dragged
-            ui.add_space(6.0);
-            ui.horizontal(|ui| { ui.add_space(10.0); for (i, t) in RIGHT_TABS.iter().enumerate() { tab(ui, &mut self.rtab, i, t); } });
-            ui.separator();
-            egui::ScrollArea::both().id_salt("props").auto_shrink([false, false]).show(ui, |ui| {
-                if self.rtab == 2 { egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 0)).show(ui, |ui| { ui.add_space(6.0); self.export_tab(ui); }); return; }
-                if self.rtab == 0 && self.prop_row.is_some() { egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 4)).show(ui, |ui| { self.prop_row_panel(ui); ui.add_space(12.0); }); return; }
-                if self.rtab == 1 { self.mod_info_tab(ui); return; }
-                ui.add_space(4.0);
-                ui.indent("p", |ui| {
-                    match (self.rtab, self.sel.and_then(|i| self.scene.objects.get(i))) {
-                        (0, Some(_)) => { self.part_panel(ui); }
-                        (0, None) => { self.overview_panel(ui); }
-                        _ => { ui.label(RichText::new("Not ported yet.").color(DIM)); }
-                    }
-                });
+    /// The Checks, Pose and Stats panes (`ltab` says which).
+    fn left_body(&mut self, ui: &mut egui::Ui) {
+        egui::ScrollArea::vertical().id_salt(("chk", self.ltab)).auto_shrink([false, false]).show(ui, |ui| {
+            ui.add_space(4.0);
+            if self.ltab == 0 {
+                let findings = self.state["findings"].as_array().cloned().unwrap_or_default();
+                let mut jump: Option<(bool, usize)> = None;
+                if findings.is_empty() { ui.label(RichText::new("  All checks pass.").color(DIM)); }
+                for f in &findings {
+                    let err = f["level"] == "error";
+                    // one wrapped block: a coloured dot, then the text, so a long message wraps under itself
+                    let mut job = egui::text::LayoutJob::default();
+                    job.wrap.max_width = ui.available_width() - 16.0;
+                    let font = egui::FontId::proportional(11.5);
+                    job.append("●  ", 0.0, egui::TextFormat::simple(font.clone(), if err { ERR } else { WARN }));
+                    job.append(&format!("[{}] {}", f["where"].as_str().unwrap_or(""), f["msg"].as_str().unwrap_or("")), 0.0, egui::TextFormat::simple(font, FG));
+                    let r = egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 0)).show(ui, |ui| ui.add(egui::Label::new(job).sense(Sense::click()))).inner;
+                    if r.on_hover_cursor(CursorIcon::PointingHand).clicked() { jump = tab_of_where(f["where"].as_str().unwrap_or("")); }
+                    ui.add_space(2.0);
+                }
+                if let Some((right, i)) = jump { self.go(dock::Pane::from_tab(right, i)); }
+            } else if self.ltab == 1 {
+                self.pose_tab(ui);
+            } else if self.ltab == 2 {
+                self.stats_tab(ui);
+            }
+        });
+    }
+
+    /// The Properties, Mod Info and Export panes (`rtab` says which).
+    fn right_body(&mut self, ui: &mut egui::Ui) {
+        ui.set_min_width(ui.available_width());
+        egui::ScrollArea::both().id_salt(("props", self.rtab)).auto_shrink([false, false]).show(ui, |ui| {
+            if self.rtab == 2 { egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 0)).show(ui, |ui| { ui.add_space(6.0); self.export_tab(ui); }); return; }
+            if self.rtab == 0 && self.prop_row.is_some() { egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 4)).show(ui, |ui| { self.prop_row_panel(ui); ui.add_space(12.0); }); return; }
+            if self.rtab == 1 { self.mod_info_tab(ui); return; }
+            ui.add_space(4.0);
+            ui.indent("p", |ui| {
+                match self.sel.and_then(|i| self.scene.objects.get(i)) {
+                    Some(_) => { self.part_panel(ui); }
+                    None => { self.overview_panel(ui); }
+                }
             });
-            // the drag strip is added last so it sits above the scroll area (the later widget wins the pointer)
-            let er = ui.interact(edge, egui::Id::new("right-split"), Sense::drag());
-            if er.hovered() || er.dragged() { ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal); }
-            if er.dragged() { self.right_w -= er.drag_delta().x; }
         });
     }
 
@@ -1088,8 +1035,9 @@ impl App {
 
     /// The Controls window: a table of controls with their keyboard, gamepad and joystick bindings. Click a binding to set it: keys and mouse buttons are
     /// captured live; gamepad and joystick inputs are picked from lists (egui has no gamepad input) or typed.
-    fn controls_window(&mut self, ctx: &egui::Context) {
-        if !self.ctl_open { return; }
+    /// The Controls (bindings) pane (Tools → Controls…, or its tab).
+    fn controls_pane(&mut self, pane_ui: &mut egui::Ui) {
+        let ctx = &pane_ui.ctx().clone();
         let mut open = true;
         let proj = self.project().clone();
         let list = proj["item"]["control"].as_array().cloned().unwrap_or_default();
@@ -1118,7 +1066,7 @@ impl App {
             }
             _ => self.pads_key = None,
         }
-        tool_win(egui::Window::new("Controls").id(egui::Id::new("controls-win")).open(&mut open).default_size([900.0, 520.0]), self.dock_tools.then_some(self.view_rect).flatten()).show(ctx, |ui| {
+        pane_ui.scope(|ui| {
             ui.horizontal(|ui| {
                 ui.menu_button("+ New control", |ui| { for (k, l) in controls::KINDS { if ui.button(l).clicked() { add = Some(k); ui.close(); } } });
                 ui.checkbox(&mut self.ctl_auto, "keep prompting for the next input");
@@ -1223,7 +1171,6 @@ impl App {
                 }
             });
         });
-        if !open { self.ctl_open = false; self.ctl_cap = None; }
         // finish a capture
         if cancel { self.ctl_cap = None; }
         else if let (Some(g), true) = (got, self.ctl_cap.is_some()) {
@@ -1261,8 +1208,9 @@ impl App {
     }
 
     /// The Scripts window: the item's script slots, a code editor with Luau colouring, and what it is saved as.
-    fn scripts_window(&mut self, ctx: &egui::Context) {
-        if !self.scripts_open { return; }
+    /// The Scripts pane (Tools → Scripts…, a JSON field's Edit…, or its tab).
+    fn scripts_pane(&mut self, pane_ui: &mut egui::Ui) {
+        let ctx = &pane_ui.ctx().clone();
         let mut open = true;
         let proj = self.project().clone();
         let slots = scripts::slots(&proj["item"]);
@@ -1276,8 +1224,10 @@ impl App {
         let mut want_templates = false;
         let tune_names: Vec<String> = self.project()["item"]["tune"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
         let win_key = egui::Id::new("scripts-win-bottom");
-        let last_bottom: Option<f32> = ctx.data(|d| d.get_temp(win_key));
-        let win = tool_win(egui::Window::new("Scripts").id(egui::Id::new("scripts-win")).open(&mut open).default_size([760.0, 520.0]), self.dock_tools.then_some(self.view_rect).flatten()).show(ctx, |ui| {
+        let _ = win_key;
+        // in a pane the editor fills what is left of the pane below the bars
+        let last_bottom: Option<f32> = Some(pane_ui.max_rect().bottom());
+        pane_ui.scope(|ui| {
             ui.horizontal(|ui| {
                 for (k, f) in &slots { if ui.selectable_label(!self.json_mode && cur.as_deref() == Some(k.as_str()), format!("{}  ·  {}", k, f)).clicked() { pick = Some(k.clone()); self.json_mode = false; } }
                 if let Some(j) = &self.json_edit { let lab = format!("Data  ·  {}", j.req.label); if ui.selectable_label(self.json_mode, lab).on_hover_text("A field that holds JSON, opened from its Edit… button").clicked() { self.json_mode = true; } }
@@ -1412,8 +1362,6 @@ impl App {
                 });
             });
         });
-        if let Some(w) = &win { ctx.data_mut(|d| d.insert_temp(win_key, w.response.rect.bottom())); }
-        if !open { self.scripts_open = false; }
         if want_templates { self.tpl = Some(templates::Tpl { list: templates::all(), ..Default::default() }); }
         if let Some(k) = pick { self.script_cur = Some(k); }
         if let Some(k) = add { let mut p = self.project().clone(); scripts::add(&mut p, k); self.script_cur = Some(k.to_string()); self.commit(p); }
@@ -1626,7 +1574,7 @@ impl App {
                 if let Some((table, index)) = graph::row_of(&proj["item"], &key) {
                     self.prop_row = Some((table.to_string(), index));
                     self.sel = None;
-                    self.rtab = 0;
+                    self.go(dock::Pane::Properties);
                     ctx.data_mut(|d| d.insert_temp(forms::hl_id(), (table.to_string(), index)));
                 }
                 return;
@@ -1845,7 +1793,7 @@ impl App {
         let to_end = m.table == "hose_to";
         let m = if to_end { overlays::Marker { table: "hose", ..m } } else { m };
         ctx.data_mut(|d| { d.insert_temp(egui::Id::new("hose-end"), to_end); d.insert_temp(forms::hl_id(), (m.table.to_string(), m.index)); d.insert_temp(forms::open_id(m.table, m.index), true); d.insert_temp(forms::scroll_id(), (m.table.to_string(), m.index)); });
-        if let Some((right, i)) = tab_of_where(m.table) { if right { self.rtab = i; } else { self.dtab = i; self.dock_open = true; } }
+        if let Some((right, i)) = tab_of_where(m.table) { self.go(dock::Pane::from_tab(right, i)); }
         self.say(format!("{} {}", m.table.replace('_', " "), m.index + 1), false);
     }
 
@@ -2162,11 +2110,11 @@ impl App {
                     if ui.add(egui::Button::new("Frame all").shortcut_text("F")).clicked() { ui.close(); if let Some(b) = self.scene.bounds { self.cam.frame(b, self.view_aspect); } }
                     if ui.add_enabled(!self.scene.hidden.is_empty(), egui::Button::new("Show all parts").shortcut_text("Alt+H")).clicked() { ui.close(); self.scene.hidden.clear(); }
                     ui.separator();
-                    ui.checkbox(&mut self.show_left, "Outliner and checks");
-                    ui.checkbox(&mut self.show_right, "Properties");
-                    ui.checkbox(&mut self.dock_open, "Bottom panel");
                     if self.project()["source"]["kind"] == "blend" { ui.checkbox(&mut self.show_left_out, "Show parts left out of the model"); }
-                    if ui.button("Reset layout").clicked() { ui.close(); self.show_left = true; self.show_right = true; self.dock_open = true; self.right_w = 0.0; self.left_w = 0.0; self.dock_h = 0.0; self.layout_epoch += 1; }
+                    ui.separator();
+                    section_label(ui, "Panels");
+                    self.pane_switches(ui);
+                    if ui.button("Reset layout").on_hover_text("Put every panel back where it starts").clicked() { ui.close(); self.reset_layout(); }
                 });
                 if ui.add(egui::Button::new(RichText::new("Frame").size(11.5))).on_hover_text("Fit the model in view (F)").clicked() { if let Some(b) = self.scene.bounds { self.cam.frame(b, self.view_aspect); } }
                 let eye = self.project()["item"]["seat"].as_array().and_then(|a| a.iter().find_map(|s| overlays::v3(&s["eye"])));

@@ -201,7 +201,7 @@ impl App {
             match a {
                 Do::Switch(i) => match self.api(Method::Post, "/api/item/switch", &json!({"index": i})) { Ok(st) => self.adopt(st, None), Err(e) => self.say(e, true) },
                 Do::Remove(i) => self.confirm = Some(Confirm::RemoveItem(i)),
-                Do::AddBlank => match self.api(Method::Post, "/api/item/add", &json!({})) { Ok(st) => { self.rtab = 1; self.adopt(st, Some("Added a blank item.".into())); } Err(e) => self.say(e, true) },
+                Do::AddBlank => match self.api(Method::Post, "/api/item/add", &json!({})) { Ok(st) => { self.go(super::dock::Pane::ModInfo); self.adopt(st, Some("Added a blank item.".into())); } Err(e) => self.say(e, true) },
                 Do::AddFrom(mode) => { self.open_mode = mode; self.open_dialog(super::dialogs::Kind::Open); }
                 Do::AddFromSelection { attachment } => {
                     let objs = &self.scene.objects;
@@ -298,7 +298,7 @@ impl App {
         let st = match self.api(Method::Post, "/api/item/add", &json!({"fromActive": name})) { Ok(s) => s, Err(e) => { self.say(e, true); return; } };
         let to = st["activeItem"].as_u64().unwrap_or(0);
         self.adopt(st, None);
-        self.rtab = 1;
+        self.go(super::dock::Pane::ModInfo);
         let objs = self.scene.objects.clone();
         let keep: Vec<usize> = (0..objs.len()).filter(|&i| d.names.contains(&objs[i].name)).collect();
         let mut p = self.project().clone();
@@ -321,7 +321,7 @@ impl App {
                 if let Ok(st) = self.api(Method::Post, "/api/item/switch", &json!({"index": to})) { self.adopt(st, None); }
             }
         }
-        self.rtab = 1;
+        self.go(super::dock::Pane::ModInfo);
         self.say(format!("New item “{}”: one body from {} part{}.", name, d.names.len(), if d.names.len() == 1 { "" } else { "s" }), false);
     }
 

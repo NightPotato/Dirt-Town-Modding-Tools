@@ -57,7 +57,7 @@ impl App {
         let v = self.json_value(&r).unwrap_or_else(|| json!({}));
         self.json_edit = Some(JsonEdit { text: serde_json::to_string_pretty(&v).unwrap_or_default(), req: r, err: None });
         self.json_mode = true;
-        self.scripts_open = true;
+        self.go(super::dock::Pane::Scripts);
     }
 
     /// The Data tab's editor, drawn in the Scripts window.
