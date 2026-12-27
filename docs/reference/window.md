@@ -26,13 +26,27 @@ Every panel is a **pane** with a tab: the View, the Outliner, Checks, Pose, Stat
 | away from any pane | it floats in a window of its own inside the editor; drag that window's tab back onto a pane to dock it again |
 
 - Drag the line between two panes to resize them.
-- The **×** on a tab closes the pane (the View cannot be closed). **View → Panels** has a tick for every pane: tick it to bring it back beside the panes it started with (or floating, when none of them is open).
-- **View → Reset layout** puts every pane back where it starts.
+- The **×** on a tab closes the pane (the View cannot be closed). The **Tools** menu brings any of them back: the four tools at its top, and a tick for every panel under **Panels** (the same list is in **View → Panels**). A pane comes back beside the panes it started with, or floating when none of them is open.
+- **Layout → Restore default layout** (or **View → Reset layout**) puts every pane back where it starts.
 - Jumping to a pane (clicking a finding in Checks, **Open the Rig tab**, adding an item) brings it to the front, opening it if it was closed.
 - The tools open as a floating pane the first time (**Tools → Scripts…** and the others); dock them like any pane.
 - Floating panes stay inside the editor, under the project tabs. Moving a pane onto a second screen is a later step.
 
 The arrangement is saved to `dock.json` next to the settings file when it changes (once a drag ends) and comes back at the next start.
+
+### Layout presets
+
+The **Layout** menu in the header keeps arrangements under a name:
+
+| Entry | Does |
+|---|---|
+| **Restore default layout** | Every pane back where it starts |
+| **Save layout as…** | Keeps the current arrangement under a name (letters, digits, spaces, `-` and `_`). Saving under an existing name replaces it; the dialog lists the saved ones to click. `Enter` saves. |
+| **Built in** | *Default*; *Big view* (the View with Properties, Mod Info and Export beside it); *Scripting* (the Scripts pane beside the view, the Console, Properties and Mod Info under it, the Outliner, Checks and Stats on the left); *Rigging* (the Rig, Joints and Properties panes beside the view, Signals and Drive under it, the Outliner, Pose and Checks on the left) |
+| **Saved** | Your layouts: click one to use it |
+| **Delete a layout** | Removes a saved layout |
+
+Saved layouts are files in a `layouts` folder next to the settings file (`~/.config/dirt-town-studio/layouts/` on Linux, `%APPDATA%\dirt-town-studio\layouts\` on Windows), one `.json` each, so they can be copied to another computer.
 
 
 ### What the bottom tabs hold
@@ -77,7 +91,7 @@ The open, save and export entries are greyed out while a long job (opening, expo
 
 ![The Tools menu](../images/focus/tools-menu.png)
 
-Each opens as a pane: floating the first time, wherever you docked it after that.
+Each opens as a pane: floating the first time, wherever you docked it after that. Under them, **Panels** has a tick for every other pane: tick one you closed to bring it back.
 
 | Entry | Opens |
 |---|---|

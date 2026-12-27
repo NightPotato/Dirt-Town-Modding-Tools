@@ -43,6 +43,7 @@ In this order, the first folder that holds `mod_build.py`:
 |---|---|---|
 | Settings and the recent list | `~/.config/dirt-town-studio/settings.json` (or under `$XDG_CONFIG_HOME`) | `%APPDATA%\dirt-town-studio\settings.json` |
 | Panel layout (docking) | `dock.json` beside it | the same |
+| Saved layouts (Layout menu) | `layouts/` beside it, one `.json` each | the same |
 | Your script templates | `templates/` beside it | the same |
 | The Console's saved log | `dt-studio-log.txt` beside it | the same |
 

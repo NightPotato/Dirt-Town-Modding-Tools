@@ -210,3 +210,150 @@ mod tests {
         assert!(is_open(&st, Pane::Viewport), "the view is never closed");
     }
 }
+
+// ---------------------------------------------------------------- layouts: the built-in ones and the user's saved presets
+
+/// The built-in layouts, by name: the one the editor starts with, and a few for one kind of work.
+pub const BUILT_IN: [&str; 4] = ["Default", "Big view", "Scripting", "Rigging"];
+pub fn built_in(name: &str) -> Option<DockState<Pane>> {
+    Some(match name {
+        "Default" => default_layout(),
+        // the view with Properties beside it and nothing else: room to look and pick
+        "Big view" => {
+            let mut st = DockState::new(vec![Pane::Viewport]);
+            let s = st.main_surface_mut();
+            let _ = s.split_right(NodeIndex::root(), 0.8, vec![Pane::Properties, Pane::ModInfo, Pane::Export]);
+            st
+        }
+        // the scripts beside the view, the console under them, the outliner and checks on the left
+        "Scripting" => {
+            let mut st = DockState::new(vec![Pane::Viewport]);
+            let s = st.main_surface_mut();
+            let [view, left] = s.split_left(NodeIndex::root(), 0.15, vec![Pane::Outliner]);
+            let _ = s.split_below(left, 0.6, vec![Pane::Checks, Pane::Stats]);
+            let [_view, right] = s.split_right(view, 0.45, vec![Pane::Scripts]);
+            let _ = s.split_below(right, 0.72, vec![Pane::Console, Pane::Properties, Pane::ModInfo]);
+            st
+        }
+        // the rig file and the pose beside the view: draw rams, swing the joints, see them follow
+        "Rigging" => {
+            let mut st = DockState::new(vec![Pane::Viewport]);
+            let s = st.main_surface_mut();
+            let [view, left] = s.split_left(NodeIndex::root(), 0.15, vec![Pane::Outliner]);
+            let _ = s.split_below(left, 0.55, vec![Pane::Pose, Pane::Checks]);
+            let [view, _right] = s.split_right(view, 0.62, vec![Pane::Rig, Pane::Joints, Pane::Properties]);
+            let _ = s.split_below(view, 0.7, vec![Pane::Signals, Pane::Drive]);
+            st
+        }
+        _ => return None,
+    })
+}
+
+fn presets_dir() -> std::path::PathBuf { crate::settings::log_file().with_file_name("layouts") }
+/// A preset's name as a file name: letters, digits, spaces, `-` and `_` kept, at most 40 characters.
+pub fn clean_name(n: &str) -> String { n.chars().filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_')).take(40).collect::<String>().trim().to_string() }
+/// The saved presets' names, sorted.
+pub fn presets() -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(presets_dir()).into_iter().flatten().flatten()
+        .filter_map(|e| { let p = e.path(); if p.extension().map_or(false, |x| x == "json") { p.file_stem().map(|s| s.to_string_lossy().to_string()) } else { None } }).collect();
+    v.sort_by_key(|s| s.to_lowercase());
+    v
+}
+pub fn save_preset(name: &str, st: &DockState<Pane>) -> Result<String, String> {
+    let n = clean_name(name);
+    if n.is_empty() { return Err("Give the layout a name (letters, digits, spaces, - and _).".into()); }
+    let d = presets_dir();
+    std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+    std::fs::write(d.join(format!("{}.json", n)), save_text(st)).map_err(|e| e.to_string())?;
+    Ok(n)
+}
+pub fn load_preset(name: &str) -> Option<DockState<Pane>> {
+    let t = std::fs::read_to_string(presets_dir().join(format!("{}.json", clean_name(name)))).ok()?;
+    serde_json::from_str::<DockState<Pane>>(&finite(&t)).ok().filter(|st| st.find_tab(&Pane::Viewport).is_some())
+}
+pub fn delete_preset(name: &str) -> bool { std::fs::remove_file(presets_dir().join(format!("{}.json", clean_name(name)))).is_ok() }
+
+impl App {
+    /// The header's Layout menu: restore the default, save the arrangement as a preset, load a built-in or a saved one, delete a saved one.
+    pub(super) fn layout_menu(&mut self, ui: &mut egui::Ui) {
+        if ui.button("Restore default layout").on_hover_text("Every panel back where it starts").clicked() { ui.close(); self.reset_layout(); self.say("The default layout is back.", false); }
+        if ui.button("Save layout as…").on_hover_text("Keep this arrangement of panels under a name").clicked() { ui.close(); self.layout_save = Some(String::new()); }
+        ui.separator();
+        section_label(ui, "Built in");
+        for n in BUILT_IN { if ui.button(n).clicked() { ui.close(); if let Some(st) = built_in(n) { self.dock = Some(st); self.say(format!("Layout: {}.", n), false); } } }
+        let saved = presets();
+        ui.separator();
+        section_label(ui, "Saved");
+        if saved.is_empty() { ui.label(RichText::new("None yet: Save layout as…").size(11.0).color(DIM)); }
+        for n in &saved {
+            if ui.button(n).clicked() {
+                ui.close();
+                match load_preset(n) { Some(st) => { self.dock = Some(st); self.say(format!("Layout: {}.", n), false); } None => self.say(format!("The layout '{}' could not be read.", n), true) }
+            }
+        }
+        if !saved.is_empty() {
+            ui.menu_button("Delete a layout", |ui| {
+                for n in &saved { if ui.button(n).clicked() { ui.close(); if delete_preset(n) { self.say(format!("Deleted the layout '{}'.", n), false); } } }
+            });
+        }
+    }
+
+    /// The Save layout dialog: a name, and the saved ones to replace by clicking.
+    pub(super) fn layout_save_window(&mut self, ctx: &egui::Context) {
+        let Some(mut name) = self.layout_save.take() else { return };
+        let (mut open, mut go, mut cancel) = (true, false, false);
+        let saved = presets();
+        egui::Window::new("Save layout").id(egui::Id::new("layout-save")).open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            ui.set_width(320.0);
+            ui.label(RichText::new("Name").size(11.5).color(DIM));
+            let r = ui.add(egui::TextEdit::singleline(&mut name).hint_text("my layout").desired_width(f32::INFINITY));
+            if ui.ctx().memory(|m| m.focused().is_none()) { r.request_focus(); }
+            if ui.input(|i| i.key_pressed(egui::Key::Enter)) { go = true; }
+            let exists = saved.iter().any(|s| s.eq_ignore_ascii_case(&clean_name(&name)));
+            if exists { ui.label(RichText::new("A layout of that name exists: saving replaces it.").size(11.0).color(WARN)); }
+            if !saved.is_empty() {
+                ui.add_space(4.0);
+                ui.label(RichText::new("Or replace one:").size(11.0).color(DIM));
+                ui.horizontal_wrapped(|ui| { for s in &saved { if ui.small_button(s).clicked() { name = s.clone(); } } });
+            }
+            ui.add_space(6.0);
+            button_row(ui, |ui| { if primary(ui, if exists { "Replace" } else { "Save" }).clicked() { go = true; } if ui.button("Cancel").clicked() { cancel = true; } });
+        });
+        if go {
+            if let Some(st) = self.dock.as_ref() {
+                match save_preset(&name, st) { Ok(n) => self.say(format!("Saved the layout '{}'.", n), false), Err(e) => { self.say(e, true); self.layout_save = Some(name); } }
+            }
+            return;
+        }
+        if open && !cancel { self.layout_save = Some(name); }
+    }
+
+    /// The Tools menu's list of panels: a tick for each (tick to bring it back where it was, untick to close it).
+    pub(super) fn panels_menu(&mut self, ui: &mut egui::Ui) {
+        let Some(st) = self.dock.as_mut() else { return };
+        for p in Pane::ALL.iter().copied().filter(|p| *p != Pane::Viewport && !Pane::Scripts.group().contains(p)) {
+            let mut on = is_open(st, p);
+            if ui.checkbox(&mut on, p.title()).changed() { if on { focus(st, p); } else { close(st, p); } }
+        }
+    }
+}
+
+#[cfg(test)]
+mod preset_tests {
+    use super::*;
+    #[test] fn every_built_in_layout_has_the_view_and_no_pane_twice() {
+        for n in BUILT_IN {
+            let st = built_in(n).unwrap();
+            assert!(is_open(&st, Pane::Viewport), "{}", n);
+            for p in Pane::ALL { assert!(st.iter_all_tabs().filter(|(_, t)| **t == p).count() <= 1, "{}: {:?} twice", n, p); }
+            let back: DockState<Pane> = serde_json::from_str(&save_text(&st)).unwrap();
+            assert_eq!(back.iter_all_tabs().count(), st.iter_all_tabs().count(), "{} survives saving", n);
+        }
+        assert!(built_in("nope").is_none());
+    }
+    #[test] fn preset_names_are_safe_file_names() {
+        assert_eq!(clean_name("  My/../layout: one  "), "Mylayout one");
+        assert_eq!(clean_name(&"x".repeat(60)).len(), 40);
+        assert_eq!(clean_name("///"), "");
+    }
+}
