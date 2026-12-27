@@ -11,7 +11,7 @@ const COLS: &[(&str, usize)] = &[
     ("bed_voice", 4), ("jolt_voice", 4), ("drive_voice", 4), ("ram", 2), ("hitch", 2), ("grade_hold", 2), ("joint", 3), ("pump", 3), ("engine", 3), ("seat", 3), ("track_pair", 3),
     ("engine_voice", 4), ("pump_voice", 4), ("track_voice", 4), ("klonk", 4), ("horn", 4), ("loop_voice", 4), ("screen", 4), ("light_bar", 4), ("driver", 4),
     ("panel", 1), ("value", 1), ("belt", 3), ("intake", 3), ("shaker", 3), ("jaw", 3),
-    ("motor", 2), ("gear", 2), ("diff", 2), ("clutch", 2), ("brake", 2), ("frame", 3), ("wheel", 4), ("track", 4),
+    ("motor", 2), ("gear", 2), ("diff", 2), ("clutch", 2), ("brake", 2), ("frame", 3), ("wheel", 4), ("track", 4), ("exciter", 5),
 ];
 
 pub fn table_color(t: &str) -> u32 {
@@ -19,7 +19,7 @@ pub fn table_color(t: &str) -> u32 {
         "control" => 0x5aa7ff, "wheel_drive" => 0x4fb89a, "road_drive" => 0x3fc9b0, "steer" => 0xe08f5f, "roll_spring" => 0xb0a070, "container" | "tailgate" => 0xc9a066,
         "filter" => 0x56d4dd, "hydrostatic_drive" => 0x6fcf8f, "ram" => 0xc678dd, "hitch" => 0x66e0a3, "grade_hold" => 0xd0d05a, "joint" => 0x8a7aa8, "pump" => 0xf2a33a,
         "engine" => 0xff6b6b, "seat" => 0xffe066, "panel" => 0x7aa2ff, "value" => 0xe0c060, "belt" => 0xb09a78, "intake" => 0xc08a4f, "shaker" => 0xd9a05b, "jaw" => 0xe0705a, "track_pair" => 0x4fb89a,
-        "wheel" => 0x6fb1ff, "frame" => 0xa0a8c0, "track" => 0x4fb89a, "motor" => 0xff8a5f, "gear" => 0xe0b04f, "diff" => 0xc9a066, "clutch" => 0x9aa86a, "brake" => 0xe06f6f, "missing" => 0xff6b6b, _ => 0x8a90a0,
+        "wheel" => 0x6fb1ff, "frame" => 0xa0a8c0, "track" => 0x4fb89a, "motor" => 0xff8a5f, "gear" => 0xe0b04f, "diff" => 0xc9a066, "clutch" => 0x9aa86a, "brake" => 0xe06f6f, "exciter" => 0xd08ae0, "missing" => 0xff6b6b, _ => 0x8a90a0,
     }
 }
 
@@ -150,6 +150,10 @@ pub fn graph_model(item: &Value, schema: &Value) -> Graph {
             for o in outs { if let Some(end) = ends.get(&o) { if g.node(end).is_some() { g.edges.push(Edge { from: me.clone(), to: end.clone(), label: "drives".into(), kind: Kind::Link, field: "out".into() }); } } }
             if let Some(o) = r["out"].as_str() { if let Some(end) = ends.get(o) { if g.node(end).is_some() { g.edges.push(Edge { from: me.clone(), to: end.clone(), label: "drives".into(), kind: Kind::Link, field: "out".into() }); } } }
         } }
+        for r in item["exciter"].as_array().into_iter().flatten() {
+            let me = key_of("exciter", r);
+            for s in r["on"].as_array().into_iter().flatten().filter_map(|x| x.as_str()) { if let Some(to) = ends.get(s) { if g.node(to).is_some() { g.edges.push(Edge { from: me.clone(), to: to.clone(), label: "vibrates".into(), kind: Kind::Link, field: "on".into() }); } } }
+        }
         for r in item["brake"].as_array().into_iter().flatten() {
             let me = key_of("brake", r);
             for s in r["on"].as_array().into_iter().flatten().filter_map(|x| x.as_str()) {
@@ -409,7 +413,7 @@ pub const ADD: &[(&str, &[&str])] = &[
     ("Controls and mixes", &["control", "filter"]),
     ("Drive and hydraulics", &["engine", "pump", "ram", "hydrostatic_drive", "wheel_drive", "road_drive", "grade_hold", "hitch", "steer", "roll_spring"]),
     ("Machine", &["seat", "track_pair", "joint", "container", "tailgate"]),
-    ("Running gear (wheels, frames, tracks)", &["wheel", "frame", "track"]),
+    ("Running gear (wheels, frames, tracks)", &["wheel", "frame", "track", "exciter"]),
     ("Drivetrain (motor to wheels)", &["motor", "gear", "diff", "clutch", "brake"]),
     ("Panels, values and the crusher's rows", &["panel", "value", "belt", "intake", "shaker", "jaw"]),
     ("Voices", &["engine_voice", "pump_voice", "track_voice", "klonk", "horn", "bed_voice", "jolt_voice", "drive_voice", "loop_voice"]),

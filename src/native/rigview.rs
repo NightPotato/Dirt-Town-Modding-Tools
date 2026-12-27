@@ -59,10 +59,16 @@ impl App {
             }
             if frames.is_empty() { ui.label(RichText::new("  Rows that name a frame (posed parts, axles, beams, a ram rolled by a frame) need [model] frames: add { body = \"…\" } entries there.").size(11.0).color(DIM)); }
             let hubs = pose::hubs(&proj["item"]);
+            let wheel_rows: Vec<String> = proj["item"]["wheel"].as_array().into_iter().flatten().map(|w| w["name"].as_str().unwrap_or("?").to_string()).collect();
+            let first_wheel = hubs.len().saturating_sub(wheel_rows.len());
             ui.label(RichText::new(format!("Hubs (wheel numbers): {}", hubs.len())).size(11.0).strong());
             for (i, (body, axle)) in hubs.iter().enumerate() {
                 let side = if i % 2 == 0 { "right" } else { "left" };
-                let what = match (axle, body) { (Some(a), Some(b)) => format!("axle {} on {}, {}", a, b, side), _ => format!("track pair station, {}", side) };
+                let what = match (axle, body) {
+                    (Some(a), Some(b)) => format!("axle {} on {}, {}", a, b, side),
+                    _ if i >= first_wheel && !wheel_rows.is_empty() => format!("[[wheel]] {} on {}", wheel_rows[i - first_wheel], body.clone().unwrap_or_else(|| "?".into())),
+                    _ => format!("track pair station, {}", side),
+                };
                 ui.label(RichText::new(format!("  {}: {}", i, what)).size(11.0).color(DIM));
             }
         });

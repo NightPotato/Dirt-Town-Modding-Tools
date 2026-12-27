@@ -31,8 +31,8 @@ pub fn unknown_machine_calls(script: &str) -> Vec<String> {
 /// Every `Handle:method` of the README's call tables, by method name (the handle types differ, the names are checked together: a typo is caught, a real method on the wrong kind of handle is not).
 pub const HANDLE_METHODS: &[&str] = &[
     "ask", "asleep", "bears", "brake", "broke", "carry", "chewing", "com", "command", "contacts", "cross_error", "engaged", "error", "float", "forward", "get",
-    "ground", "height", "hit", "land", "let_go", "lever", "load", "locked", "mass", "play", "position", "range", "rate", "right", "roll", "rocks", "run", "set",
-    "slide", "spin", "stroke", "took", "touching", "travel", "turn", "up", "velocity", "water", "wiggle",
+    "ground", "height", "hit", "land", "let_go", "lever", "load", "locked", "mass", "nudge", "play", "position", "press", "range", "rate", "right", "roll", "rocks", "run", "set",
+    "show", "slide", "spin", "stroke", "took", "touching", "travel", "turn", "up", "velocity", "water", "wiggle",
 ];
 
 /// Luau's own string methods, which a script may call on any text.

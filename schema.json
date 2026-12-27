@@ -32,6 +32,7 @@
     "diff",
     "clutch",
     "brake",
+    "exciter",
     "grade_hold",
     "hitch",
     "tow_eye",
@@ -120,6 +121,7 @@
     "diff",
     "clutch",
     "brake",
+    "exciter",
     "grade_hold",
     "hitch",
     "container",
@@ -857,7 +859,8 @@
           "step": 0.05,
           "unit": "m",
           "help": "where the cab view rests when the player's follow-the-bucket option is on, in the frame of the attachment the bracket pins"
-        }
+        },
+        { "key": "pedals", "type": "any", "help": "driving aids on a machine driven by its [[motor]] rows alone: { throttle (an axis control), brake (a hold control), shuttle_brake (0 to 1, default 0) }; the throttle pushed against the roll brakes before driving back, and the Direction selector works; neither control on a [[panel]]" }
       ]
     },
     "engine": {
@@ -938,7 +941,8 @@
           "key": "flood",
           "type": "any",
           "help": "the box the engine draws its air from: { at = [x, y, z], half = [x, y, z] }, each half 0.01 to 10 m; water over it stalls the engine (the game crusher's { at = [0.0, 0.845, 0.75], half = [0.35, 0.075, 0.8] })"
-        }
+        },
+        { "key": "revs_s", "type": "num", "min": 0.01, "max": 10, "step": 0.05, "unit": "s", "default": 0.4, "help": "with revs: how long the revs take to close 63% of the way to it" }
       ]
     },
     "control": {
@@ -1021,7 +1025,8 @@
           "key": "prompts",
           "type": "any",
           "help": "only on a control a [[panel]] works: 1 to 8 { when, text }, the first whose `when` (a condition, or up to 4 that must all stand) stands says its `text` (1 to 64 bytes; on an axis an array of two, in `ends` order)"
-        }
+        },
+        { "key": "shows", "type": "str", "max": 80, "help": "only on a press or a toggle a seat works: a line on the seat card, its label in capitals, lit while this condition stands (`unit.output` or `not unit.output`); a click on it presses the control. Name what the switch works, such as the [[value]] a step script flips" }
       ]
     },
     "filter": {
@@ -6353,7 +6358,9 @@
           "step": 0.05,
           "default": 1,
           "help": "its level at a share of 1"
-        }
+        },
+        { "key": "ease_s", "type": "num", "min": 0.01, "max": 10, "step": 0.05, "unit": "s", "default": 0.3, "help": "how long its level takes to come most of the way to what the render script last played" },
+        { "key": "start", "type": "any", "help": "a take played once each time the script's level rises from 0, before the loop: { file (a WAV, required), gain (0 to 20, default 1), fade_s (0 to 10, default 0.2: the crossfade into the loop at the take's end) }" }
       ]
     },
     "wheel": {
@@ -6537,7 +6544,9 @@
           "step": 0.01,
           "unit": "m",
           "help": "the length of ground it stands on, a track station's share of the belt; left out, a tyre's patch is its load over its tyre_pressure"
-        }
+        },
+        { "key": "drum", "type": "any", "help": "makes the wheel a roller's steel drum: { berm (0 to 1, default 0.1: the share of its pressure below which ground settles instead of being pushed aside), beside (the other half of a wide drum, which names this one back) }; on a strut, in no track's path" },
+        { "key": "tread", "type": "enum", "enum": ["smooth", "none"], "help": "what it prints in its lane instead of its own pattern: a plain rolled band, or nothing" }
       ]
     },
     "frame": {
@@ -6985,7 +6994,21 @@
           "step": 0.05,
           "default": 1,
           "help": "how much is on while nobody sits in the seat, in place of ask: 1 a parking brake, 0 one that lets an empty machine roll; on a machine with no seat the ask alone"
-        }
+        },
+        { "key": "rise_s", "type": "num", "min": 0, "max": 5, "step": 0.05, "unit": "s", "default": 0, "help": "how long a whole ask takes to come on; let go, the brake is off at once" }
+      ]
+    },
+    "exciter": {
+      "title": "Exciters (a roller drum's vibration)",
+      "array": true,
+      "max": 8,
+      "help": "the eccentric shaft that vibrates roller drums: while it runs its drums pack the ground toward the density vibration reaches (and, with level_s, even it across); it draws and sounds nothing itself (give it a [[loop_voice]], and shake the drawing with Body:nudge); needs [[wheel]] rows",
+      "fields": [
+        { "key": "name", "type": "id", "req": true },
+        { "key": "on", "type": "strlist", "ref": "wheel", "items": 8, "req": true, "help": "1 to 8 drum wheels (both halves of a wide drum), each a wheel with drum and in one exciter at most" },
+        { "key": "run", "type": "signal", "min": 0, "max": 1, "req": true, "help": "running while it stands at 0.5 or over" },
+        { "key": "pack_s", "type": "num", "min": 0.01, "max": 10, "step": 0.05, "unit": "s", "req": true, "help": "how long it takes to close 63% of the gap to the vibrated density: shorter packs faster" },
+        { "key": "level_s", "type": "num", "min": 0.01, "max": 10, "step": 0.05, "unit": "s", "help": "how long it takes to even most of the ground across under the drum; left out, it evens nothing" }
       ]
     }
   },
@@ -6994,7 +7017,7 @@
     "_source": "generated by scripts/branch_profile.js from the developers' two published documents for the newer and the older build",
     "staging": {
       "label": "staging",
-      "build": "778e4f870e24",
+      "build": "d92831bb5c11",
       "help": "The newest build: everything the developers' latest README (the running gear drop) describes."
     },
     "stable": {
@@ -7009,11 +7032,18 @@
         "gear",
         "diff",
         "clutch",
-        "brake"
+        "brake",
+        "exciter"
       ],
-      "missingKeys": {},
+      "missingKeys": { "seat": ["pedals"], "engine": ["revs_s"], "control": ["shows"], "loop_voice": ["ease_s", "start"] },
       "maxRows": {},
       "evidence": {
+        "exciter": "readme",
+        "seat.pedals": "readme",
+        "engine.revs_s": "readme",
+        "control.shows": "readme",
+        "loop_voice.ease_s": "readme",
+        "loop_voice.start": "readme",
         "wheel": "readme",
         "frame": "readme",
         "track": "readme",

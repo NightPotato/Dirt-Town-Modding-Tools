@@ -605,7 +605,7 @@ fn tab_of_where(w: &str) -> Option<(bool, usize)> {
         "engine_voice" | "pump_voice" | "track_voice" | "klonk" | "horn" | "bed_voice" | "jolt_voice" | "drive_voice" | "ram_voice" | "sound" => (false, 1),
         "body" | "joint" | "ram" | "pump" | "plane" | "steer" | "roll_spring" => (false, 3),
         "rig" => (false, 7),
-        "seat" | "passenger_seat" | "engine" | "track_pair" | "wheels" | "axle" | "bogie" | "hydrostatic_drive" | "wheel_drive" | "road_drive" | "grade_hold" | "hitch" | "winch" | "bracket" => (false, 4),
+        "seat" | "passenger_seat" | "engine" | "track_pair" | "wheels" | "axle" | "bogie" | "hydrostatic_drive" | "wheel_drive" | "road_drive" | "grade_hold" | "hitch" | "winch" | "bracket" | "wheel" | "frame" | "track" | "motor" | "gear" | "diff" | "clutch" | "brake" | "exciter" => (false, 4),
         "control" | "filter" => (false, 5),
         "" => return None,
         _ => (false, 6),

@@ -96,7 +96,7 @@ pub fn with_rows(mut doc: Value, rows: Vec<Value>) -> Value {
 /// How many wheel hubs the item hands its rig: two for each station of each track pair, then two for each axle.
 pub fn hub_count(item: &Value) -> usize {
     let st: u64 = item["track_pair"].as_array().into_iter().flatten().map(|t| t["stations"].as_u64().unwrap_or(0) * 2).sum();
-    st as usize + item["axle"].as_array().map_or(0, |a| a.len()) * 2
+    st as usize + item["axle"].as_array().map_or(0, |a| a.len()) * 2 + item["wheel"].as_array().map_or(0, |a| a.len())
 }
 
 /// How a row rolls the ram about its own line: `across` (about an axis of the barrel's parent: a boom ram that swings past upright), `along` (that axis is
@@ -197,6 +197,16 @@ pub fn references(doc: &Value, rig_schema: &Value, parts: &[String], frames: usi
                     let ps: Vec<&str> = ["base", "end", "barrel", "shaft"].iter().filter_map(|k| r[*k].as_str()).collect();
                     let mut u = ps.clone(); u.sort(); u.dedup();
                     if ps.len() == 4 && u.len() < 4 { bad("base, end, barrel and shaft are four different parts".into()); }
+                }
+                "road_wheel" => {
+                    match (r.get("wheel").filter(|v| !v.is_null()), r.get("wheels").filter(|v| !v.is_null())) {
+                        (Some(_), Some(_)) | (None, None) => bad("a road wheel has exactly one of wheel and wheels".into()),
+                        (None, Some(ws)) => match ws.as_array() {
+                            Some(a) if a.len() == 2 && a.iter().all(|x| x.is_u64()) && a[0] != a[1] => { for x in a { if x.as_u64().unwrap() as usize >= hubs { bad(format!("wheel {} is not one of the item's hubs ({} of them)", x, hubs)); } } }
+                            _ => bad("wheels is two different hub numbers".into()),
+                        },
+                        _ => {}
+                    }
                 }
                 "rigid_axle" => match r["wheels"].as_array() {
                     Some(a) if a.len() == 2 && a.iter().all(|x| x.is_u64()) && a[0] != a[1] => { for x in a { if x.as_u64().unwrap() as usize >= hubs { bad(format!("wheel {} is not one of the item's hubs ({} of them)", x, hubs)); } } }
@@ -319,7 +329,7 @@ mod tests {
         let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap();
         let mut seen = 0;
         for f in ["articulated_hauler/hauler_rig.toml", "crawler_dozer/dozer_rig.toml", "crawler_excavator/crawler_excavator_rig.toml", "crawler_excavator/rock_claw_rig.toml",
-                  "flatbed_truck/truck_rig.toml", "tipping_trailer/tipping_trailer_rig.toml", "wheel_loader/wheel_loader_rig.toml", "wheeled_crusher/jaw_crusher_rig.toml"] {
+                  "flatbed_truck/truck_rig.toml", "tipping_trailer/tipping_trailer_rig.toml", "wheel_loader/wheel_loader_rig.toml", "wheeled_crusher/jaw_crusher_rig.toml", "drum_roller/drum_roller_rig.toml"] {
             let Ok(t) = std::fs::read_to_string(here.join(f)) else { continue };
             seen += 1;
             let d = serde_json::to_value(t.parse::<toml::Value>().unwrap()).unwrap();

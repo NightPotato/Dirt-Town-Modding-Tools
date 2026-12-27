@@ -41,7 +41,8 @@
     "road_wheel": { "title": "Road wheels", "array": true, "max": 64, "help": "a wheel part drawn at one of the item's wheel hubs, spinning about the machine's left-right line",
       "fields": [
         { "key": "part", "type": "ref", "ref": "part", "req": true },
-        { "key": "wheel", "type": "int", "min": 0, "max": 63, "req": true, "help": "hub number (see the hub list above)" },
+        { "key": "wheel", "type": "int", "min": 0, "max": 63, "help": "hub number (see the hub list above); this or wheels" },
+        { "key": "wheels", "type": "any", "help": "two different hub numbers [a, b]: the one part drawn half way between them, turned as hub a turns (a roller's drum over its two halves); this or wheel" },
         { "key": "half_turn", "type": "bool", "help": "turned half round about its up (the default); false draws it in the hub's own backward-facing frame" } ] },
     "rigid_axle": { "title": "Rigid axles", "array": true, "max": 64, "help": "an axle part drawn half way between two hubs",
       "fields": [

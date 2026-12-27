@@ -131,6 +131,53 @@ fn check_table(o: &mut Out, gate: &Gate, spec: &Value, d: &Value, path: &str, tn
     }
 }
 
+/// The drum roller drop (build d92831bb5c11): a seat's `pedals`, a control's `shows`, a loop voice's `start`. (Drums and exciters are the running gear's,
+/// in `running_gear::problems`; a driver hand's `press` is with the driver's rules.)
+fn roller_rules(item: &Value, o: &mut Out) {
+    let controls = arr(item, "control");
+    let ctl = |n: &str| controls.iter().find(|c| s(c, "name") == n);
+    let on_panel = |n: &str| arr(item, "panel").iter().any(|p| p["controls"].as_array().map_or(false, |a| a.iter().any(|x| x == n)));
+    for (i, st) in arr(item, "seat").iter().enumerate() {
+        let Some(pd) = st.get("pedals").filter(|v| !v.is_null()) else { continue };
+        let w = format!("seat[{}]", i + 1);
+        let sn = s(st, "name");
+        if !pd.is_object() { o.err(&w, format!("[[seat]] '{}' pedals is {{ throttle, brake, shuttle_brake }}", sn)); continue; }
+        let motor_only = !arr(item, "motor").is_empty() && ["wheel_drive", "road_drive", "hydrostatic_drive"].iter().all(|t| arr(item, t).is_empty());
+        if !motor_only { o.err(&w, format!("[[seat]] '{}' pedals on a machine whose drive is not its [[motor]] rows alone: a wheel or road drive's throttle and brake are its pedals, and tracks have none; drop the key", sn)); }
+        for (k, kind) in [("throttle", "axis"), ("brake", "hold")] {
+            match pd[k].as_str() {
+                None => o.err(&w, format!("[[seat]] '{}' pedals needs {}: the name of a{} {} control", sn, k, if kind == "axis" { "n" } else { "" }, kind)),
+                Some(n) => match ctl(n) {
+                    None => o.err(&w, format!("[[seat]] '{}' pedals {} = '{}' names no [[control]]: name the control the driver works, not a value made of it", sn, k, n)),
+                    Some(c) => {
+                        if s(c, "kind") != kind && !(kind == "axis" && c["kind"].is_null()) { o.err(&w, format!("[[seat]] '{}' pedals {} = '{}' is a {} control: it must be a{} {}", sn, k, n, s(c, "kind"), if kind == "axis" { "n" } else { "" }, kind)); }
+                        if on_panel(n) { o.err(&w, format!("[[seat]] '{}' pedals {} = '{}' is on a [[panel]]: a pedal is the seat's", sn, k, n)); }
+                    }
+                },
+            }
+        }
+        if let Some(v) = pd.get("shuttle_brake") { if !v.as_f64().map_or(false, |x| (0.0..=1.0).contains(&x)) { o.err(&w, format!("[[seat]] '{}' pedals shuttle_brake is 0 to 1", sn)); } }
+        for k in pd.as_object().unwrap().keys() { if !["throttle", "brake", "shuttle_brake"].contains(&k.as_str()) { o.err(&w, format!("[[seat]] '{}' pedals has throttle, brake and shuttle_brake, not {}", sn, k)); } }
+    }
+    let seated = !arr(item, "seat").is_empty();
+    for (i, c) in controls.iter().enumerate() {
+        if c.get("shows").map_or(true, |v| v.is_null()) { continue; }
+        let w = format!("control[{}]", i + 1);
+        let cn = s(c, "name");
+        let kind = c["kind"].as_str().unwrap_or("axis");
+        if kind != "press" && kind != "toggle" { o.err(&w, format!("[[control]] '{}' shows on {} {}: only a press or a toggle has a line on the seat card", cn, if kind == "axis" { "an" } else { "a" }, kind)); }
+        if !seated && on_panel(cn) { o.err(&w, format!("[[control]] '{}' shows on a [[panel]]'s control of an item with no [[seat]]: the line is on a seat card", cn)); }
+    }
+    for (i, v) in arr(item, "loop_voice").iter().enumerate() {
+        let Some(st) = v.get("start").filter(|x| !x.is_null()) else { continue };
+        let w = format!("loop_voice[{}]", i + 1);
+        if !st.is_object() || !st["file"].as_str().map_or(false, |f| f.to_lowercase().ends_with(".wav")) { o.err(&w, "start is { file, gain, fade_s }: file, a WAV, is required".into()); continue; }
+        if let Some(g) = st.get("gain") { if !g.as_f64().map_or(false, |x| (0.0..=20.0).contains(&x)) { o.err(&w, "start gain is 0 to 20".into()); } }
+        if let Some(f) = st.get("fade_s") { if !f.as_f64().map_or(false, |x| (0.0..=10.0).contains(&x)) { o.err(&w, "start fade_s is 0 to 10 s".into()); } }
+        for k in st.as_object().unwrap().keys() { if !["file", "gain", "fade_s"].contains(&k.as_str()) { o.err(&w, format!("start has file, gain and fade_s, not {}", k)); } }
+    }
+}
+
 /// A rig file (the project's own copy, `rigFile`) against the rig tables of `rig_schema.json`: unknown tables, row counts, and every key's type, range and
 /// presence as `check_table` checks an item's. What a row names (parts, frames, hubs) is checked by `crate::rigrams::references`.
 pub fn check_rig(rig_schema: &Value, schema: &Value, doc: &Value) -> Vec<Value> {
@@ -226,6 +273,9 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
     let (resolved, like_errs) = crate::running_gear::resolve(item);
     let item = &resolved;
     for m in like_errs { o.err("like", m); }
+    // the running gear's own rules (`running_gear::problems`, on the rows as `like` reads them), and the drum roller drop's
+    for (t, m) in crate::running_gear::problems(item) { o.err(&t, m); }
+    roller_rules(item, &mut o);
     let schema = ctx.schema;
     // ---- mod.toml and ids
     let mid = s(mod_info, "id");
@@ -724,6 +774,7 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
             units.signal(&mut o, "engine", "revs", r, 0.0, 1.0);
             if has_drive || e.get("governor").is_some() { o.err("engine", "revs is an engine's with no drive and no governor: a drive or a governor sets the revs".into()); }
         }
+        if e.get("revs_s").is_some() && e.get("revs").is_none() { o.err("engine", "revs_s needs revs: it is how fast the revs follow it".into()); }
         if let Some(f) = e.get("flood") {
             if !newest { o.err("engine", gate.why("flood in an engine")); }
             let ok = nums(&f["at"]).len() == 3 && nums(&f["half"]).len() == 3 && nums(&f["half"]).iter().all(|x| (0.01..=10.0).contains(x));
@@ -1529,6 +1580,13 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
             let w = if side == 0 { "the left hand" } else { "the right hand" };
             if let Some(p) = h["part"].as_str() { if let Some(m) = mark_problem(w, p, h["mark"].as_str().unwrap_or("")) { o.err("driver", m); } }
             if let Some(sp) = h["shift"]["part"].as_str() { if let Some(m) = mark_problem("the shift lever", sp, "grip") { o.err("driver", m); } }
+            // the drum roller drop: a grip hand with neither roller nor thumb may press the stick's button with its thumb (Part:press brings it down)
+            if let Some(pr) = h.get("press").filter(|v| !v.is_null()) {
+                if !latest { o.err("driver", gate.why("a hand's press")); }
+                if h["mark"].as_str() != Some("grip") || h.get("roller").is_some() || h.get("thumb").is_some() { o.err("driver", format!("{}: press belongs to a hand on a grip with neither roller nor thumb", w)); }
+                for k in ["reach_deg", "bend_deg"] { if !pr[k].as_f64().map_or(false, |x| (0.0..=120.0).contains(&x)) { o.err("driver", format!("{}: press {} is required, 0 to 120 degrees", w, k)); } }
+                if let Some(p) = h["part"].as_str() { if let Some(m) = mark_problem(w, p, "grip_thumb") { o.err("driver", format!("{} (the button the thumb presses)", m)); } }
+            }
             // the excavator drop: a grip hand may roll a thumb roller on the stick's head and pose its own thumb
             if h.get("roller").is_some() || h.get("thumb").is_some() {
                 if !newest { o.err("driver", gate.why("a hand's roller and thumb")); }
@@ -1978,6 +2036,22 @@ mod branch_tests {
         check(&item, &mt, &id, &ctx).iter().filter(|x| x["level"] == "error").map(|x| x["msg"].as_str().unwrap().to_string()).collect()
     }
     fn has(e: &[String], n: &str) -> bool { e == ["SKIP"] || e.iter().any(|x| x.contains(n)) }
+    // the drum roller drop (d92831bb5c11): the example passes on staging, and each new rule catches one broken thing
+    fn roller(f: impl Fn(&mut Value)) -> Vec<String> { errs_on("drum_roller", "staging", f) }
+    #[test] fn the_drum_roller_passes_on_staging() { let e = roller(|_| {}); assert!(e == ["SKIP"] || e.is_empty(), "{:?}", e); }
+    #[test] fn a_drums_halves_name_each_other() { assert!(has(&roller(|i| i["wheel"][1]["drum"]["beside"] = json!("rear_left")), "name each other")); }
+    #[test] fn a_drums_halves_meet_face_to_face() { assert!(has(&roller(|i| i["wheel"][1]["at"][0] = json!(0.9)), "meet face to face")); }
+    #[test] fn a_drum_is_on_a_strut() { assert!(has(&roller(|i| { i["wheel"][0].as_object_mut().unwrap().remove("strut"); i["wheel"][0]["tyre"] = json!({"freq": 2.0}); }), "never on a tyre")); }
+    #[test] fn an_exciters_wheels_have_drums() { assert!(has(&roller(|i| i["exciter"][0]["on"] = json!(["drum_right", "rear_left"])), "with no drum")); }
+    #[test] fn an_exciter_needs_wheels() { assert!(has(&roller(|i| { i.as_object_mut().unwrap().remove("wheel"); }), "[[exciter]] on an item with no [[wheel]]")); }
+    #[test] fn pedals_name_an_axis_and_a_hold() { assert!(has(&roller(|i| i["seat"][0]["pedals"]["brake"] = json!("throttle")), "must be a hold")); }
+    #[test] fn pedals_name_controls() { assert!(has(&roller(|i| i["seat"][0]["pedals"]["throttle"] = json!("drive")), "names no [[control]]")); }
+    #[test] fn shows_is_a_press_or_a_toggles() { assert!(has(&roller(|i| i["control"][0]["shows"] = json!("vibrating.value")), "only a press or a toggle")); }
+    #[test] fn revs_s_needs_revs() { assert!(has(&roller(|i| { i["engine"][0].as_object_mut().unwrap().remove("revs"); }), "revs_s needs revs")); }
+    #[test] fn a_loop_voices_start_has_a_file() { assert!(has(&roller(|i| i["loop_voice"][0]["start"] = json!({"gain": 1})), "file, a WAV")); }
+    #[test] fn a_press_bends_0_to_120() {
+        assert!(has(&roller(|i| { for h in i["driver"][0]["hands"].as_array_mut().unwrap() { if h.get("press").is_some() { h["press"]["bend_deg"] = json!(200); } } }), "press bend_deg"));
+    }
     #[test] fn the_dozer_is_fine_on_both() { for b in ["stable", "staging"] { let e = errs_on("crawler_dozer", b, |_| {}); assert!(e == ["SKIP"] || e.is_empty(), "{}: {:?}", b, e); } }
     // 2026-12-14: the public build read everything the newest README described, so the stable profile lacked nothing; it differs again since then
     // the examples carry `[wheels] ride_damping` since the rock claw drop (2026-12-18), which stable does not read: take it out for stable
@@ -2468,12 +2542,13 @@ mod stable_after_the_running_gear_tests {
         let all = on_stable();
         if all.is_empty() { return; }
         for (id, errs) in &all {
-            let new = ["half_track", "quad_track", "bogie_carrier", "semi_trailer", "three_axle_trailer"].contains(&id.as_str());
+            let new = ["half_track", "quad_track", "bogie_carrier", "semi_trailer", "three_axle_trailer", "drum_roller"].contains(&id.as_str());
             if new { assert!(!errs.is_empty(), "{} should be refused on stable", id); } else { assert!(errs.is_empty(), "{}: {:?}", id, errs); }
         }
         let find = |id: &str| all.iter().find(|x| x.0 == id).map(|x| x.1.clone()).unwrap_or_default();
         assert!(find("half_track").iter().any(|m| m.contains("[[wheel]]")), "{:?}", find("half_track"));
         assert!(find("semi_trailer").iter().any(|m| m.contains("yaw_max_deg")), "{:?}", find("semi_trailer"));
+        assert!(find("drum_roller").iter().any(|m| m.contains("[[exciter]]")) && find("drum_roller").iter().any(|m| m.contains("pedals")), "{:?}", find("drum_roller"));
         assert!(find("three_axle_trailer").iter().any(|m| m.contains("more than one axle line")), "{:?}", find("three_axle_trailer"));
     }
 }

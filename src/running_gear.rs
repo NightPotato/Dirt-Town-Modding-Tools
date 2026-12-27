@@ -59,7 +59,15 @@ fn v3(v: &Value) -> Option<[f64; 3]> { let a = v.as_array()?; if a.len() != 3 { 
 fn nums(v: &Value) -> Vec<f64> { v.as_array().map(|a| a.iter().filter_map(|x| x.as_f64()).collect()).unwrap_or_default() }
 
 /// Where each frame's chain ends: the name of the body (or None for a chain that never reaches one), for every frame.
-fn frame_bodies(item: &Value) -> HashMap<String, Option<String>> {
+/// The body each `[[wheel]]` row rides, in the rows' order: its `on` when that is a body, else the body its frame chain ends on. These are the item's hubs on the
+/// running gear's rows, numbered as the rig file's `[[road_wheel]] wheel` and `wheels` count them.
+pub fn wheel_bodies(item: &Value) -> Vec<Option<String>> {
+    let bodies: HashSet<&str> = arr(item, "body").iter().map(name).collect();
+    let fb = frame_bodies(item);
+    arr(item, "wheel").iter().map(|w| { let on = text(w, "on"); if bodies.contains(on) { Some(on.to_string()) } else { fb.get(on).cloned().flatten() } }).collect()
+}
+
+pub fn frame_bodies(item: &Value) -> HashMap<String, Option<String>> {
     let bodies: HashSet<&str> = arr(item, "body").iter().map(name).collect();
     let frames: Vec<&Value> = arr(item, "frame").iter().collect();
     let mut out = HashMap::new();
@@ -91,6 +99,7 @@ pub fn problems(item: &Value) -> Vec<(String, String)> {
         if !frames.is_empty() { e("frame", "[[frame]] on an item with no [[wheel]]: a frame carries wheels".into()); }
         if !tracks.is_empty() { e("track", "[[track]] on an item with no [[wheel]]: a track runs over wheels".into()); }
         if drivetrain > 0 { e("motor", "a drivetrain row ([[motor]], [[gear]], [[diff]], [[clutch]], [[brake]]) on an item with no [[wheel]]: it drives wheels and tracks".into()); }
+        if !arr(item, "exciter").is_empty() { e("exciter", "[[exciter]] on an item with no [[wheel]]: it vibrates a wheel's drum".into()); }
         return out;
     }
     let bodies: Vec<&Value> = arr(item, "body").iter().collect();
@@ -203,6 +212,52 @@ pub fn problems(item: &Value) -> Vec<(String, String)> {
     }
 
     // ---- the drivetrain: shafts
+    // ---- drums (a roller's steel drum on a wheel) and the exciters that vibrate them (the drum roller drop)
+    let f64_ = |v: &Value| v.as_f64().unwrap_or(0.0);
+    for w in wheels.iter() {
+        let Some(d) = w.get("drum").filter(|d| !d.is_null()) else { continue };
+        let wn = name(w);
+        if !d.is_object() { e("wheel", format!("[[wheel]] '{}' drum is {{ berm, beside }}, both optional", wn)); continue; }
+        if let Some(b) = d.get("berm") { if !b.as_f64().map_or(false, |x| (0.0..=1.0).contains(&x)) { e("wheel", format!("[[wheel]] '{}' drum berm is 0 to 1", wn)); } }
+        for k in d.as_object().unwrap().keys() { if k != "berm" && k != "beside" { e("wheel", format!("[[wheel]] '{}' drum has berm and beside, not {}", wn, k)); } }
+        if w.get("strut").is_none() { e("wheel", format!("[[wheel]] '{}' has a drum: a drum stands on a strut, never on a tyre", wn)); }
+        if let Some(t) = in_path.get(wn) { e("wheel", format!("[[wheel]] '{}' has a drum and is in [[track]] '{}' path: a drum is in no track", wn, t)); }
+        if let Some(bn) = d["beside"].as_str() {
+            match wheels.iter().find(|x| name(x) == bn) {
+                None => e("wheel", format!("[[wheel]] '{}' drum beside = '{}' names no [[wheel]]", wn, bn)),
+                Some(o) if bn == wn => { let _ = o; e("wheel", format!("[[wheel]] '{}' drum beside names itself", wn)); }
+                Some(o) => {
+                    if o["drum"]["beside"].as_str() != Some(wn) { e("wheel", format!("[[wheel]] '{}' drum beside = '{}', whose own beside is not '{}': a drum's two halves name each other (one copied by like states its own drum)", wn, bn, wn)); }
+                    if o["on"] != w["on"] { e("wheel", format!("[[wheel]] '{}' and its drum's other half '{}' are on different carriers: the two halves have one on", wn, bn)); }
+                    if (f64_(&o["radius"]) - f64_(&w["radius"])).abs() > 1e-6 { e("wheel", format!("[[wheel]] '{}' and '{}' have different radii: a drum's two halves have one radius", wn, bn)); }
+                    let (a, b2) = (&w["at"], &o["at"]);
+                    if (f64_(&a[1]) - f64_(&b2[1])).abs() > 0.001 || (f64_(&a[2]) - f64_(&b2[2])).abs() > 0.001 { e("wheel", format!("[[wheel]] '{}' and '{}': a drum's halves stand side by side, their at differing along x alone (y and z within 0.001 m)", wn, bn)); }
+                    else {
+                        let gap = (f64_(&a[0]) - f64_(&b2[0])).abs();
+                        let want = (w["width"].as_f64().unwrap_or(0.5) + o["width"].as_f64().unwrap_or(0.5)) / 2.0;
+                        if (gap - want).abs() > 0.01 { e("wheel", format!("[[wheel]] '{}' and '{}': a drum's halves meet face to face, their at {:.3} m apart where half their widths make {:.3} (within 0.01 m)", wn, bn, gap, want)); }
+                    }
+                }
+            }
+        }
+    }
+    let exciters = arr(item, "exciter");
+    if exciters.len() > 8 { e("exciter", format!("{} [[exciter]] rows: at most 8 an item", exciters.len())); }
+    let mut excited: HashMap<String, String> = HashMap::new();
+    for x in exciters.iter() {
+        let xn = name(x).to_string();
+        let on: Vec<&str> = x["on"].as_array().map(|a| a.iter().filter_map(|v| v.as_str()).collect()).unwrap_or_default();
+        if on.is_empty() || on.len() > 8 { e("exciter", format!("[[exciter]] '{}' on names 1 to 8 drums ({} given)", xn, on.len())); }
+        for wn in on {
+            match wheels.iter().find(|w| name(w) == wn) {
+                None => e("exciter", format!("[[exciter]] '{}' on names '{}', no [[wheel]]", xn, wn)),
+                Some(w) if w.get("drum").map_or(true, |d| d.is_null()) => e("exciter", format!("[[exciter]] '{}' on names '{}', a [[wheel]] with no drum: an exciter's wheel has a drum", xn, wn)),
+                _ => {}
+            }
+            if let Some(other) = excited.insert(wn.to_string(), xn.clone()) { if other != xn { e("exciter", format!("[[wheel]] '{}' is in [[exciter]] '{}' and '{}': a drum is in one exciter at most", wn, other, xn)); } }
+        }
+    }
+
     let track_names: HashSet<&str> = tracks.iter().map(name).collect();
     let in_a_path: HashSet<&str> = in_path.keys().copied().collect();
     let leaf = |s: &str| wheel_names.contains(s) || track_names.contains(s);
@@ -224,7 +279,7 @@ pub fn problems(item: &Value) -> Vec<(String, String)> {
             None => e("motor", format!("[[motor]] '{}' engine = '{}' names no [[engine]]", name(m), en)),
             Some(eng) => {
                 if eng.get("governor").is_some() { e("motor", format!("[[motor]] '{}': engine '{}' has a governor: a motor's engine has none (its revs are the first motor's)", name(m), en)); }
-                if eng.get("revs").is_some() { e("motor", format!("[[motor]] '{}': engine '{}' has revs: a motor's engine has none", name(m), en)); }
+                // `revs` beside a motor is allowed since the drum roller drop (d92831bb5c11): the engine then settles toward it instead of following the first motor
             }
         }
         if let Some(tc) = m.get("torque_curve") { let v = nums(tc); if v.len() != 3 || v.iter().any(|x| !(0.0..=2.0).contains(x)) { e("motor", format!("[[motor]] '{}' torque_curve is three numbers, 0 to 2: the share at idle, at its peak and at rated_rpm", name(m))); } }
@@ -420,7 +475,7 @@ mod tests {
         let mut g = gear(); g["gear"][0]["ratios"] = json!([4.0, -1.0]); assert!(bad(&g, "every ratio forward"));
         let mut g = gear(); g["gear"][0]["select"] = json!("x.value"); g["gear"][0]["shift_hold_s"] = json!(2); assert!(bad(&g, "only a box that shifts itself"));
     }
-    #[test] fn a_motors_engine_has_no_governor_and_no_revs() { let mut g = gear(); g["engine"][0]["governor"] = json!({}); assert!(bad(&g, "has a governor")); }
+    #[test] fn a_motors_engine_has_no_governor() { let mut g = gear(); g["engine"][0]["governor"] = json!({}); assert!(bad(&g, "has a governor")); }
     #[test] fn the_official_running_gear_has_no_problems() {
         let root = std::path::Path::new("../../Ref/official/examples_f2/running_gear"); if !root.is_dir() { return; }
         let mt: toml::Value = std::fs::read_to_string(root.join("mod.toml")).unwrap().parse().unwrap(); let mt = serde_json::to_value(&mt).unwrap();

@@ -140,6 +140,8 @@ pub fn hubs(item: &Value) -> Vec<(Option<String>, Option<String>)> {
     let mut order: Vec<String> = vec![];
     for a in &axles { if let Some(b) = a["body"].as_str() { if !order.iter().any(|o| o == b) { order.push(b.to_string()); } } }
     for b in &order { for a in axles.iter().filter(|x| x["body"] == b.as_str()) { for _ in 0..2 { out.push((Some(b.clone()), a["name"].as_str().map(String::from))); } } }
+    // on the running gear's rows the hubs are the [[wheel]] rows, in order, each on the body it rides (no axle)
+    for b in crate::running_gear::wheel_bodies(item) { out.push((b, None)); }
     out
 }
 
@@ -192,7 +194,7 @@ pub fn rig_map(proj: &Value, rig: &Value, objs: &[Obj]) -> HashMap<String, Strin
     }
     let hubs = hubs(item);
     for r in rig["road_wheel"].as_array().into_iter().flatten() {
-        if let (Some(p), Some((Some(b), _))) = (r["part"].as_str(), r["wheel"].as_u64().and_then(|w| hubs.get(w as usize))) { map.insert(p.to_string(), b.clone()); }
+        if let (Some(p), Some((Some(b), _))) = (r["part"].as_str(), r["wheel"].as_u64().or_else(|| r["wheels"][0].as_u64()).and_then(|w| hubs.get(w as usize))) { map.insert(p.to_string(), b.clone()); }
     }
     for r in rig["cylinder"].as_array().into_iter().flatten() {
         let at = |n: Option<&str>| n.and_then(|n| objs.iter().position(|o| o.name == n)).and_then(|i| bind_of_project(proj, &map, objs, i));
