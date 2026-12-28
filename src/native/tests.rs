@@ -717,3 +717,21 @@ fn the_look_is_the_same_under_a_light_system_theme() {
         assert_eq!(v.panel_fill, super::theme::BG2, "{:?}", t);
     }
 }
+
+/// The crusher's pads swivel on posed gimbals under the legs: a pad's model part turns with the pad's body (the boxes drawn with it), not on its own.
+#[test]
+fn a_crusher_pad_part_turns_with_its_body() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Ref/official/examples_f2/wheeled_crusher");
+    if !dir.join("mod.toml").exists() { return; }
+    let mut st = crate::new_state();
+    crate::server::open_initial(&mut st, dir.to_str().unwrap()).expect("open");
+    let sc = Scene::build(&st.scene, &st.geom, 1);
+    let pose: std::collections::HashMap<String, f64> = [("pad_fl.roll".to_string(), 20.0), ("leg_fl".to_string(), 0.3)].into_iter().collect();
+    let bodies = super::pose::body_mats(&st.project["item"], &pose);
+    let om = super::pose::object_mats(&st.project, &st.rig, &sc.objects, &bodies);
+    let i = sc.objects.iter().position(|o| o.name == "pad_fl").expect("the pad part");
+    let b = bodies["pad_fl"];
+    let d: f32 = (0..16).map(|k| (om[i][k] - b[k]).abs()).sum();
+    assert!(d < 1e-3, "the pad part rides its body: part {:?} body {:?}", om[i], b);
+    assert!((b[0] - 1.0).abs() > 1e-3 || (b[5] - 1.0).abs() > 1e-3, "and it is turned: {:?}", b);
+}

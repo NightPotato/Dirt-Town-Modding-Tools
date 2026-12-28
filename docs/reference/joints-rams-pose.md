@@ -86,7 +86,7 @@ The **Pose** tab (left panel, under the Outliner) has a slider for every joint a
 | **Rest pose** | Puts every joint back to 0 |
 | **Picked only** | With parts selected, lists only the joints that move the bodies those parts ride |
 | **Suspension** | One slider per strut axle, with **Full bump** (every strut at its shortest), **Mid-travel** and **Full droop** (every strut at its longest) |
-| **Posed parts** | For a machine with posed joints (a crusher's legs and pads, a trailer's jack): **At start** (pads level, jack wound in), **Lowest** (every posed joint at its lower stop) and **Highest** (at its upper stop) |
+| **Posed parts** | For a machine with posed joints (a crusher's legs and pads, a trailer's jack): **At start** (pads level, jack wound in), **Lowest** (every posed slide at its lower stop) and **Highest** (every posed slide at its upper stop: legs and jack fully out). Posed turns, such as a pad's swivel, stay level for both. |
 | **Tool: <name>** | When a tool is drawn on the machine ([viewport](viewport.md#the-view-menus-switches)): sliders for the tool's own joints, such as a claw's jaws and rotor |
 | **Simulate** | See below |
 

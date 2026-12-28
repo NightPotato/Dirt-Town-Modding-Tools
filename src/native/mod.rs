@@ -982,13 +982,13 @@ impl App {
                     ui.add_space(4.0);
                 }
                 // the machine's posed joints (a crusher's legs and pads, a trailer's jack): all at once to their start (every pad level, every jack wound in) or to a stop
-                let posed_axes: Vec<(String, f64, f64)> = axes.iter().filter(|a| !a.key.starts_with("susp.") && item["joint"].as_array().map_or(false, |js| js.iter().any(|j| j["name"] == a.joint.as_str() && j["posed"] == true))).map(|a| (a.key.clone(), a.lo, a.hi)).collect();
+                let posed_axes: Vec<(String, f64, f64, bool)> = axes.iter().filter(|a| !a.key.starts_with("susp.") && item["joint"].as_array().map_or(false, |js| js.iter().any(|j| j["name"] == a.joint.as_str() && j["posed"] == true))).map(|a| (a.key.clone(), a.lo, a.hi, a.unit == " m")).collect();
                 if !posed_axes.is_empty() {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new("Posed parts").size(11.5).color(DIM));
-                        if ui.small_button("At start").on_hover_text("Every posed joint at its start: the pads level, the jack and the legs wound in as the file draws them").clicked() { for (k, _, _) in &posed_axes { self.pose.remove(k); } }
-                        if ui.small_button("Lowest").on_hover_text("Every posed joint at its lower stop").clicked() { for (k, lo, _) in &posed_axes { if lo.abs() < 1e-9 { self.pose.remove(k); } else { self.pose.insert(k.clone(), *lo); } } }
-                        if ui.small_button("Highest").on_hover_text("Every posed joint at its upper stop: legs and jack fully out").clicked() { for (k, _, hi) in &posed_axes { if hi.abs() < 1e-9 { self.pose.remove(k); } else { self.pose.insert(k.clone(), *hi); } } }
+                        if ui.small_button("At start").on_hover_text("Every posed joint at its start: the pads level, the jack and the legs wound in as the file draws them").clicked() { for (k, ..) in &posed_axes { self.pose.remove(k); } }
+                        if ui.small_button("Lowest").on_hover_text("Every posed slide at its lower stop (legs and jack wound in); every posed turn level (a pad's swivel)").clicked() { for (k, lo, _, slide) in &posed_axes { if !*slide || lo.abs() < 1e-9 { self.pose.remove(k); } else { self.pose.insert(k.clone(), *lo); } } }
+                        if ui.small_button("Highest").on_hover_text("Every posed slide at its upper stop: legs and jack fully out; every posed turn level (a pad's swivel)").clicked() { for (k, _, hi, slide) in &posed_axes { if !*slide || hi.abs() < 1e-9 { self.pose.remove(k); } else { self.pose.insert(k.clone(), *hi); } } }
                     });
                     ui.add_space(4.0);
                 }
