@@ -152,6 +152,8 @@ impl App {
         let mut hide = s["hideLeftOut"].as_bool().unwrap_or(false);
         let mut steps = s["undoSteps"].as_u64().unwrap_or(50) as u32;
         let mut pan_by_dist = s["panByDistance"].as_bool().unwrap_or(true);
+        let was_sys_bar = s["systemTitleBar"].as_bool().unwrap_or(false);
+        let mut sys_bar = ctx.data_mut(|d| d.get_temp::<bool>(egui::Id::new("settings-sysbar"))).unwrap_or(was_sys_bar);
         let id = egui::Id::new("settings-fields");
         let mut blender: String = ctx.data_mut(|d| d.get_temp::<String>(id.with("b"))).unwrap_or_else(|| s["blender"].as_str().unwrap_or("").to_string());
         let mut tools: String = ctx.data_mut(|d| d.get_temp::<String>(id.with("t"))).unwrap_or_else(|| s["officialTools"].as_str().unwrap_or("").to_string());
@@ -174,16 +176,21 @@ impl App {
             ui.horizontal(|ui| { ui.label("Undo steps"); ui.add(egui::DragValue::new(&mut steps).range(0..=500)); });
             ui.checkbox(&mut pan_by_dist, "Panning slows down as the camera gets closer").on_hover_text("Off: the view pans at one steady speed whatever the zoom");
             ui.add_space(8.0);
+            section_label(ui, "Window");
+            ui.checkbox(&mut sys_bar, "Use the desktop's title bar").on_hover_text("The desktop draws the main window's title bar: drag it to move the window, or to another screen. On by default on a Wayland desktop (such as COSMIC or GNOME), where it moves the window more reliably than the program's own bar.");
+            ui.add_space(8.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if primary(ui, "Save").clicked() { apply = Some(json!({"blender": blender.clone(), "officialTools": tools.clone(), "checkUpdates": check, "hideLeftOut": hide, "undoSteps": steps, "panByDistance": pan_by_dist, "repoUrl": repo_url.clone()})); }
+                if primary(ui, "Save").clicked() { apply = Some(json!({"blender": blender.clone(), "officialTools": tools.clone(), "checkUpdates": check, "hideLeftOut": hide, "undoSteps": steps, "panByDistance": pan_by_dist, "repoUrl": repo_url.clone(), "systemTitleBar": sys_bar})); }
             });
         });
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("settings-sysbar"), sys_bar));
         ctx.data_mut(|d| { d.insert_temp(id.with("b"), blender); d.insert_temp(id.with("t"), tools); d.insert_temp(id.with("ru"), repo_url); });
         if let Some(b) = apply {
+            if sys_bar != was_sys_bar { ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Decorations(sys_bar)); }
             match call(&self.st, Method::Post, "/api/settings", &b) { Ok(v) => { self.state = v; self.say("Settings saved.", false); } Err(e) => self.say(e, true) }
             open = false;
         }
-        if !open { self.settings_open = false; ctx.data_mut(|d| { d.remove_temp::<String>(id.with("b")); d.remove_temp::<String>(id.with("t")); d.remove_temp::<String>(id.with("ru")); }); }
+        if !open { self.settings_open = false; ctx.data_mut(|d| { d.remove_temp::<bool>(egui::Id::new("settings-sysbar")); d.remove_temp::<String>(id.with("b")); d.remove_temp::<String>(id.with("t")); d.remove_temp::<String>(id.with("ru")); }); }
     }
 
     fn export_window(&mut self, ctx: &egui::Context) {

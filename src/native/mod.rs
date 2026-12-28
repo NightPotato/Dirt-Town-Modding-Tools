@@ -50,7 +50,7 @@ use viewport::{Camera, Scene, SharedGl};
 
 pub fn run(file: Option<String>) -> Result<(), String> {
     let opts = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1360.0, 840.0]).with_min_inner_size([760.0, 480.0]).with_decorations(false).with_title("Dirt Town Mod Suite"),
+        viewport: egui::ViewportBuilder::default().with_inner_size([1360.0, 840.0]).with_min_inner_size([760.0, 480.0]).with_decorations(crate::settings::system_title_bar(&crate::settings::Settings::load())).with_title("Dirt Town Mod Suite"),
         depth_buffer: 24,
         ..Default::default()
     };
@@ -693,11 +693,14 @@ impl App {
         egui::Panel::top("top").exact_size(32.0).frame(egui::Frame::new().fill(BG2).stroke(Stroke::new(1.0, LINE))).show(root, |ui| {
             // The window controls are laid out first, from the right edge, so no width the left side uses can push them off the screen.
             let full = ui.max_rect();
-            let ctl_w = 28.0 + 3.0 * 40.0;
+            // with the desktop's title bar, its own buttons minimise, maximise and close: only Settings is left here
+            let sys_bar = self.state["settings"]["systemTitleBar"] == true;
+            let ctl_w = if sys_bar { 36.0 } else { 28.0 + 3.0 * 40.0 };
             let ctl = egui::Rect::from_min_max(egui::pos2(full.right() - ctl_w, full.top()), full.right_bottom());
             ui.scope_builder(egui::UiBuilder::new().max_rect(ctl).layout(Layout::left_to_right(Align::Center)), |ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 if icon_button(ui, Icon::Gear, egui::vec2(28.0, 24.0), BG3, true).on_hover_text("Settings").clicked() { self.settings_open = true; }
+                if sys_bar { return; }
                 if win_button(ui, Icon::Min, BG3).on_hover_text("Minimise").clicked() { ctx.send_viewport_cmd(ViewportCommand::Minimized(true)); }
                 if win_button(ui, Icon::Max, BG3).on_hover_text("Maximise or restore").clicked() { let m = ctx.input(|i| i.viewport().maximized.unwrap_or(false)); ctx.send_viewport_cmd(ViewportCommand::Maximized(!m)); }
                 if win_button(ui, Icon::Close, hex(0xc42b1c)).on_hover_text("Exit").clicked() { ctx.send_viewport_cmd(ViewportCommand::Close); }
@@ -716,8 +719,9 @@ impl App {
                 let (icons_w, status_w) = (104.0, 170.0);
                 let drag = |ui: &mut egui::Ui, w: f32| -> egui::Rect {
                     let (r, resp) = ui.allocate_exact_size(egui::vec2(w.max(0.0), 32.0), Sense::click_and_drag());
-                    if resp.drag_started() { ctx.send_viewport_cmd(ViewportCommand::StartDrag); }
+                    // the move is asked for on the press itself: a desktop may refuse one asked for later (after the pointer has moved, as a drag starts)
                     if resp.double_clicked() { let m = ctx.input(|i| i.viewport().maximized.unwrap_or(false)); ctx.send_viewport_cmd(ViewportCommand::Maximized(!m)); }
+                    else if resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed()) { ctx.send_viewport_cmd(ViewportCommand::StartDrag); }
                     r
                 };
                 let room_for_icons = left >= icons_w + 40.0;
