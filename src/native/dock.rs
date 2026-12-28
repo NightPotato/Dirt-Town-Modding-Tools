@@ -7,19 +7,19 @@ use egui_dock::{DockArea, DockState, NodeIndex, NodePath, TabViewer};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
-pub enum Pane { Viewport, Outliner, Checks, Pose, Stats, Properties, ModInfo, Export, Signals, Audio, Paint, Joints, Drive, Controls, Extras, Rig, Scripts, Bindings, Driver, Console }
+pub enum Pane { Viewport, Outliner, Checks, Pose, Stats, Properties, ModInfo, Export, Signals, Audio, Paint, Joints, Drive, Controls, Extras, Rig, Scripts, Bindings, Driver, Console, Panels }
 
 impl Pane {
-    pub const ALL: [Pane; 20] = [Pane::Viewport, Pane::Outliner, Pane::Checks, Pane::Pose, Pane::Stats, Pane::Properties, Pane::ModInfo, Pane::Export,
+    pub const ALL: [Pane; 21] = [Pane::Viewport, Pane::Outliner, Pane::Checks, Pane::Pose, Pane::Stats, Pane::Properties, Pane::ModInfo, Pane::Export,
         Pane::Signals, Pane::Audio, Pane::Paint, Pane::Joints, Pane::Drive, Pane::Controls, Pane::Extras, Pane::Rig,
-        Pane::Scripts, Pane::Bindings, Pane::Driver, Pane::Console];
+        Pane::Scripts, Pane::Bindings, Pane::Driver, Pane::Console, Pane::Panels];
     pub fn title(self) -> &'static str {
         match self {
             Pane::Viewport => "View", Pane::Outliner => "Outliner", Pane::Checks => "Checks", Pane::Pose => "Pose", Pane::Stats => "Stats",
             Pane::Properties => "Properties", Pane::ModInfo => "Mod Info", Pane::Export => "Export",
             Pane::Signals => "Signals", Pane::Audio => "Audio", Pane::Paint => "Paint", Pane::Joints => "Joints", Pane::Drive => "Drive",
             Pane::Controls => "Controls", Pane::Extras => "Extras", Pane::Rig => "Rig",
-            Pane::Scripts => "Scripts", Pane::Bindings => "Key bindings", Pane::Driver => "Driver rigging", Pane::Console => "Console",
+            Pane::Scripts => "Scripts", Pane::Bindings => "Key bindings", Pane::Driver => "Driver rigging", Pane::Console => "Console", Pane::Panels => "Interaction points",
         }
     }
     /// The panes that stood together in the fixed layout: a closed pane reopens beside them.
@@ -29,7 +29,7 @@ impl Pane {
             Pane::Outliner => &[Pane::Outliner],
             Pane::Checks | Pane::Pose | Pane::Stats => &[Pane::Checks, Pane::Pose, Pane::Stats],
             Pane::Properties | Pane::ModInfo | Pane::Export => &[Pane::Properties, Pane::ModInfo, Pane::Export],
-            Pane::Scripts | Pane::Bindings | Pane::Driver | Pane::Console => &[Pane::Scripts, Pane::Bindings, Pane::Driver, Pane::Console],
+            Pane::Scripts | Pane::Bindings | Pane::Driver | Pane::Console | Pane::Panels => &[Pane::Scripts, Pane::Bindings, Pane::Driver, Pane::Console, Pane::Panels],
             _ => &[Pane::Signals, Pane::Audio, Pane::Paint, Pane::Joints, Pane::Drive, Pane::Controls, Pane::Extras, Pane::Rig],
         }
     }
@@ -89,7 +89,7 @@ pub fn open(st: &mut DockState<Pane>, p: Pane) {
         None => {
             // floating, at a size a tool can be used at (a tool window is the size of its old window; a panel a third of a screen)
             let s = st.add_window(vec![p]);
-            let size = match p { Pane::Scripts => egui::vec2(760.0, 520.0), Pane::Bindings => egui::vec2(900.0, 520.0), Pane::Driver => egui::vec2(560.0, 560.0), Pane::Console => egui::vec2(720.0, 380.0), _ => egui::vec2(420.0, 480.0) };
+            let size = match p { Pane::Scripts => egui::vec2(760.0, 520.0), Pane::Bindings => egui::vec2(900.0, 520.0), Pane::Driver => egui::vec2(560.0, 560.0), Pane::Console => egui::vec2(720.0, 380.0), Pane::Panels => egui::vec2(520.0, 560.0), _ => egui::vec2(420.0, 480.0) };
             if let Some(w) = st.get_window_state_mut(s) { w.set_size(size); }
         }
     }
@@ -146,6 +146,7 @@ impl TabViewer for Viewer<'_> {
             Pane::Bindings => app.controls_pane(ui),
             Pane::Driver => app.driver_pane(ui),
             Pane::Console => app.console_pane(ui),
+            Pane::Panels => app.panels_pane(ui),
             p => {
                 if let Some(i) = p.right_index() { app.rtab = i; app.right_body(ui); }
                 else if let Some(i) = p.bottom_index() { app.dtab = i; ui.add_space(4.0); app.dock_body(ui); }

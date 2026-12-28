@@ -6,6 +6,7 @@ mod audio;
 mod bodytools;
 mod rigview;
 mod dock;
+mod panels;
 mod jsonedit;
 mod controls;
 mod pads;
@@ -224,7 +225,7 @@ fn cached_miss(c: &Option<PoseCache>, lay: bool, gen: u64, pose: &HashMap<String
 }
 
 /// What a click in the view may pick: everything (the default), or one kind of thing, so a hose, a joint or a plane can be grabbed without the model or a shape in the way.
-const PICK_MODES: [&str; 8] = ["Everything", "Parts", "Shapes", "Joints", "Rams", "Hoses", "Planes", "Points"];
+const PICK_MODES: [&str; 9] = ["Everything", "Parts", "Shapes", "Joints", "Rams", "Hoses", "Planes", "Points", "Panels"];
 
 /// Whether pick mode `mode` takes a marker of that table.
 fn mode_takes_marker(mode: usize, table: &str) -> bool {
@@ -234,6 +235,7 @@ fn mode_takes_marker(mode: usize, table: &str) -> bool {
         4 => table == "pin",
         5 => table == "hose" || table == "hose_to",
         6 => table == "plane",
+        8 => table == "panel",
         7 => !matches!(table, "joint" | "pin" | "hose" | "hose_to" | "plane"),
         _ => false,
     }
@@ -763,6 +765,7 @@ impl App {
             if ui.button("Scripts…").on_hover_text("Edit the item's step, render and cab scripts").clicked() { ui.close(); self.go(dock::Pane::Scripts); }
             if ui.button("Controls…").on_hover_text("Set the keys, gamepad and joystick inputs of each control").clicked() { ui.close(); self.go(dock::Pane::Bindings); }
             if ui.button("Driver rigging…").on_hover_text("Where the driver's hands and feet go: hands, feet, wheel").clicked() { ui.close(); self.go(dock::Pane::Driver); }
+            if ui.button("Interaction points…").on_hover_text("Where a player on foot works the controls ([[panel]] rows): place, reach, controls").clicked() { ui.close(); self.go(dock::Pane::Panels); }
             if ui.button("Console…").on_hover_text("The program's log: warnings and errors to copy into a bug report").clicked() { ui.close(); self.go(dock::Pane::Console); }
             ui.separator();
             section_label(ui, "Panels");
@@ -2152,7 +2155,8 @@ impl App {
         ui.checkbox(&mut self.show.tow, "Tow points").on_hover_text("The recovery points: a ring the hook passes through, and the side it faces");
         ui.checkbox(&mut self.show.hoses, "Hoses").on_hover_text("The model's drawn-only hoses and their fittings (click a fitting to move it)");
         ui.checkbox(&mut self.show.mass, "Mass and balance").on_hover_text("Each body's centre of mass sized by its kilograms, and the whole machine's centre with the ground point under it (bodies only: wheels and loads are not counted)");
-        if overlays::has_rows(&self.project()["item"]) { ui.checkbox(&mut self.show.rows, "Crusher rows").on_hover_text("Panels with their reach, the boxes of intakes and shakers, a jaw's mouth and dies, a container's mouth"); }
+{ let it = &self.project()["item"]; if it["panel"].as_array().map_or(false, |a| !a.is_empty()) || it["seat"].as_array().map_or(true, |a| a.is_empty()) { ui.checkbox(&mut self.show.panels, "Interaction points").on_hover_text("The panels where a player on foot works controls ([[panel]]): each point with its reach; click one to select and move it"); } }
+        if overlays::has_rows(&self.project()["item"]) { ui.checkbox(&mut self.show.rows, "Crusher rows").on_hover_text("The boxes of intakes and shakers, a jaw's mouth and dies, a container's mouth"); }
         if self.project()["item"]["catch"].is_object() { ui.checkbox(&mut self.show.catch, "Claw catch").on_hover_text("A claw's catch: each jaw's pin, belly and tip, the basket between the jaws and where a caught rock is welded"); }
         if has_tool_mount(&self.project()["item"]) {
             if ui.checkbox(&mut self.show_tool, "Attached tool").on_hover_text("Draw the parts this item leaves out for the tool its coupler or bracket pins (the excavator's bucket): it stands where the tool hangs and follows the pose").changed() { self.outl_cache = None; }

@@ -29,7 +29,7 @@ By default panning gets slower the closer the camera is to its target, so fine m
 
 The status bar says how many parts are selected.
 
-**Pick mode** (the *Pick:* box in the camera bar) decides what a click can pick: **Everything**, or only **Parts**, **Shapes**, **Joints**, **Rams**, **Hoses**, **Planes** or **Points**. Use it when overlays sit in front of the part you want.
+**Pick mode** (the *Pick:* box in the camera bar) decides what a click can pick: **Everything**, or only **Parts**, **Shapes**, **Joints**, **Rams**, **Hoses**, **Planes**, **Points** or **Panels** (interaction points). Use it when overlays sit in front of the part you want.
 
 ### Hiding parts
 
@@ -102,7 +102,8 @@ When the machine is posed (the Pose tab's sliders are not at zero), you can stil
 | **Tow points** | Each recovery point as an eye: the ring the hook passes through, a shank into the machine and a tip toward the side it faces. Faint when `drawn = false`. |
 | **Hoses** | The drawn-only hoses and their fittings. Click a fitting to move it. |
 | **Mass and balance** | Each body's centre of mass as a dot sized by its kilograms, and the whole machine's centre with a line to the ground and its figures. Only bodies count, not wheels or a load. |
-| **Crusher rows** | Shown when the item has them. Panels with their reach, the boxes of intakes and shakers, a jaw's mouth and dies, a container's mouth. |
+| **Crusher rows** | Shown when the item has them. The boxes of intakes and shakers, a jaw's mouth and dies, a container's mouth. |
+| **Interaction points** | Shown for an item with `[[panel]]` rows or no seat. Each panel (where a player on foot works controls) as a dot with its name and controls, its reach as a ring on the ground and its reach up as a line. Click one to select it and drag its arrows; the [Interaction points pane](drive-and-towing.md#seatless-machines) edits them. |
 | **Claw catch** | Shown when the item has a `[catch]`. Each jaw's pin, belly and tip, the basket between the jaws, and where a caught rock is held. |
 
 **Helpers**: **Grid**.

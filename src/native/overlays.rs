@@ -34,13 +34,15 @@ pub struct Show { pub boxes: bool, pub joints: bool, pub rams: bool, pub wheels:
     pub hoses: bool,
     /// A claw's catch: each jaw's pin, belly and tip, and the basket between the jaws.
     pub catch: bool,
-    /// The wheeled crusher's rows: panels (with their reach), intake, shaker and jaw boxes, a container's mouth.
+    /// The wheeled crusher's rows: intake, shaker and jaw boxes, a container's mouth.
     pub rows: bool,
+    /// The interaction points (`[[panel]]`): where a player on foot works controls, with their reach.
+    pub panels: bool,
     /// The machine's mass: each body's centre of mass, sized by its kilograms, and the whole machine's.
     pub mass: bool,
     /// The `[[plane]]` squares (an excavator's boom, stick and bucket stay in them), with their handles and pivots: their own switch, apart from the joints.
     pub planes: bool }
-impl Default for Show { fn default() -> Self { Show { boxes: true, joints: true, rams: true, wheels: true, points: true, hitch: true, tow: true, grid: true, hoses: true, catch: true, rows: true, mass: false, planes: true } } }
+impl Default for Show { fn default() -> Self { Show { boxes: true, joints: true, rams: true, wheels: true, points: true, hitch: true, tow: true, grid: true, hoses: true, catch: true, rows: true, panels: true, mass: false, planes: true } } }
 
 /// What the drawing needs beside the item: the rig file (cylinders), the scene's parts (their origins are the cylinders' pins) and the row
 /// the user has selected in a form, drawn white.
@@ -69,6 +71,7 @@ pub fn markers(item: &Value, show: &Show) -> Vec<Marker> {
     if show.hitch {
         for (i, h) in item["hitch"].as_array().into_iter().flatten().enumerate() { if let Some(at) = v3(&h["at"]) { out.push(Marker { table: "hitch", index: i, at }); } }
     }
+    if show.panels { for (i, p) in item["panel"].as_array().into_iter().flatten().enumerate() { if let Some(at) = v3(&p["at"]) { out.push(Marker { table: "panel", index: i, at }); } } }
     if show.planes { for (i, p) in item["plane"].as_array().into_iter().flatten().enumerate() { if let Some(at) = v3(&p["at"]) { out.push(Marker { table: "plane", index: i, at }); } } }
     if show.joints { for (i, j) in item["joint"].as_array().into_iter().flatten().enumerate() { if let Some(at) = v3(&j["at"]) { out.push(Marker { table: "joint", index: i, at }); } } }
     out
@@ -429,14 +432,9 @@ pub fn wiper_arc(o: &Obj, axis_obj: Option<&Obj>, sweep_deg: f64, pose: Option<&
 pub use crate::claw::{claw_jaws, ClawJaw};
 
 
-/// Whether an item has any of the crusher's rows to draw.
-pub fn has_rows(item: &Value) -> bool {
-    ["panel", "intake", "shaker", "jaw"].iter().any(|t| item[*t].as_array().map_or(false, |a| !a.is_empty())) || item["container"].as_array().map_or(false, |a| a.iter().any(|c| c["mouth"].is_object()))
-}
-
-/// The wheeled crusher's rows, each drawn in its body's frame: a panel (a cross, its reach as a ring on the ground plane of its place), the boxes of an intake, a
-/// shaker (and its `also` boxes) and a jaw's mouth, the dies of a jaw, and a container's mouth.
-fn draw_rows(pen: &Pen, item: &Value, cx: &Cx) {
+/// The interaction points (`[[panel]]`): where a player on foot works some of the machine's controls. Each is a dot at its place, its reach as a ring on the
+/// ground plane of its place, its `reach_up` as a line up and down, and its name and controls; the selected one is drawn white.
+fn draw_panels(pen: &Pen, item: &Value, cx: &Cx) {
     let bm = |b: &str| cx.bodies.get(b).copied().unwrap_or(IDENT);
     let first = item["body"][0]["name"].as_str().unwrap_or("");
     for (i, p) in item["panel"].as_array().into_iter().flatten().enumerate() {
@@ -444,11 +442,26 @@ fn draw_rows(pen: &Pen, item: &Value, cx: &Cx) {
         pen.xf.set(bm(p["body"].as_str().unwrap_or(first)));
         let col = if cx.is("panel", i) { Color32::WHITE } else { hex(0x7aa2ff) };
         let r = p["reach"].as_f64().unwrap_or(1.5) as f32;
-        let ring: Vec<V3> = (0..=24).map(|k| { let a = k as f32 / 24.0 * std::f32::consts::TAU; [at[0] + r * a.cos(), at[1], at[2] + r * a.sin()] }).collect();
-        pen.poly(&ring, alpha(col, 150), 1.0);
+        let up = p["reach_up"].as_f64().unwrap_or(2.5) as f32;
+        let ring: Vec<V3> = (0..=32).map(|k| { let a = k as f32 / 32.0 * std::f32::consts::TAU; [at[0] + r * a.cos(), at[1], at[2] + r * a.sin()] }).collect();
+        pen.poly(&ring, alpha(col, 150), 1.2);
+        pen.line([at[0], at[1] - up, at[2]], [at[0], at[1] + up, at[2]], alpha(col, 70), 1.0);
         for d in [[0.12, 0.0, 0.0], [0.0, 0.12, 0.0], [0.0, 0.0, 0.12]] { pen.line([at[0] - d[0], at[1] - d[1], at[2] - d[2]], [at[0] + d[0], at[1] + d[1], at[2] + d[2]], col, 2.0); }
-        pen.label(at, &format!("panel {}: {}", p["name"].as_str().unwrap_or(""), p["controls"].as_array().map_or(String::new(), |a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", "))), alpha(col, 230), egui::vec2(6.0, -4.0));
+        pen.dot(at, 0.06, col);
+        pen.label(at, &format!("{}: {}", p["name"].as_str().unwrap_or("panel"), p["controls"].as_array().map_or(String::new(), |a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", "))), alpha(col, 230), egui::vec2(8.0, -4.0));
     }
+}
+
+/// Whether an item has any of the crusher's rows to draw.
+pub fn has_rows(item: &Value) -> bool {
+    ["intake", "shaker", "jaw"].iter().any(|t| item[*t].as_array().map_or(false, |a| !a.is_empty())) || item["container"].as_array().map_or(false, |a| a.iter().any(|c| c["mouth"].is_object()))
+}
+
+/// The wheeled crusher's rows, each drawn in its body's frame: a panel (a cross, its reach as a ring on the ground plane of its place), the boxes of an intake, a
+/// shaker (and its `also` boxes) and a jaw's mouth, the dies of a jaw, and a container's mouth.
+fn draw_rows(pen: &Pen, item: &Value, cx: &Cx) {
+    let bm = |b: &str| cx.bodies.get(b).copied().unwrap_or(IDENT);
+    let first = item["body"][0]["name"].as_str().unwrap_or("");
     let boxes = |t: &str, col: u32, label: &str, pen: &Pen| {
         for (i, r) in item[t].as_array().into_iter().flatten().enumerate() {
             let (Some(at), Some(half)) = (v3(&r["at"]), v3(&r["half"])) else { continue };
@@ -742,6 +755,7 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
     if show.wheels && item["wheel"].is_array() { draw_running_gear(&pen, item, cx); }
     if show.mass { draw_mass(&pen, item, cx); }
     if show.rows && has_rows(item) { draw_rows(&pen, item, cx); }
+    if show.panels { draw_panels(&pen, item, cx); }
     // hoses: drawn-only lines between two model parts; each fitting sits at its offset from the part's origin (turned with the part when posed), a curve leaves along `out`
     if show.hoses {
         pen.xf.set(IDENT);

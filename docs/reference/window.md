@@ -98,6 +98,7 @@ Each opens as a pane: floating the first time, wherever you docked it after that
 | **Scripts…** | The script editor ([Scripts](scripts.md)). |
 | **Controls…** | The binding table ([Controls window](controls.md)). |
 | **Driver rigging…** | The driver's hands and feet ([Driver rigging](driver-rigging.md)). |
+| **Interaction points…** | The panels a player on foot works the controls from ([Seatless machines](drive-and-towing.md#seatless-machines)). |
 | **Console…** | The program's log ([Checks, stats and the console](checks-and-stats.md#console)). |
 
 ### View
