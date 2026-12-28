@@ -353,7 +353,7 @@ mod tests {
         assert!(is_identity(&mat_mul(&m, &inverse_rigid(&m))));
     }
 
-    fn obj(name: &str, parent: Option<&str>) -> Obj { Obj { name: name.into(), parent: parent.map(String::from), first: 0, count: 0, bbox: [[0.0; 3]; 2], origin: [0.0; 3], aim: [0.0, 0.0, 1.0], len: 0.0 } }
+    fn obj(name: &str, parent: Option<&str>) -> Obj { Obj { name: name.into(), parent: parent.map(String::from), first: 0, count: 0, bbox: [[0.0; 3]; 2], origin: [0.0; 3], aim: [0.0, 0.0, 1.0], len: 0.0, frame: crate::native::viewport::FRAME_ID } }
 
     #[test]
     fn a_part_rides_the_body_that_draws_it_or_an_ancestor_or_a_manual_bind() {
@@ -618,7 +618,7 @@ mod rig_tests {
     use super::*;
     use serde_json::json;
 
-    fn obj(name: &str, parent: Option<&str>, origin: V3, aim: V3) -> Obj { Obj { name: name.into(), parent: parent.map(String::from), first: 0, count: 0, bbox: [origin, origin], origin, aim, len: 1.0 } }
+    fn obj(name: &str, parent: Option<&str>, origin: V3, aim: V3) -> Obj { Obj { name: name.into(), parent: parent.map(String::from), first: 0, count: 0, bbox: [origin, origin], origin, aim, len: 1.0, frame: crate::native::viewport::FRAME_ID } }
 
 
     #[test]

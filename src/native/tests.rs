@@ -371,7 +371,7 @@ fn clicking_an_arc_finds_its_joint() {
 
 
 // ---- ram cylinders: pins, barrel and rod ----
-fn part(name: &str, origin: [f32; 3], len: f32) -> super::viewport::Obj { super::viewport::Obj { name: name.into(), parent: None, first: 0, count: 0, bbox: [origin, origin], origin, aim: [0.0, 0.0, 1.0], len } }
+fn part(name: &str, origin: [f32; 3], len: f32) -> super::viewport::Obj { super::viewport::Obj { name: name.into(), parent: None, first: 0, count: 0, bbox: [origin, origin], origin, aim: [0.0, 0.0, 1.0], len, frame: crate::native::viewport::FRAME_ID } }
 
 #[test]
 fn a_pinned_ram_runs_between_its_two_part_origins() {
@@ -530,7 +530,7 @@ fn a_models_rot_deg_turns_it_after_its_axes_and_leave_out_drops_parts_with_what_
     let back = xf.unpoint(p);
     assert!((0..3).all(|i| (back[i] - [1.0, 2.0, 3.0][i]).abs() < 1e-4));
 
-    let mk = |n: &str, parent: Option<&str>| super::viewport::Obj { name: n.into(), parent: parent.map(String::from), first: 0, count: 0, bbox: [[0.0; 3]; 2], origin: [0.0; 3], aim: [0.0, 0.0, 1.0], len: 0.0 };
+    let mk = |n: &str, parent: Option<&str>| super::viewport::Obj { name: n.into(), parent: parent.map(String::from), first: 0, count: 0, bbox: [[0.0; 3]; 2], origin: [0.0; 3], aim: [0.0, 0.0, 1.0], len: 0.0, frame: crate::native::viewport::FRAME_ID };
     let objs = vec![mk("base", None), mk("arm", Some("base")), mk("coupler", Some("arm")), mk("bucket", Some("coupler")), mk("bucket_rod", Some("bucket")), mk("tag", None)];
     let proj = json!({"item": {"model": {"leave_out": ["base"]}, "body": [{"name": "b", "part": "bucket"}]}});
     let gone = super::outliner::model_left_out(&proj, &objs);
@@ -611,7 +611,7 @@ fn the_excavators_hoses_find_their_parts() {
 
 #[test]
 fn leaving_out_a_part_does_not_leave_out_the_machine_when_a_body_draws_a_part_above_it() {
-    let mk = |n: &str, parent: Option<&str>| super::viewport::Obj { name: n.into(), parent: parent.map(String::from), first: 0, count: 0, bbox: [[0.0; 3]; 2], origin: [0.0; 3], aim: [0.0, 0.0, 1.0], len: 0.0 };
+    let mk = |n: &str, parent: Option<&str>| super::viewport::Obj { name: n.into(), parent: parent.map(String::from), first: 0, count: 0, bbox: [[0.0; 3]; 2], origin: [0.0; 3], aim: [0.0, 0.0, 1.0], len: 0.0, frame: crate::native::viewport::FRAME_ID };
     let objs = vec![mk("base", None), mk("arm", Some("base")), mk("bucket", Some("arm")), mk("bucket_rod", Some("bucket"))];
     // the excavator: its bodies draw `base` and `arm`, `bucket` is drawn by its own item
     let proj = json!({"item": {"model": {"leave_out_named": ["bucket"]}, "body": [{"name": "a", "part": "base"}, {"name": "b", "part": "arm"}]}});
@@ -734,4 +734,30 @@ fn a_crusher_pad_part_turns_with_its_body() {
     let d: f32 = (0..16).map(|k| (om[i][k] - b[k]).abs()).sum();
     assert!(d < 1e-3, "the pad part rides its body: part {:?} body {:?}", om[i], b);
     assert!((b[0] - 1.0).abs() > 1e-3 || (b[5] - 1.0).abs() > 1e-3, "and it is turned: {:?}", b);
+}
+
+/// A lamp's and the exhaust's `at` are in their part's frame, the model's axes: on the dozer (model axes forward, left, up) they land on the machine, not
+/// beside the blade where adding them to the part's origin unturned put them (only runs where the examples are).
+#[test]
+fn the_dozers_lamps_and_exhaust_stand_on_the_machine() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Ref/official/examples_f2/crawler_dozer");
+    if !dir.join("mod.toml").exists() { return; }
+    let st = std::sync::Mutex::new(crate::new_state());
+    let _ = super::call(&st, super::Method::Post, "/api/open", &json!({"path": dir.to_str().unwrap()}));
+    let g = st.lock().unwrap();
+    let sc = super::viewport::Scene::build_xf(&g.scene, &g.geom, 1, super::viewport::Xf::for_scene(&g.scene, &g.project));
+    let [lo, hi] = sc.bounds.expect("the dozer has a model");
+    let item = &g.project["item"];
+    let mut rows: Vec<Value> = item["lamp"].as_array().cloned().unwrap_or_default();
+    rows.push(item["exhaust"].clone());
+    assert!(rows.len() > 2);
+    for r in rows {
+        let o = sc.objects.iter().find(|o| o.name == r["part"].as_str().unwrap_or("")).expect("the lamp's part is in the model");
+        let at = super::overlays::v3(&r["at"]).unwrap();
+        let p = add(o.origin, o.to_item(at));
+        for a in 0..3 { assert!(p[a] > lo[a] - 0.3 && p[a] < hi[a] + 0.3, "{} at {:?} is off the machine ({:?}..{:?})", r["part"], p, lo, hi); }
+        // and the way back gives the row's own figures
+        let back = o.from_item(o.to_item(at));
+        for a in 0..3 { assert!((back[a] - at[a]).abs() < 1e-4); }
+    }
 }

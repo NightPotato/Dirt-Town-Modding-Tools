@@ -55,7 +55,7 @@ impl Cx<'_> {
     /// A part's origin as modelled: `objs` holds the posed ones when the machine is posed, and the part's matrix is applied to what is built from this one.
     pub fn rest_origin(&self, i: usize) -> V3 { if self.rest.len() == self.objs.len() { self.rest[i].origin } else { self.objs[i].origin } }
     /// A point given in a part's frame (a hose fitting's offset), where the pose puts it.
-    pub fn place(&self, name: &str, off: V3) -> Option<V3> { let i = self.objs.iter().position(|o| o.name == name)?; let p = add(self.rest_origin(i), off); Some(self.mats.get(i).map_or(p, |m| pose::point(m, p))) }
+    pub fn place(&self, name: &str, off: V3) -> Option<V3> { let i = self.objs.iter().position(|o| o.name == name)?; let p = add(self.rest_origin(i), self.objs[i].to_item(off)); Some(self.mats.get(i).map_or(p, |m| pose::point(m, p))) }
 }
 
 /// A point in the view the user can click to select its row.
@@ -765,8 +765,10 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
         for (hi, h) in item["hose"].as_array().into_iter().flatten().enumerate() {
             let (Some(a), Some(b)) = (v3(&h["at"]).and_then(|v| place(h["from"].as_str().unwrap_or(""), v)), v3(&h["to_at"]).and_then(|v| place(h["to"].as_str().unwrap_or(""), v))) else { continue };
             let k = dot(sub(b, a), sub(b, a)).sqrt() * 0.4;
-            let da = norm(turn(h["from"].as_str().unwrap_or(""), v3(&h["out"]).map(norm).unwrap_or([0.0, 1.0, 0.0])));
-            let db = norm(turn(h["to"].as_str().unwrap_or(""), v3(&h["to_out"]).map(norm).unwrap_or([0.0, 1.0, 0.0])));
+            let pf = |name: &str, v: V3| cx.objs.iter().find(|o| o.name == name).map_or(v, |o| o.to_item(v));
+            let (fa, fb) = (h["from"].as_str().unwrap_or(""), h["to"].as_str().unwrap_or(""));
+            let da = norm(turn(fa, pf(fa, v3(&h["out"]).map(norm).unwrap_or([0.0, 1.0, 0.0]))));
+            let db = norm(turn(fb, pf(fb, v3(&h["to_out"]).map(norm).unwrap_or([0.0, 1.0, 0.0]))));
             let (c1, c2) = (add(a, mul(da, k)), add(b, mul(db, k)));
             let pts: Vec<V3> = (0..=16).map(|s| { let t = s as f32 / 16.0; let u = 1.0 - t; let w = [u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t]; [0, 1, 2].map(|i| w[0] * a[i] + w[1] * c1[i] + w[2] * c2[i] + w[3] * b[i]) }).collect();
             let col = if cx.is("hose", hi) { white } else { hex(0xc9cfd9) };
@@ -774,7 +776,7 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
             pen.dot(a, 0.02, col); pen.dot(b, 0.02, col);
         }
     }
-    // rigging preview: each lamp (a dot, its aim as a ray with an arrowhead) and the exhaust mouth, set from the part's origin (the part's own turn is not known here)
+    // rigging preview: each lamp (a dot, its aim as a ray with an arrowhead) and the exhaust mouth, in their part's frame
     if show.points {
         pen.xf.set(IDENT);
         let idx = |name: &str| cx.objs.iter().position(|o| o.name == name);
@@ -786,11 +788,13 @@ pub fn draw(p: &egui::Painter, cam: &Camera, rect: Rect, item: &Value, show: &Sh
         for (label, r, table, base, i) in rays {
             let part = r["part"].as_str().unwrap_or("");
             let Some(po) = idx(part).map(|i| cx.rest_origin(i)) else { continue };
-            let Some(at) = v3(&r["at"]).map(|v| { let p = add(po, v); idx(part).and_then(|i| cx.mats.get(i)).map_or(p, |m| pose::point(m, p)) }) else { continue };
+            // `at` and `aim` are in the part's frame, the model's axes: carried into the item's by the part's own axes
+            let pf = |v: V3| idx(part).map_or(v, |k| cx.objs[k].to_item(v));
+            let Some(at) = v3(&r["at"]).map(|v| { let p = add(po, pf(v)); idx(part).and_then(|i| cx.mats.get(i)).map_or(p, |m| pose::point(m, p)) }) else { continue };
             let col = if cx.is(table, i) { white } else { base };
             pen.dot(at, 0.05, col);
             if let Some(aim) = v3(&r["aim"]).filter(|a| dot(*a, *a) > 1e-9) {
-                let tip = add(at, mul(norm(turn(part, aim)), 0.7));
+                let tip = add(at, mul(norm(turn(part, pf(aim))), 0.7));
                 pen.line(at, tip, col, 2.0);
                 pen.arrow(at, tip, col);
             }
@@ -1076,7 +1080,7 @@ mod tests {
     /// A wiper on a slewing cab: its arc turns with the part's pose matrix about the slew axis, not left where the part rests.
     #[test]
     fn a_wipers_arc_follows_the_pose() {
-        let part = |name: &str, origin: V3, bbox: [V3; 2]| Obj { name: name.into(), parent: None, first: 0, count: 3, bbox, origin, aim: [0.0, 0.0, 1.0], len: 1.0 };
+        let part = |name: &str, origin: V3, bbox: [V3; 2]| Obj { name: name.into(), parent: None, first: 0, count: 3, bbox, origin, aim: [0.0, 0.0, 1.0], len: 1.0, frame: crate::native::viewport::FRAME_ID };
         // the blade rests 0.5 m along +x from its pivot at (2, 1, 0), and sweeps about the +z axis
         let w = part("wiper", [2.0, 1.0, 0.0], [[2.0, 1.0, 0.0], [2.5, 1.0, 0.1]]);
         let ax = part("wiper_axis", [2.0, 1.0, 1.0], [[2.0, 1.0, 1.0]; 2]);
@@ -1144,7 +1148,7 @@ mod tests {
         assert!(container_handles(&own, 0).len() == 2 && container_rail_y(&own, 0) == Some(2.0), "its crown and load point can be dragged");
         let bog = json!({"body": [{"name": "x"}], "axle": [{"name": "m", "body": "x", "track": 2.0, "y": 0.5, "z": 0.0}, {"name": "r", "body": "x", "track": 2.0, "y": 0.5, "z": -1.4}], "bogie": [{"name": "t", "axles": ["m", "r"], "pitch_max_deg": 20}]});
         assert!(count(bog.clone(), Show::default()) > count(json!({"body": [{"name": "x"}], "axle": bog["axle"].clone()}), Show::default()) + 3, "a bogie draws its beams");
-        let mk = |n: &str, o: V3| Obj { name: n.into(), parent: None, first: 0, count: 0, bbox: [o, o], origin: o, aim: [0.0, 0.0, 1.0], len: 0.0 };
+        let mk = |n: &str, o: V3| Obj { name: n.into(), parent: None, first: 0, count: 0, bbox: [o, o], origin: o, aim: [0.0, 0.0, 1.0], len: 0.0, frame: crate::native::viewport::FRAME_ID };
         let tyre = |mount: &str| json!({"body": [{"name": "x"}], "wheels": {"radius": 0.5, "width": 0.3}, "axle": [{"name": "f", "body": "x", "track": 2.0, "y": 0.5, "z": 1.0, "mount": mount}]});
         assert!(count(tyre("tyre"), Show::default()) > count(tyre("fixed"), Show::default()) + 10, "a tyre mount draws its give");
         let objs = [mk("a", [0.0, 1.0, 0.0]), mk("b", [1.0, 2.0, 0.0])];
@@ -1310,7 +1314,7 @@ mod plane_pose_tests {
 
     #[test]
     fn a_pinned_rams_rod_pin_rides_its_rod_on_part() {
-        let mk = |n: &str, o: V3| Obj { name: n.into(), parent: None, first: 0, count: 0, bbox: [o, o], origin: o, aim: [0.0, 0.0, 1.0], len: 0.0 };
+        let mk = |n: &str, o: V3| Obj { name: n.into(), parent: None, first: 0, count: 0, bbox: [o, o], origin: o, aim: [0.0, 0.0, 1.0], len: 0.0, frame: crate::native::viewport::FRAME_ID };
         let objs = vec![mk("barrel", [0.0, 0.0, 0.0]), mk("rod", [0.0, 0.0, 1.0]), mk("pj", [0.0, 0.0, 3.0])];
         let g = ram_geometry(&json!({"pinned_ram": [{"barrel": "barrel", "rod": "rod", "rod_on": "pj"}]}), &objs);
         assert_eq!(g[0].e, [0.0, 0.0, 3.0]);
@@ -1407,7 +1411,7 @@ mod claw_tests {
 mod posed_fitting_tests {
     use super::*;
 
-    fn obj(name: &str, origin: V3) -> Obj { Obj { name: name.into(), parent: None, first: 0, count: 0, bbox: [origin, origin], origin, aim: [0.0, 0.0, 1.0], len: 1.0 } }
+    fn obj(name: &str, origin: V3) -> Obj { Obj { name: name.into(), parent: None, first: 0, count: 0, bbox: [origin, origin], origin, aim: [0.0, 0.0, 1.0], len: 1.0, frame: crate::native::viewport::FRAME_ID } }
 
     /// The bug: a posed machine's `objs` hold the posed origins, and a fitting built on one and then carried by the part's matrix was carried twice.
     #[test]

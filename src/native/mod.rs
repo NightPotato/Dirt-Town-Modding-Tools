@@ -1760,6 +1760,7 @@ impl App {
             let Some((_, origin, m)) = self.hose_end(&part, [0.0; 3]) else { return };
             // the point as the pose stands, taken back into the part's own frame
             let off = pose::dir(&pose::inverse_rigid(&m), viewport::sub(v, origin));
+            let off = self.scene.objects.iter().find(|o| o.name == part).map_or(off, |o| o.from_item(off));
             row[if to { "to_at" } else { "at" }] = json!([q(off[0]), q(off[1]), q(off[2])]);
             self.commit(proj);
             return;
@@ -1801,7 +1802,8 @@ impl App {
         let i = self.scene.objects.iter().position(|o| o.name == part)?;
         let m = self.posed_mats.get(i).copied().unwrap_or(pose::IDENT);
         let origin = pose::point(&m, self.scene.objects[i].origin);
-        Some((viewport::add(origin, pose::dir(&m, off)), origin, m))
+        // the offset is in the part's frame, the model's axes
+        Some((viewport::add(origin, pose::dir(&m, self.scene.objects[i].to_item(off))), origin, m))
     }
 
     /// The rig's ram pins, each part once, in the order the view numbers them.
