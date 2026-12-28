@@ -568,7 +568,7 @@ impl App {
 mod tests {
     use super::*;
 
-    fn obj(name: &str, lo: V3, hi: V3) -> Obj { Obj { name: name.into(), parent: None, first: 0, count: 3, bbox: [lo, hi], origin: lo, aim: [0.0, 0.0, 1.0], len: 1.0, frame: crate::native::viewport::FRAME_ID } }
+    fn obj(name: &str, lo: V3, hi: V3) -> Obj { Obj { name: name.into(), parent: None, first: 0, count: 3, bbox: [lo, hi], origin: lo, aim: [0.0, 0.0, 1.0], len: 1.0, frame: crate::native::viewport::FRAME_ID, turned: false } }
 
     fn blend() -> Value { json!({"source": {"kind": "blend"}, "parts": [{"name": "root", "parent": null, "origin": [0, 0, 0]}], "assign": {"a": {"part": "root"}, "b": {"exclude": true}}, "item": {"body": [{"name": "hull", "part": "root", "mass": 1}]}}) }
 

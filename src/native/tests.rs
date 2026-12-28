@@ -371,7 +371,7 @@ fn clicking_an_arc_finds_its_joint() {
 
 
 // ---- ram cylinders: pins, barrel and rod ----
-fn part(name: &str, origin: [f32; 3], len: f32) -> super::viewport::Obj { super::viewport::Obj { name: name.into(), parent: None, first: 0, count: 0, bbox: [origin, origin], origin, aim: [0.0, 0.0, 1.0], len, frame: crate::native::viewport::FRAME_ID } }
+fn part(name: &str, origin: [f32; 3], len: f32) -> super::viewport::Obj { super::viewport::Obj { name: name.into(), parent: None, first: 0, count: 0, bbox: [origin, origin], origin, aim: [0.0, 0.0, 1.0], len, frame: crate::native::viewport::FRAME_ID, turned: false } }
 
 #[test]
 fn a_pinned_ram_runs_between_its_two_part_origins() {
@@ -530,7 +530,7 @@ fn a_models_rot_deg_turns_it_after_its_axes_and_leave_out_drops_parts_with_what_
     let back = xf.unpoint(p);
     assert!((0..3).all(|i| (back[i] - [1.0, 2.0, 3.0][i]).abs() < 1e-4));
 
-    let mk = |n: &str, parent: Option<&str>| super::viewport::Obj { name: n.into(), parent: parent.map(String::from), first: 0, count: 0, bbox: [[0.0; 3]; 2], origin: [0.0; 3], aim: [0.0, 0.0, 1.0], len: 0.0, frame: crate::native::viewport::FRAME_ID };
+    let mk = |n: &str, parent: Option<&str>| super::viewport::Obj { name: n.into(), parent: parent.map(String::from), first: 0, count: 0, bbox: [[0.0; 3]; 2], origin: [0.0; 3], aim: [0.0, 0.0, 1.0], len: 0.0, frame: crate::native::viewport::FRAME_ID, turned: false };
     let objs = vec![mk("base", None), mk("arm", Some("base")), mk("coupler", Some("arm")), mk("bucket", Some("coupler")), mk("bucket_rod", Some("bucket")), mk("tag", None)];
     let proj = json!({"item": {"model": {"leave_out": ["base"]}, "body": [{"name": "b", "part": "bucket"}]}});
     let gone = super::outliner::model_left_out(&proj, &objs);
@@ -611,7 +611,7 @@ fn the_excavators_hoses_find_their_parts() {
 
 #[test]
 fn leaving_out_a_part_does_not_leave_out_the_machine_when_a_body_draws_a_part_above_it() {
-    let mk = |n: &str, parent: Option<&str>| super::viewport::Obj { name: n.into(), parent: parent.map(String::from), first: 0, count: 0, bbox: [[0.0; 3]; 2], origin: [0.0; 3], aim: [0.0, 0.0, 1.0], len: 0.0, frame: crate::native::viewport::FRAME_ID };
+    let mk = |n: &str, parent: Option<&str>| super::viewport::Obj { name: n.into(), parent: parent.map(String::from), first: 0, count: 0, bbox: [[0.0; 3]; 2], origin: [0.0; 3], aim: [0.0, 0.0, 1.0], len: 0.0, frame: crate::native::viewport::FRAME_ID, turned: false };
     let objs = vec![mk("base", None), mk("arm", Some("base")), mk("bucket", Some("arm")), mk("bucket_rod", Some("bucket"))];
     // the excavator: its bodies draw `base` and `arm`, `bucket` is drawn by its own item
     let proj = json!({"item": {"model": {"leave_out_named": ["bucket"]}, "body": [{"name": "a", "part": "base"}, {"name": "b", "part": "arm"}]}});
@@ -760,4 +760,44 @@ fn the_dozers_lamps_and_exhaust_stand_on_the_machine() {
         let back = o.from_item(o.to_item(at));
         for a in 0..3 { assert!((back[a] - at[a]).abs() < 1e-4); }
     }
+}
+
+/// The game lays each half of a ram along its own +z, looking at the other pin: so a barrel's and a rod's model lie between the two pins, at rest and posed,
+/// on every example with rams (the large loader's rods are modelled pointing away from their barrels, and were drawn sticking out past the arm's pins).
+#[test]
+fn every_examples_ram_halves_lie_between_their_pins() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Ref/official/examples_f2");
+    if !root.exists() { return; }
+    let mut checked = 0;
+    for ex in ["wheel_loader", "articulated_hauler", "crawler_dozer", "crawler_excavator", "flatbed_truck", "tipping_trailer", "wheeled_crusher", "drum_roller"] {
+        let dir = root.join(ex);
+        if !dir.join("mod.toml").exists() { continue; }
+        let st = std::sync::Mutex::new(crate::new_state());
+        let _ = super::call(&st, super::Method::Post, "/api/open", &json!({"path": dir.to_str().unwrap()}));
+        let g = st.lock().unwrap();
+        let sc = super::viewport::Scene::build_xf(&g.scene, &g.geom, 1, super::viewport::Xf::for_scene(&g.scene, &g.project));
+        let item = &g.project["item"];
+        let mut pairs: Vec<(String, String)> = g.rig["pinned_ram"].as_array().into_iter().flatten().filter(|r| r["rod_on"].is_null()).map(|r| (r["barrel"].as_str().unwrap_or("").into(), r["rod"].as_str().unwrap_or("").into())).collect();
+        pairs.extend(g.rig["cylinder"].as_array().into_iter().flatten().map(|r| (r["barrel"].as_str().unwrap_or("").into(), r["shaft"].as_str().unwrap_or("").into())));
+        let mut poses: Vec<std::collections::HashMap<String, f64>> = vec![Default::default()];
+        if ex == "wheel_loader" { poses.push([("lift".to_string(), 27.0), ("hitch.steer".to_string(), 7.0)].into_iter().collect()); }
+        for pose in &poses {
+            let bodies = super::pose::body_mats(item, pose);
+            let mut m = super::pose::object_mats(&g.project, &g.rig, &sc.objects, &bodies);
+            let axes = super::viewport::Xf::from_item(item).map_or([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], |t| t.axes());
+            super::pose::rig_mats(&g.project, &g.rig, &sc.objects, &bodies, &mut m, axes);
+            for (a, b) in &pairs {
+                let (Some(ia), Some(ib)) = (sc.objects.iter().position(|o| &o.name == a), sc.objects.iter().position(|o| &o.name == b)) else { continue };
+                if !sc.objects[ia].turned || sc.objects[ia].count == 0 || sc.objects[ib].count == 0 { continue; }
+                let pa = super::pose::point(&m[ia], sc.objects[ia].origin);
+                let pb = super::pose::point(&m[ib], sc.objects[ib].origin);
+                let d = norm(sub(pb, pa));
+                let ctr = |i: usize| { let bb = sc.objects[i].bbox; super::pose::point(&m[i], mul(add(bb[0], bb[1]), 0.5)) };
+                let (ba, rb) = (dot(sub(ctr(ia), pa), d), dot(sub(ctr(ib), pb), mul(d, -1.0)));
+                assert!(ba > -0.05 && rb > -0.05, "{ex} {a}/{b} at {:?}: barrel centre {ba:.3} m and rod centre {rb:.3} m along the pins (negative: drawn past its pin)", pose);
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 0 || !root.join("wheel_loader/mod.toml").exists());
 }

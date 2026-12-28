@@ -353,7 +353,7 @@ mod tests {
         assert!(is_identity(&mat_mul(&m, &inverse_rigid(&m))));
     }
 
-    fn obj(name: &str, parent: Option<&str>) -> Obj { Obj { name: name.into(), parent: parent.map(String::from), first: 0, count: 0, bbox: [[0.0; 3]; 2], origin: [0.0; 3], aim: [0.0, 0.0, 1.0], len: 0.0, frame: crate::native::viewport::FRAME_ID } }
+    fn obj(name: &str, parent: Option<&str>) -> Obj { Obj { name: name.into(), parent: parent.map(String::from), first: 0, count: 0, bbox: [[0.0; 3]; 2], origin: [0.0; 3], aim: [0.0, 0.0, 1.0], len: 0.0, frame: crate::native::viewport::FRAME_ID, turned: false } }
 
     #[test]
     fn a_part_rides_the_body_that_draws_it_or_an_ancestor_or_a_manual_bind() {
@@ -406,7 +406,9 @@ fn look(objs: &[Obj], m: &mut [Mat], i: usize, p: V3, dir_: V3, rest_dir: Option
     if dot(dir_, dir_) < 1e-12 { return; }
     let o = &objs[i];
     let mut a = o.aim;
-    if let Some(r) = rest_dir { if dot(a, r) < 0.0 { a = mul(a, -1.0); } }
+    // the game lays each half along its own +z, looking at the other pin, however it is modelled (a loader's rods are modelled pointing away from their barrels,
+    // and the game turns them round). Only where the part's turn is not known (a .blend scan) is it kept the way it is modelled toward the other pin.
+    if let Some(r) = rest_dir { if !o.turned && dot(a, r) < 0.0 { a = mul(a, -1.0); } }
     let r = mat_mul(&basis(dir_, up), &inverse_rigid(&basis(a, up0)));
     m[i] = mat_mul(&mat_mul(&translation(p), &r), &translation(mul(o.origin, -1.0)));
 }
@@ -618,7 +620,7 @@ mod rig_tests {
     use super::*;
     use serde_json::json;
 
-    fn obj(name: &str, parent: Option<&str>, origin: V3, aim: V3) -> Obj { Obj { name: name.into(), parent: parent.map(String::from), first: 0, count: 0, bbox: [origin, origin], origin, aim, len: 1.0, frame: crate::native::viewport::FRAME_ID } }
+    fn obj(name: &str, parent: Option<&str>, origin: V3, aim: V3) -> Obj { Obj { name: name.into(), parent: parent.map(String::from), first: 0, count: 0, bbox: [origin, origin], origin, aim, len: 1.0, frame: crate::native::viewport::FRAME_ID, turned: false } }
 
 
     #[test]

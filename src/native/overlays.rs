@@ -1080,7 +1080,7 @@ mod tests {
     /// A wiper on a slewing cab: its arc turns with the part's pose matrix about the slew axis, not left where the part rests.
     #[test]
     fn a_wipers_arc_follows_the_pose() {
-        let part = |name: &str, origin: V3, bbox: [V3; 2]| Obj { name: name.into(), parent: None, first: 0, count: 3, bbox, origin, aim: [0.0, 0.0, 1.0], len: 1.0, frame: crate::native::viewport::FRAME_ID };
+        let part = |name: &str, origin: V3, bbox: [V3; 2]| Obj { name: name.into(), parent: None, first: 0, count: 3, bbox, origin, aim: [0.0, 0.0, 1.0], len: 1.0, frame: crate::native::viewport::FRAME_ID, turned: false };
         // the blade rests 0.5 m along +x from its pivot at (2, 1, 0), and sweeps about the +z axis
         let w = part("wiper", [2.0, 1.0, 0.0], [[2.0, 1.0, 0.0], [2.5, 1.0, 0.1]]);
         let ax = part("wiper_axis", [2.0, 1.0, 1.0], [[2.0, 1.0, 1.0]; 2]);
@@ -1148,7 +1148,7 @@ mod tests {
         assert!(container_handles(&own, 0).len() == 2 && container_rail_y(&own, 0) == Some(2.0), "its crown and load point can be dragged");
         let bog = json!({"body": [{"name": "x"}], "axle": [{"name": "m", "body": "x", "track": 2.0, "y": 0.5, "z": 0.0}, {"name": "r", "body": "x", "track": 2.0, "y": 0.5, "z": -1.4}], "bogie": [{"name": "t", "axles": ["m", "r"], "pitch_max_deg": 20}]});
         assert!(count(bog.clone(), Show::default()) > count(json!({"body": [{"name": "x"}], "axle": bog["axle"].clone()}), Show::default()) + 3, "a bogie draws its beams");
-        let mk = |n: &str, o: V3| Obj { name: n.into(), parent: None, first: 0, count: 0, bbox: [o, o], origin: o, aim: [0.0, 0.0, 1.0], len: 0.0, frame: crate::native::viewport::FRAME_ID };
+        let mk = |n: &str, o: V3| Obj { name: n.into(), parent: None, first: 0, count: 0, bbox: [o, o], origin: o, aim: [0.0, 0.0, 1.0], len: 0.0, frame: crate::native::viewport::FRAME_ID, turned: false };
         let tyre = |mount: &str| json!({"body": [{"name": "x"}], "wheels": {"radius": 0.5, "width": 0.3}, "axle": [{"name": "f", "body": "x", "track": 2.0, "y": 0.5, "z": 1.0, "mount": mount}]});
         assert!(count(tyre("tyre"), Show::default()) > count(tyre("fixed"), Show::default()) + 10, "a tyre mount draws its give");
         let objs = [mk("a", [0.0, 1.0, 0.0]), mk("b", [1.0, 2.0, 0.0])];
@@ -1314,7 +1314,7 @@ mod plane_pose_tests {
 
     #[test]
     fn a_pinned_rams_rod_pin_rides_its_rod_on_part() {
-        let mk = |n: &str, o: V3| Obj { name: n.into(), parent: None, first: 0, count: 0, bbox: [o, o], origin: o, aim: [0.0, 0.0, 1.0], len: 0.0, frame: crate::native::viewport::FRAME_ID };
+        let mk = |n: &str, o: V3| Obj { name: n.into(), parent: None, first: 0, count: 0, bbox: [o, o], origin: o, aim: [0.0, 0.0, 1.0], len: 0.0, frame: crate::native::viewport::FRAME_ID, turned: false };
         let objs = vec![mk("barrel", [0.0, 0.0, 0.0]), mk("rod", [0.0, 0.0, 1.0]), mk("pj", [0.0, 0.0, 3.0])];
         let g = ram_geometry(&json!({"pinned_ram": [{"barrel": "barrel", "rod": "rod", "rod_on": "pj"}]}), &objs);
         assert_eq!(g[0].e, [0.0, 0.0, 3.0]);
@@ -1411,7 +1411,7 @@ mod claw_tests {
 mod posed_fitting_tests {
     use super::*;
 
-    fn obj(name: &str, origin: V3) -> Obj { Obj { name: name.into(), parent: None, first: 0, count: 0, bbox: [origin, origin], origin, aim: [0.0, 0.0, 1.0], len: 1.0, frame: crate::native::viewport::FRAME_ID } }
+    fn obj(name: &str, origin: V3) -> Obj { Obj { name: name.into(), parent: None, first: 0, count: 0, bbox: [origin, origin], origin, aim: [0.0, 0.0, 1.0], len: 1.0, frame: crate::native::viewport::FRAME_ID, turned: false } }
 
     /// The bug: a posed machine's `objs` hold the posed origins, and a fitting built on one and then carried by the part's matrix was carried twice.
     #[test]

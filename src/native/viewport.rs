@@ -149,7 +149,9 @@ impl Xf {
 #[derive(Clone, Debug)]
 pub struct Obj { pub name: String, pub parent: Option<String>, pub first: usize, pub count: usize, pub bbox: [V3; 2], pub origin: V3, pub aim: V3, pub len: f32,
     /// The part's own axes in the item frame (its node's turn, then `[model] axes`): what a point or way given "in that part's frame, the model's axes" (a lamp's `at` and `aim`, a hose fitting) is carried by. Columns: the part's x, y and z.
-    pub frame: [V3; 3] }
+    pub frame: [V3; 3],
+    /// The scene gave the part's turn (a packed model's parts do; a .blend scan's do not): its +z is then known, and a ram half is laid along it as the game lays it.
+    pub turned: bool }
 /// The frame of a part with no turn in a model with the item's own axes.
 pub const FRAME_ID: [V3; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 impl Obj {
@@ -227,13 +229,13 @@ impl Scene {
             let len = { let l = &o["lbox"]; let lz = l[1][2].as_f64().zip(l[0][2].as_f64()).map(|(h, lo)| (h - lo) as f32).filter(|v| v.is_finite() && *v > 0.0 && *v < 1e6); lz.unwrap_or_else(|| (0..3).map(|i| aim[i].abs() * (bb[1][i] - bb[0][i])).sum()) };
             // the part's axes: its node's turn (row-major, so axis k is column k), then the model's axes into the item's
             let frame = { let r = o["rot"].as_array().filter(|a| a.len() == 9); let col = |k: usize| -> V3 { r.map_or(FRAME_ID[k], |a| [a[k].as_f64().unwrap_or(0.0) as f32, a[3 + k].as_f64().unwrap_or(0.0) as f32, a[6 + k].as_f64().unwrap_or(0.0) as f32]) }; [0, 1, 2].map(|k| xf.map_or(col(k), |t| t.lin(col(k)))) };
-            out.objects.push(Obj { name: o["name"].as_str().unwrap_or("").to_string(), parent: o["parent"].as_str().map(|s| s.to_string()), first, count, bbox: bb, origin, aim, len, frame });
+            out.objects.push(Obj { name: o["name"].as_str().unwrap_or("").to_string(), parent: o["parent"].as_str().map(|s| s.to_string()), first, count, bbox: bb, origin, aim, len, frame, turned: o["rot"].as_array().map_or(false, |a| a.len() == 9) });
         }
         // a .blend's empty nodes: parts with no geometry, so they show as dots and can be clicked like a built mod's marks
         for e in scene["empties"].as_array().into_iter().flatten().filter(|e| e["hidden"] != true) {
             let Some(loc) = v3_of(&e["loc"]) else { continue };
             let p = xf.map_or(loc, |t| t.point(loc));
-            out.objects.push(Obj { name: e["name"].as_str().unwrap_or("").to_string(), parent: e["parent"].as_str().map(|s| s.to_string()), first: out.soup.len() / 9, count: 0, bbox: [p, p], origin: p, aim: [0.0, 0.0, 1.0], len: 0.0, frame: crate::native::viewport::FRAME_ID });
+            out.objects.push(Obj { name: e["name"].as_str().unwrap_or("").to_string(), parent: e["parent"].as_str().map(|s| s.to_string()), first: out.soup.len() / 9, count: 0, bbox: [p, p], origin: p, aim: [0.0, 0.0, 1.0], len: 0.0, frame: crate::native::viewport::FRAME_ID, turned: false });
         }
         if lo[0] < hi[0] { out.bounds = Some([lo, hi]); }
         out
