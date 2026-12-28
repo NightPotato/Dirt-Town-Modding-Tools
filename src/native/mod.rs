@@ -152,7 +152,11 @@ struct App {
     dtab: usize,
     rtab: usize,
     gl: SharedGl,
+    /// The model the view draws (the machine's vertices, then a previewed tool's): built again when the scene's generation or the tool changes.
     uploaded: u64,
+    soup: std::sync::Arc<Vec<f32>>,
+    /// Counts the soups built: the GL side fills its buffer again when this differs from the one it holds.
+    soup_n: u64,
     gen: u64,
     dock_open: bool,
     dirty: bool,
@@ -257,7 +261,7 @@ impl App {
         let st = Arc::new(Mutex::new(crate::new_state()));
         let state = call(&st, Method::Get, "/api/state", &Value::Null).unwrap_or(Value::Null);
         let lay = crate::settings::Layout::load();
-        App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, msel: Default::default(), notes: vec![], pads: pads::Pads::new(), pads_key: None, script_find: String::new(), script_hit: None, color_mode: 0, last_color_mode: 0, shape_sel: None, shape_mode: 0, shape_drag: None, dock_tools: lay.dock_tools, view_rect: None, pick_mode: 0, shape_extra: vec![], shape_extra0: vec![], marquee: None, driver_open: false, console: Default::default(), show_tool: false, tool_id: String::new(), tool: None, tool_uploaded: None, tool_sel: false, rename_memo: Default::default(), edit_cam: Camera::new(), shapes_off: Default::default(), tool_mats_last: vec![], driver_notes: vec![], upd: updates::State::default(), pending_version: String::new(), show_left: lay.left, show_right: lay.right, show_left_out: false, auto_dlg: None, conv_open: false, new_item: None, confirm: None, open_mode: dialogs::OpenMode::Normal, doc_dirty: HashMap::new(), new_vehicle: None, library_open: false, out_open: HashSet::new(), out_closed: HashSet::new(), out_init: String::new(), out_reveal: None, new_body: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, gen: 0, dock_open: lay.dock,
+        App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, msel: Default::default(), notes: vec![], pads: pads::Pads::new(), pads_key: None, script_find: String::new(), script_hit: None, color_mode: 0, last_color_mode: 0, shape_sel: None, shape_mode: 0, shape_drag: None, dock_tools: lay.dock_tools, view_rect: None, pick_mode: 0, shape_extra: vec![], shape_extra0: vec![], marquee: None, driver_open: false, console: Default::default(), show_tool: false, tool_id: String::new(), tool: None, tool_uploaded: None, tool_sel: false, rename_memo: Default::default(), edit_cam: Camera::new(), shapes_off: Default::default(), tool_mats_last: vec![], driver_notes: vec![], upd: updates::State::default(), pending_version: String::new(), show_left: lay.left, show_right: lay.right, show_left_out: false, auto_dlg: None, conv_open: false, new_item: None, confirm: None, open_mode: dialogs::OpenMode::Normal, doc_dirty: HashMap::new(), new_vehicle: None, library_open: false, out_open: HashSet::new(), out_closed: HashSet::new(), out_init: String::new(), out_reveal: None, new_body: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, soup: Default::default(), soup_n: 0, gen: 0, dock_open: lay.dock,
               dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, json_edit: None, json_mode: false, layout_save: None, dock: Some(dock::load()), dock_saved: String::new(), export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), sim_on: false, pose_cache: None, outl_cache: None, prof_acc: Default::default(), prof_n: 0, tpl: None, sim_state: Default::default(), aud: audio::State::new(), ctl_open: false, ctl_cap: None, ctl_auto: true, scripts_open: false, script_cur: None, script_disk: HashMap::new(), stat_closed: Default::default(), sound_cache: None, posed_mats: vec![], right_w: lay.right_w, left_w: lay.left_w, dock_h: lay.dock_h, layout_saved: lay, layout_epoch: 0, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
     }
 
@@ -379,8 +383,13 @@ impl App {
     }
     fn save_or_ask(&mut self) { if self.path().is_some() { self.save(None); } else { self.open_dialog(dialogs::Kind::SaveAs); } }
 
+    /// A job is replacing the document (an open, an item added, a rescan). An edit made meanwhile would wait for the backend and then land on whatever
+    /// the job left there: the old project's rows written over the new one, its model read with the old transform (two models drawn into each other).
+    pub(super) fn doc_busy(&self) -> bool { self.job.as_ref().map_or(false, |j| matches!(j.kind, JobKind::Open | JobKind::State | JobKind::Rescan)) }
+
     /// Replace the project document (every edit goes through here): the old one is kept for Undo, the checker's answer comes back.
     fn commit(&mut self, new: Value) {
+        if self.doc_busy() { self.say("Wait for the project to finish opening: that edit was not made.", true); return; }
         let old = self.project().clone();
         // a row renamed in this edit: what named it follows
         let (new, followed) = crate::rename::cascade(&old, new, &self.schema, &mut self.rename_memo);
@@ -407,6 +416,7 @@ impl App {
         }
     }
     fn step(&mut self, back: bool) {
+        if self.doc_busy() { return; }
         let Some(target) = (if back { self.undo.pop() } else { self.redo.pop() }) else { return };
         let cur = self.project().clone();
         match self.api(Method::Post, "/api/project", &target) {
@@ -2001,12 +2011,14 @@ impl App {
         // a tool previewed on the machine: its triangles follow the machine's in the one vertex buffer, and its parts are drawn with their own matrices
         self.tool_sync();
         let tool_key = self.tool.as_ref().map(|t| (t.id.clone(), t.scene.generation));
-        let upload = if self.uploaded != self.scene.generation || self.tool_uploaded != tool_key {
+        // the view's own buffer is filled from this whenever its number changes (in the paint callback, so a frame that is never painted loses nothing)
+        if self.uploaded != self.scene.generation || self.tool_uploaded != tool_key {
             self.uploaded = self.scene.generation; self.tool_uploaded = tool_key;
             let mut soup = self.scene.soup.clone();
             if let Some(t) = &self.tool { soup.extend_from_slice(&t.scene.soup); }
-            Some(soup)
-        } else { None };
+            self.soup = std::sync::Arc::new(soup);
+            self.soup_n += 1;
+        }
         let tool_pose: HashMap<String, f64> = self.pose.iter().filter_map(|(k, v)| k.strip_prefix("tool.").map(|k| (k.to_string(), *v))).collect();
         let tool_mats: Option<Vec<pose::Mat>> = self.tool.as_ref().and_then(|t| { let a = toolview::attach(&self.project()["item"], &body_m, t.item())?; Some(toolview::part_mats(t, &a, &tool_pose)) });
         let mut hi: Vec<(usize, usize, [f32; 16])> = self.selection().iter().filter_map(|&i| self.scene.objects.get(i).map(|o| (o.first, o.count, obj_m.get(i).copied().unwrap_or(pose::IDENT)))).collect();
@@ -2025,7 +2037,7 @@ impl App {
             ranges.extend(t.scene.objects.iter().enumerate().map(|(i, o)| (o.first + off, if t.left_out.contains(&i) || t.scene.hidden.contains(&i) { 0 } else { o.count })));
             if let Some(v) = models.as_mut() { v.extend(tm); }
         }
-        painter.add(viewport::callback(rect, self.gl.clone(), viewport::Draw { vp: self.cam.view_proj(rect.width() / rect.height().max(1.0)), light, hi, upload, models, ranges }));
+        painter.add(viewport::callback(rect, self.gl.clone(), viewport::Draw { vp: self.cam.view_proj(rect.width() / rect.height().max(1.0)), light, hi, soup: self.soup.clone(), key: self.soup_n, models, ranges }));
         // the ground grid (no axis lines: the legend at the top left names the axes)
         let line = |a: viewport::V3, b: viewport::V3, c: Color32, w: f32| if let (Some(p), Some(q)) = (self.cam.project(a, rect), self.cam.project(b, rect)) { painter.line_segment([p, q], Stroke::new(w, c)); };
         if self.show.grid {

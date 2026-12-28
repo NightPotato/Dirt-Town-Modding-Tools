@@ -334,9 +334,13 @@ void main(){
   o = vec4(mix(c, uTint, uMix), 1.0);
 }";
 
-pub struct Gl { gl: Arc<glow::Context>, prog: glow::Program, vao: glow::VertexArray, vbo: glow::Buffer, nverts: i32 }
+pub struct Gl { gl: Arc<glow::Context>, prog: glow::Program, vao: glow::VertexArray, vbo: glow::Buffer, nverts: i32,
+    /// Which model the buffer holds (`Draw::key`): the buffer is filled again whenever a frame brings another one, so a frame whose drawing was skipped
+    /// (its rect clipped away, the context not made yet) loses nothing, and the next frame catches up.
+    key: Option<u64> }
 /// One frame of the 3D view. `models` (one matrix per part, in `ranges` order) poses the parts; None draws the model as modelled.
-pub struct Draw { pub vp: [f32; 16], pub light: V3, pub hi: Vec<(usize, usize, [f32; 16])>, pub upload: Option<Vec<f32>>, pub models: Option<Vec<[f32; 16]>>, pub ranges: Vec<(usize, usize)> }
+pub struct Draw { pub vp: [f32; 16], pub light: V3, pub hi: Vec<(usize, usize, [f32; 16])>, /// The model's vertices (shared, not copied each frame) and a number that changes whenever they do.
+    pub soup: Arc<Vec<f32>>, pub key: u64, pub models: Option<Vec<[f32; 16]>>, pub ranges: Vec<(usize, usize)> }
 
 impl Gl {
     pub fn new(gl: Arc<glow::Context>) -> Result<Gl, String> {
@@ -362,17 +366,19 @@ impl Gl {
                 }
             }
             gl.bind_vertex_array(None);
-            Ok(Gl { gl, prog, vao, vbo, nverts: 0 })
+            Ok(Gl { gl, prog, vao, vbo, nverts: 0, key: None })
         }
     }
 
     pub fn paint(&mut self, d: &Draw) {
         let gl = &self.gl;
         unsafe {
-            if let Some(v) = &d.upload {
+            if self.key != Some(d.key) {
+                let v = &d.soup;
                 gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.vbo));
                 gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, std::slice::from_raw_parts(v.as_ptr() as *const u8, v.len() * 4), glow::STATIC_DRAW);
                 self.nverts = (v.len() / 9) as i32;
+                self.key = Some(d.key);
             }
             if self.nverts == 0 { return; }
             gl.enable(glow::DEPTH_TEST);
@@ -389,13 +395,14 @@ impl Gl {
             let ident: [f32; 16] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
             match &d.models {
                 Some(models) => for (i, (first, count)) in d.ranges.iter().enumerate() {
-                    if *count == 0 { continue; }
+                    if *count == 0 || first + count > self.nverts as usize { continue; }
                     gl.uniform_matrix_4_f32_slice(um.as_ref(), false, models.get(i).unwrap_or(&ident));
                     gl.draw_arrays(glow::TRIANGLES, *first as i32, *count as i32);
                 },
                 None => { gl.uniform_matrix_4_f32_slice(um.as_ref(), false, &ident); gl.draw_arrays(glow::TRIANGLES, 0, self.nverts); }
             }
             for (first, count, model) in &d.hi {
+                if first + count > self.nverts as usize { continue; }
                 gl.uniform_matrix_4_f32_slice(um.as_ref(), false, model);
                 gl.uniform_1_f32(gl.get_uniform_location(self.prog, "uMix").as_ref(), 0.55);
                 gl.draw_arrays(glow::TRIANGLES, *first as i32, *count as i32);

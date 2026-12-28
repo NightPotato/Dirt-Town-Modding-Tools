@@ -131,6 +131,8 @@ impl TabViewer for Viewer<'_> {
     fn scroll_bars(&self, _tab: &Pane) -> [bool; 2] { [false, false] }
     fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Pane) {
         let app = &mut *self.app;
+        // while a project opens, the panes wait with it (an edit then would land on the other project)
+        if app.doc_busy() && *tab != Pane::Viewport { ui.disable(); }
         match *tab {
             Pane::Viewport => {
                 let rect = ui.available_rect_before_wrap();
