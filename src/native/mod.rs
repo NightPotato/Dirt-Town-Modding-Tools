@@ -446,7 +446,7 @@ impl App {
         self.project()["item"]["control"].as_array().into_iter().flatten().any(|c| controls::binding_list(c, "key").iter().any(|b| b.split('/').any(|t| t.trim().to_uppercase() == name)))
     }
 
-    fn keys(&mut self, ctx: &egui::Context) {
+    pub(super) fn keys(&mut self, ctx: &egui::Context) {
         if ctx.egui_wants_keyboard_input() { return; }
         // each key event carries the modifiers held when it happened (the frame's own state can already show them released)
         let evs: Vec<(egui::Key, egui::Modifiers)> = ctx.input(|i| i.events.iter().filter_map(|e| match e { egui::Event::Key { key, pressed: true, modifiers, .. } => Some((*key, *modifiers)), _ => None }).collect());

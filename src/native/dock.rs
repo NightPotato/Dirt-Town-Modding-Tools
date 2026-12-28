@@ -198,7 +198,8 @@ impl App {
         self.dock = Some(st);
     }
 
-    pub(super) fn reset_layout(&mut self) { self.dock = Some(default_layout()); }
+    /// The default layout, and the View back in it with its window's place forgotten (the way back from a window saved on a screen that is gone).
+    pub(super) fn reset_layout(&mut self) { self.dock = Some(default_layout()); self.view_out = false; self.view_win.geom = None; self.view_start = None; }
 }
 
 #[cfg(test)]
@@ -388,6 +389,8 @@ impl App {
             if let Some((p, s)) = start { b = b.with_position(p).with_inner_size(s); }
             let (back, geom) = ctx.show_viewport_immediate(id, b, |ui, _class| {
                 egui::CentralPanel::default().frame(egui::Frame::new().fill(BG0)).show(ui, |ui| self.view_body(ui));
+                // the editor's shortcuts (undo, save, open, the shape keys) work while this window has the keyboard: ctx.input here is this window's
+                self.keys(&ui.ctx().clone());
                 ui.ctx().input(|i| (i.viewport().close_requested(), i.viewport().outer_rect.zip(i.viewport().inner_rect).map(|(o, n)| (o.min, n.size()))))
             });
             if back { self.view_out = false; }
