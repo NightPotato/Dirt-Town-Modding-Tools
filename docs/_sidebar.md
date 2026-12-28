@@ -2,6 +2,9 @@
 * Getting Started
     * [Step-by-Step Guide](/how-to-use.md)
     * [Format 2 by Example](/format2-by-example.md)
+* In the Game
+    * [Playing and Sharing Mods](/playing-and-sharing.md)
+    * [The Official Examples](/examples.md)
 * The Window
     * [Window and Menus](/reference/window.md)
     * [Opening Files and Projects](/reference/opening-and-projects.md)
@@ -31,3 +34,4 @@
 * Reference
     * [All Features](/reference/README.md)
     * [Table Reference](/reference/tables.md)
+    * [Game Rules and Limits](/reference/game-rules.md)

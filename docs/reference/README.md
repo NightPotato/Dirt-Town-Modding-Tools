@@ -42,6 +42,9 @@ The pages cover version **0.4.0** with both game builds: **stable** (`8bc760ee0d
 | [Settings and updates](settings-and-updates.md) | Every setting, where it is stored, the updater |
 | [Command line, MCP and the template server](command-line.md) | `dt-studio check`, `export`, `far`, `walk`, `blender`, `mcp`, `repo` |
 | [Table reference](tables.md) | Every table and key of mod format 2 the program knows (generated from `schema.json`) |
+| [Game rules and limits](game-rules.md) | The game's own rules: file sizes, ids, `mod.toml` and `[[requires]]`, signal order, script budgets, model and sound rules, refusal messages, what the format cannot do yet |
+| [Playing and sharing](../playing-and-sharing.md) | The mods folder, Workshop, multiplayer, saves, publishing and previews |
+| [The official examples](../examples.md) | The ten example mods and what each one teaches |
 
 ## See also
 

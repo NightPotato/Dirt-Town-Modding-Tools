@@ -14,6 +14,8 @@ The **Dirt Town Mod Suite** turns a Blender model into a Dirt Town machine mod, 
 * **Learning the format:** [Format 2 by Example](format2-by-example.md) says what each part of a mod does and which of the developers' examples shows it.
 * **One feature in detail:** the [feature reference](reference/README.md) has a page for each part of the program.
 * **Every table and key:** the [Table Reference](reference/tables.md).
+* **The game's own rules** (file sizes, ids, signal order, script budgets, refusal messages): [Game Rules and Limits](reference/game-rules.md).
+* **Installing, the Workshop, multiplayer and publishing:** [Playing and Sharing Mods](playing-and-sharing.md); the ten official examples: [The Official Examples](examples.md).
 * **Scripts and automation:** the [Command Line](reference/command-line.md) and [AI Agents (MCP)](agents-and-mcp.md).
 
 ## Download
