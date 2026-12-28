@@ -8,7 +8,7 @@ An item can have up to three Luau scripts, named in its `[scripts]` table:
 | **render** | Every drawn frame: moving parts that are only drawn (wheels on tag parts, needles) |
 | **cab** | The cab's gauges, screens and levers |
 
-**Tools → Scripts…** opens the script editor as a pane: floating the first time, and dockable like any panel ([Docking](window.md#docking-arrange-the-panels-your-way)).
+**Panels → Editors → Scripts** opens the script editor as a pane: floating the first time, and dockable like any panel ([Docking](window.md#docking-arrange-the-panels-your-way)).
 
 ![The Scripts window with the crawler dozer's step script](../images/focus/scripts-window.png)
 
@@ -70,7 +70,7 @@ Fields of the rig file (the [Rig tab](rig.md)) open the same way and write into 
 
 ## Templates
 
-**Templates…** opens the template window. A template is a `.luau` script with a few blanks (a part's name, a ram's name) and some tuning figures. Pick one, fill in its blanks, and press **Use in the <slot> script**. That replaces the script's text (`Ctrl+Z` brings it back) and adds the tuning figures it reads, keeping figures you already have.
+**Templates…** (or **Panels → Editors → Templates**) opens the Templates panel, which can be docked beside the Scripts panel while you browse. A template is a `.luau` script with a few blanks (a part's name, a ram's name) and some tuning figures. Pick one, fill in its blanks, and press **Use in the <slot> script**. That replaces the script's text (`Ctrl+Z` brings it back) and adds the tuning figures it reads, keeping figures you already have.
 
 ### Built-in templates
 

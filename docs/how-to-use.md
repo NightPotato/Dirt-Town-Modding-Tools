@@ -207,7 +207,7 @@ Other rows the truck uses, all under **Drive** and **Extras**: **Passenger seats
 
 ### Controls: what the player presses
 
-**Tools → Controls…** opens the Controls window: one row per control with its keyboard & mouse, gamepad and joystick/wheel bindings. The table follows the window's size.
+**Panels → Editors → Key bindings** opens the Controls window: one row per control with its keyboard & mouse, gamepad and joystick/wheel bindings. The table follows the window's size.
 
 ![The Controls window](images/08-controls-window.png)
 
@@ -222,7 +222,7 @@ With **keep prompting for the next input** on, it moves on to the next empty bin
 
 ### Rigging the driver
 
-**Tools → Driver rigging…** sets up the figure the game draws in the seat. It needs a model and a seat. A hand or foot is sent to a **mark**: an empty node of the model named `<part>_<mark>` (the steering wheel's `cab_wheel_grip_l`, a pedal's `cab_pedal_brake_pad`). The window has:
+**Panels → Editors → Driver rigging** sets up the figure the game draws in the seat. It needs a model and a seat. A hand or foot is sent to a **mark**: an empty node of the model named `<part>_<mark>` (the steering wheel's `cab_wheel_grip_l`, a pedal's `cab_pedal_brake_pad`). The window has:
 
 * **Create the driver from the model** (or **Detect again**): finds the usual marks by their names, the wheel's `grip_l` / `grip_r` (or its `knob`), levers and sticks with a `grip` or `knob`, pedals with a `pad`, a shifter, and picks the clip from the drive the machine has. Run on the developers' three examples (dozer, hauler, truck) it rebuilds their hand-written drivers, apart from the rim's figures, which are tuned by hand.
 * **What the model has**: every hand and foot target with a tick, or a cross when the model lacks the node, and below it the `driver` row's form (seat, clip, the part it sits on, hands, feet, the rim).
@@ -254,7 +254,7 @@ The game takes **mono, 16-bit PCM WAV, 8 to 96 kHz, 0.05 to 30 s, up to 4 MB a f
 
 ## 12. Scripts
 
-**Tools → Scripts…** opens the script editor: one tab for each of the item's scripts (**step**, **render**, **cab**), and a **+ step / + render / + cab** button to start one from a template. The editor shows line numbers, colours the text as Luau (comments, strings, numbers, keywords, built-ins such as `machine`, and function names), indents the next line when you press Enter (a tab, or spaces if the file uses spaces) and has **Find** (Ctrl+F, Enter for the next match, Shift+Enter for the one before; the match is highlighted).
+**Panels → Editors → Scripts** opens the script editor: one tab for each of the item's scripts (**step**, **render**, **cab**), and a **+ step / + render / + cab** button to start one from a template. The editor shows line numbers, colours the text as Luau (comments, strings, numbers, keywords, built-ins such as `machine`, and function names), indents the next line when you press Enter (a tab, or spaces if the file uses spaces) and has **Find** (Ctrl+F, Enter for the next match, Shift+Enter for the one before; the match is highlighted).
 
 ![The Scripts window](images/09-scripts-window.png)
 

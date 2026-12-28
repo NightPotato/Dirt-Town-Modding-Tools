@@ -542,7 +542,6 @@ impl eframe::App for App {
         self.link_window(ctx);
         self.take_json_req(ctx);
         self.layout_save_window(ctx);
-        self.template_window(ctx);
         self.new_body_window(ctx);
         self.auto_window(ctx);
         self.new_item_window(ctx);
@@ -761,16 +760,7 @@ impl App {
             if ui.add_enabled(!self.undo.is_empty(), egui::Button::new("Undo").shortcut_text("Ctrl+Z")).clicked() { ui.close(); self.step(true); }
             if ui.add_enabled(!self.redo.is_empty(), egui::Button::new("Redo").shortcut_text("Ctrl+Shift+Z")).clicked() { ui.close(); self.step(false); }
         });
-        ui.menu_button("Tools", |ui| {
-            if ui.button("Scripts…").on_hover_text("Edit the item's step, render and cab scripts").clicked() { ui.close(); self.go(dock::Pane::Scripts); }
-            if ui.button("Controls…").on_hover_text("Set the keys, gamepad and joystick inputs of each control").clicked() { ui.close(); self.go(dock::Pane::Bindings); }
-            if ui.button("Driver rigging…").on_hover_text("Where the driver's hands and feet go: hands, feet, wheel").clicked() { ui.close(); self.go(dock::Pane::Driver); }
-            if ui.button("Interaction points…").on_hover_text("Where a player on foot works the controls ([[panel]] rows): place, reach, controls").clicked() { ui.close(); self.go(dock::Pane::Panels); }
-            if ui.button("Console…").on_hover_text("The program's log: warnings and errors to copy into a bug report").clicked() { ui.close(); self.go(dock::Pane::Console); }
-            ui.separator();
-            section_label(ui, "Panels");
-            self.panels_menu(ui);
-        });
+        ui.menu_button("Panels", |ui| { self.panel_sections_menu(ui); });
         ui.menu_button("Layout", |ui| { self.layout_menu(ui); });
     }
 
@@ -1372,7 +1362,7 @@ impl App {
                 });
             });
         });
-        if want_templates { self.tpl = Some(templates::Tpl { list: templates::all(), ..Default::default() }); }
+        if want_templates { self.tpl = Some(templates::Tpl { list: templates::all(), ..Default::default() }); self.go(dock::Pane::Templates); }
         if let Some(k) = pick { self.script_cur = Some(k); }
         if let Some(k) = add { let mut p = self.project().clone(); scripts::add(&mut p, k); self.script_cur = Some(k.to_string()); self.commit(p); }
         if let (Some(f), true) = (&file, changed_text) { let mut p = self.project().clone(); if !p["scriptsText"].is_object() { p["scriptsText"] = json!({}); } p["scriptsText"][f.as_str()] = json!(text); self.commit(p); }
@@ -2123,7 +2113,7 @@ impl App {
                     if self.project()["source"]["kind"] == "blend" { ui.checkbox(&mut self.show_left_out, "Show parts left out of the model"); }
                     ui.separator();
                     section_label(ui, "Panels");
-                    self.pane_switches(ui);
+                    self.panel_sections_menu(ui);
                     if ui.button("Reset layout").on_hover_text("Put every panel back where it starts").clicked() { ui.close(); self.reset_layout(); }
                 });
                 if ui.add(egui::Button::new(RichText::new("Frame").size(11.5))).on_hover_text("Fit the model in view (F)").clicked() { if let Some(b) = self.scene.bounds { self.cam.frame(b, self.view_aspect); } }

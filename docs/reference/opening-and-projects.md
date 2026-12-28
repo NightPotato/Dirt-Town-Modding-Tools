@@ -34,7 +34,7 @@ All of a mod's items open together. Switch between them under **Mod Info → Ite
 
 ### If opening fails
 
-A failed open shows a dialog with the reason, which stays until you close it. **Tools → Console…** has the details.
+A failed open shows a dialog with the reason, which stays until you close it. **Panels → Editors → Console** has the details.
 
 ## Format 1 mods
 

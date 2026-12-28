@@ -1,6 +1,6 @@
 # Driver rigging
 
-**Tools → Driver rigging…** sets up the figure the game draws in the seat: the `driver` table. The figure sits in the seat, and its hands and feet go to **marks** on the model. A mark is an empty node of the model named `<part>_<mark>`, for example the steering wheel's `cab_wheel_grip_l` or a pedal's `cab_pedal_brake_pad`.
+**Panels → Editors → Driver rigging** sets up the figure the game draws in the seat: the `driver` table. The figure sits in the seat, and its hands and feet go to **marks** on the model. A mark is an empty node of the model named `<part>_<mark>`, for example the steering wheel's `cab_wheel_grip_l` or a pedal's `cab_pedal_brake_pad`.
 
 The window needs a model (an item with no `[model]` has nothing to rig) and a seat (add one in the Drive tab first).
 

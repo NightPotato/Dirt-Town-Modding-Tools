@@ -133,8 +133,11 @@ fn ask(f: impl FnOnce() -> Reply + Send + 'static) -> Pending {
 }
 
 impl super::App {
-    pub(super) fn template_window(&mut self, ctx: &egui::Context) {
-        let Some(mut st) = self.tpl.take() else { return };
+    /// The Templates pane (Panels → Editors → Templates, or the Scripts pane's Templates…): the built-in, your own and the online templates to browse,
+    /// fill in and use.
+    pub(super) fn templates_pane(&mut self, pane_ui: &mut egui::Ui) {
+        let ctx = &pane_ui.ctx().clone();
+        let mut st = self.tpl.take().unwrap_or_else(|| Tpl { list: all(), ..Default::default() });
         let repo_url = self.state["settings"]["repoUrl"].as_str().unwrap_or("http://127.0.0.1:8787").to_string();
         let mut open = true;
         let (mut apply, mut save) = (false, false);
@@ -151,8 +154,9 @@ impl super::App {
             }
         }
         if st.pending.is_some() { ctx.request_repaint_after(std::time::Duration::from_millis(100)); }
-        egui::Window::new("Script templates").id(egui::Id::new("script-templates")).open(&mut open).collapsible(false).resizable(true).default_size([560.0, 420.0]).default_pos([430.0, 110.0]).show(ctx, |ui| {
-            egui::ScrollArea::vertical().max_height(300.0).auto_shrink([false, true]).show(ui, |ui| ui.horizontal_top(|ui| {
+        let list_h = (pane_ui.available_height() - 90.0).max(160.0);
+        pane_ui.scope(|ui| {
+            egui::ScrollArea::vertical().max_height(list_h).auto_shrink([false, true]).show(ui, |ui| ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {
                     ui.set_width(170.0);
                     for (i, t) in st.list.iter().enumerate() {
@@ -223,7 +227,8 @@ impl super::App {
                 _ => self.say("Open a script and give the template a name first.", true),
             }
         }
-        if open { self.tpl = Some(st); }
+        let _ = open;
+        self.tpl = Some(st);
     }
 }
 

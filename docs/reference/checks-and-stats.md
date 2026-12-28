@@ -49,7 +49,7 @@ A `.blend` project's mesh size is checked when it is packed on export: the expor
 
 ![The Console window](../images/focus/console.png)
 
-**Tools → Console…** shows the program's log: what it opened, ran and wrote, and every warning and error.
+**Panels → Editors → Console** shows the program's log: what it opened, ran and wrote, and every warning and error.
 
 - Filter by level (**Errors**, **Warnings**, **Info**, **Debug**, **Trace**) and by text.
 - **Follow** keeps the newest line in view.

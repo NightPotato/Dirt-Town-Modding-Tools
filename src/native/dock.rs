@@ -7,19 +7,19 @@ use egui_dock::{DockArea, DockState, NodeIndex, NodePath, TabViewer};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
-pub enum Pane { Viewport, Outliner, Checks, Pose, Stats, Properties, ModInfo, Export, Signals, Audio, Paint, Joints, Drive, Controls, Extras, Rig, Scripts, Bindings, Driver, Console, Panels }
+pub enum Pane { Viewport, Outliner, Checks, Pose, Stats, Properties, ModInfo, Export, Signals, Audio, Paint, Joints, Drive, Controls, Extras, Rig, Scripts, Bindings, Driver, Console, Panels, Templates }
 
 impl Pane {
-    pub const ALL: [Pane; 21] = [Pane::Viewport, Pane::Outliner, Pane::Checks, Pane::Pose, Pane::Stats, Pane::Properties, Pane::ModInfo, Pane::Export,
+    pub const ALL: [Pane; 22] = [Pane::Viewport, Pane::Outliner, Pane::Checks, Pane::Pose, Pane::Stats, Pane::Properties, Pane::ModInfo, Pane::Export,
         Pane::Signals, Pane::Audio, Pane::Paint, Pane::Joints, Pane::Drive, Pane::Controls, Pane::Extras, Pane::Rig,
-        Pane::Scripts, Pane::Bindings, Pane::Driver, Pane::Console, Pane::Panels];
+        Pane::Scripts, Pane::Bindings, Pane::Driver, Pane::Console, Pane::Panels, Pane::Templates];
     pub fn title(self) -> &'static str {
         match self {
             Pane::Viewport => "View", Pane::Outliner => "Outliner", Pane::Checks => "Checks", Pane::Pose => "Pose", Pane::Stats => "Stats",
             Pane::Properties => "Properties", Pane::ModInfo => "Mod Info", Pane::Export => "Export",
             Pane::Signals => "Signals", Pane::Audio => "Audio", Pane::Paint => "Paint", Pane::Joints => "Joints", Pane::Drive => "Drive",
             Pane::Controls => "Controls", Pane::Extras => "Extras", Pane::Rig => "Rig",
-            Pane::Scripts => "Scripts", Pane::Bindings => "Key bindings", Pane::Driver => "Driver rigging", Pane::Console => "Console", Pane::Panels => "Interaction points",
+            Pane::Scripts => "Scripts", Pane::Bindings => "Key bindings", Pane::Driver => "Driver rigging", Pane::Console => "Console", Pane::Panels => "Interaction points", Pane::Templates => "Templates",
         }
     }
     /// The panes that stood together in the fixed layout: a closed pane reopens beside them.
@@ -29,7 +29,7 @@ impl Pane {
             Pane::Outliner => &[Pane::Outliner],
             Pane::Checks | Pane::Pose | Pane::Stats => &[Pane::Checks, Pane::Pose, Pane::Stats],
             Pane::Properties | Pane::ModInfo | Pane::Export => &[Pane::Properties, Pane::ModInfo, Pane::Export],
-            Pane::Scripts | Pane::Bindings | Pane::Driver | Pane::Console | Pane::Panels => &[Pane::Scripts, Pane::Bindings, Pane::Driver, Pane::Console, Pane::Panels],
+            Pane::Scripts | Pane::Bindings | Pane::Driver | Pane::Console | Pane::Panels | Pane::Templates => &[Pane::Scripts, Pane::Bindings, Pane::Driver, Pane::Console, Pane::Panels, Pane::Templates],
             _ => &[Pane::Signals, Pane::Audio, Pane::Paint, Pane::Joints, Pane::Drive, Pane::Controls, Pane::Extras, Pane::Rig],
         }
     }
@@ -89,7 +89,7 @@ pub fn open(st: &mut DockState<Pane>, p: Pane) {
         None => {
             // floating, at a size a tool can be used at (a tool window is the size of its old window; a panel a third of a screen)
             let s = st.add_window(vec![p]);
-            let size = match p { Pane::Scripts => egui::vec2(760.0, 520.0), Pane::Bindings => egui::vec2(900.0, 520.0), Pane::Driver => egui::vec2(560.0, 560.0), Pane::Console => egui::vec2(720.0, 380.0), Pane::Panels => egui::vec2(520.0, 560.0), _ => egui::vec2(420.0, 480.0) };
+            let size = match p { Pane::Scripts => egui::vec2(760.0, 520.0), Pane::Bindings => egui::vec2(900.0, 520.0), Pane::Driver => egui::vec2(560.0, 560.0), Pane::Console => egui::vec2(720.0, 380.0), Pane::Panels => egui::vec2(520.0, 560.0), Pane::Templates => egui::vec2(600.0, 480.0), _ => egui::vec2(420.0, 480.0) };
             if let Some(w) = st.get_window_state_mut(s) { w.set_size(size); }
         }
     }
@@ -147,6 +147,7 @@ impl TabViewer for Viewer<'_> {
             Pane::Driver => app.driver_pane(ui),
             Pane::Console => app.console_pane(ui),
             Pane::Panels => app.panels_pane(ui),
+            Pane::Templates => app.templates_pane(ui),
             p => {
                 if let Some(i) = p.right_index() { app.rtab = i; app.right_body(ui); }
                 else if let Some(i) = p.bottom_index() { app.dtab = i; ui.add_space(4.0); app.dock_body(ui); }
@@ -173,14 +174,6 @@ impl App {
         self.dock = Some(st);
     }
 
-    /// The View menu's list of panes: a tick opens or closes each; Reset layout puts the default back.
-    pub(super) fn pane_switches(&mut self, ui: &mut egui::Ui) {
-        let Some(st) = self.dock.as_mut() else { return };
-        for p in Pane::ALL.iter().copied().filter(|p| *p != Pane::Viewport) {
-            let mut on = is_open(st, p);
-            if ui.checkbox(&mut on, p.title()).changed() { if on { focus(st, p); } else { close(st, p); } }
-        }
-    }
     pub(super) fn reset_layout(&mut self) { self.dock = Some(default_layout()); }
 }
 
@@ -232,7 +225,7 @@ pub fn built_in(name: &str) -> Option<DockState<Pane>> {
             let s = st.main_surface_mut();
             let [view, left] = s.split_left(NodeIndex::root(), 0.15, vec![Pane::Outliner]);
             let _ = s.split_below(left, 0.6, vec![Pane::Checks, Pane::Stats]);
-            let [_view, right] = s.split_right(view, 0.45, vec![Pane::Scripts]);
+            let [_view, right] = s.split_right(view, 0.45, vec![Pane::Scripts, Pane::Templates]);
             let _ = s.split_below(right, 0.72, vec![Pane::Console, Pane::Properties, Pane::ModInfo]);
             st
         }
@@ -329,14 +322,6 @@ impl App {
         if open && !cancel { self.layout_save = Some(name); }
     }
 
-    /// The Tools menu's list of panels: a tick for each (tick to bring it back where it was, untick to close it).
-    pub(super) fn panels_menu(&mut self, ui: &mut egui::Ui) {
-        let Some(st) = self.dock.as_mut() else { return };
-        for p in Pane::ALL.iter().copied().filter(|p| *p != Pane::Viewport && !Pane::Scripts.group().contains(p)) {
-            let mut on = is_open(st, p);
-            if ui.checkbox(&mut on, p.title()).changed() { if on { focus(st, p); } else { close(st, p); } }
-        }
-    }
 }
 
 #[cfg(test)]
@@ -356,5 +341,39 @@ mod preset_tests {
         assert_eq!(clean_name("  My/../layout: one  "), "Mylayout one");
         assert_eq!(clean_name(&"x".repeat(60)).len(), 40);
         assert_eq!(clean_name("///"), "");
+    }
+}
+
+/// The panels by section, as the Panels menu lists them (the View is always open and not listed).
+pub const SECTIONS: [(&str, &[Pane]); 4] = [
+    ("Outliner and checks", &[Pane::Outliner, Pane::Checks, Pane::Pose, Pane::Stats]),
+    ("Properties", &[Pane::Properties, Pane::ModInfo, Pane::Export]),
+    ("Machine", &[Pane::Signals, Pane::Audio, Pane::Paint, Pane::Joints, Pane::Drive, Pane::Controls, Pane::Extras, Pane::Rig]),
+    ("Editors", &[Pane::Scripts, Pane::Templates, Pane::Bindings, Pane::Driver, Pane::Panels, Pane::Console]),
+];
+
+impl App {
+    /// The Panels menu (and View → Panels): a dropdown for each section with a tick for each panel (tick to open it where it was, or floating; untick to
+    /// close it) and Open all.
+    pub(super) fn panel_sections_menu(&mut self, ui: &mut egui::Ui) {
+        for (title, panes) in SECTIONS {
+            ui.menu_button(title, |ui| {
+                let Some(st) = self.dock.as_mut() else { return };
+                for p in panes.iter().copied() {
+                    let mut on = is_open(st, p);
+                    if ui.checkbox(&mut on, p.title()).changed() { if on { focus(st, p); } else { close(st, p); } }
+                }
+                ui.separator();
+                if ui.button("Open all").clicked() { for p in panes.iter().copied() { if !is_open(st, p) { open(st, p); } } }
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod section_tests {
+    use super::*;
+    #[test] fn every_panel_but_the_view_is_in_one_section() {
+        for p in Pane::ALL { let n = SECTIONS.iter().filter(|(_, ps)| ps.contains(&p)).count(); assert_eq!(n, if p == Pane::Viewport { 0 } else { 1 }, "{:?}", p); }
     }
 }

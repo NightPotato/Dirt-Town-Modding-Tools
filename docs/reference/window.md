@@ -17,7 +17,7 @@ The Mod Suite is one window whose panels you can arrange: drag any panel by its 
 
 ### Docking: arrange the panels your way
 
-Every panel is a **pane** with a tab: the View, the Outliner, Checks, Pose, Stats, Properties, Mod Info, Export, the eight tool tabs (Signals to Rig), and the four tools from the Tools menu (Scripts, Key bindings, Driver rigging, Console). Drag a pane by its tab:
+Every panel is a **pane** with a tab: the View, the Outliner, Checks, Pose, Stats, Properties, Mod Info, Export, the eight machine panels (Signals to Rig), and the editors (Scripts, Templates, Key bindings, Driver rigging, Interaction points, Console). The **Panels** menu lists them all by section. Drag a pane by its tab:
 
 | Drop it | Result |
 |---|---|
@@ -26,10 +26,10 @@ Every panel is a **pane** with a tab: the View, the Outliner, Checks, Pose, Stat
 | away from any pane | it floats in a window of its own inside the editor; drag that window's tab back onto a pane to dock it again |
 
 - Drag the line between two panes to resize them.
-- The **×** on a tab closes the pane (the View cannot be closed). The **Tools** menu brings any of them back: the four tools at its top, and a tick for every panel under **Panels** (the same list is in **View → Panels**). A pane comes back beside the panes it started with, or floating when none of them is open.
+- The **×** on a tab closes the pane (the View cannot be closed). The **Panels** menu brings any of them back: a dropdown for each section with a tick for every panel and **Open all** (the same dropdowns are in **View → Panels**). A pane comes back beside the panes it started with, or floating when none of them is open.
 - **Layout → Restore default layout** (or **View → Reset layout**) puts every pane back where it starts.
 - Jumping to a pane (clicking a finding in Checks, **Open the Rig tab**, adding an item) brings it to the front, opening it if it was closed.
-- The tools open as a floating pane the first time (**Tools → Scripts…** and the others); dock them like any pane.
+- The editors (Scripts, Templates, Key bindings, Driver rigging, Interaction points, Console) open as a floating pane the first time; dock them like any pane.
 - Floating panes stay inside the editor, under the project tabs. Moving a pane onto a second screen is a later step.
 
 The arrangement is saved to `dock.json` next to the settings file when it changes (once a drag ends) and comes back at the next start.
@@ -87,19 +87,18 @@ The open, save and export entries are greyed out while a long job (opening, expo
 
 **Undo** (`Ctrl+Z`) and **Redo** (`Ctrl+Shift+Z` or `Ctrl+Y`). Each edit is a snapshot of the whole project. Edits made within about 0.6 s of each other (one drag, quick typing) count as one step. **Settings → Undo steps** sets how many are kept (50 by default, 0 turns undo off). When the cursor is in a text box, the keys undo the typing in that box instead.
 
-### Tools
+### Panels
 
-![The Tools menu](../images/focus/tools-menu.png)
+Every panel, by section. Each section is a dropdown with a tick for each panel (tick to open it where it was, or floating; untick to close it) and **Open all**.
 
-Each opens as a pane: floating the first time, wherever you docked it after that. Under them, **Panels** has a tick for every other pane: tick one you closed to bring it back.
-
-| Entry | Opens |
+| Section | Panels |
 |---|---|
-| **Scripts…** | The script editor ([Scripts](scripts.md)). |
-| **Controls…** | The binding table ([Controls window](controls.md)). |
-| **Driver rigging…** | The driver's hands and feet ([Driver rigging](driver-rigging.md)). |
-| **Interaction points…** | The panels a player on foot works the controls from ([Seatless machines](drive-and-towing.md#seatless-machines)). |
-| **Console…** | The program's log ([Checks, stats and the console](checks-and-stats.md#console)). |
+| **Outliner and checks** | Outliner, Checks, Pose, Stats |
+| **Properties** | Properties, Mod Info, Export |
+| **Machine** | Signals, Audio, Paint, Joints, Drive, Controls, Extras, Rig |
+| **Editors** | Scripts ([Scripts](scripts.md)), Templates ([Templates](scripts.md#templates)), Key bindings ([Controls window](controls.md)), Driver rigging ([Driver rigging](driver-rigging.md)), Interaction points ([Seatless machines](drive-and-towing.md#seatless-machines)), Console ([Console](checks-and-stats.md#console)) |
+
+The View is always open, so it is not listed.
 
 ### View
 
