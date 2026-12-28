@@ -193,6 +193,10 @@ struct App {
     layout_save: Option<String>,
     /// The dock area's layout (taken while it is drawn), and the text last saved to dock.json.
     dock: Option<egui_dock::DockState<dock::Pane>>,
+    /// The View is in its own OS window (Panels → View in its own window), to put on a second screen; its pane in the dock holds a placeholder meanwhile.
+    view_out: bool,
+    /// The View window's place as last saved and as it is now, and the place it was opened at.
+    view_win: dock::ViewWin, view_saved: dock::ViewWin, view_start: Option<Option<(egui::Pos2, egui::Vec2)>>,
     dock_saved: String,
     script_cur: Option<String>,
     script_disk: HashMap<String, String>,
@@ -262,7 +266,7 @@ impl App {
         let state = call(&st, Method::Get, "/api/state", &Value::Null).unwrap_or(Value::Null);
         let lay = crate::settings::Layout::load();
         App { st, state, scene: Scene::default(), cam: Camera::new(), sel: None, msel: Default::default(), notes: vec![], pads: pads::Pads::new(), pads_key: None, script_find: String::new(), script_hit: None, color_mode: 0, last_color_mode: 0, shape_sel: None, shape_mode: 0, shape_drag: None, dock_tools: lay.dock_tools, view_rect: None, pick_mode: 0, shape_extra: vec![], shape_extra0: vec![], marquee: None, driver_open: false, console: Default::default(), show_tool: false, tool_id: String::new(), tool: None, tool_uploaded: None, tool_sel: false, rename_memo: Default::default(), edit_cam: Camera::new(), shapes_off: Default::default(), tool_mats_last: vec![], driver_notes: vec![], upd: updates::State::default(), pending_version: String::new(), show_left: lay.left, show_right: lay.right, show_left_out: false, auto_dlg: None, conv_open: false, new_item: None, confirm: None, open_mode: dialogs::OpenMode::Normal, doc_dirty: HashMap::new(), new_vehicle: None, library_open: false, out_open: HashSet::new(), out_closed: HashSet::new(), out_init: String::new(), out_reveal: None, new_body: None, filter: String::new(), ltab: 0, dtab: 0, rtab: 0, gl, uploaded: u64::MAX, soup: Default::default(), soup_n: 0, gen: 0, dock_open: lay.dock,
-              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, json_edit: None, json_mode: false, layout_save: None, dock: Some(dock::load()), dock_saved: String::new(), export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), sim_on: false, pose_cache: None, outl_cache: None, prof_acc: Default::default(), prof_n: 0, tpl: None, sim_state: Default::default(), aud: audio::State::new(), ctl_open: false, ctl_cap: None, ctl_auto: true, scripts_open: false, script_cur: None, script_disk: HashMap::new(), stat_closed: Default::default(), sound_cache: None, posed_mats: vec![], right_w: lay.right_w, left_w: lay.left_w, dock_h: lay.dock_h, layout_saved: lay, layout_epoch: 0, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
+              dirty: false, undo: vec![], redo: vec![], notice: None, job: None, dialog: None, settings_open: false, json_edit: None, json_mode: false, layout_save: None, dock: Some(dock::load()), view_out: dock::view_load().out, view_win: dock::view_load(), view_saved: dock::view_load(), view_start: None, dock_saved: String::new(), export_report: None, last_export: String::new(), schema: Arc::new(server::schema()), last_commit: Instant::now(), show: overlays::Show::default(), pick: None, jh: None, hot_handle: None, gview: graph::View::default(), pose: HashMap::new(), sim_on: false, pose_cache: None, outl_cache: None, prof_acc: Default::default(), prof_n: 0, tpl: None, sim_state: Default::default(), aud: audio::State::new(), ctl_open: false, ctl_cap: None, ctl_auto: true, scripts_open: false, script_cur: None, script_disk: HashMap::new(), stat_closed: Default::default(), sound_cache: None, posed_mats: vec![], right_w: lay.right_w, left_w: lay.left_w, dock_h: lay.dock_h, layout_saved: lay, layout_epoch: 0, prop_row: None, pending_link: None, gz: None, view_aspect: 1.6, want_frame: false }
     }
 
     // ---- state ----
@@ -546,6 +550,7 @@ impl eframe::App for App {
         });
         let t = Instant::now();
         egui::CentralPanel::default().frame(egui::Frame::new().fill(BG0)).show(root, |ui| { self.dock_area(ui, ctx); });
+        self.view_window(ctx);
         self.prof("dock", t);
 
         self.dialogs(ctx);

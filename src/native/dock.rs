@@ -68,6 +68,24 @@ pub fn save_text(st: &DockState<Pane>) -> String { finite(&serde_json::to_string
 fn finite(t: &str) -> String { t.replace("\"x\":null", "\"x\":0.0").replace("\"y\":null", "\"y\":0.0") }
 pub fn save(text: &str) { let f = file(); if let Some(d) = f.parent() { let _ = std::fs::create_dir_all(d); } let _ = std::fs::write(f, text); }
 
+/// Where the View's own window was: whether it is out, and its place and size (points), kept in `view_window.json` so it opens on the same screen again.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct ViewWin { pub out: bool, pub geom: Option<(egui::Pos2, egui::Vec2)> }
+fn view_file() -> std::path::PathBuf { file().with_file_name("view_window.json") }
+pub fn view_text(v: &ViewWin) -> String {
+    let mut j = serde_json::json!({"out": v.out});
+    if let Some((p, s)) = v.geom { j["pos"] = serde_json::json!([p.x, p.y]); j["size"] = serde_json::json!([s.x, s.y]); }
+    j.to_string()
+}
+pub fn view_parse(t: &str) -> ViewWin {
+    let j: serde_json::Value = serde_json::from_str(t).unwrap_or_default();
+    let f = |v: &serde_json::Value, k: usize| v[k].as_f64().filter(|x| x.is_finite()).map(|x| x as f32);
+    let geom = (|| { let (p, s) = (&j["pos"], &j["size"]); Some((egui::pos2(f(p, 0)?, f(p, 1)?), egui::vec2(f(s, 0)?.max(360.0), f(s, 1)?.max(260.0)))) })();
+    ViewWin { out: j["out"].as_bool().unwrap_or(false), geom }
+}
+pub fn view_load() -> ViewWin { std::fs::read_to_string(view_file()).map(|t| view_parse(&t)).unwrap_or_default() }
+pub fn view_save(v: &ViewWin) { let f = view_file(); if let Some(d) = f.parent() { let _ = std::fs::create_dir_all(d); } let _ = std::fs::write(f, view_text(v)); }
+
 /// Whether a pane is in the layout (docked or floating).
 pub fn is_open(st: &DockState<Pane>, p: Pane) -> bool { st.find_tab(&p).is_some() }
 
@@ -134,12 +152,16 @@ impl TabViewer for Viewer<'_> {
         // while a project opens, the panes wait with it (an edit then would land on the other project)
         if app.doc_busy() && *tab != Pane::Viewport { ui.disable(); }
         match *tab {
-            Pane::Viewport => {
-                let rect = ui.available_rect_before_wrap();
-                let resp = ui.allocate_rect(rect, Sense::click_and_drag());
-                app.viewport(ui, rect, &resp);
-                if app.scene.objects.is_empty() && app.job.is_none() && app.project()["source"]["kind"].as_str().unwrap_or("none") == "none" { app.welcome(ui, rect); }
+            Pane::Viewport if app.view_out => {
+                ui.add_space(40.0);
+                ui.vertical_centered(|ui| {
+                    ui.label(RichText::new("The View is in its own window.").size(14.0).color(FG));
+                    ui.label(RichText::new("Move it to another screen, or close it to bring it back here.").size(11.5).color(DIM));
+                    ui.add_space(8.0);
+                    if primary(ui, "Bring the View back").clicked() { app.view_out = false; }
+                });
             }
+            Pane::Viewport => app.view_body(ui),
             Pane::Outliner => app.outliner_pane(ui),
             Pane::Checks => { app.ltab = 0; app.left_body(ui); }
             Pane::Pose => { app.ltab = 1; app.left_body(ui); }
@@ -346,6 +368,36 @@ mod preset_tests {
     }
 }
 
+impl App {
+    /// The 3D view with its camera bar and overlays, filling `ui` (the dock's View pane, or the View's own window).
+    pub(super) fn view_body(&mut self, ui: &mut egui::Ui) {
+        let rect = ui.available_rect_before_wrap();
+        let resp = ui.allocate_rect(rect, Sense::click_and_drag());
+        self.viewport(ui, rect, &resp);
+        if self.scene.objects.is_empty() && self.job.is_none() && self.project()["source"]["kind"].as_str().unwrap_or("none") == "none" { self.welcome(ui, rect); }
+    }
+
+    /// The View in its own native window (another OS window drawn by the same GL context, so the model's buffer serves both): it can go on a second
+    /// screen. Closing the window brings the View back into the dock.
+    pub(super) fn view_window(&mut self, ctx: &egui::Context) {
+        if self.view_out {
+            // the place it opens at is the one it had when it opened (not the live one: the builder would then fight the window being dragged)
+            let start = *self.view_start.get_or_insert(self.view_win.geom);
+            let id = egui::ViewportId::from_hash_of("dt-view-window");
+            let mut b = egui::ViewportBuilder::default().with_title(format!("{} - View", self.name())).with_inner_size([1100.0, 760.0]).with_min_inner_size([360.0, 260.0]);
+            if let Some((p, s)) = start { b = b.with_position(p).with_inner_size(s); }
+            let (back, geom) = ctx.show_viewport_immediate(id, b, |ui, _class| {
+                egui::CentralPanel::default().frame(egui::Frame::new().fill(BG0)).show(ui, |ui| self.view_body(ui));
+                ui.ctx().input(|i| (i.viewport().close_requested(), i.viewport().outer_rect.zip(i.viewport().inner_rect).map(|(o, n)| (o.min, n.size()))))
+            });
+            if back { self.view_out = false; }
+            if let Some(g) = geom { self.view_win.geom = Some(g); }
+        } else { self.view_start = None; }
+        self.view_win.out = self.view_out;
+        if !ctx.input(|i| i.pointer.any_down()) && self.view_win != self.view_saved { view_save(&self.view_win); self.view_saved = self.view_win; }
+    }
+}
+
 /// The panels by section, as the Panels menu lists them (the View is always open and not listed).
 pub const SECTIONS: [(&str, &[Pane]); 4] = [
     ("Outliner and checks", &[Pane::Outliner, Pane::Checks, Pane::Pose, Pane::Stats]),
@@ -358,6 +410,8 @@ impl App {
     /// The Panels menu (and View → Panels): a dropdown for each section with a tick for each panel (tick to open it where it was, or floating; untick to
     /// close it) and Open all.
     pub(super) fn panel_sections_menu(&mut self, ui: &mut egui::Ui) {
+        if ui.checkbox(&mut self.view_out, "View in its own window").on_hover_text("Open the 3D view as a window of its own, to put on a second screen (close it to bring it back)").changed() { ui.close(); }
+        ui.separator();
         for (title, panes) in SECTIONS {
             ui.menu_button(title, |ui| {
                 let Some(st) = self.dock.as_mut() else { return };
@@ -375,6 +429,12 @@ impl App {
 #[cfg(test)]
 mod section_tests {
     use super::*;
+    #[test] fn the_view_window_is_remembered() {
+        let v = ViewWin { out: true, geom: Some((egui::pos2(1920.0, 40.0), egui::vec2(1280.0, 900.0))) };
+        assert_eq!(view_parse(&view_text(&v)), v);
+        assert_eq!(view_parse("not json"), ViewWin::default(), "a broken file opens nothing");
+        assert_eq!(view_parse(r#"{"out":true,"pos":[0,0],"size":[10,10]}"#).geom.unwrap().1, egui::vec2(360.0, 260.0), "never smaller than usable");
+    }
     #[test] fn every_panel_but_the_view_is_in_one_section() {
         for p in Pane::ALL { let n = SECTIONS.iter().filter(|(_, ps)| ps.contains(&p)).count(); assert_eq!(n, if p == Pane::Viewport { 0 } else { 1 }, "{:?}", p); }
     }

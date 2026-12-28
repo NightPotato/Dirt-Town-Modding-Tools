@@ -89,6 +89,8 @@ The open, save and export entries are greyed out while a long job (opening, expo
 
 ### Panels
 
+**View in its own window** (the first row) opens the 3D view as a window of its own, which you can move to a second screen. The main window keeps a placeholder with **Bring the View back**; closing the View's window brings it back too. Whether the View is out, and where its window was, is remembered between runs (in `view_window.json` beside the settings), so it opens on the same screen again.
+
 Every panel, by section. Each section is a dropdown with a tick for each panel (tick to open it where it was, or floating; untick to close it) and **Open all**.
 
 | Section | Panels |

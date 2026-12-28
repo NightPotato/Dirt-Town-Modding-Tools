@@ -1,5 +1,7 @@
 # 3D viewport
 
+The View can also be a window of its own on a second screen: **Panels → View in its own window** ([Panels](window.md#panels)).
+
 The view draws the model in the game's frame, in metres: **+x to the machine's left, +y up, +z to its front**. The coloured letters at the top (`x left`, `y up`, `z front`) use Blender's colours: red X, blue up, green front. The machine's rows (bodies' boxes, joints, wheels, tow points ...) are drawn over the model.
 
 ![The View menu](../images/focus/view-menu.png)
