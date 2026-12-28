@@ -24,13 +24,14 @@ Every panel is a **pane** with a tab: the View, the Outliner, Checks, Pose, Stat
 | on another pane's tab bar | it joins that pane's tabs |
 | on an edge of another pane (the drop markers show where) | that pane is split, and it takes the new half |
 | away from any pane | it floats in a window of its own inside the editor; drag that window's tab back onto a pane to dock it again |
+| outside the editor's window | it opens as a separate window (a hint says so while you drag), which you can move to another screen. Close that window to put the pane back in the dock. Right-click a tab → **Open in its own window** does the same without dragging. |
 
 - Drag the line between two panes to resize them.
 - The **×** on a tab closes the pane (the View cannot be closed). The **Panels** menu brings any of them back: a dropdown for each section with a tick for every panel and **Open all** (the same dropdowns are in **View → Panels**). A pane comes back beside the panes it started with, or floating when none of them is open.
 - **Layout → Restore default layout** (or **View → Reset layout**) puts every pane back where it starts.
 - Jumping to a pane (clicking a finding in Checks, **Open the Rig tab**, adding an item) brings it to the front, opening it if it was closed.
 - The editors (Scripts, Templates, Key bindings, Driver rigging, Interaction points, Console) open as a floating pane the first time; dock them like any pane.
-- Floating panes stay inside the editor, under the project tabs. Moving a pane onto a second screen is a later step.
+- Floating panes (dropped inside the editor, or **Eject** on a tab's right-click menu) stay inside the editor's window. For another screen, drop the tab outside the window or use **Open in its own window**. The panes in windows of their own reopen that way after a restart (kept in `view_window.json`), are ticked "(own window)" in the **Panels** menu (untick to close one), and **Layout → Restore default layout** brings them all back into the dock. Dragging the View's tab out is the same as **Panels → View in its own window**. On a Wayland desktop (COSMIC, GNOME) the desktop decides where a new window opens; drag it to the other screen by its title bar.
 
 The arrangement is saved to `dock.json` next to the settings file when it changes (once a drag ends) and comes back at the next start.
 

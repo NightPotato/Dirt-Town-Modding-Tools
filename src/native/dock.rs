@@ -69,19 +69,23 @@ fn finite(t: &str) -> String { t.replace("\"x\":null", "\"x\":0.0").replace("\"y
 pub fn save(text: &str) { let f = file(); if let Some(d) = f.parent() { let _ = std::fs::create_dir_all(d); } let _ = std::fs::write(f, text); }
 
 /// Where the View's own window was: whether it is out, and its place and size (points), kept in `view_window.json` so it opens on the same screen again.
-#[derive(Clone, Copy, PartialEq, Debug, Default)]
-pub struct ViewWin { pub out: bool, pub geom: Option<(egui::Pos2, egui::Vec2)> }
+/// `popped`: the panels in windows of their own (dragged out past the main window, or Open in its own window), each with its window's place.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct ViewWin { pub out: bool, pub geom: Option<(egui::Pos2, egui::Vec2)>, pub popped: Vec<(Pane, Option<(egui::Pos2, egui::Vec2)>)> }
 fn view_file() -> std::path::PathBuf { file().with_file_name("view_window.json") }
 pub fn view_text(v: &ViewWin) -> String {
     let mut j = serde_json::json!({"out": v.out});
     if let Some((p, s)) = v.geom { j["pos"] = serde_json::json!([p.x, p.y]); j["size"] = serde_json::json!([s.x, s.y]); }
+    j["popped"] = serde_json::json!(v.popped.iter().map(|(pane, g)| { let mut o = serde_json::json!({"pane": pane}); if let Some((p, s)) = g { o["pos"] = serde_json::json!([p.x, p.y]); o["size"] = serde_json::json!([s.x, s.y]); } o }).collect::<Vec<_>>());
     j.to_string()
 }
 pub fn view_parse(t: &str) -> ViewWin {
     let j: serde_json::Value = serde_json::from_str(t).unwrap_or_default();
     let f = |v: &serde_json::Value, k: usize| v[k].as_f64().filter(|x| x.is_finite()).map(|x| x as f32);
-    let geom = (|| { let (p, s) = (&j["pos"], &j["size"]); Some((egui::pos2(f(p, 0)?, f(p, 1)?), egui::vec2(f(s, 0)?.max(360.0), f(s, 1)?.max(260.0)))) })();
-    ViewWin { out: j["out"].as_bool().unwrap_or(false), geom }
+    let geom_of = |o: &serde_json::Value| -> Option<(egui::Pos2, egui::Vec2)> { let (p, s) = (&o["pos"], &o["size"]); Some((egui::pos2(f(p, 0)?, f(p, 1)?), egui::vec2(f(s, 0)?.max(360.0), f(s, 1)?.max(260.0)))) };
+    let mut popped: Vec<(Pane, Option<(egui::Pos2, egui::Vec2)>)> = vec![];
+    for o in j["popped"].as_array().into_iter().flatten() { if let Ok(p) = serde_json::from_value::<Pane>(o["pane"].clone()) { if p != Pane::Viewport && !popped.iter().any(|x| x.0 == p) { popped.push((p, geom_of(o))); } } }
+    ViewWin { out: j["out"].as_bool().unwrap_or(false), geom: geom_of(&j), popped }
 }
 pub fn view_load() -> ViewWin { std::fs::read_to_string(view_file()).map(|t| view_parse(&t)).unwrap_or_default() }
 pub fn view_save(v: &ViewWin) { let f = view_file(); if let Some(d) = f.parent() { let _ = std::fs::create_dir_all(d); } let _ = std::fs::write(f, view_text(v)); }
@@ -107,11 +111,14 @@ pub fn open(st: &mut DockState<Pane>, p: Pane) {
         None => {
             // floating, at a size a tool can be used at (a tool window is the size of its old window; a panel a third of a screen)
             let s = st.add_window(vec![p]);
-            let size = match p { Pane::Scripts => egui::vec2(760.0, 520.0), Pane::Bindings => egui::vec2(900.0, 520.0), Pane::Driver => egui::vec2(560.0, 560.0), Pane::Console => egui::vec2(720.0, 380.0), Pane::Panels => egui::vec2(520.0, 560.0), Pane::Templates => egui::vec2(600.0, 480.0), _ => egui::vec2(420.0, 480.0) };
+            let size = float_size(p);
             if let Some(w) = st.get_window_state_mut(s) { w.set_size(size); }
         }
     }
 }
+/// The size a pane floats at: a tool the size of its old window, a panel a third of a screen.
+pub fn float_size(p: Pane) -> egui::Vec2 { match p { Pane::Scripts => egui::vec2(760.0, 520.0), Pane::Bindings => egui::vec2(900.0, 520.0), Pane::Driver => egui::vec2(560.0, 560.0), Pane::Console => egui::vec2(720.0, 380.0), Pane::Panels => egui::vec2(520.0, 560.0), Pane::Templates => egui::vec2(600.0, 480.0), Pane::Viewport => egui::vec2(1100.0, 760.0), _ => egui::vec2(420.0, 480.0) } }
+
 pub fn close(st: &mut DockState<Pane>, p: Pane) { if p != Pane::Viewport { if let Some(path) = st.find_tab(&p) { st.remove_tab(path); } } }
 
 /// The look of the dock in the window's own colours: flat tab bars, the teal underline of the current tab.
@@ -147,11 +154,21 @@ impl TabViewer for Viewer<'_> {
     fn id(&mut self, tab: &mut Pane) -> egui::Id { egui::Id::new(("dt-pane", *tab)) }
     fn is_closeable(&self, tab: &Pane) -> bool { *tab != Pane::Viewport }
     fn scroll_bars(&self, _tab: &Pane) -> [bool; 2] { [false, false] }
-    fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Pane) {
-        let app = &mut *self.app;
+    fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Pane) { self.app.pane_body(ui, *tab); }
+    /// Which tab is being dragged, and which one was let go this frame (a drop outside the main window pops the pane out: `dock_area`).
+    fn on_tab_button(&mut self, tab: &mut Pane, r: &egui::Response) { if r.dragged() { self.app.tab_drag = Some(*tab); } if r.drag_stopped() { self.app.tab_drop = Some(*tab); } }
+    fn context_menu(&mut self, ui: &mut egui::Ui, tab: &mut Pane, _path: NodePath) {
+        if ui.button("Open in its own window").on_hover_text("A window of its own, which you can move to another screen (close it to put the panel back)").clicked() { self.app.pop_req.push(*tab); ui.close(); }
+    }
+}
+
+impl App {
+    /// One pane's body, in the dock or in a window of its own.
+    pub(super) fn pane_body(&mut self, ui: &mut egui::Ui, tab: Pane) {
+        let app = self;
         // while a project opens, the panes wait with it (an edit then would land on the other project)
-        if app.doc_busy() && *tab != Pane::Viewport { ui.disable(); }
-        match *tab {
+        if app.doc_busy() && tab != Pane::Viewport { ui.disable(); }
+        match tab {
             Pane::Viewport if app.view_out => {
                 ui.add_space(40.0);
                 ui.vertical_centered(|ui| {
@@ -182,7 +199,10 @@ impl TabViewer for Viewer<'_> {
 
 impl App {
     /// Bring a pane to the front (opening it if it was closed): what a click on a finding, "Open the Rig tab" and the like do.
-    pub(super) fn go(&mut self, p: Pane) { if let Some(st) = self.dock.as_mut() { focus(st, p); } }
+    pub(super) fn go(&mut self, p: Pane) {
+        if self.view_win.popped.iter().any(|x| x.0 == p) { self.focus_req = Some(p); return; }
+        if let Some(st) = self.dock.as_mut() { focus(st, p); }
+    }
 
     /// The dock area under the header: every pane, then the layout saved when it changed and no button is held.
     pub(super) fn dock_area(&mut self, root: &mut egui::Ui, ctx: &egui::Context) {
@@ -191,6 +211,26 @@ impl App {
         let bounds = root.max_rect();
         DockArea::new(&mut st).id(egui::Id::new("dt-dock")).style(style(ctx)).window_bounds(bounds).show_leaf_collapse_buttons(false).show_leaf_close_all_buttons(false)
             .show_inside(root, &mut Viewer { app: self });
+        // a tab let go outside the main window: egui_dock drops such a drag (its floating windows cannot leave the main one), so the pane becomes a window of
+        // its own. The pointer is outside when its place is past the window's edge, or gone (the window saw it leave while the button was held).
+        let outside = ctx.input(|i| i.pointer.latest_pos().map_or(true, |p| !i.viewport_rect().contains(p)));
+        if let Some(p) = self.tab_drag.take() {
+            self.tab_drag_out = outside;
+            // where the pointer is on the screen (the window's place plus the pointer's), so the new window opens where the tab is let go; a desktop that places windows itself (Wayland) ignores it
+            if let Some(g) = ctx.input(|i| Some(i.viewport().outer_rect?.min + i.pointer.latest_pos()?.to_vec2())) { self.tab_drag_at = Some(g); }
+            if outside { egui::Area::new(egui::Id::new("dt-pop-hint")).order(egui::Order::Tooltip).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -40.0]).show(ctx, |ui| { egui::Frame::new().fill(ACC_D).corner_radius(6).inner_margin(egui::Margin::symmetric(12, 6)).show(ui, |ui| ui.label(RichText::new(format!("Let go to open {} in its own window", p.title())).color(Color32::WHITE))); }); }
+        }
+        if let Some(p) = self.tab_drop.take() {
+            if self.tab_drag_out || outside {
+                if let Some(at) = self.tab_drag_at {
+                    let g = Some((at - egui::vec2(40.0, 12.0), float_size(p)));
+                    if p == Pane::Viewport { self.view_win.geom = g; self.view_start = None; } else { self.view_win.popped.retain(|x| x.0 != p); self.view_win.popped.push((p, Some((at - egui::vec2(40.0, 12.0), float_size(p))))); }
+                }
+                self.pop_req.push(p);
+            }
+            self.tab_drag_out = false; self.tab_drag_at = None;
+        }
+        for p in std::mem::take(&mut self.pop_req) { self.pop_out(&mut st, p); }
         if !ctx.input(|i| i.pointer.any_down()) {
             let t = save_text(&st);
             if t != self.dock_saved { save(&t); self.dock_saved = t; }
@@ -199,7 +239,7 @@ impl App {
     }
 
     /// The default layout, and the View back in it with its window's place forgotten (the way back from a window saved on a screen that is gone).
-    pub(super) fn reset_layout(&mut self) { self.dock = Some(default_layout()); self.view_out = false; self.view_win.geom = None; self.view_start = None; }
+    pub(super) fn reset_layout(&mut self) { self.dock = Some(default_layout()); self.view_out = false; self.view_win.geom = None; self.view_start = None; self.view_win.popped.clear(); self.pop_start.clear(); }
 }
 
 #[cfg(test)]
@@ -396,8 +436,9 @@ impl App {
             if back { self.view_out = false; }
             if let Some(g) = geom { self.view_win.geom = Some(g); }
         } else { self.view_start = None; }
+        self.popped_windows(ctx);
         self.view_win.out = self.view_out;
-        if !ctx.input(|i| i.pointer.any_down()) && self.view_win != self.view_saved { view_save(&self.view_win); self.view_saved = self.view_win; }
+        if !ctx.input(|i| i.pointer.any_down()) && self.view_win != self.view_saved { view_save(&self.view_win); self.view_saved = self.view_win.clone(); }
     }
 }
 
@@ -419,11 +460,14 @@ impl App {
             ui.menu_button(title, |ui| {
                 let Some(st) = self.dock.as_mut() else { return };
                 for p in panes.iter().copied() {
-                    let mut on = is_open(st, p);
-                    if ui.checkbox(&mut on, p.title()).changed() { if on { focus(st, p); } else { close(st, p); } }
+                    // a pane in a window of its own counts as open; unticking it closes that window
+                    let out = self.view_win.popped.iter().any(|x| x.0 == p);
+                    let mut on = out || is_open(st, p);
+                    let r = ui.checkbox(&mut on, if out { format!("{} (own window)", p.title()) } else { p.title().to_string() });
+                    if r.changed() { if out { self.view_win.popped.retain(|x| x.0 != p); self.pop_start.remove(&p); } else if on { focus(st, p); } else { close(st, p); } }
                 }
                 ui.separator();
-                if ui.button("Open all").clicked() { for p in panes.iter().copied() { if !is_open(st, p) { open(st, p); } } }
+                if ui.button("Open all").clicked() { for p in panes.iter().copied() { if !is_open(st, p) && !self.view_win.popped.iter().any(|x| x.0 == p) { open(st, p); } } }
             });
         }
     }
@@ -433,12 +477,58 @@ impl App {
 mod section_tests {
     use super::*;
     #[test] fn the_view_window_is_remembered() {
-        let v = ViewWin { out: true, geom: Some((egui::pos2(1920.0, 40.0), egui::vec2(1280.0, 900.0))) };
+        let v = ViewWin { out: true, geom: Some((egui::pos2(1920.0, 40.0), egui::vec2(1280.0, 900.0))), popped: vec![(Pane::Scripts, Some((egui::pos2(2000.0, 100.0), egui::vec2(700.0, 500.0)))), (Pane::Console, None)] };
         assert_eq!(view_parse(&view_text(&v)), v);
         assert_eq!(view_parse("not json"), ViewWin::default(), "a broken file opens nothing");
+        assert!(view_parse(r#"{"popped":[{"pane":"Viewport"},{"pane":"Nope"},{"pane":"Rig"},{"pane":"Rig"}]}"#).popped == vec![(Pane::Rig, None)], "the View, unknown and repeated panes are dropped");
         assert_eq!(view_parse(r#"{"out":true,"pos":[0,0],"size":[10,10]}"#).geom.unwrap().1, egui::vec2(360.0, 260.0), "never smaller than usable");
     }
     #[test] fn every_panel_but_the_view_is_in_one_section() {
         for p in Pane::ALL { let n = SECTIONS.iter().filter(|(_, ps)| ps.contains(&p)).count(); assert_eq!(n, if p == Pane::Viewport { 0 } else { 1 }, "{:?}", p); }
+    }
+}
+
+impl App {
+    /// Put a pane in a window of its own (the View keeps its pane in the dock, holding the placeholder).
+    pub(super) fn pop_out(&mut self, st: &mut DockState<Pane>, p: Pane) {
+        if p == Pane::Viewport {
+            self.view_out = true;
+            // the View's pane goes back into the main area, where it shows "Bring the View back"
+            if let Some(path) = st.find_tab(&p) { if !path.surface.is_main() { st.remove_tab(path); st.main_surface_mut().push_to_first_leaf(Pane::Viewport); } }
+        } else {
+            close(st, p);
+            if !self.view_win.popped.iter().any(|x| x.0 == p) { self.view_win.popped.push((p, None)); }
+        }
+        // a floating window the pane left empty goes too
+        let empty: Vec<egui_dock::SurfaceIndex> = st.iter_surfaces_mut_indexed().filter(|(_, s)| matches!(s, egui_dock::Surface::Window(t, _) if t.iter().all(|n| n.tabs().map_or(true, |x| x.is_empty())))).map(|(i, _)| i).collect();
+        for i in empty.into_iter().rev() { st.remove_surface(i); }
+    }
+
+    /// Put a popped-out pane back into the dock, where its group is.
+    fn pop_in(&mut self, p: Pane) {
+        self.view_win.popped.retain(|x| x.0 != p);
+        self.pop_start.remove(&p);
+        if let Some(st) = self.dock.as_mut() { focus(st, p); }
+    }
+
+    /// The panes in windows of their own: each a native window (a second screen is fine) drawing the pane as the dock would; closing one docks the pane again.
+    fn popped_windows(&mut self, ctx: &egui::Context) {
+        let list: Vec<Pane> = self.view_win.popped.iter().map(|x| x.0).collect();
+        let focus_req = self.focus_req.take();
+        for p in list {
+            let saved = self.view_win.popped.iter().find(|x| x.0 == p).and_then(|x| x.1);
+            let start = *self.pop_start.entry(p).or_insert(saved);
+            let id = egui::ViewportId::from_hash_of(("dt-pane-window", p));
+            let mut b = egui::ViewportBuilder::default().with_title(format!("{} - {}", self.name(), p.title())).with_inner_size(float_size(p)).with_min_inner_size([260.0, 180.0]);
+            if let Some((pos, s)) = start { b = b.with_position(pos).with_inner_size(s); }
+            if focus_req == Some(p) { ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Focus); }
+            let (back, geom) = ctx.show_viewport_immediate(id, b, |ui, _class| {
+                egui::CentralPanel::default().frame(egui::Frame::new().fill(BG2).inner_margin(egui::Margin::same(4))).show(ui, |ui| self.pane_body(ui, p));
+                self.keys(&ui.ctx().clone());
+                ui.ctx().input(|i| (i.viewport().close_requested(), i.viewport().outer_rect.zip(i.viewport().inner_rect).map(|(o, n)| (o.min, n.size()))))
+            });
+            if back { self.pop_in(p); continue; }
+            if let (Some(g), Some(e)) = (geom, self.view_win.popped.iter_mut().find(|x| x.0 == p)) { e.1 = Some(g); }
+        }
     }
 }
