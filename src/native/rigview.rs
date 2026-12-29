@@ -12,6 +12,45 @@ const ROLLS: [(&str, &str); 7] = [("across:x", "across x (swings in the side pla
 
 enum Do { Set(usize, &'static str, String), Clear(usize, &'static str), Roll(usize, String), Frame(usize, u64), Up(usize, String), Remove(usize), Add, AddPair, Show(usize) }
 
+/// What the Rig panel was asked this frame.
+enum RigDo { Select(String, usize), Add(String), Remove(String, usize), Show(String, usize), Doc(Value), MakeParts }
+
+/// A row's name in the outline: the parts it draws, as short as says which row it is.
+pub fn row_label(table: &str, r: &Value) -> String {
+    let s = |k: &str| r[k].as_str().filter(|x| !x.is_empty()).unwrap_or("?").to_string();
+    match table {
+        "pinned_ram" => format!("{} → {}", s("barrel"), s("rod")),
+        "cylinder" => format!("{} → {}", s("base"), s("end")),
+        "telescope" => format!("{} stages from frame {}", r["parts"].as_array().map_or(0, |a| a.len()), r["from"]),
+        "posed" => format!("{} (frame {})", s("part"), r["frame"]),
+        "road_wheel" => match r["wheels"].as_array() { Some(w) => format!("{} (hubs {})", s("part"), w.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", ")), None => format!("{} (hub {})", s("part"), r["wheel"]) },
+        "rigid_axle" | "beam" | "chain" => format!("{} (frame {})", s("part"), r["frame"]),
+        "driveshaft" => format!("{} (hub {})", s("tube"), r["wheel"]),
+        "rocker_link" => format!("{} + {}", s("rocker"), s("link")),
+        "tp_linkage" => s("arm"),
+        "track" => format!("{} ({})", s("node"), if r["side"].as_i64() == Some(-1) { "right" } else { "left" }),
+        "wheel" => format!("{}{}", s("node"), if r["carrier"] == true { " (top roller)" } else { "" }),
+        "hose" => r["anchors"].as_array().map_or("?".into(), |a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(" → ")),
+        "path" => format!("loop of {} points", r["points"].as_array().map_or(0, |a| a.len())),
+        "hoses" => format!("segment {}", r["segment"].as_str().unwrap_or("hose_segment")),
+        _ => table.to_string(),
+    }
+}
+
+/// The model parts a row names (its part fields and part lists).
+pub fn named_parts(spec: &Value, r: &Value) -> Vec<String> {
+    let mut out = vec![];
+    for f in spec["fields"].as_array().into_iter().flatten().filter(|f| f["ref"] == "part") {
+        let v = &r[f["key"].as_str().unwrap_or("")];
+        if let Some(s) = v.as_str() { if !s.is_empty() { out.push(s.to_string()); } }
+        for s in v.as_array().into_iter().flatten().filter_map(|x| x.as_str()) { out.push(s.to_string()); }
+    }
+    out
+}
+
+/// The parts a row names that the model does not have.
+pub fn missing_parts(spec: &Value, r: &Value, parts: &[String]) -> Vec<String> { named_parts(spec, r).into_iter().filter(|n| !parts.contains(n)).collect() }
+
 impl App {
     /// The model parts a rig row may name: a `.blend` project's model parts, a built mod's mesh parts (the scene's objects).
     fn rig_parts(&self) -> Vec<String> {
@@ -20,7 +59,8 @@ impl App {
         else { self.scene.objects.iter().map(|o| o.name.clone()).collect() }
     }
 
-    /// The Rig tab of the bottom panel.
+    /// The Rig panel: a short header (whose rig file it is, the file's buttons), then an outline of every row of the rig file grouped by what it draws, and
+    /// beside it the selected row's form. The view draws the rig at once, so a row is seen working as soon as it is right.
     pub(super) fn rig_tab(&mut self, ui: &mut egui::Ui) {
         let proj = self.project().clone();
         if proj["item"].is_null() { ui.label(RichText::new("  Open or start a vehicle first.").color(DIM)); return; }
@@ -29,101 +69,203 @@ impl App {
         let file_rig = proj["item"]["model"]["rig"].as_str().map(String::from);
         let doc = rigrams::doc(&proj, &self.state["rig"]);
         let id = proj["itemId"].as_str().unwrap_or("item").to_string();
+        let rs = rigrams::rig_schema();
+        let parts = self.rig_parts();
         let mut new_doc: Option<Option<Value>> = None; // Some(Some(doc)): set the project's rig; Some(None): drop it
+        let mut acts: Vec<RigDo> = vec![];
 
-        ui.add_space(6.0);
-        ui.label(RichText::new("The rig file draws what moves on its own over the model: rams between their pins, parts placed by the machine (wheels, axles, beams, a bed), linkages, chains and belt shoes. Every name in it is a part of the model; numbers point at the frames and hubs listed below.").size(11.0).color(DIM));
+        // ---- the header
+        ui.add_space(4.0);
         let status = match (own, &file_rig) {
             (true, Some(n)) => format!("Your rig: export writes it as {}.", n),
             (true, None) => format!("Your rig: export writes it as {}_rig.toml and names it in [model] rig.", id),
-            (false, Some(n)) => format!("The mod's rig file {}. Editing anything below makes the project's own copy.", n),
-            (false, None) => format!("No rig file yet. Add rows below and export writes {}_rig.toml.", id),
+            (false, Some(n)) => format!("The mod's rig file {}. Editing anything makes the project's own copy.", n),
+            (false, None) => format!("No rig file yet. Add rows with + and export writes {}_rig.toml.", id),
         };
-        ui.label(RichText::new(status).size(11.0).color(if own { ACC } else { FG }));
         ui.horizontal_wrapped(|ui| {
-            if own && !blend && file_rig.is_some() && ui.button("Use the mod's rig file again").on_hover_text("Drop your copy: the mod's own rig file stands (Ctrl+Z brings yours back)").clicked() { new_doc = Some(None); }
-            if doc.as_object().map_or(false, |o| !o.is_empty()) && ui.button("Remove the rig file").on_hover_text("Empty the rig: export leaves the rig file out and [model] no longer names it").clicked() { new_doc = Some(Some(json!({}))); }
+            ui.label(RichText::new(status).size(11.0).color(if own { ACC } else { FG })).on_hover_text("The rig file draws what moves on its own over the model: rams between their pins, parts placed by the machine (wheels, axles, beams, a bed), linkages, chains, belt shoes and hoses. Every name in it is a part of the model.");
+            if own && !blend && file_rig.is_some() && ui.small_button("Use the mod's rig file again").on_hover_text("Drop your copy: the mod's own rig file stands (Ctrl+Z brings yours back)").clicked() { new_doc = Some(None); }
+            if doc.as_object().map_or(false, |o| !o.is_empty()) && ui.small_button("Remove the rig file").on_hover_text("Empty the rig: export leaves the rig file out and [model] no longer names it").clicked() { new_doc = Some(Some(json!({}))); }
+            if blend {
+                let sel = self.selection();
+                if ui.add_enabled(!sel.is_empty(), egui::Button::new(format!("Make the {} selected object{} parts", sel.len(), if sel.len() == 1 { "" } else { "s" })).small())
+                    .on_hover_text("A rig names model parts, and each part has one origin (its pin). This makes each selected object a model part of its own, named after it, at its origin, hanging from the part it was in.")
+                    .on_disabled_hover_text("Select objects in the view first").clicked() { acts.push(RigDo::MakeParts); }
+            }
         });
-        // tables the tab keeps as they are (belt loops: the crusher's conveyor)
-        let kept: Vec<String> = doc.as_object().map(|o| o.keys().filter(|k| rigrams::rig_schema()["tables"].get(k.as_str()).is_none()).cloned().collect()).unwrap_or_default();
+        let kept: Vec<String> = doc.as_object().map(|o| o.keys().filter(|k| rs["tables"].get(k.as_str()).is_none()).cloned().collect()).unwrap_or_default();
         if !kept.is_empty() { ui.label(RichText::new(format!("Kept as they are (belt loops and their rows; edit them in the file): {}", kept.join(", "))).size(10.5).color(DIM)); }
         if !proj["item"]["model"].is_object() { ui.label(RichText::new("This item has no [model]: a rig file draws on the model, so it is only written once the item has one.").size(11.0).color(WARN)); }
+        ui.add_space(2.0);
+        ui.separator();
 
-        // what the item hands its rig: frames and hubs, by number
-        egui::CollapsingHeader::new(RichText::new("Frames and hubs the item hands its rig").size(11.5)).id_salt("rig-handed").default_open(false).show(ui, |ui| {
-            let frames = proj["item"]["model"]["frames"].as_array().cloned().unwrap_or_default();
-            ui.label(RichText::new(format!("Frames ([model] frames, Mod Info → This item → Model): {}", if frames.is_empty() { "none".to_string() } else { frames.len().to_string() })).size(11.0).strong());
-            for (i, f) in frames.iter().enumerate() {
-                let at = f["at"].as_array().map(|a| format!(" at [{}]", a.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", "))).unwrap_or_default();
-                ui.label(RichText::new(format!("  {}: body {}{}", i, f["body"].as_str().unwrap_or("?"), at)).size(11.0).color(DIM));
-            }
-            if frames.is_empty() { ui.label(RichText::new("  Rows that name a frame (posed parts, axles, beams, a ram rolled by a frame) need [model] frames: add { body = \"…\" } entries there.").size(11.0).color(DIM)); }
-            let hubs = pose::hubs(&proj["item"]);
-            let wheel_rows: Vec<String> = proj["item"]["wheel"].as_array().into_iter().flatten().map(|w| w["name"].as_str().unwrap_or("?").to_string()).collect();
-            let first_wheel = hubs.len().saturating_sub(wheel_rows.len());
-            ui.label(RichText::new(format!("Hubs (wheel numbers): {}", hubs.len())).size(11.0).strong());
-            for (i, (body, axle)) in hubs.iter().enumerate() {
-                let side = if i % 2 == 0 { "right" } else { "left" };
-                let what = match (axle, body) {
-                    (Some(a), Some(b)) => format!("axle {} on {}, {}", a, b, side),
-                    _ if i >= first_wheel && !wheel_rows.is_empty() => format!("[[wheel]] {} on {}", wheel_rows[i - first_wheel], body.clone().unwrap_or_else(|| "?".into())),
-                    _ => format!("track pair station, {}", side),
-                };
-                ui.label(RichText::new(format!("  {}: {}", i, what)).size(11.0).color(DIM));
-            }
-        });
-        if blend {
-            let sel = self.selection();
-            ui.horizontal_wrapped(|ui| {
-                if ui.add_enabled(!sel.is_empty(), egui::Button::new(format!("Make the {} selected object{} parts", sel.len(), if sel.len() == 1 { "" } else { "s" })))
-                    .on_hover_text("A rig names model parts, and each part has one origin (its pin). This makes each selected object a model part of its own, named after it, at its origin, hanging from the part it was in (so it rides the same body).")
-                    .on_disabled_hover_text("Select objects in the view first").clicked() {
-                    let mut p2 = proj.clone();
-                    let mut made = vec![];
-                    for &i in &sel { if let Some(o) = self.scene.objects.get(i) { match rigrams::split_part(&mut p2, &o.name, o.origin) { Ok(n) => made.push(n), Err(e) => self.say(e, true) } } }
-                    if p2 != proj { self.outl_cache = None; self.commit(p2); self.say(format!("Parts: {}", made.join(", ")), false); }
-                    return;
-                }
+        // ---- the outline and the inspector, side by side, each scrolling on its own
+        let h = ui.available_height().max(120.0);
+        let sel = self.rig_sel.clone().filter(|(t, i)| t == "handed" || (rs["tables"][t.as_str()]["array"] == true && *i < doc[t.as_str()].as_array().map_or(0, |a| a.len())) || (rs["tables"][t.as_str()]["array"] != true && doc.get(t.as_str()).is_some()));
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(egui::vec2(270.0, h), Layout::top_down(Align::Min), |ui| {
+                egui::ScrollArea::vertical().id_salt("rig-outline").auto_shrink([false, false]).show(ui, |ui| {
+                    ui.set_width(262.0);
+                    if ui.selectable_label(sel.as_ref().map_or(false, |s| s.0 == "handed"), RichText::new("Frames and hubs the item hands its rig").size(11.5)).on_hover_text("The numbers rig rows name: the item's [model] frames and its wheel hubs").clicked() { acts.push(RigDo::Select("handed".into(), 0)); }
+                    for g in rs["groups"].as_array().into_iter().flatten() {
+                        let (head, tables) = (g[0].as_str().unwrap_or(""), g[1].as_array().cloned().unwrap_or_default());
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(head).size(11.0).strong().color(DIM));
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.menu_button(RichText::new("+").strong(), |ui| {
+                                    for t in tables.iter().filter_map(|t| t.as_str()) {
+                                        let spec = &rs["tables"][t];
+                                        let single = spec["array"] != true;
+                                        let full = if single { doc.get(t).is_some() } else { doc[t].as_array().map_or(0, |a| a.len()) as u64 >= spec["max"].as_u64().unwrap_or(64) };
+                                        if ui.add_enabled(!full, egui::Button::new(spec["title"].as_str().unwrap_or(t))).on_hover_text(spec["help"].as_str().unwrap_or("")).clicked() { acts.push(RigDo::Add(t.to_string())); ui.close(); }
+                                    }
+                                });
+                            });
+                        });
+                        let mut any = false;
+                        for t in tables.iter().filter_map(|t| t.as_str()) {
+                            let spec = &rs["tables"][t];
+                            let rows: Vec<Value> = if spec["array"] == true { doc[t].as_array().cloned().unwrap_or_default() } else if let Some(v) = doc.get(t) { vec![v.clone()] } else { vec![] };
+                            for (i, r) in rows.iter().enumerate() {
+                                any = true;
+                                let bad = !missing_parts(spec, r, &parts).is_empty();
+                                let on = sel.as_ref().map_or(false, |(st, si)| st == t && *si == i);
+                                let text = format!("{}{}", if bad { "! " } else { "" }, row_label(t, r));
+                                let resp = ui.selectable_label(on, RichText::new(text).size(11.5).color(if bad { ERR } else { FG })).on_hover_text(spec["title"].as_str().unwrap_or(t));
+                                if resp.clicked() { acts.push(RigDo::Select(t.to_string(), i)); }
+                            }
+                        }
+                        if !any { ui.label(RichText::new("  none").size(11.0).color(DIM)); }
+                    }
+                });
             });
-            ui.label(RichText::new("In a .blend project a rig names model parts, so a ram's barrel or a posed part has to be a part of its own: put its origin on its pin in Blender, then make it a part here.").size(10.5).color(DIM));
-        }
+            ui.separator();
+            ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), h), Layout::top_down(Align::Min), |ui| {
+                egui::ScrollArea::vertical().id_salt("rig-inspector").auto_shrink([false, false]).show(ui, |ui| {
+                    ui.set_width(ui.available_width() - 8.0);
+                    match &sel {
+                        None => {
+                            ui.add_space(8.0);
+                            ui.label(RichText::new("Pick a row on the left to edit it, or press + beside a group to add one.").color(DIM));
+                            ui.add_space(4.0);
+                            ui.label(RichText::new("Every name in the rig is a part of the model, and each part is placed by one row at most. Points are in the model's own frame, in metres.").size(11.0).color(DIM));
+                        }
+                        Some((t, _)) if t == "handed" => self.rig_handed(ui, &proj),
+                        Some((t, i)) if t == "pinned_ram" => self.rig_rams_section(ui, Some(*i)),
+                        Some((t, i)) => {
+                            let spec = &rs["tables"][t.as_str()];
+                            let single = spec["array"] != true;
+                            let row = if single { doc[t.as_str()].clone() } else { doc[t.as_str()][*i].clone() };
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(format!("{}: {}", spec["title"].as_str().unwrap_or(t), row_label(t, &row))).strong());
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if ui.small_button("Remove").clicked() { acts.push(RigDo::Remove(t.clone(), *i)); }
+                                    if ui.small_button("Show").on_hover_text("Select the parts it names in the view").clicked() { acts.push(RigDo::Show(t.clone(), *i)); }
+                                });
+                            });
+                            if let Some(help) = spec["help"].as_str() { ui.label(RichText::new(help).size(11.0).color(DIM)); }
+                            let miss = missing_parts(spec, &row, &parts);
+                            if !miss.is_empty() { ui.label(RichText::new(format!("Not a part of the model: {}", miss.join(", "))).size(11.0).color(ERR)); }
+                            ui.add_space(4.0);
+                            let schema = json!({"tables": rs["tables"].clone(), "branches": self.schema["branches"].clone()});
+                            let refs = forms::Refs::new(&doc, &schema, parts.clone());
+                            let br = forms::Branch { profile: &self.schema["branches"]["staging"] };
+                            let mut d2 = doc.clone();
+                            ui.ctx().data_mut(|d| d.insert_temp(forms::root_id(), "rig".to_string()));
+                            let changed = if single { forms::fields(ui, spec, &mut d2[t.as_str()], &refs, &br, t, &format!("rigedit{}", t), t) } else { forms::row(ui, t, *i, &mut d2, &schema, &refs, &br, "rigedit") };
+                            ui.ctx().data_mut(|d| d.remove_temp::<String>(forms::root_id()));
+                            if changed { acts.push(RigDo::Doc(d2)); }
+                        }
+                    }
+                });
+            });
+        });
+
+        // ---- what was asked
         if let Some(d) = new_doc.take() {
             let mut p2 = proj.clone();
             match d { Some(d) => p2["rigFile"] = d, None => { if let Some(o) = p2.as_object_mut() { o.remove("rigFile"); } } }
+            self.rig_sel = None;
             self.commit(p2);
             return;
         }
-
-        self.rig_rams_section(ui);
-
-        // every other rig table, as forms
-        let rs = rigrams::rig_schema();
-        let schema = json!({"tables": rs["tables"].clone(), "branches": self.schema["branches"].clone()});
-        let refs = forms::Refs::new(&doc, &schema, self.rig_parts());
-        let br = forms::Branch { profile: &self.schema["branches"]["staging"] };
         let mut d2 = doc.clone();
-        let mut changed = false;
-        // an Edit… pressed in these forms opens a field of the rig file, not of the item
-        ui.ctx().data_mut(|d| d.insert_temp(forms::root_id(), "rig".to_string()));
-        for g in rs["groups"].as_array().into_iter().flatten() {
-            let (head, tables) = (g[0].as_str().unwrap_or(""), g[1].as_array().cloned().unwrap_or_default());
-            let tables: Vec<String> = tables.iter().filter_map(|t| t.as_str()).filter(|t| *t != "pinned_ram").map(String::from).collect();
-            if tables.is_empty() { continue; }
-            section_bar(ui, head);
-            for t in &tables {
-                ui.add_space(4.0);
-                changed |= forms::table(ui, t, &mut d2, &schema, &refs, &br);
-                ui.add_space(4.0);
-                ui.separator();
+        for a in acts {
+            match a {
+                RigDo::Select(t, i) => self.rig_sel = Some((t, i)),
+                RigDo::Add(t) => {
+                    let spec = &rs["tables"][t.as_str()];
+                    if t == "pinned_ram" {
+                        let mut rows = rigrams::rows(&proj, &self.state["rig"]);
+                        rows.push(json!({"barrel": "", "rod": "", "across": "x"}));
+                        self.rig_sel = Some((t.clone(), rows.len() - 1));
+                        d2 = rigrams::with_rows(d2, rows);
+                    } else if spec["array"] == true {
+                        let schema = json!({"tables": rs["tables"].clone()});
+                        let refs = forms::Refs::new(&d2, &schema, parts.clone());
+                        let existing = d2[t.as_str()].as_array().cloned().unwrap_or_default();
+                        let row = forms::new_row(&t, spec, &existing, &d2, &refs);
+                        if !d2[t.as_str()].is_array() { d2[t.as_str()] = json!([]); }
+                        d2[t.as_str()].as_array_mut().unwrap().push(row);
+                        self.rig_sel = Some((t.clone(), existing.len()));
+                    } else {
+                        d2[t.as_str()] = json!({});
+                        self.rig_sel = Some((t.clone(), 0));
+                    }
+                }
+                RigDo::Remove(t, i) => {
+                    if rs["tables"][t.as_str()]["array"] == true { if let Some(a) = d2[t.as_str()].as_array_mut() { if i < a.len() { a.remove(i); } } } else if let Some(o) = d2.as_object_mut() { o.remove(&t); }
+                    self.rig_sel = None;
+                }
+                RigDo::Show(t, i) => {
+                    let spec = &rs["tables"][t.as_str()];
+                    let row = if spec["array"] == true { d2[t.as_str()][i].clone() } else { d2[t.as_str()].clone() };
+                    let objs_of = rigrams::part_objects(&proj);
+                    let pick: Vec<usize> = named_parts(spec, &row).iter().map(|n| objs_of.get(n).cloned().unwrap_or_else(|| n.clone())).filter_map(|n| self.scene.objects.iter().position(|o| o.name == n)).collect();
+                    if pick.is_empty() { self.say("It names no part of the model yet.", true); } else { self.msel = pick.iter().copied().collect(); self.sel = pick.first().copied(); self.prop_row = None; }
+                }
+                RigDo::Doc(d) => d2 = d,
+                RigDo::MakeParts => {
+                    let mut p2 = proj.clone();
+                    let mut made = vec![];
+                    for i in self.selection() { if let Some(o) = self.scene.objects.get(i) { match rigrams::split_part(&mut p2, &o.name, o.origin) { Ok(n) => made.push(n), Err(e) => self.say(e, true) } } }
+                    if p2 != proj { self.outl_cache = None; self.commit(p2); self.say(format!("Parts: {}", made.join(", ")), false); }
+                    return;
+                }
             }
         }
-        ui.ctx().data_mut(|d| d.remove_temp::<String>(forms::root_id()));
-        if changed {
+        if d2 != doc {
             // a table emptied by its last row's removal goes from the file
             if let Some(o) = d2.as_object_mut() { o.retain(|_, v| !(v.is_array() && v.as_array().unwrap().is_empty()) && !v.is_null()); }
             let mut p2 = proj.clone();
             p2["rigFile"] = d2;
             self.commit(p2);
+        }
+    }
+
+    /// The frames and hubs the item hands its rig, by number: what a row's `frame`, `wheel` and `wheels` name.
+    fn rig_handed(&mut self, ui: &mut egui::Ui, proj: &Value) {
+        ui.label(RichText::new("Frames and hubs the item hands its rig").strong());
+        let frames = proj["item"]["model"]["frames"].as_array().cloned().unwrap_or_default();
+        ui.label(RichText::new(format!("Frames ([model] frames, Mod Info → This item → Model): {}", if frames.is_empty() { "none".to_string() } else { frames.len().to_string() })).size(11.0).strong());
+        for (i, f) in frames.iter().enumerate() {
+            let at = f["at"].as_array().map(|a| format!(" at [{}]", a.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", "))).unwrap_or_default();
+            ui.label(RichText::new(format!("  {}: body {}{}", i, f["body"].as_str().unwrap_or("?"), at)).size(11.0).color(DIM));
+        }
+        if frames.is_empty() { ui.label(RichText::new("  Rows that name a frame (posed parts, axles, beams, a ram rolled by a frame) need [model] frames: add { body = \"…\" } entries there.").size(11.0).color(DIM)); }
+        let hubs = pose::hubs(&proj["item"]);
+        let wheel_rows: Vec<String> = proj["item"]["wheel"].as_array().into_iter().flatten().map(|w| w["name"].as_str().unwrap_or("?").to_string()).collect();
+        let first_wheel = hubs.len().saturating_sub(wheel_rows.len());
+        ui.label(RichText::new(format!("Hubs (wheel numbers): {}", hubs.len())).size(11.0).strong());
+        for (i, (body, axle)) in hubs.iter().enumerate() {
+            let side = if i % 2 == 0 { "right" } else { "left" };
+            let what = match (axle, body) {
+                (Some(a), Some(b)) => format!("axle {} on {}, {}", a, b, side),
+                _ if i >= first_wheel && !wheel_rows.is_empty() => format!("[[wheel]] {} on {}", wheel_rows[i - first_wheel], body.clone().unwrap_or_else(|| "?".into())),
+                _ => format!("track pair station, {}", side),
+            };
+            ui.label(RichText::new(format!("  {}: {}", i, what)).size(11.0).color(DIM));
         }
     }
 
@@ -138,7 +280,8 @@ impl App {
     }
 
     /// The drawn rams: one row per `[[pinned_ram]]`, with the parts picked from lists or from the view's selection.
-    pub(super) fn rig_rams_section(&mut self, ui: &mut egui::Ui) {
+    /// `only`: draw that one row alone (the Rig panel's inspector), without the section's header and buttons.
+    pub(super) fn rig_rams_section(&mut self, ui: &mut egui::Ui, only: Option<usize>) {
         let proj = self.project().clone();
         if proj["item"].is_null() { return; }
         let blend = proj["source"]["kind"] == "blend";
@@ -151,6 +294,7 @@ impl App {
         let sel_name = if sel.len() == 1 { names.get(sel[0]).cloned() } else { None };
         let mut acts: Vec<Do> = vec![];
 
+        if only.is_none() {
         section_bar(ui, "Drawn rams");
         ui.label(RichText::new("How each ram is drawn: a barrel part and a rod part, each pinned at its own origin and looking at the other's, so the drawn ram stretches as its joint moves (green dot: the barrel's pin, red: the rod's). The [[ram]] rows in the Joints tab move the joints; these only draw. Put each part's origin on its pin centre in Blender.").size(10.5).color(DIM));
         if blend { ui.label(RichText::new("Picking an object here makes it a model part of its own (named after it, at its origin, hanging from the part it was in).").size(10.5).color(DIM)); }
@@ -161,6 +305,7 @@ impl App {
         });
         if let Some((_, m)) = problems.iter().find(|(i, _)| i.is_none()) { ui.label(RichText::new(m).size(11.0).color(ERR)); }
         if rows.is_empty() { ui.label(RichText::new("  No drawn rams.").color(DIM)); }
+        }
 
         let part_combo = |ui: &mut egui::Ui, id: (&str, usize), cur: &str, optional: bool, out: &mut Option<Option<String>>| {
             egui::ComboBox::from_id_salt(("rigram", id.0, id.1)).selected_text(if cur.is_empty() { if optional { "(none)" } else { "pick a part" } } else { cur }).width(180.0).height(320.0).show_ui(ui, |ui| {
@@ -169,6 +314,7 @@ impl App {
             });
         };
         for (i, r) in rows.iter().enumerate() {
+            if only.map_or(false, |o| o != i) { continue; }
             egui::Frame::new().stroke(Stroke::new(1.0, LINE)).corner_radius(4).inner_margin(egui::Margin::same(6)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
@@ -240,7 +386,7 @@ impl App {
                 }
                 Do::Frame(i, f) => { rows[i]["frame"] = json!(f); }
                 Do::Up(i, a) => { if a == "y" { if let Some(o) = rows[i].as_object_mut() { o.remove("up"); } } else { rows[i]["up"] = json!(a); } }
-                Do::Remove(i) => { rows.remove(i); }
+                Do::Remove(i) => { rows.remove(i); if only.is_some() { self.rig_sel = None; } }
                 Do::Add => { rows.push(json!({"barrel": "", "rod": "", "across": "x"})); }
                 Do::AddPair => {
                     let (a, b) = (names[sel[0]].clone(), names[sel[1]].clone());
@@ -261,5 +407,19 @@ impl App {
         if rows != rigrams::rows(&proj, &self.state["rig"]) || p2 != proj { p2["rigFile"] = rigrams::with_rows(doc, rows); }
         if p2 != proj { self.outl_cache = None; self.commit(p2); }
         if let Some((m, e)) = say { self.say(m, e); }
+    }
+}
+
+#[cfg(test)]
+mod outline_tests {
+    use super::*;
+    #[test] fn rows_are_named_by_what_they_draw_and_missing_parts_are_found() {
+        let rs = rigrams::rig_schema();
+        assert_eq!(row_label("pinned_ram", &json!({"barrel": "b", "rod": "r"})), "b → r");
+        assert_eq!(row_label("road_wheel", &json!({"part": "w", "wheels": [2, 3]})), "w (hubs 2, 3)");
+        assert_eq!(row_label("track", &json!({"node": "shoe_1", "side": -1})), "shoe_1 (right)");
+        let tele = json!({"parts": ["s1", "s2", "gone"], "from": 0, "to": 1, "stage_len": 0.5});
+        assert_eq!(named_parts(&rs["tables"]["telescope"], &tele), vec!["s1", "s2", "gone"]);
+        assert_eq!(missing_parts(&rs["tables"]["telescope"], &tele, &["s1".into(), "s2".into()]), vec!["gone"]);
     }
 }
