@@ -149,4 +149,4 @@ Drop a `.blend`, `.dtproj`, `.zip` or mod folder onto the window to open it. A s
 | Shortcuts do nothing | The cursor is in a text box (Undo then undoes typing), or Simulate is on. | Click the view first; turn Simulate off. |
 | Menus are greyed out | A long job (open, export) is running. | Wait for it; the status bar shows progress. |
 | Quit lost my changes | Quit does not ask about unsaved changes. | Save first (`Ctrl+S`). |
-| The window will not move to another screen (Linux, Wayland) | The desktop does not take the program's own title bar as a move. | **Settings → Use the desktop's title bar** (on by default on Wayland), then drag the desktop's title bar. |
+| The window will not move to another screen (Linux, Wayland) | An older version asked the desktop to move the window too late in the drag. | Drag the program's title bar again (the move is asked for on the press now), or turn on **Settings → Use the desktop's title bar** and drag the desktop's. |

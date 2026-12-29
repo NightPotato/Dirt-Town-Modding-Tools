@@ -177,7 +177,7 @@ impl App {
             ui.checkbox(&mut pan_by_dist, "Panning slows down as the camera gets closer").on_hover_text("Off: the view pans at one steady speed whatever the zoom");
             ui.add_space(8.0);
             section_label(ui, "Window");
-            ui.checkbox(&mut sys_bar, "Use the desktop's title bar").on_hover_text("The desktop draws the main window's title bar: drag it to move the window, or to another screen. On by default on a Wayland desktop (such as COSMIC or GNOME), where it moves the window more reliably than the program's own bar.");
+            ui.checkbox(&mut sys_bar, "Use the desktop's title bar").on_hover_text("The desktop draws the main window's title bar and its buttons, instead of the program's own bar. Off by default.");
             ui.add_space(8.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if primary(ui, "Save").clicked() { apply = Some(json!({"blender": blender.clone(), "officialTools": tools.clone(), "checkUpdates": check, "hideLeftOut": hide, "undoSteps": steps, "panByDistance": pan_by_dist, "repoUrl": repo_url.clone(), "systemTitleBar": sys_bar})); }

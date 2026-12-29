@@ -19,15 +19,12 @@ pub struct Settings {
     #[serde(default)] pub pan_by_distance: Option<bool>,
     /// The template repository's address (`http://127.0.0.1:8787` when not set).
     #[serde(default)] pub repo_url: Option<String>,
-    /// The main window has the desktop's own title bar (the desktop moves it, snaps it, sends it to another screen) instead of the program's. Not set: on
-    /// in a Wayland session (where a program moving its own window is up to the desktop), off elsewhere.
+    /// The main window has the desktop's own title bar (the desktop moves it, snaps it, sends it to another screen) instead of the program's, which has its own
+    /// minimise, maximise and close. Off unless turned on.
     #[serde(default)] pub system_title_bar: Option<bool>,
 }
-
-/// A Wayland session that winit will use (it is not told to take X11).
-pub fn wayland_session() -> bool { cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some() && std::env::var("WINIT_UNIX_BACKEND").map_or(true, |b| b != "x11") }
-/// Whether the main window has the desktop's title bar (the setting, or its default for this session).
-pub fn system_title_bar(s: &Settings) -> bool { s.system_title_bar.unwrap_or_else(wayland_session) }
+/// Whether the main window has the desktop's title bar (off by default: the program draws its own, with its window buttons).
+pub fn system_title_bar(s: &Settings) -> bool { s.system_title_bar.unwrap_or(false) }
 
 /// Where your own script templates live: beside the settings.
 pub fn templates_dir() -> PathBuf { file().with_file_name("templates") }

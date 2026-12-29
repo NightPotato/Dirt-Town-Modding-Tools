@@ -13,7 +13,7 @@
 | **Leave "Left out of the model" out of the outliner** | Hides that Outliner section entirely |
 | **Undo steps** | How many edits Undo can step back through, 0 to 500. 50 when not set; 0 turns undo off. |
 | **Panning slows down as the camera gets closer** | On by default. Off pans at one steady speed whatever the zoom. |
-| **Use the desktop's title bar** | The desktop draws the main window's title bar (with its own minimise, maximise and close), and moves, snaps and sends the window to another screen. On by default on a Wayland desktop (COSMIC, GNOME, KDE on Wayland), off elsewhere. Takes effect when you press Save. |
+| **Use the desktop's title bar** | The desktop draws the main window's title bar (with its own minimise, maximise and close), and moves, snaps and sends the window to another screen. Off by default: the program draws its own title bar with its window buttons. Takes effect when you press Save. |
 
 ### How Blender is found
 
