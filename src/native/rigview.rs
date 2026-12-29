@@ -170,10 +170,19 @@ impl App {
                             ui.add_space(4.0);
                             let schema = json!({"tables": rs["tables"].clone(), "branches": self.schema["branches"].clone()});
                             let refs = forms::Refs::new(&doc, &schema, parts.clone());
-                            let br = forms::Branch { profile: &self.schema["branches"]["staging"] };
+                            let prof = self.schema["branches"]["staging"].clone();
+                            let br = forms::Branch { profile: &prof };
                             let mut d2 = doc.clone();
                             ui.ctx().data_mut(|d| d.insert_temp(forms::root_id(), "rig".to_string()));
-                            let changed = if single { forms::fields(ui, spec, &mut d2[t.as_str()], &refs, &br, t, &format!("rigedit{}", t), t) } else { forms::row(ui, t, *i, &mut d2, &schema, &refs, &br, "rigedit") };
+                            // frames and hubs are picked by name above the form, which shows the rest
+                            let mut row_now = row.clone();
+                            let picked = self.rig_pickers(ui, spec, &mut row_now, &format!("{}{}", t, i));
+                            let mut lean = spec.clone();
+                            if let Some(f) = lean["fields"].as_array_mut() { f.retain(|x| !PICKED.contains(&x["key"].as_str().unwrap_or(""))); }
+                            let mut schema2 = schema.clone();
+                            schema2["tables"][t.as_str()] = lean.clone();
+                            if single { d2[t.as_str()] = row_now; } else { d2[t.as_str()][*i] = row_now; }
+                            let changed = picked | if single { forms::fields(ui, &lean, &mut d2[t.as_str()], &refs, &br, t, &format!("rigedit{}", t), t) } else { forms::row(ui, t, *i, &mut d2, &schema2, &refs, &br, "rigedit") };
                             ui.ctx().data_mut(|d| d.remove_temp::<String>(forms::root_id()));
                             if changed { acts.push(RigDo::Doc(d2)); }
                         }
@@ -341,9 +350,8 @@ impl App {
                     ui.label("");
                     ui.end_row();
                     if rigrams::mode(r) == "frame" {
-                        ui.label("Frame").on_hover_text("Which of the item's [model] frames (0 to 63) gives the up axis: see Frames and hubs above");
-                        let mut f = r["frame"].as_u64().unwrap_or(0);
-                        if ui.add(egui::DragValue::new(&mut f).range(0..=63)).changed() { acts.push(Do::Frame(i, f)); }
+                        ui.label("Frame").on_hover_text("Which of the item's [model] frames gives the up axis");
+                        if let Some(Some(f)) = pick_number(ui, ("rigram-frame", i), r["frame"].as_u64(), &frame_labels(&proj["item"]), false) { acts.push(Do::Frame(i, f)); }
                         ui.label(""); ui.end_row();
                         ui.label("Up");
                         let up = r["up"].as_str().unwrap_or("y").to_string();
@@ -421,5 +429,123 @@ mod outline_tests {
         let tele = json!({"parts": ["s1", "s2", "gone"], "from": 0, "to": 1, "stage_len": 0.5});
         assert_eq!(named_parts(&rs["tables"]["telescope"], &tele), vec!["s1", "s2", "gone"]);
         assert_eq!(missing_parts(&rs["tables"]["telescope"], &tele, &["s1".into(), "s2".into()]), vec!["gone"]);
+    }
+}
+
+/// The fields the Rig panel shows as pickers rather than numbers: frames (`frame`, `from`, `to`) and hubs (`wheel`, `wheels`).
+const PICKED: [&str; 5] = ["frame", "from", "to", "wheel", "wheels"];
+
+/// The item's `[model] frames` as the rig numbers them: "0: body front", with the point where one is given.
+pub fn frame_labels(item: &Value) -> Vec<String> {
+    item["model"]["frames"].as_array().into_iter().flatten().enumerate().map(|(i, f)| {
+        let at = f["at"].as_array().map(|a| format!(" at [{}]", a.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", "))).unwrap_or_default();
+        match f["tailgate"].as_str() { Some(t) => format!("{}: tailgate {}", i, t), None => format!("{}: body {}{}", i, f["body"].as_str().unwrap_or("?"), at) }
+    }).collect()
+}
+
+/// The item's wheel hubs as the rig numbers them: a track pair's stations, then each axle's right and left wheel, then the running gear's `[[wheel]]` rows.
+pub fn hub_labels(item: &Value) -> Vec<String> {
+    let hubs = pose::hubs(item);
+    let wheel_rows: Vec<String> = item["wheel"].as_array().into_iter().flatten().map(|w| w["name"].as_str().unwrap_or("?").to_string()).collect();
+    let first_wheel = hubs.len().saturating_sub(wheel_rows.len());
+    hubs.iter().enumerate().map(|(i, (body, axle))| {
+        let side = if i % 2 == 0 { "right" } else { "left" };
+        match (axle, body) {
+            (Some(a), Some(b)) => format!("{}: axle {} on {}, {}", i, a, b, side),
+            _ if i >= first_wheel && !wheel_rows.is_empty() => format!("{}: [[wheel]] {} on {}", i, wheel_rows[i - first_wheel], body.clone().unwrap_or_else(|| "?".into())),
+            _ => format!("{}: track pair station, {}", i, side),
+        }
+    }).collect()
+}
+
+/// One number picked from a labelled list (a frame or a hub). `None` in `cur`: not set. Returns Some(new) when changed (Some(None): cleared).
+fn pick_number(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, cur: Option<u64>, labels: &[String], optional: bool) -> Option<Option<u64>> {
+    let mut out = None;
+    let text = match cur { None => if optional { "(none)".to_string() } else { "pick one".to_string() }, Some(n) => labels.get(n as usize).cloned().unwrap_or_else(|| format!("{}: the item has no such one", n)) };
+    let bad = cur.map_or(false, |n| n as usize >= labels.len());
+    egui::ComboBox::from_id_salt(id).selected_text(RichText::new(text).color(if bad { ERR } else { FG })).width(260.0).height(320.0).show_ui(ui, |ui| {
+        if optional && ui.selectable_label(cur.is_none(), "(none)").clicked() { out = Some(None); }
+        for (i, l) in labels.iter().enumerate() { if ui.selectable_label(cur == Some(i as u64), l).clicked() { out = Some(Some(i as u64)); } }
+        if labels.is_empty() { ui.label(RichText::new("The item hands none (see Frames and hubs)").color(DIM)); }
+    });
+    out
+}
+
+impl App {
+    /// The picker rows of a rig row (frames and hubs by name, not number), and a part selected in the view put into one of its part fields. True when the row changed.
+    fn rig_pickers(&mut self, ui: &mut egui::Ui, spec: &Value, row: &mut Value, salt: &str) -> bool {
+        let item = self.project()["item"].clone();
+        let (frames, hubs) = (frame_labels(&item), hub_labels(&item));
+        let mut changed = false;
+        let fields: Vec<Value> = spec["fields"].as_array().cloned().unwrap_or_default();
+        let picked: Vec<&Value> = fields.iter().filter(|f| PICKED.contains(&f["key"].as_str().unwrap_or(""))).collect();
+        if !picked.is_empty() {
+            egui::Grid::new(("rig-pick", salt)).num_columns(2).spacing([10.0, 5.0]).show(ui, |ui| {
+                for f in picked {
+                    let k = f["key"].as_str().unwrap_or("");
+                    let req = f["req"] == true;
+                    // `wheel` and `wheels` are either-or where neither is required: show the one in use, and a way to the other
+                    if !req && k == "wheel" && row.get("wheels").is_some() { continue; }
+                    if !req && k == "wheels" && row.get("wheels").is_none() {
+                        ui.label("");
+                        if ui.small_button("Use two hubs instead (one part between them: a drum)").on_hover_text(f["help"].as_str().unwrap_or("")).clicked() { let a = row["wheel"].as_u64().unwrap_or(0); row["wheels"] = json!([a, a + 1]); if let Some(o) = row.as_object_mut() { o.remove("wheel"); } changed = true; }
+                        ui.end_row();
+                        continue;
+                    }
+                    let labels = if k.starts_with("wheel") { &hubs } else { &frames };
+                    let what = match k { "from" => "From frame", "to" => "To frame", "frame" => "Frame", "wheel" => "Hub", _ => "Hubs" };
+                    ui.label(what).on_hover_text(f["help"].as_str().unwrap_or(""));
+                    if k == "wheels" {
+                        ui.horizontal(|ui| {
+                            let cur: Vec<Option<u64>> = (0..2).map(|j| row[k][j].as_u64()).collect();
+                            for j in 0..2 {
+                                if let Some(v) = pick_number(ui, ("rig-pick", salt, k, j), cur[j], labels, false) {
+                                    let mut a = vec![cur[0].map_or(json!(0), |x| json!(x)), cur[1].map_or(json!(0), |x| json!(x))];
+                                    a[j] = json!(v.unwrap_or(0));
+                                    row[k] = json!(a);
+                                    if !req { if let Some(o) = row.as_object_mut() { o.remove("wheel"); } }
+                                    changed = true;
+                                }
+                            }
+                            if !req && row.get(k).is_some() && ui.small_button("One hub instead").clicked() { let a = row[k][0].as_u64().unwrap_or(0); if let Some(o) = row.as_object_mut() { o.remove(k); } row["wheel"] = json!(a); changed = true; }
+                        });
+                    } else if let Some(v) = pick_number(ui, ("rig-pick", salt, k), row[k].as_u64(), labels, !req) {
+                        match v { Some(n) => { row[k] = json!(n); if k == "wheel" { if let Some(o) = row.as_object_mut() { o.remove("wheels"); } } } None => { if let Some(o) = row.as_object_mut() { o.remove(k); } } }
+                        changed = true;
+                    }
+                    ui.end_row();
+                }
+            });
+            ui.add_space(2.0);
+        }
+        // a part selected in the view, to put into one of the row's part fields
+        let sel = self.selection();
+        let part_keys: Vec<String> = fields.iter().filter(|f| f["ref"] == "part" && f["type"] == "ref").filter_map(|f| f["key"].as_str().map(String::from)).collect();
+        if sel.len() == 1 && !part_keys.is_empty() {
+            let name = self.scene.objects.get(sel[0]).map(|o| o.name.clone()).unwrap_or_default();
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(format!("Selected in the view: {}", name)).size(11.0).color(ACC));
+                for k in &part_keys {
+                    if row[k.as_str()].as_str() != Some(name.as_str()) && ui.small_button(format!("use as {}", k)).clicked() {
+                        let pn = if self.project()["source"]["kind"] == "blend" { let origin = self.scene.objects[sel[0]].origin; let mut p2 = self.project().clone(); match rigrams::split_part(&mut p2, &name, origin) { Ok(n) => { if p2 != *self.project() { self.outl_cache = None; self.commit(p2); } n } Err(e) => { self.say(e, true); continue; } } } else { name.clone() };
+                        row[k.as_str()] = json!(pn);
+                        changed = true;
+                    }
+                }
+            });
+        }
+        changed
+    }
+}
+
+#[cfg(test)]
+mod picker_tests {
+    use super::*;
+    #[test] fn frames_and_hubs_are_listed_by_name() {
+        let item = json!({"model": {"frames": [{"body": "front"}, {"body": "rear", "at": [0, 1, 0]}, {"tailgate": "gate"}]},
+            "body": [{"name": "front"}], "axle": [{"name": "fa", "body": "front"}], "wheels": {"radius": 0.5}});
+        assert_eq!(frame_labels(&item), vec!["0: body front", "1: body rear at [0, 1, 0]", "2: tailgate gate"]);
+        let hubs = hub_labels(&item);
+        assert!(hubs.iter().all(|h| h.contains(": ")), "{:?}", hubs);
     }
 }
