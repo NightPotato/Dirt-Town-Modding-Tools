@@ -100,6 +100,10 @@ impl App {
         ui.separator();
 
         let (nframes, nhubs) = (frame_labels(&proj["item"]).len(), hub_labels(&proj["item"]).len());
+        // every row's problems, worked out again only when the rig, the parts or what the item hands change (not every frame: a scroll redraws it)
+        let key = (doc.clone(), parts.len(), nframes, nhubs);
+        if self.rig_probs.as_ref().map_or(true, |c| c.0 != key) { let p = all_problems(&doc, &parts, nframes, nhubs); self.rig_probs = Some((key, std::rc::Rc::new(p))); }
+        let probs = self.rig_probs.as_ref().map(|c| c.1.clone()).unwrap_or_default();
         // ---- the outline and the inspector, side by side, each scrolling on its own
         let h = ui.available_height().max(120.0);
         let sel = self.rig_sel.clone().filter(|(t, i)| t == "handed" || (rs["tables"][t.as_str()]["array"] == true && *i < doc[t.as_str()].as_array().map_or(0, |a| a.len())) || (rs["tables"][t.as_str()]["array"] != true && doc.get(t.as_str()).is_some()));
@@ -128,14 +132,22 @@ impl App {
                         for t in tables.iter().filter_map(|t| t.as_str()) {
                             let spec = &rs["tables"][t];
                             let rows: Vec<Value> = if spec["array"] == true { doc[t].as_array().cloned().unwrap_or_default() } else if let Some(v) = doc.get(t) { vec![v.clone()] } else { vec![] };
-                            for (i, r) in rows.iter().enumerate() {
-                                any = true;
-                                let bad = !row_problems(&doc, t, i, &parts, nframes, nhubs).is_empty();
+                            if rows.is_empty() { continue; }
+                            any = true;
+                            let mut draw = |ui: &mut egui::Ui| for (i, r) in rows.iter().enumerate() {
+                                let bad = probs.contains_key(&(t.to_string(), i));
                                 let on = sel.as_ref().map_or(false, |(st, si)| st == t && *si == i);
                                 let text = format!("{}{}", if bad { "! " } else { "" }, row_label(t, r));
                                 let resp = ui.selectable_label(on, RichText::new(text).size(11.5).color(if bad { ERR } else { FG })).on_hover_text(spec["title"].as_str().unwrap_or(t));
                                 if resp.clicked() { acts.push(RigDo::Select(t.to_string(), i)); }
-                            }
+                            };
+                            // a long table (a track's belt shoes) folds away under its title, open while one of its rows is picked
+                            if rows.len() > 12 {
+                                let nbad = (0..rows.len()).filter(|i| probs.contains_key(&(t.to_string(), *i))).count();
+                                let head = format!("{} ({}){}", spec["title"].as_str().unwrap_or(t), rows.len(), if nbad > 0 { format!(", {} with problems", nbad) } else { String::new() });
+                                let open = sel.as_ref().map_or(false, |(st, _)| st == t);
+                                egui::CollapsingHeader::new(RichText::new(head).size(11.5).color(if nbad > 0 { ERR } else { FG })).id_salt(("rig-fold", t)).open(if open { Some(true) } else { None }).default_open(false).show(ui, |ui| draw(ui));
+                            } else { draw(ui); }
                         }
                         if !any { ui.label(RichText::new("  none").size(11.0).color(DIM)); }
                     }
@@ -166,7 +178,7 @@ impl App {
                                 });
                             });
                             if let Some(help) = spec["help"].as_str() { ui.label(RichText::new(help).size(11.0).color(DIM)); }
-                            for m in row_problems(&doc, t, *i, &parts, nframes, nhubs) { ui.label(RichText::new(m).size(11.0).color(ERR)); }
+                            for m in probs.get(&(t.clone(), *i)).into_iter().flatten() { ui.label(RichText::new(m).size(11.0).color(ERR)); }
                             ui.add_space(4.0);
                             let schema = json!({"tables": rs["tables"].clone(), "branches": self.schema["branches"].clone()});
                             let refs = forms::Refs::new(&doc, &schema, parts.clone());
@@ -551,48 +563,69 @@ mod picker_tests {
     }
 }
 
-/// What is wrong with one rig row, in words: a part the model lacks, a frame or hub the item does not hand, a part another row places too (the game lets
-/// one row place a part), and the rules of its own table (a cylinder's four parts, a telescope's two frames, a road wheel's hub).
-pub fn row_problems(doc: &Value, table: &str, i: usize, parts: &[String], frames: usize, hubs: usize) -> Vec<String> {
+/// The parts a row places (every part field but the pins it only reads: a cylinder's base and end, a ram's `rod_on`, a rocker link's carrier, a linkage's
+/// lug, a hose's anchors and the hoses' segment). The game lets one row place a part.
+fn placed(t: &str, r: &Value) -> Vec<String> {
+    let s = &rigrams::rig_schema()["tables"][t];
+    let reads: &[&str] = match t { "cylinder" => &["base", "end"], "pinned_ram" => &["rod_on"], "rocker_link" => &["carrier"], "tp_linkage" => &["lug"], "hose" => &["anchors"], "hoses" => &["segment"], _ => &[] };
+    s["fields"].as_array().into_iter().flatten().filter(|f| f["ref"] == "part" && !reads.contains(&f["key"].as_str().unwrap_or(""))).flat_map(|f| {
+        let v = &r[f["key"].as_str().unwrap_or("")];
+        v.as_str().filter(|x| !x.is_empty()).map(String::from).into_iter().chain(v.as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)))
+    }).collect()
+}
+
+/// What is wrong with every rig row, in words, keyed by (table, index): a part the model lacks, a frame or hub the item does not hand, a part another row
+/// places too, and the rules of its own table (a cylinder's four parts, a telescope's two frames, a road wheel's hub). One pass: which rows place each part
+/// is gathered first, so a rig of hundreds of belt shoes is checked in a moment.
+pub fn all_problems(doc: &Value, parts: &[String], frames: usize, hubs: usize) -> HashMap<(String, usize), Vec<String>> {
     let rs = rigrams::rig_schema();
-    let spec = &rs["tables"][table];
-    let row = if spec["array"] == true { &doc[table][i] } else { &doc[table] };
-    let mut out = vec![];
-    let miss = missing_parts(spec, row, parts);
-    if !miss.is_empty() { out.push(format!("Not a part of the model: {}.", miss.join(", "))); }
-    for k in ["frame", "from", "to"] { if let Some(n) = row[k].as_u64() { if n as usize >= frames { out.push(format!("{} {} : the item hands {} frame{}.", k, n, frames, if frames == 1 { "" } else { "s" })); } } }
-    let mut hub_nums: Vec<u64> = row["wheel"].as_u64().into_iter().collect();
-    hub_nums.extend(row["wheels"].as_array().into_iter().flatten().filter_map(|x| x.as_u64()));
-    for n in hub_nums { if n as usize >= hubs { out.push(format!("hub {}: the item has {} hub{}.", n, hubs, if hubs == 1 { "" } else { "s" })); } }
-    // a part placed by two rows: every part field but the pins a row only reads (a cylinder's base and end, a rocker link's carrier, a linkage's lug, a hose's anchors)
-    let placed = |t: &str, r: &Value| -> Vec<String> {
-        let s = &rs["tables"][t];
-        let reads: &[&str] = match t { "cylinder" => &["base", "end"], "pinned_ram" => &["rod_on"], "rocker_link" => &["carrier"], "tp_linkage" => &["lug"], "hose" => &["anchors"], "hoses" => &["segment"], _ => &[] };
-        let mut v = named_parts(s, r);
-        for k in reads { for x in named_parts(&json!({"fields": [{"key": k, "ref": "part"}]}), r) { if let Some(p) = v.iter().position(|y| *y == x) { v.remove(p); } } }
-        v
-    };
-    let mine = placed(table, row);
+    let have: HashSet<&str> = parts.iter().map(|s| s.as_str()).collect();
+    let mut rows: Vec<(&str, usize, &Value)> = vec![];
     for (t, s) in rs["tables"].as_object().into_iter().flatten() {
-        let rows: Vec<&Value> = if s["array"] == true { doc[t.as_str()].as_array().into_iter().flatten().collect() } else { doc.get(t.as_str()).into_iter().collect() };
-        for (j, r) in rows.iter().enumerate() {
-            if t == table && j == i { continue; }
-            let both: Vec<String> = placed(t, r).into_iter().filter(|p| mine.contains(p)).collect();
-            if !both.is_empty() { out.push(format!("{} also placed by {}: {}.", both.join(", "), s["title"].as_str().unwrap_or(t), row_label(t, r))); }
-        }
+        if s["array"] == true { for (i, r) in doc[t.as_str()].as_array().into_iter().flatten().enumerate() { rows.push((t.as_str(), i, r)); } }
+        else if let Some(r) = doc.get(t.as_str()) { rows.push((t.as_str(), 0, r)); }
     }
-    match table {
-        "cylinder" => {
-            let four: Vec<&str> = ["base", "end", "barrel", "shaft"].iter().filter_map(|k| row[*k].as_str()).filter(|s| !s.is_empty()).collect();
-            let mut u = four.clone(); u.sort(); u.dedup();
-            if u.len() != four.len() { out.push("A cylinder names four different parts: base, end, barrel and shaft.".into()); }
-            if let Some(a) = row["pin_axis"].as_array() { let l: f64 = a.iter().filter_map(|x| x.as_f64()).map(|x| x * x).sum::<f64>().sqrt(); if (l - 1.0).abs() > 0.01 { out.push(format!("pin_axis must be a unit axis (its length is {:.3}).", l)); } }
+    let placements: Vec<Vec<String>> = rows.iter().map(|(t, _, r)| placed(t, r)).collect();
+    let mut by_part: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (k, ps) in placements.iter().enumerate() { for p in ps { by_part.entry(p.as_str()).or_default().push(k); } }
+    let mut out = HashMap::new();
+    for (k, (t, i, row)) in rows.iter().enumerate() {
+        let spec = &rs["tables"][*t];
+        let mut msgs = vec![];
+        let miss: Vec<String> = named_parts(spec, row).into_iter().filter(|n| !have.contains(n.as_str())).collect();
+        if !miss.is_empty() { msgs.push(format!("Not a part of the model: {}.", miss.join(", "))); }
+        for key in ["frame", "from", "to"] { if let Some(n) = row[key].as_u64() { if n as usize >= frames { msgs.push(format!("{} {} : the item hands {} frame{}.", key, n, frames, if frames == 1 { "" } else { "s" })); } } }
+        let mut hub_nums: Vec<u64> = row["wheel"].as_u64().into_iter().collect();
+        hub_nums.extend(row["wheels"].as_array().into_iter().flatten().filter_map(|x| x.as_u64()));
+        for n in hub_nums { if n as usize >= hubs { msgs.push(format!("hub {}: the item has {} hub{}.", n, hubs, if hubs == 1 { "" } else { "s" })); } }
+        // the other rows that place one of this row's parts, each said once with the parts the two share
+        let mut others: Vec<(usize, Vec<String>)> = vec![];
+        for p in &placements[k] {
+            for &o in by_part.get(p.as_str()).into_iter().flatten().filter(|&&o| o != k) {
+                match others.iter_mut().find(|x| x.0 == o) { Some(x) => { if !x.1.contains(p) { x.1.push(p.clone()); } } None => others.push((o, vec![p.clone()])) }
+            }
         }
-        "telescope" => { if row["from"].is_u64() && row["from"] == row["to"] { out.push("from and to must be two different frames.".into()); } }
-        "road_wheel" => { if row["wheel"].is_null() && row["wheels"].is_null() { out.push("Pick its hub (or two hubs for a drum).".into()); } }
-        _ => {}
+        others.sort_by_key(|x| x.0);
+        for (o, ps) in others { let (ot, _, orow) = rows[o]; msgs.push(format!("{} also placed by {}: {}.", ps.join(", "), rs["tables"][ot]["title"].as_str().unwrap_or(ot), row_label(ot, orow))); }
+        match *t {
+            "cylinder" => {
+                let four: Vec<&str> = ["base", "end", "barrel", "shaft"].iter().filter_map(|key| row[*key].as_str()).filter(|s| !s.is_empty()).collect();
+                let mut u = four.clone(); u.sort(); u.dedup();
+                if u.len() != four.len() { msgs.push("A cylinder names four different parts: base, end, barrel and shaft.".into()); }
+                if let Some(a) = row["pin_axis"].as_array() { let l: f64 = a.iter().filter_map(|x| x.as_f64()).map(|x| x * x).sum::<f64>().sqrt(); if (l - 1.0).abs() > 0.01 { msgs.push(format!("pin_axis must be a unit axis (its length is {:.3}).", l)); } }
+            }
+            "telescope" => { if row["from"].is_u64() && row["from"] == row["to"] { msgs.push("from and to must be two different frames.".into()); } }
+            "road_wheel" => { if row["wheel"].is_null() && row["wheels"].is_null() { msgs.push("Pick its hub (or two hubs for a drum).".into()); } }
+            _ => {}
+        }
+        if !msgs.is_empty() { out.insert((t.to_string(), *i), msgs); }
     }
     out
+}
+
+/// What is wrong with one rig row (see `all_problems`).
+pub fn row_problems(doc: &Value, table: &str, i: usize, parts: &[String], frames: usize, hubs: usize) -> Vec<String> {
+    all_problems(doc, parts, frames, hubs).remove(&(table.to_string(), i)).unwrap_or_default()
 }
 
 impl App {

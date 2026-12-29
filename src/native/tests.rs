@@ -847,3 +847,4 @@ fn a_barrels_length_is_measured_off_the_model() {
         assert!((got - want).abs() < 0.25 * want.max(0.2), "{}: file {want}, measured {got}", c["barrel"]);
     }
 }
+

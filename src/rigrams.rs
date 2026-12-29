@@ -11,7 +11,8 @@
 use serde_json::{json, Value};
 
 pub const RIG_SCHEMA: &str = include_str!("../rig_schema.json");
-pub fn rig_schema() -> Value { serde_json::from_str(RIG_SCHEMA).expect("rig_schema.json") }
+/// The rig file's tables, read once (the Rig panel asks for it many times a frame).
+pub fn rig_schema() -> &'static Value { static S: std::sync::OnceLock<Value> = std::sync::OnceLock::new(); S.get_or_init(|| serde_json::from_str(RIG_SCHEMA).expect("rig_schema.json")) }
 
 pub const MAX_ROWS: usize = 64;
 pub const AXES: [&str; 3] = ["x", "y", "z"];
