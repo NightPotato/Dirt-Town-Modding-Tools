@@ -801,3 +801,49 @@ fn every_examples_ram_halves_lie_between_their_pins() {
     }
     assert!(checked > 0 || !root.join("wheel_loader/mod.toml").exists());
 }
+
+/// The official examples' rig files are right: the Rig panel's checks find nothing in any of their rows (no false alarms).
+#[test]
+fn the_rig_panels_checks_find_nothing_in_the_examples() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Ref/official/examples_f2");
+    if !root.exists() { return; }
+    let rs = crate::rigrams::rig_schema();
+    let mut rows = 0;
+    for ex in ["wheel_loader", "articulated_hauler", "crawler_dozer", "crawler_excavator", "flatbed_truck", "tipping_trailer", "wheeled_crusher", "drum_roller"] {
+        let dir = root.join(ex);
+        if !dir.join("mod.toml").exists() { continue; }
+        let st = std::sync::Mutex::new(crate::new_state());
+        let _ = super::call(&st, super::Method::Post, "/api/open", &json!({"path": dir.to_str().unwrap()}));
+        let g = st.lock().unwrap();
+        let sc = super::viewport::Scene::build(&g.scene, &g.geom, 1);
+        let parts: Vec<String> = sc.objects.iter().map(|o| o.name.clone()).collect();
+        let item = &g.project["item"];
+        let (nf, nh) = (super::rigview::frame_labels(item).len(), super::rigview::hub_labels(item).len());
+        for (t, s) in rs["tables"].as_object().into_iter().flatten() {
+            let n = if s["array"] == true { g.rig[t.as_str()].as_array().map_or(0, |a| a.len()) } else { g.rig.get(t.as_str()).map_or(0, |_| 1) };
+            for i in 0..n {
+                let p = super::rigview::row_problems(&g.rig, t, i, &parts, nf, nh);
+                assert!(p.is_empty(), "{ex} {t}[{i}]: {:?}", p);
+                rows += 1;
+            }
+        }
+    }
+    assert!(rows > 0 || !root.join("wheel_loader/mod.toml").exists());
+}
+
+/// The dozer's cylinders give their barrel length in the file: measured off the model (the barrel and the parts under it) it comes out near it.
+#[test]
+fn a_barrels_length_is_measured_off_the_model() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Ref/official/examples_f2/crawler_dozer");
+    if !dir.join("mod.toml").exists() { return; }
+    let st = std::sync::Mutex::new(crate::new_state());
+    let _ = super::call(&st, super::Method::Post, "/api/open", &json!({"path": dir.to_str().unwrap()}));
+    let g = st.lock().unwrap();
+    let sc = super::viewport::Scene::build_xf(&g.scene, &g.geom, 1, super::viewport::Xf::for_scene(&g.scene, &g.project));
+    for c in g.rig["cylinder"].as_array().into_iter().flatten() {
+        let want = c["barrel_length_m"].as_f64().unwrap() as f32;
+        let got = super::rigview::barrel_length(&sc.objects, c["barrel"].as_str().unwrap()).expect("measured");
+        eprintln!("{}: file {want}, measured {got}", c["barrel"]);
+        assert!((got - want).abs() < 0.25 * want.max(0.2), "{}: file {want}, measured {got}", c["barrel"]);
+    }
+}

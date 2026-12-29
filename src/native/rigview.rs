@@ -99,6 +99,7 @@ impl App {
         ui.add_space(2.0);
         ui.separator();
 
+        let (nframes, nhubs) = (frame_labels(&proj["item"]).len(), hub_labels(&proj["item"]).len());
         // ---- the outline and the inspector, side by side, each scrolling on its own
         let h = ui.available_height().max(120.0);
         let sel = self.rig_sel.clone().filter(|(t, i)| t == "handed" || (rs["tables"][t.as_str()]["array"] == true && *i < doc[t.as_str()].as_array().map_or(0, |a| a.len())) || (rs["tables"][t.as_str()]["array"] != true && doc.get(t.as_str()).is_some()));
@@ -129,7 +130,7 @@ impl App {
                             let rows: Vec<Value> = if spec["array"] == true { doc[t].as_array().cloned().unwrap_or_default() } else if let Some(v) = doc.get(t) { vec![v.clone()] } else { vec![] };
                             for (i, r) in rows.iter().enumerate() {
                                 any = true;
-                                let bad = !missing_parts(spec, r, &parts).is_empty();
+                                let bad = !row_problems(&doc, t, i, &parts, nframes, nhubs).is_empty();
                                 let on = sel.as_ref().map_or(false, |(st, si)| st == t && *si == i);
                                 let text = format!("{}{}", if bad { "! " } else { "" }, row_label(t, r));
                                 let resp = ui.selectable_label(on, RichText::new(text).size(11.5).color(if bad { ERR } else { FG })).on_hover_text(spec["title"].as_str().unwrap_or(t));
@@ -165,8 +166,7 @@ impl App {
                                 });
                             });
                             if let Some(help) = spec["help"].as_str() { ui.label(RichText::new(help).size(11.0).color(DIM)); }
-                            let miss = missing_parts(spec, &row, &parts);
-                            if !miss.is_empty() { ui.label(RichText::new(format!("Not a part of the model: {}", miss.join(", "))).size(11.0).color(ERR)); }
+                            for m in row_problems(&doc, t, *i, &parts, nframes, nhubs) { ui.label(RichText::new(m).size(11.0).color(ERR)); }
                             ui.add_space(4.0);
                             let schema = json!({"tables": rs["tables"].clone(), "branches": self.schema["branches"].clone()});
                             let refs = forms::Refs::new(&doc, &schema, parts.clone());
@@ -177,6 +177,7 @@ impl App {
                             // frames and hubs are picked by name above the form, which shows the rest
                             let mut row_now = row.clone();
                             let picked = self.rig_pickers(ui, spec, &mut row_now, &format!("{}{}", t, i));
+                            let picked = picked | (t == "cylinder" && self.cylinder_helpers(ui, &mut row_now));
                             let mut lean = spec.clone();
                             if let Some(f) = lean["fields"].as_array_mut() { f.retain(|x| !PICKED.contains(&x["key"].as_str().unwrap_or(""))); }
                             let mut schema2 = schema.clone();
@@ -548,4 +549,105 @@ mod picker_tests {
         let hubs = hub_labels(&item);
         assert!(hubs.iter().all(|h| h.contains(": ")), "{:?}", hubs);
     }
+}
+
+/// What is wrong with one rig row, in words: a part the model lacks, a frame or hub the item does not hand, a part another row places too (the game lets
+/// one row place a part), and the rules of its own table (a cylinder's four parts, a telescope's two frames, a road wheel's hub).
+pub fn row_problems(doc: &Value, table: &str, i: usize, parts: &[String], frames: usize, hubs: usize) -> Vec<String> {
+    let rs = rigrams::rig_schema();
+    let spec = &rs["tables"][table];
+    let row = if spec["array"] == true { &doc[table][i] } else { &doc[table] };
+    let mut out = vec![];
+    let miss = missing_parts(spec, row, parts);
+    if !miss.is_empty() { out.push(format!("Not a part of the model: {}.", miss.join(", "))); }
+    for k in ["frame", "from", "to"] { if let Some(n) = row[k].as_u64() { if n as usize >= frames { out.push(format!("{} {} : the item hands {} frame{}.", k, n, frames, if frames == 1 { "" } else { "s" })); } } }
+    let mut hub_nums: Vec<u64> = row["wheel"].as_u64().into_iter().collect();
+    hub_nums.extend(row["wheels"].as_array().into_iter().flatten().filter_map(|x| x.as_u64()));
+    for n in hub_nums { if n as usize >= hubs { out.push(format!("hub {}: the item has {} hub{}.", n, hubs, if hubs == 1 { "" } else { "s" })); } }
+    // a part placed by two rows: every part field but the pins a row only reads (a cylinder's base and end, a rocker link's carrier, a linkage's lug, a hose's anchors)
+    let placed = |t: &str, r: &Value| -> Vec<String> {
+        let s = &rs["tables"][t];
+        let reads: &[&str] = match t { "cylinder" => &["base", "end"], "pinned_ram" => &["rod_on"], "rocker_link" => &["carrier"], "tp_linkage" => &["lug"], "hose" => &["anchors"], "hoses" => &["segment"], _ => &[] };
+        let mut v = named_parts(s, r);
+        for k in reads { for x in named_parts(&json!({"fields": [{"key": k, "ref": "part"}]}), r) { if let Some(p) = v.iter().position(|y| *y == x) { v.remove(p); } } }
+        v
+    };
+    let mine = placed(table, row);
+    for (t, s) in rs["tables"].as_object().into_iter().flatten() {
+        let rows: Vec<&Value> = if s["array"] == true { doc[t.as_str()].as_array().into_iter().flatten().collect() } else { doc.get(t.as_str()).into_iter().collect() };
+        for (j, r) in rows.iter().enumerate() {
+            if t == table && j == i { continue; }
+            let both: Vec<String> = placed(t, r).into_iter().filter(|p| mine.contains(p)).collect();
+            if !both.is_empty() { out.push(format!("{} also placed by {}: {}.", both.join(", "), s["title"].as_str().unwrap_or(t), row_label(t, r))); }
+        }
+    }
+    match table {
+        "cylinder" => {
+            let four: Vec<&str> = ["base", "end", "barrel", "shaft"].iter().filter_map(|k| row[*k].as_str()).filter(|s| !s.is_empty()).collect();
+            let mut u = four.clone(); u.sort(); u.dedup();
+            if u.len() != four.len() { out.push("A cylinder names four different parts: base, end, barrel and shaft.".into()); }
+            if let Some(a) = row["pin_axis"].as_array() { let l: f64 = a.iter().filter_map(|x| x.as_f64()).map(|x| x * x).sum::<f64>().sqrt(); if (l - 1.0).abs() > 0.01 { out.push(format!("pin_axis must be a unit axis (its length is {:.3}).", l)); } }
+        }
+        "telescope" => { if row["from"].is_u64() && row["from"] == row["to"] { out.push("from and to must be two different frames.".into()); } }
+        "road_wheel" => { if row["wheel"].is_null() && row["wheels"].is_null() { out.push("Pick its hub (or two hubs for a drum).".into()); } }
+        _ => {}
+    }
+    out
+}
+
+impl App {
+    /// A `[[cylinder]]`'s two figures that are hard to type: the barrel's length (measured off the model: the barrel part's length along its own +z) and the
+    /// pins' axis (one of the base part's own axes). True when the row changed.
+    fn cylinder_helpers(&mut self, ui: &mut egui::Ui, row: &mut Value) -> bool {
+        let mut changed = false;
+        ui.horizontal_wrapped(|ui| {
+            let barrel = row["barrel"].as_str().unwrap_or("").to_string();
+            let len = barrel_length(&self.scene.objects, &barrel);
+            let b = ui.add_enabled(len.is_some(), egui::Button::new(match len { Some(l) => format!("Barrel length from the model ({:.3} m)", l), None => "Barrel length from the model".into() }).small())
+                .on_hover_text("The barrel part's length along its own +z, the way it is laid").on_disabled_hover_text("Pick the barrel part first");
+            if b.clicked() { if let Some(l) = len { row["barrel_length_m"] = json!((l as f64 * 1000.0).round() / 1000.0); changed = true; } }
+            ui.label(RichText::new("Pins turn about the base's").size(11.0).color(DIM));
+            for (lbl, v) in [("x", [1, 0, 0]), ("y", [0, 1, 0]), ("z", [0, 0, 1])] {
+                let on = row["pin_axis"] == json!(v) || row["pin_axis"] == json!([v[0] as f64, v[1] as f64, v[2] as f64]);
+                if ui.selectable_label(on, lbl).on_hover_text(format!("pin_axis = [{}, {}, {}]", v[0], v[1], v[2])).clicked() && !on { row["pin_axis"] = json!(v); changed = true; }
+            }
+        });
+        changed
+    }
+}
+
+#[cfg(test)]
+mod problem_tests {
+    use super::*;
+    #[test] fn a_rows_problems_are_said_in_words() {
+        let parts: Vec<String> = ["a", "b", "c", "d", "w"].iter().map(|s| s.to_string()).collect();
+        let doc = json!({"cylinder": [{"base": "a", "end": "b", "barrel": "c", "shaft": "c", "barrel_length_m": 1.0, "pin_axis": [1, 1, 0]}],
+            "posed": [{"part": "w", "frame": 3}], "road_wheel": [{"part": "w"}]});
+        let cyl = row_problems(&doc, "cylinder", 0, &parts, 1, 2);
+        assert!(cyl.iter().any(|m| m.contains("four different")), "{:?}", cyl);
+        assert!(cyl.iter().any(|m| m.contains("unit axis")), "{:?}", cyl);
+        let posed = row_problems(&doc, "posed", 0, &parts, 1, 2);
+        assert!(posed.iter().any(|m| m.contains("hands 1 frame")), "{:?}", posed);
+        assert!(posed.iter().any(|m| m.contains("also placed by Road wheels")), "{:?}", posed);
+        assert!(row_problems(&doc, "road_wheel", 0, &parts, 1, 2).iter().any(|m| m.contains("Pick its hub")));
+        let ok = json!({"pinned_ram": [{"barrel": "a", "rod": "b", "across": "x"}]});
+        assert!(row_problems(&ok, "pinned_ram", 0, &parts, 0, 0).is_empty());
+    }
+}
+
+/// How far a barrel reaches from its pin along its own +z, measured off the model: the barrel part and every part hanging under it (a barrel node often
+/// holds no triangles itself), each mesh's box corners taken along the barrel's way from its origin. None when nothing there has geometry.
+pub fn barrel_length(objs: &[super::viewport::Obj], barrel: &str) -> Option<f32> {
+    let b = objs.iter().find(|o| o.name == barrel)?;
+    let way = { let a = b.aim; let l = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt(); if l < 1e-6 { return None; } [a[0] / l, a[1] / l, a[2] / l] };
+    let under = |o: &super::viewport::Obj| { let mut p = Some(o.name.clone()); let mut n = 0; while let Some(x) = p { if x == barrel { return true; } p = objs.iter().find(|q| q.name == x).and_then(|q| q.parent.clone()); n += 1; if n > 64 { break; } } false };
+    let mut best: Option<f32> = None;
+    for o in objs.iter().filter(|o| o.count > 0 && under(o)) {
+        for k in 0..8 {
+            let c = [o.bbox[k & 1][0], o.bbox[(k >> 1) & 1][1], o.bbox[(k >> 2) & 1][2]];
+            let d = (c[0] - b.origin[0]) * way[0] + (c[1] - b.origin[1]) * way[1] + (c[2] - b.origin[2]) * way[2];
+            if d.is_finite() { best = Some(best.map_or(d, |x: f32| x.max(d))); }
+        }
+    }
+    best.filter(|l| *l > 1e-3 && *l < 20.0)
 }
