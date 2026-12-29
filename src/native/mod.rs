@@ -1252,7 +1252,8 @@ impl App {
         // in a pane the editor fills what is left of the pane below the bars
         let last_bottom: Option<f32> = Some(pane_ui.max_rect().bottom());
         pane_ui.scope(|ui| {
-            ui.horizontal(|ui| {
+            // the script tabs wrap: a row wider than the pane would widen the whole pane's layout, and the editor below would run past its edge
+            ui.horizontal_wrapped(|ui| {
                 for (k, f) in &slots { if ui.selectable_label(!self.json_mode && cur.as_deref() == Some(k.as_str()), format!("{}  ·  {}", k, f)).clicked() { pick = Some(k.clone()); self.json_mode = false; } }
                 if let Some(j) = &self.json_edit { let lab = format!("Data  ·  {}", j.req.label); if ui.selectable_label(self.json_mode, lab).on_hover_text("A field that holds JSON, opened from its Edit… button").clicked() { self.json_mode = true; } }
                 for k in scripts::KEYS.iter().filter(|k| !slots.iter().any(|s| s.0 == **k)) { if ui.add(egui::Button::new(format!("+ {}", k)).small()).on_hover_text("Start a script for this with a template").clicked() { add = Some(*k); } }

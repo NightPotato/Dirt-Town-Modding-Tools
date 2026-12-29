@@ -93,7 +93,7 @@
         { "key": "hide", "type": "int", "min": 0, "max": 63, "help": "word number that hides it" } ] },
     "path": { "title": "Belt loop", "help": "the loop the belt shoes run round, seen from the side; a rig with shoes needs it",
       "fields": [
-        { "key": "points", "type": "any", "req": true, "help": "3 to 1024 [forward, up] points in metres, closing from the last back to the first" },
+        { "key": "points", "type": "any", "req": true, "default": [], "help": "3 to 1024 [forward, up] points in metres, closing from the last back to the first" },
         { "key": "length", "type": "num", "min": 0, "max": 1000, "help": "not used by the game" } ] },
     "track": { "title": "Belt shoes", "array": true, "max": 512, "help": "one shoe carried round the loop by its belt",
       "fields": [
@@ -108,12 +108,12 @@
         { "key": "carrier", "type": "bool", "help": "a top roller, fed dirt by the belt instead of the ground" } ] },
     "hose": { "title": "Skinned hoses", "array": true, "max": 64, "help": "a hose drawn as a part skinned between two anchors (exported by the developers' tools; edit with care)",
       "fields": [
-        { "key": "anchors", "type": "any", "req": true, "help": "two parts" },
-        { "key": "points", "type": "any", "req": true, "help": "2 to 64 [x, y, z] points" },
+        { "key": "anchors", "type": "strlist", "ref": "part", "items": 2, "req": true, "help": "two parts, the first and the second anchor" },
+        { "key": "points", "type": "any", "req": true, "default": [], "help": "2 to 64 [x, y, z] points" },
         { "key": "weight_min", "type": "num", "min": -20, "max": 20, "req": true },
         { "key": "weight_max", "type": "num", "min": -20, "max": 20, "req": true },
-        { "key": "inverse0", "type": "any", "req": true, "help": "16 numbers" },
-        { "key": "inverse1", "type": "any", "req": true, "help": "16 numbers" },
+        { "key": "inverse0", "type": "any", "req": true, "default": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], "help": "16 numbers" },
+        { "key": "inverse1", "type": "any", "req": true, "default": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], "help": "16 numbers" },
         { "key": "radius", "type": "num", "min": 0.001, "max": 0.5, "unit": "m", "help": "0.015 when left out" } ] },
     "hoses": { "title": "Hose segment", "help": "the part drawn as each skinned hose segment",
       "fields": [ { "key": "segment", "type": "ref", "ref": "part", "help": "hose_segment when left out" } ] }
