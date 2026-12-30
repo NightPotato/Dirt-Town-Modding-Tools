@@ -35,8 +35,18 @@ pub fn effective(project: &Value, rig: &Value) -> Value {
     // a .blend project is drawn per Blender object, and a part made from one object is named as the exporter names it ("Reach • barrel" is the
     // part "Reach _ barrel"): the drawn rig names the object, so the preview finds it
     if project["source"]["kind"] == "blend" {
-        let map = part_objects(project);
+        let mut map = part_objects(project);
+        // a part made of several objects is named by its first object, and the rest are listed with it so the preview moves them together
+        // (`_preview_groups`: only in what the view draws; the project's rig, the checks and the export never see it)
+        let mut groups = serde_json::Map::new();
+        for (part, objs) in part_groups(project) {
+            let (rep, rest) = objs.split_first().map(|(a, b)| (a.clone(), b.to_vec())).unwrap_or_default();
+            if rep.is_empty() || rest.is_empty() { continue; }
+            map.insert(part, rep.clone());
+            groups.insert(rep, serde_json::json!(rest));
+        }
         if !map.is_empty() { rename_strings(&mut r, &|s| map.get(s).cloned()); }
+        if !groups.is_empty() { r["_preview_groups"] = Value::Object(groups); }
     }
     r
 }
@@ -51,6 +61,13 @@ pub fn part_name(raw: &str) -> String {
 }
 
 /// The parts of a .blend project that hold exactly one object, by part name -> object name, where the two differ.
+/// Each model part made of more than one Blender object, with its objects in name order.
+pub fn part_groups(project: &Value) -> Vec<(String, Vec<String>)> {
+    let mut by: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    for (o, a) in project["assign"].as_object().into_iter().flatten() { if let Some(p) = a["part"].as_str() { by.entry(p.to_string()).or_default().push(o.clone()); } }
+    by.into_iter().filter(|(_, v)| v.len() > 1).map(|(p, mut v)| { v.sort(); (p, v) }).collect()
+}
+
 pub fn part_objects(project: &Value) -> std::collections::HashMap<String, String> {
     let mut count: std::collections::HashMap<String, (usize, String)> = Default::default();
     for (o, a) in project["assign"].as_object().into_iter().flatten() { if let Some(p) = a["part"].as_str() { let e = count.entry(p.to_string()).or_insert((0, o.clone())); e.0 += 1; } }
@@ -373,5 +390,20 @@ mod tests {
         let mut m = json!({"source": {"kind": "mesh"}});
         assert_eq!(split_part(&mut m, "x", [0.0; 3]).unwrap(), "x", "a built mod's parts are already parts");
         assert_eq!(m, json!({"source": {"kind": "mesh"}}));
+    }
+}
+
+#[cfg(test)]
+mod group_tests {
+    use super::*;
+    use serde_json::json;
+    /// A .blend part made of several objects is named in the drawn rig by its first object, and the rest of its objects are listed to move with it.
+    #[test] fn a_part_of_several_objects_is_drawn_whole() {
+        let p = json!({"source": {"kind": "blend"}, "assign": {"bed_floor": {"part": "bed"}, "bed_side_l": {"part": "bed"}, "bed_side_r": {"part": "bed"}, "gate": {"part": "tailgate"}},
+            "rigFile": {"posed": [{"part": "bed", "frame": 1}]}});
+        let r = effective(&p, &Value::Null);
+        assert_eq!(r["posed"][0]["part"], "bed_floor");
+        assert_eq!(r["_preview_groups"]["bed_floor"], json!(["bed_side_l", "bed_side_r"]));
+        assert!(p["rigFile"].get("_preview_groups").is_none(), "the project's own rig is not touched");
     }
 }

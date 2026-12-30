@@ -613,6 +613,13 @@ pub fn rig_mats(proj: &Value, rig: &Value, objs: &[Obj], bodies: &HashMap<String
             look(objs, m, p, add(from, mul(way, reach * share)), span, None, up, up_y);
         }
     }
+    // ---- a .blend part made of several objects (`_preview_groups`, see `rigrams::effective`): the rig placed one of them; the rest of the part moves with it,
+    // one rigid part under one transform
+    for (rep, others) in rig["_preview_groups"].as_object().into_iter().flatten() {
+        let Some(r) = idx(rep) else { continue };
+        let mr = m[r];
+        for o in others.as_array().into_iter().flatten().filter_map(|x| x.as_str()) { if let Some(k) = idx(o) { m[k] = mr; } }
+    }
 }
 
 #[cfg(test)]
@@ -787,5 +794,21 @@ mod rig_tests {
         let d = ((f[0]).powi(2) + (f[1]).powi(2) + (f[2] - 1.0).powi(2)).sqrt();
         assert!((d - 1.0).abs() < 1e-3, "link pin {:?} is {} from the lug", f, d);
         assert!((f[1].powi(2) + f[2].powi(2)).sqrt() - 1.0 < 1e-3, "it turned about the rocker's hinge, so it stays 1 m from it: {:?}", f);
+    }
+}
+
+#[cfg(test)]
+mod group_tests {
+    use super::*;
+    use serde_json::json;
+    /// The objects listed with a part's first object take the matrix the rig gave it: the whole part moves.
+    #[test] fn a_parts_other_objects_move_with_it() {
+        let mk = |n: &str| Obj { name: n.into(), parent: None, first: 0, count: 1, bbox: [[0.0; 3]; 2], origin: [0.0; 3], aim: [0.0, 0.0, 1.0], len: 1.0, frame: crate::native::viewport::FRAME_ID, turned: false };
+        let objs = vec![mk("bed_floor"), mk("bed_side_l"), mk("other")];
+        let mut m = vec![translation([0.0, 2.0, 0.0]), IDENT, IDENT];
+        let rig = json!({"_preview_groups": {"bed_floor": ["bed_side_l"]}});
+        rig_mats(&json!({"item": {}}), &rig, &objs, &HashMap::new(), &mut m, [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
+        assert_eq!(m[1], m[0], "the side moves with the floor");
+        assert!(is_identity(&m[2]), "an object of no group stays");
     }
 }
