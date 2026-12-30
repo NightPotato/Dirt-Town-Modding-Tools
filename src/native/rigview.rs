@@ -13,7 +13,7 @@ const ROLLS: [(&str, &str); 7] = [("across:x", "across x (swings in the side pla
 enum Do { Set(usize, &'static str, String), Clear(usize, &'static str), Roll(usize, String), Frame(usize, u64), Up(usize, String), Remove(usize), Add, AddPair, Show(usize) }
 
 /// What the Rig panel was asked this frame.
-enum RigDo { Deselect, AddLoop, Select(String, usize), Add(String), Remove(String, usize), Show(String, usize), Doc(Value), MakeParts }
+enum RigDo { Deselect, AddLoop, AddRows(Vec<(String, Value)>), Select(String, usize), Add(String), Remove(String, usize), Show(String, usize), Doc(Value), MakeParts }
 
 /// A row's name in the outline: the parts it draws, as short as says which row it is.
 pub fn row_label(table: &str, r: &Value) -> String {
@@ -106,11 +106,22 @@ impl App {
         let probs = self.rig_probs.as_ref().map(|c| c.1.clone()).unwrap_or_default();
         // ---- the outline and the inspector, side by side, each scrolling on its own
         let h = ui.available_height().max(120.0);
-        let sel = self.rig_sel.clone().filter(|(t, i)| t == "handed" || (t == "loop" && *i < loop_names(&doc).len()) || (rs["tables"][t.as_str()]["array"] == true && *i < doc[t.as_str()].as_array().map_or(0, |a| a.len())) || (rs["tables"][t.as_str()]["array"] != true && doc.get(t.as_str()).is_some()));
+        // worked out again only when the rig or the parts change (a scroll redraws the panel)
+        let skey = (doc.clone(), parts.len(), self.scene.generation);
+        if self.rig_sugg.as_ref().map_or(true, |c| c.0 != skey) {
+            let objs: Vec<(String, [f32; 3])> = self.scene.objects.iter().map(|o| (o.name.clone(), o.origin)).collect();
+            let mut v: Vec<(String, Value)> = suggest_rams(&doc, &parts).into_iter().map(|r| ("pinned_ram".to_string(), r)).collect();
+            v.extend(suggest_road_wheels(&doc, &proj["item"], &objs).into_iter().map(|r| ("road_wheel".to_string(), r)));
+            self.rig_sugg = Some((skey, std::rc::Rc::new(v)));
+        }
+        let suggestions: Vec<(String, Value)> = self.rig_sugg.as_ref().map(|c| (*c.1).clone()).unwrap_or_default();
+        let sel = self.rig_sel.clone().filter(|(t, i)| t == "handed" || (t == "suggest" && !suggestions.is_empty()) || (t == "loop" && *i < loop_names(&doc).len()) || (rs["tables"][t.as_str()]["array"] == true && *i < doc[t.as_str()].as_array().map_or(0, |a| a.len())) || (rs["tables"][t.as_str()]["array"] != true && doc.get(t.as_str()).is_some()));
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(egui::vec2(270.0, h), Layout::top_down(Align::Min), |ui| {
                 egui::ScrollArea::vertical().id_salt("rig-outline").auto_shrink([false, false]).show(ui, |ui| {
                     ui.set_width(262.0);
+                    // rows the model suggests (ram pairs by part name, a road wheel per hub): what a rig started from nothing needs first
+                    if !suggestions.is_empty() && ui.selectable_label(sel.as_ref().map_or(false, |s| s.0 == "suggest"), RichText::new(format!("Suggestions ({})", suggestions.len())).size(11.5).color(ACC)).on_hover_text("Rows the model's parts suggest: drawn rams by their names, road wheels by their hubs").clicked() { acts.push(RigDo::Select("suggest".into(), 0)); }
                     if ui.selectable_label(sel.as_ref().map_or(false, |s| s.0 == "handed"), RichText::new("Frames and hubs the item hands its rig").size(11.5)).on_hover_text("The numbers rig rows name: the item's [model] frames and its wheel hubs").clicked() { acts.push(RigDo::Select("handed".into(), 0)); }
                     for g in rs["groups"].as_array().into_iter().flatten() {
                         let (head, tables) = (g[0].as_str().unwrap_or(""), g[1].as_array().cloned().unwrap_or_default());
@@ -182,6 +193,19 @@ impl App {
                             ui.label(RichText::new("Every name in the rig is a part of the model, and each part is placed by one row at most. Points are in the model's own frame, in metres.").size(11.0).color(DIM));
                         }
                         Some((t, _)) if t == "handed" => self.rig_handed(ui, &proj),
+                        Some((t, _)) if t == "suggest" => {
+                            ui.label(RichText::new("Suggested rows").strong());
+                            ui.label(RichText::new("What the model's parts suggest, from their names and places: check each one after adding it (a ram's roll, a wheel's half turn).").size(11.0).color(DIM));
+                            if ui.button(format!("Add all {}", suggestions.len())).clicked() { acts.push(RigDo::AddRows(suggestions.clone())); }
+                            ui.add_space(4.0);
+                            for (k, (t2, r)) in suggestions.iter().enumerate() {
+                                ui.horizontal(|ui| {
+                                    if ui.small_button("Add").clicked() { acts.push(RigDo::AddRows(vec![(t2.clone(), r.clone())])); }
+                                    ui.label(format!("{}: {}", rs["tables"][t2.as_str()]["title"].as_str().unwrap_or(t2), row_label(t2, r)));
+                                    let _ = k;
+                                });
+                            }
+                        }
                         Some((t, i)) if t == "pinned_ram" => self.rig_rams_section(ui, Some(*i)),
                         Some((t, i)) if t == "loop" => {
                             let name = loop_names(&doc).get(*i).cloned().unwrap_or_default();
@@ -238,6 +262,11 @@ impl App {
             match a {
                 RigDo::Select(t, i) => self.rig_sel = Some((t, i)),
                 RigDo::Deselect => self.rig_sel = None,
+                RigDo::AddRows(rows) => {
+                    let n = rows.len();
+                    for (t, r) in rows { if !d2[t.as_str()].is_array() { d2[t.as_str()] = json!([]); } d2[t.as_str()].as_array_mut().unwrap().push(r); }
+                    self.say(format!("{} row{} added: check each in its form.", n, if n == 1 { "" } else { "s" }), false);
+                }
                 RigDo::AddLoop => {
                     let taken = loop_names(&d2);
                     let name = forms::unique("belt", &taken);
@@ -868,5 +897,63 @@ fn natural(s: &str) -> Vec<(String, u64)> {
     let mut out = vec![]; let mut text = String::new(); let mut num = String::new();
     for c in s.chars() { if c.is_ascii_digit() { num.push(c); } else { if !num.is_empty() { out.push((std::mem::take(&mut text), num.parse().unwrap_or(0))); num.clear(); } text.push(c); } }
     out.push((text, num.parse().unwrap_or(0)));
+    out
+}
+
+/// The parts some row of the rig already places (or reads as a pin): a suggestion never names one.
+fn used_parts(doc: &Value) -> HashSet<String> {
+    let rs = rigrams::rig_schema();
+    let mut out = HashSet::new();
+    for (t, s) in rs["tables"].as_object().into_iter().flatten() {
+        let rows: Vec<&Value> = if s["array"] == true { doc[t.as_str()].as_array().into_iter().flatten().collect() } else { doc.get(t.as_str()).into_iter().collect() };
+        for r in rows { out.extend(named_parts(s, r)); }
+    }
+    out
+}
+
+/// Drawn rams the model's part names suggest: a part named for a barrel (`barrel`, `cylinder`, `cyl`) and one named the same with `rod`, `piston` or
+/// `shaft` in its place (`lift_barrel_l` and `lift_rod_l`), neither placed by the rig yet. Each a `[[pinned_ram]]` row to add.
+pub fn suggest_rams(doc: &Value, parts: &[String]) -> Vec<Value> {
+    let used = used_parts(doc);
+    let have: HashSet<&str> = parts.iter().map(|s| s.as_str()).collect();
+    let mut out = vec![];
+    let mut taken: HashSet<String> = HashSet::new();
+    for p in parts {
+        if used.contains(p) || taken.contains(p) { continue; }
+        for b in ["barrel", "cylinder", "cyl"] {
+            let Some(at) = p.find(b) else { continue };
+            // a whole word: `cyl` must not match inside `cylinder`'s partner search twice
+            if b == "cyl" && p[at..].starts_with("cylinder") { continue; }
+            let rod = ["rod", "piston", "shaft"].iter().map(|r| format!("{}{}{}", &p[..at], r, &p[at + b.len()..])).find(|r| have.contains(r.as_str()) && !used.contains(r) && !taken.contains(r));
+            if let Some(r) = rod {
+                out.push(rigrams::new_row(p, &r));
+                taken.insert(p.clone()); taken.insert(r);
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// Road wheels the model suggests: for each axle hub no `[[road_wheel]]` row draws yet, the nearest part named for a wheel (`wheel`, `tyre`, `tire`) that
+/// the rig does not place, within 0.6 m of the hub (an axle's hubs stand at its `y` and `z`, half its `track` either side: the right one, -x, first).
+pub fn suggest_road_wheels(doc: &Value, item: &Value, objs: &[(String, [f32; 3])]) -> Vec<Value> {
+    let used = used_parts(doc);
+    let drawn: HashSet<u64> = doc["road_wheel"].as_array().into_iter().flatten().flat_map(|r| r["wheel"].as_u64().into_iter().chain(r["wheels"].as_array().into_iter().flatten().filter_map(|x| x.as_u64()))).collect();
+    let hubs = pose::hubs(item);
+    let mut taken: HashSet<String> = HashSet::new();
+    let mut out = vec![];
+    for (i, (_, axle)) in hubs.iter().enumerate() {
+        let Some(axle) = axle else { continue };
+        if drawn.contains(&(i as u64)) { continue; }
+        let Some(a) = item["axle"].as_array().and_then(|v| v.iter().find(|x| x["name"].as_str() == Some(axle.as_str()))) else { continue };
+        let half = a["track"].as_f64().unwrap_or(0.0) as f32 / 2.0;
+        let hub = [if i % 2 == 0 { -half } else { half }, a["y"].as_f64().unwrap_or(0.0) as f32, a["z"].as_f64().unwrap_or(0.0) as f32];
+        let wheelish = |n: &str| { let l = n.to_lowercase(); ["wheel", "tyre", "tire"].iter().any(|w| l.contains(w)) };
+        let best = objs.iter().filter(|(n, _)| wheelish(n) && !used.contains(n) && !taken.contains(n))
+            .map(|(n, o)| (n, ((o[0] - hub[0]).powi(2) + (o[1] - hub[1]).powi(2) + (o[2] - hub[2]).powi(2)).sqrt()))
+            .filter(|(_, d)| *d < 0.6).min_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+        if let Some((n, _)) = best { taken.insert(n.clone()); out.push(json!({"part": n, "wheel": i})); }
+    }
     out
 }

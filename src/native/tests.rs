@@ -848,3 +848,26 @@ fn a_barrels_length_is_measured_off_the_model() {
     }
 }
 
+
+/// The large loader's rig, its drawn rams and road wheels taken out, is suggested back: each ram pair by its part names, each wheel by its hub.
+#[test]
+fn the_loaders_rams_and_wheels_are_suggested_back() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Ref/official/examples_f2/wheel_loader");
+    if !dir.join("mod.toml").exists() { return; }
+    let st = std::sync::Mutex::new(crate::new_state());
+    let _ = super::call(&st, super::Method::Post, "/api/open", &json!({"path": dir.to_str().unwrap()}));
+    let g = st.lock().unwrap();
+    let sc = super::viewport::Scene::build_xf(&g.scene, &g.geom, 1, super::viewport::Xf::for_scene(&g.scene, &g.project));
+    let parts: Vec<String> = sc.objects.iter().map(|o| o.name.clone()).collect();
+    let objs: Vec<(String, [f32; 3])> = sc.objects.iter().map(|o| (o.name.clone(), o.origin)).collect();
+    let mut doc = g.rig.clone();
+    let rams: Vec<(String, String)> = doc["pinned_ram"].as_array().unwrap().iter().map(|r| (r["barrel"].as_str().unwrap().to_string(), r["rod"].as_str().unwrap().to_string())).collect();
+    let wheels: Vec<(String, u64)> = doc["road_wheel"].as_array().unwrap().iter().filter_map(|r| Some((r["part"].as_str()?.to_string(), r["wheel"].as_u64()?))).collect();
+    doc.as_object_mut().unwrap().remove("pinned_ram");
+    doc.as_object_mut().unwrap().remove("road_wheel");
+    let got_rams: Vec<(String, String)> = super::rigview::suggest_rams(&doc, &parts).iter().map(|r| (r["barrel"].as_str().unwrap().to_string(), r["rod"].as_str().unwrap().to_string())).collect();
+    for r in &rams { assert!(got_rams.contains(r), "ram {:?} not suggested; got {:?}", r, got_rams); }
+    let got_wheels: Vec<(String, u64)> = super::rigview::suggest_road_wheels(&doc, &g.project["item"], &objs).iter().map(|r| (r["part"].as_str().unwrap().to_string(), r["wheel"].as_u64().unwrap())).collect();
+    eprintln!("wheels: file {:?}, suggested {:?}", wheels, got_wheels);
+    for w in &wheels { assert!(got_wheels.contains(w), "wheel {:?} not suggested; got {:?}", w, got_wheels); }
+}
