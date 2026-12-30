@@ -13,7 +13,7 @@ const ROLLS: [(&str, &str); 7] = [("across:x", "across x (swings in the side pla
 enum Do { Set(usize, &'static str, String), Clear(usize, &'static str), Roll(usize, String), Frame(usize, u64), Up(usize, String), Remove(usize), Add, AddPair, Show(usize) }
 
 /// What the Rig panel was asked this frame.
-enum RigDo { Select(String, usize), Add(String), Remove(String, usize), Show(String, usize), Doc(Value), MakeParts }
+enum RigDo { Deselect, AddLoop, Select(String, usize), Add(String), Remove(String, usize), Show(String, usize), Doc(Value), MakeParts }
 
 /// A row's name in the outline: the parts it draws, as short as says which row it is.
 pub fn row_label(table: &str, r: &Value) -> String {
@@ -93,8 +93,8 @@ impl App {
                     .on_disabled_hover_text("Select objects in the view first").clicked() { acts.push(RigDo::MakeParts); }
             }
         });
-        let kept: Vec<String> = doc.as_object().map(|o| o.keys().filter(|k| rs["tables"].get(k.as_str()).is_none()).cloned().collect()).unwrap_or_default();
-        if !kept.is_empty() { ui.label(RichText::new(format!("Kept as they are (belt loops and their rows; edit them in the file): {}", kept.join(", "))).size(10.5).color(DIM)); }
+        let kept: Vec<String> = doc.as_object().map(|o| o.keys().filter(|k| rs["tables"].get(k.as_str()).is_none() && !is_loop_key(&doc, k)).cloned().collect()).unwrap_or_default();
+        if !kept.is_empty() { ui.label(RichText::new(format!("Kept as they are (the panel does not edit them): {}", kept.join(", "))).size(10.5).color(DIM)); }
         if !proj["item"]["model"].is_object() { ui.label(RichText::new("This item has no [model]: a rig file draws on the model, so it is only written once the item has one.").size(11.0).color(WARN)); }
         ui.add_space(2.0);
         ui.separator();
@@ -106,7 +106,7 @@ impl App {
         let probs = self.rig_probs.as_ref().map(|c| c.1.clone()).unwrap_or_default();
         // ---- the outline and the inspector, side by side, each scrolling on its own
         let h = ui.available_height().max(120.0);
-        let sel = self.rig_sel.clone().filter(|(t, i)| t == "handed" || (rs["tables"][t.as_str()]["array"] == true && *i < doc[t.as_str()].as_array().map_or(0, |a| a.len())) || (rs["tables"][t.as_str()]["array"] != true && doc.get(t.as_str()).is_some()));
+        let sel = self.rig_sel.clone().filter(|(t, i)| t == "handed" || (t == "loop" && *i < loop_names(&doc).len()) || (rs["tables"][t.as_str()]["array"] == true && *i < doc[t.as_str()].as_array().map_or(0, |a| a.len())) || (rs["tables"][t.as_str()]["array"] != true && doc.get(t.as_str()).is_some()));
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(egui::vec2(270.0, h), Layout::top_down(Align::Min), |ui| {
                 egui::ScrollArea::vertical().id_salt("rig-outline").auto_shrink([false, false]).show(ui, |ui| {
@@ -151,6 +151,23 @@ impl App {
                         }
                         if !any { ui.label(RichText::new("  none").size(11.0).color(DIM)); }
                     }
+                    // the belt loops (a conveyor's: an item's [[belt]] names one)
+                    ui.add_space(6.0);
+                    let loops = loop_names(&doc);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Conveyor belt loops").size(11.0).strong().color(DIM));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.add_enabled(loops.len() < crate::beltloop::MAX_LOOPS, egui::Button::new(RichText::new("+").strong())).on_hover_text("A new belt loop").on_disabled_hover_text("A rig holds 4 loops at most").clicked() { acts.push(RigDo::AddLoop); }
+                        });
+                    });
+                    let have: HashSet<&str> = parts.iter().map(|s| s.as_str()).collect();
+                    for (i, n) in loops.iter().enumerate() {
+                        let bad = !crate::beltloop::problems(&doc, n, &|p| have.contains(p)).is_empty();
+                        let on = sel.as_ref().map_or(false, |(st, si)| st == "loop" && *si == i);
+                        let segs = doc[format!("{}_segment", n).as_str()].as_array().map_or(0, |a| a.len());
+                        if ui.selectable_label(on, RichText::new(format!("{}{} ({} segments)", if bad { "! " } else { "" }, n, segs)).size(11.5).color(if bad { ERR } else { FG })).clicked() { acts.push(RigDo::Select("loop".into(), i)); }
+                    }
+                    if loops.is_empty() { ui.label(RichText::new("  none").size(11.0).color(DIM)); }
                 });
             });
             ui.separator();
@@ -166,6 +183,10 @@ impl App {
                         }
                         Some((t, _)) if t == "handed" => self.rig_handed(ui, &proj),
                         Some((t, i)) if t == "pinned_ram" => self.rig_rams_section(ui, Some(*i)),
+                        Some((t, i)) if t == "loop" => {
+                            let name = loop_names(&doc).get(*i).cloned().unwrap_or_default();
+                            if let Some((d, gone)) = self.rig_loop(ui, &doc, &name, &parts) { acts.push(RigDo::Doc(d)); if gone { acts.push(RigDo::Deselect); } }
+                        }
                         Some((t, i)) => {
                             let spec = &rs["tables"][t.as_str()];
                             let single = spec["array"] != true;
@@ -216,6 +237,14 @@ impl App {
         for a in acts {
             match a {
                 RigDo::Select(t, i) => self.rig_sel = Some((t, i)),
+                RigDo::Deselect => self.rig_sel = None,
+                RigDo::AddLoop => {
+                    let taken = loop_names(&d2);
+                    let name = forms::unique("belt", &taken);
+                    if !d2["loop"].is_object() { d2["loop"] = json!({}); }
+                    d2["loop"][name.as_str()] = json!({"width": 0.6, "points": []});
+                    self.rig_sel = Some(("loop".into(), taken.len()));
+                }
                 RigDo::Add(t) => {
                     let spec = &rs["tables"][t.as_str()];
                     if t == "pinned_ram" {
@@ -683,4 +712,161 @@ pub fn barrel_length(objs: &[super::viewport::Obj], barrel: &str) -> Option<f32>
         }
     }
     best.filter(|l| *l > 1e-3 && *l < 20.0)
+}
+
+/// The keys of a belt loop's own table as the Rig panel edits them (the README's): the rest a file has (the game crusher's `length`, `segments`, …) are kept.
+fn loop_spec() -> Value {
+    json!({"fields": [
+        {"key": "width", "type": "num", "min": 0.01, "max": 5, "unit": "m", "req": true, "help": "the belt's width"},
+        {"key": "points", "type": "any", "req": true, "help": "the loop's mid-line as [z, y, 0] points the way the belt runs, its top run toward the head (Loop round the supports works them out)"},
+        {"key": "axis_x", "type": "vec3", "min": -1, "max": 1, "help": "the loop frame's x in the model's frame (default the model's own)"},
+        {"key": "axis_y", "type": "vec3", "min": -1, "max": 1, "help": "the loop frame's y in the model's frame"},
+        {"key": "axis_z", "type": "vec3", "min": -1, "max": 1, "help": "the loop frame's z in the model's frame"}]})
+}
+
+/// The rig's belt loops by name, in the file's order.
+pub fn loop_names(doc: &Value) -> Vec<String> { doc["loop"].as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default() }
+
+/// Whether a key of the rig file belongs to one of its belt loops (`loop`, `<name>_segment`, `_support`, `_pulley`).
+pub fn is_loop_key(doc: &Value, k: &str) -> bool { k == "loop" || loop_names(doc).iter().any(|n| [format!("{}_segment", n), format!("{}_support", n), format!("{}_pulley", n)].iter().any(|x| x == k)) }
+
+const SUPPORT_KINDS: [&str; 5] = ["plain", "idler", "return", "bend", "drive"];
+
+impl App {
+    /// A belt loop in the Rig panel's inspector: its problems, its own keys, the points worked out from its supports, and its supports, pulleys and
+    /// segments. Returns the new rig when anything changed (and whether the loop is gone).
+    fn rig_loop(&mut self, ui: &mut egui::Ui, doc: &Value, name: &str, parts: &[String]) -> Option<(Value, bool)> {
+        let mut d2 = doc.clone();
+        let mut gone = false;
+        let mut show = false;
+        let (seg_k, sup_k, pul_k) = (format!("{}_segment", name), format!("{}_support", name), format!("{}_pulley", name));
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("Belt loop: {}", name)).strong());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.small_button("Remove").on_hover_text("Remove the loop and its segments, supports and pulleys").clicked() { gone = true; }
+                if ui.small_button("Show").on_hover_text("Select its segments and pulleys in the view").clicked() { show = true; }
+            });
+        });
+        ui.label(RichText::new(format!("A conveyor\x27s loop: an item\x27s [[belt]] names it (loop = \"{}\"). Its points, supports and pulleys are in the loop\x27s frame, [z, y] along and up.", name)).size(11.0).color(DIM));
+        let have: HashSet<&str> = parts.iter().map(|s| s.as_str()).collect();
+        for m in crate::beltloop::problems(doc, name, &|p| have.contains(p)) { ui.label(RichText::new(m).size(11.0).color(ERR)); }
+        ui.add_space(4.0);
+
+        // its own table
+        let schema = json!({"tables": {}});
+        let refs = forms::Refs::new(&d2, &schema, parts.to_vec());
+        let prof = self.schema["branches"]["staging"].clone();
+        let br = forms::Branch { profile: &prof };
+        ui.ctx().data_mut(|d| d.insert_temp(forms::root_id(), "rig".to_string()));
+        let spec = loop_spec();
+        let mut changed = forms::fields(ui, &spec, &mut d2["loop"][name], &refs, &br, "loop", &format!("rigloop{}", name), &format!("loop/{}", name));
+        ui.ctx().data_mut(|d| d.remove_temp::<String>(forms::root_id()));
+
+        // the supports, and the points worked out from them
+        let supports: Vec<(f32, f32, f32, String)> = d2[sup_k.as_str()].as_array().into_iter().flatten().map(|s| (s["z"].as_f64().unwrap_or(0.0) as f32, s["y"].as_f64().unwrap_or(0.0) as f32, s["r"].as_f64().unwrap_or(0.1) as f32, s["kind"].as_str().unwrap_or("plain").to_string())).collect();
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            let can = supports.iter().any(|s| s.3 == "drive") && supports.iter().any(|s| s.3 == "plain");
+            if ui.add_enabled(can, egui::Button::new("Loop round the supports")).on_hover_text("Work the points out from the supports: the belt over the idlers to the head (drive), round it, back over the return rollers and round the tail (plain); a bend presses it from its own side").on_disabled_hover_text("Needs a drive support (the head pulley) and a plain one (the tail)").clicked() {
+                let pts = crate::beltloop::points_round_supports(&supports);
+                d2["loop"][name]["points"] = json!(pts.iter().map(|p| json!([p[0], p[1], 0])).collect::<Vec<_>>());
+                changed = true;
+                self.say(format!("{} points round {} supports.", pts.len(), supports.len()), false);
+            }
+            ui.label(RichText::new(format!("{} points", d2["loop"][name]["points"].as_array().map_or(0, |a| a.len()))).size(11.0).color(DIM));
+        });
+        ui.add_space(4.0);
+        ui.label(RichText::new("Supports (rollers): z, y, radius to the belt's mid-line, kind").size(11.0).strong());
+        let mut rows: Vec<Value> = d2[sup_k.as_str()].as_array().cloned().unwrap_or_default();
+        let mut rm: Option<usize> = None;
+        egui::Grid::new(("rigloop-sup", name)).num_columns(5).spacing([6.0, 3.0]).show(ui, |ui| {
+            for (i, s) in rows.iter_mut().enumerate() {
+                for k in ["z", "y", "r"] {
+                    let mut v = s[k].as_f64().unwrap_or(0.0);
+                    if ui.add(egui::DragValue::new(&mut v).speed(0.005).max_decimals(4).range(if k == "r" { 0.001..=5.0 } else { -50.0..=50.0 })).changed() { s[k] = json!(v); changed = true; }
+                }
+                let cur = s["kind"].as_str().unwrap_or("plain").to_string();
+                egui::ComboBox::from_id_salt(("rigloop-kind", name, i)).selected_text(&cur).width(70.0).show_ui(ui, |ui| { for k in SUPPORT_KINDS { if ui.selectable_label(cur == k, k).clicked() && cur != k { s["kind"] = json!(k); changed = true; } } });
+                if ui.small_button("Remove").clicked() { rm = Some(i); }
+                ui.end_row();
+            }
+        });
+        if let Some(i) = rm { rows.remove(i); changed = true; }
+        if ui.small_button("+ Support").clicked() { let last = rows.last().cloned().unwrap_or(json!({"z": 0.0, "y": 0.5, "r": 0.1, "kind": "plain"})); let mut r = last; r["z"] = json!(r["z"].as_f64().unwrap_or(0.0) + 0.5); rows.push(r); changed = true; }
+        d2[sup_k.as_str()] = json!(rows);
+
+        // the pulleys the belt turns
+        ui.add_space(6.0);
+        ui.label(RichText::new("Pulleys (parts the belt turns)").size(11.0).strong());
+        let mut prow: Vec<Value> = d2[pul_k.as_str()].as_array().cloned().unwrap_or_default();
+        let mut prm: Option<usize> = None;
+        egui::Grid::new(("rigloop-pul", name)).num_columns(3).spacing([6.0, 3.0]).show(ui, |ui| {
+            for (i, p) in prow.iter_mut().enumerate() {
+                let cur = p["node"].as_str().unwrap_or("").to_string();
+                egui::ComboBox::from_id_salt(("rigloop-pnode", name, i)).selected_text(if cur.is_empty() { "pick a part" } else { cur.as_str() }).width(180.0).height(300.0).show_ui(ui, |ui| { for n in parts { if ui.selectable_label(*n == cur, n).clicked() { p["node"] = json!(n); changed = true; } } });
+                let mut r = p["radius_m"].as_f64().unwrap_or(0.1);
+                if ui.add(egui::DragValue::new(&mut r).speed(0.002).range(0.001..=5.0).suffix(" m")).changed() { p["radius_m"] = json!(r); changed = true; }
+                if ui.small_button("Remove").clicked() { prm = Some(i); }
+                ui.end_row();
+            }
+        });
+        if let Some(i) = prm { prow.remove(i); changed = true; }
+        if ui.small_button("+ Pulley").clicked() { prow.push(json!({"node": "", "radius_m": 0.17})); changed = true; }
+        d2[pul_k.as_str()] = json!(prow);
+
+        // the segments the belt poses round the loop
+        ui.add_space(6.0);
+        let mut segs: Vec<Value> = d2[seg_k.as_str()].as_array().cloned().unwrap_or_default();
+        ui.label(RichText::new(format!("Segments: {} (parts posed round the loop, each with its place from 0)", segs.len())).size(11.0).strong());
+        let sel: Vec<String> = self.selection().iter().filter_map(|&i| self.scene.objects.get(i).map(|o| o.name.clone())).collect();
+        ui.horizontal_wrapped(|ui| {
+            if ui.add_enabled(!sel.is_empty(), egui::Button::new(format!("Add the {} selected parts", sel.len())).small()).on_hover_text("Each selected part becomes a segment, in the order of their names (seg_2 before seg_10), placed after the ones there").on_disabled_hover_text("Select the segment parts in the view first").clicked() {
+                let mut names: Vec<String> = sel.iter().filter(|n| !segs.iter().any(|s| s["node"].as_str() == Some(n.as_str()))).cloned().collect();
+                names.sort_by(|a, b| natural(a).cmp(&natural(b)));
+                let start = segs.len();
+                for (k, n) in names.into_iter().enumerate() { segs.push(json!({"node": n, "index": start + k})); }
+                changed = true;
+            }
+            if ui.add_enabled(!segs.is_empty(), egui::Button::new("Number them in order").small()).on_hover_text("Each segment's index its place in the list, from 0").clicked() { for (k, s) in segs.iter_mut().enumerate() { s["index"] = json!(k); } changed = true; }
+            if ui.add_enabled(!segs.is_empty(), egui::Button::new("Remove all").small()).clicked() { segs.clear(); changed = true; }
+        });
+        if !segs.is_empty() {
+            egui::CollapsingHeader::new(RichText::new("The segments").size(11.0)).id_salt(("rigloop-segs", name)).default_open(false).show(ui, |ui| {
+                let mut srm = None;
+                egui::Grid::new(("rigloop-seg", name)).num_columns(3).spacing([6.0, 2.0]).show(ui, |ui| {
+                    for (i, s) in segs.iter_mut().enumerate() {
+                        ui.label(RichText::new(s["node"].as_str().unwrap_or("?")).size(11.0));
+                        let mut ix = s["index"].as_u64().unwrap_or(0);
+                        if ui.add(egui::DragValue::new(&mut ix).range(0..=511)).changed() { s["index"] = json!(ix); changed = true; }
+                        if ui.small_button("Remove").clicked() { srm = Some(i); }
+                        ui.end_row();
+                    }
+                });
+                if let Some(i) = srm { segs.remove(i); changed = true; }
+            });
+        }
+        d2[seg_k.as_str()] = json!(segs);
+
+        if show {
+            let mut names: Vec<String> = d2[seg_k.as_str()].as_array().into_iter().flatten().filter_map(|s| s["node"].as_str().map(String::from)).collect();
+            names.extend(d2[pul_k.as_str()].as_array().into_iter().flatten().filter_map(|s| s["node"].as_str().map(String::from)));
+            let pick: Vec<usize> = names.iter().filter_map(|n| self.scene.objects.iter().position(|o| &o.name == n)).collect();
+            if pick.is_empty() { self.say("The loop names no part of the model yet.", true); } else { self.msel = pick.iter().copied().collect(); self.sel = pick.first().copied(); self.prop_row = None; }
+        }
+        if gone {
+            let mut d3 = doc.clone();
+            if let Some(o) = d3["loop"].as_object_mut() { o.remove(name); }
+            if let Some(o) = d3.as_object_mut() { for k in [&seg_k, &sup_k, &pul_k] { o.remove(k.as_str()); } if o["loop"].as_object().map_or(false, |l| l.is_empty()) { o.remove("loop"); } }
+            return Some((d3, true));
+        }
+        if changed { Some((d2, false)) } else { None }
+    }
+}
+
+/// A name sorted with its numbers as numbers (seg_2 before seg_10).
+fn natural(s: &str) -> Vec<(String, u64)> {
+    let mut out = vec![]; let mut text = String::new(); let mut num = String::new();
+    for c in s.chars() { if c.is_ascii_digit() { num.push(c); } else { if !num.is_empty() { out.push((std::mem::take(&mut text), num.parse().unwrap_or(0))); num.clear(); } text.push(c); } }
+    out.push((text, num.parse().unwrap_or(0)));
+    out
 }

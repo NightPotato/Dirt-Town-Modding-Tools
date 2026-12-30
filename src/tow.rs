@@ -134,7 +134,7 @@ mod tests {
         std::fs::write(tmp.join("tow_jack.luau"), scripts["tow_jack.luau"].as_str().unwrap()).unwrap();
         files.insert("tow_jack.luau".to_string(), tmp.join("tow_jack.luau"));
         for f in ["tipping_trailer.mesh", "tipping_trailer.coarse", "tipping_trailer.walk.toml", "tipping_trailer_rig.toml"] { files.insert(f.to_string(), dir.join(f)); }
-        let ctx = crate::check::Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch: "staging" };
+        let ctx = crate::check::Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch: "staging", rig: None };
         let errs: Vec<String> = crate::check::check(&item, &mt, "tipping_trailer", &ctx).iter().filter(|x| x["level"] == "error").map(|x| x["msg"].as_str().unwrap().to_string()).collect();
         let _ = std::fs::remove_dir_all(&tmp);
         assert!(errs.is_empty(), "{:?}", errs);

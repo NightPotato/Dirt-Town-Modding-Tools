@@ -9,6 +9,8 @@ pub struct PartInfo { pub name: String, pub parent: Option<String> }
 
 pub struct Ctx<'a> {
     pub schema: &'a Value,
+    /// The project's own rig file (`rigFile`), when it has one: read before the mod's file on disk (a loop made in the Rig panel is there, not on disk yet).
+    pub rig: Option<&'a Value>,
     pub parts: Vec<PartInfo>,
     /// paint area names the model has, when known
     pub areas: Option<Vec<String>>,
@@ -1401,9 +1403,9 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
     }
     for v in arr(item, "value") { if !has_step { o.err("value", format!("[[value]] '{}' on an item with no [scripts] step: its step script sets it (Value:set), so it would stand at 0", s(v, "name"))); } }
     // the rig file's loops
-    let rig_loops: Option<Vec<String>> = item["model"]["rig"].as_str().and_then(|f| find_file(ctx, f)).and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| t.parse::<toml::Value>().ok())
-        .map(|t| t.get("loop").and_then(|l| l.as_table()).map(|l| l.keys().cloned().collect()).unwrap_or_default());
-    let rig_json: Option<Value> = item["model"]["rig"].as_str().and_then(|f| find_file(ctx, f)).and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| t.parse::<toml::Value>().ok()).and_then(|t| serde_json::to_value(&t).ok());
+    let rig_loops: Option<Vec<String>> = if let Some(r) = ctx.rig { Some(r["loop"].as_object().map(|l| l.keys().cloned().collect()).unwrap_or_default()) } else { item["model"]["rig"].as_str().and_then(|f| find_file(ctx, f)).and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| t.parse::<toml::Value>().ok())
+        .map(|t| t.get("loop").and_then(|l| l.as_table()).map(|l| l.keys().cloned().collect()).unwrap_or_default()) };
+    let rig_json: Option<Value> = if let Some(r) = ctx.rig { Some(r.clone()) } else { item["model"]["rig"].as_str().and_then(|f| find_file(ctx, f)).and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| t.parse::<toml::Value>().ok()).and_then(|t| serde_json::to_value(&t).ok()) };
     if let Some(r) = &rig_json { if crate::beltloop::too_many_loops(r) { o.err("belt", format!("the rig file has more than {} loops", crate::beltloop::MAX_LOOPS)); } }
     let belts = arr(item, "belt");
     for b in belts {
@@ -1753,7 +1755,7 @@ mod tests {
         let schema: Value = crate::check::test_schema();
         let files = HashMap::new();
         let dir = Path::new(EX);
-        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch: "staging" };
+        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch: "staging", rig: None };
         check(item, m, id, &ctx).iter().filter(|f| f["level"] == "error").map(|f| f["msg"].as_str().unwrap().to_string()).collect()
     }
 
@@ -1794,7 +1796,7 @@ mod tests {
         let schema: Value = crate::check::test_schema();
         let mut files = HashMap::new(); files.insert("t.luau".to_string(), dir.join("t.luau"));
         let item = json!({"name": "T", "scripts": {"step": "t.luau"}, "body": [{"name": "b", "mass": 1000, "shape": [{"box": [1.0, 1.0, 1.0], "at": [0.0, 0.0, 0.0]}]}]});
-        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: None, files: &files, branch: "staging" };
+        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: None, files: &files, branch: "staging", rig: None };
         let out = check(&item, &json!({"id": "t", "name": "T", "version": 1}), "t", &ctx);
         let _ = std::fs::remove_dir_all(&dir);
         assert!(out.iter().any(|x| x["level"] == "warn" && x["msg"].as_str().unwrap_or("").contains("calls machine.torque")), "{:?}", out.iter().map(|x| x["msg"].clone()).collect::<Vec<_>>());
@@ -1827,7 +1829,7 @@ mod wheel_tests {
         let schema: Value = crate::check::test_schema();
         let files = HashMap::new();
         let dir = Path::new(EX);
-        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch: "staging" };
+        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch: "staging", rig: None };
         check(item, m, id, &ctx).iter().filter(|f| f["level"] == "error").map(|f| f["msg"].as_str().unwrap().to_string()).collect()
     }
     fn mutated(f: impl Fn(&mut Value)) -> Vec<String> {
@@ -1894,7 +1896,7 @@ mod truck_tests {
         let schema: Value = crate::check::test_schema();
         let files = HashMap::new();
         let dir = Path::new(ROOT).join(ex);
-        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(&dir), files: &files, branch: "staging" };
+        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(&dir), files: &files, branch: "staging", rig: None };
         check(item, m, id, &ctx).iter().filter(|f| f["level"] == "error").map(|f| f["msg"].as_str().unwrap().to_string()).collect()
     }
     fn mutated(f: impl Fn(&mut Value)) -> Vec<String> {
@@ -1976,7 +1978,7 @@ mod tune_tests {
         let it: toml::Value = std::fs::read_to_string(dir.join(mt["item"][0]["file"].as_str().unwrap())).unwrap().parse().unwrap();
         let mut item = serde_json::to_value(&it).unwrap(); item["tune"] = t;
         let schema: Value = crate::check::test_schema(); let files = HashMap::new();
-        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch: "staging" };
+        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch: "staging", rig: None };
         check(&item, &mt, &id, &ctx).iter().filter(|f| f["level"] == "error").map(|f| f["msg"].as_str().unwrap().to_string()).collect()
     }
     fn has(e: &[String], n: &str) -> bool { e == ["SKIP"] || e.iter().any(|x| x.contains(n)) }
@@ -2000,7 +2002,7 @@ mod voice_tests {
         let it: toml::Value = std::fs::read_to_string(dir.join(mt["item"][0]["file"].as_str().unwrap())).unwrap().parse().unwrap();
         let mut item = serde_json::to_value(&it).unwrap(); f(&mut item);
         let schema: Value = crate::check::test_schema(); let files = HashMap::new();
-        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch: "staging" };
+        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch: "staging", rig: None };
         check(&item, &mt, &id, &ctx).iter().filter(|x| x["level"] == "error").map(|x| x["msg"].as_str().unwrap().to_string()).collect()
     }
     fn has(e: &[String], n: &str) -> bool { e == ["SKIP"] || e.iter().any(|x| x.contains(n)) }
@@ -2032,7 +2034,7 @@ mod branch_tests {
         let it: toml::Value = std::fs::read_to_string(dir.join(mt["item"][0]["file"].as_str().unwrap())).unwrap().parse().unwrap();
         let mut item = serde_json::to_value(&it).unwrap(); f(&mut item);
         let schema: Value = crate::check::test_schema(); let files = HashMap::new();
-        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(&dir), files: &files, branch };
+        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(&dir), files: &files, branch, rig: None };
         check(&item, &mt, &id, &ctx).iter().filter(|x| x["level"] == "error").map(|x| x["msg"].as_str().unwrap().to_string()).collect()
     }
     fn has(e: &[String], n: &str) -> bool { e == ["SKIP"] || e.iter().any(|x| x.contains(n)) }
@@ -2080,7 +2082,7 @@ mod driver_mark_tests {
         let mut item = serde_json::to_value(&it).unwrap(); item["driver"][0]["hands"] = hands;
         let schema: Value = crate::check::test_schema(); let files = HashMap::new();
         let ps = parts.iter().map(|n| PartInfo { name: n.to_string(), parent: None }).collect();
-        let ctx = Ctx { schema: &schema, parts: ps, areas: None, mod_dir: Some(dir), files: &files, branch: "staging" };
+        let ctx = Ctx { schema: &schema, parts: ps, areas: None, mod_dir: Some(dir), files: &files, branch: "staging", rig: None };
         check(&item, &mt, &id, &ctx).iter().filter(|x| x["level"] == "error" && x["where"] == "driver").map(|x| x["msg"].as_str().unwrap().to_string()).collect()
     }
     fn has(e: &[String], n: &str) -> bool { e == ["SKIP"] || e.iter().any(|x| x.contains(n)) }
@@ -2105,7 +2107,7 @@ mod excavator_tests {
         let it: toml::Value = std::fs::read_to_string(dir.join(mt["item"][idx]["file"].as_str().unwrap())).unwrap().parse().unwrap();
         let mut item = serde_json::to_value(&it).unwrap(); f(&mut item);
         let schema: Value = crate::check::test_schema(); let files = HashMap::new();
-        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch };
+        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch, rig: None };
         check(&item, &mt, &id, &ctx).iter().filter(|x| x["level"] == "error").map(|x| x["msg"].as_str().unwrap().to_string()).collect()
     }
     fn ex(f: impl Fn(&mut Value)) -> Vec<String> { errs(0, "staging", f) }
@@ -2189,7 +2191,7 @@ mod excavator_driver_tests {
         let mut item = serde_json::to_value(&it).unwrap(); f(&mut item);
         let schema: Value = crate::check::test_schema(); let files = HashMap::new();
         let ps = ["cab_stick_l", "cab_stick_l_grip", "cab_stick_l_grip_thumb", "cab_stick_l_grip_thumb_roll", "cab_roller_l", "cab_stick_r", "cab_stick_r_grip", "cab_stick_r_grip_thumb", "cab_stick_r_grip_thumb_roll", "cab_roller_r"].iter().map(|n| PartInfo { name: n.to_string(), parent: None }).collect();
-        let ctx = Ctx { schema: &schema, parts: ps, areas: None, mod_dir: Some(dir), files: &files, branch };
+        let ctx = Ctx { schema: &schema, parts: ps, areas: None, mod_dir: Some(dir), files: &files, branch, rig: None };
         check(&item, &mt, "crawler_excavator", &ctx).iter().filter(|x| x["level"] == "error" && x["where"] == "driver").map(|x| x["msg"].as_str().unwrap().to_string()).collect()
     }
     fn has(e: &[String], n: &str) -> bool { e == ["SKIP"] || e.iter().any(|x| x.contains(n)) }
@@ -2214,7 +2216,7 @@ mod drawbar_tests {
         let it: toml::Value = std::fs::read_to_string(dir.join(mt["item"][0]["file"].as_str().unwrap())).unwrap().parse().unwrap();
         let mut item = serde_json::to_value(&it).unwrap(); f(&mut item);
         let schema: Value = crate::check::test_schema(); let files = HashMap::new();
-        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch };
+        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch, rig: None };
         check(&item, &mt, &id, &ctx).iter().filter(|x| x["level"] == "error").map(|x| x["msg"].as_str().unwrap().to_string()).collect()
     }
     fn ex(f: impl Fn(&mut Value)) -> Vec<String> { errs("staging", f) }
@@ -2281,7 +2283,7 @@ mod claw_tests {
         let t: toml::Value = std::fs::read_to_string(dir.join(it["file"].as_str().unwrap())).unwrap().parse().unwrap();
         let mut item = serde_json::to_value(&t).unwrap(); f(&mut item);
         let schema: Value = crate::check::test_schema(); let files = HashMap::new();
-        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch };
+        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch, rig: None };
         let all = check(&item, &mt, &id, &ctx);
         let pick = |lv: &str| all.iter().filter(|x| x["level"] == lv).map(|x| x["msg"].as_str().unwrap().to_string()).collect::<Vec<_>>();
         Some((pick("error"), pick("warn")))
@@ -2357,7 +2359,7 @@ mod claw_tests {
         let schema: Value = crate::check::test_schema(); let files = HashMap::new();
         let run = |branch: &str, v: f64| {
             let mut item = serde_json::to_value(&t).unwrap(); item["wheels"]["ride_damping"] = json!(v);
-            let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(truck), files: &files, branch };
+            let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(truck), files: &files, branch, rig: None };
             check(&item, &mt, mt["item"][0]["id"].as_str().unwrap(), &ctx).iter().filter(|x| x["level"] == "error").map(|x| x["msg"].as_str().unwrap().to_string()).collect::<Vec<_>>()
         };
         assert!(run("staging", 0.3).iter().all(|e| !e.contains("ride_damping")), "{:?}", run("staging", 0.3));
@@ -2380,7 +2382,7 @@ mod crusher_tests {
         let t: toml::Value = std::fs::read_to_string(dir.join(mt["item"][0]["file"].as_str().unwrap())).unwrap().parse().unwrap();
         let mut item = serde_json::to_value(&t).unwrap(); f(&mut item);
         let schema: Value = crate::check::test_schema(); let files = HashMap::new();
-        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch };
+        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch, rig: None };
         let all = check(&item, &mt, &id, &ctx);
         let pick = |lv: &str| all.iter().filter(|x| x["level"] == lv).map(|x| x["msg"].as_str().unwrap().to_string()).collect::<Vec<_>>();
         Some((pick("error"), pick("warn")))
@@ -2402,7 +2404,7 @@ mod crusher_tests {
         std::fs::write(&tmp, edit(&std::fs::read_to_string(dir.join(&rig)).unwrap())).unwrap();
         let mut files = HashMap::new(); files.insert(rig, tmp);
         let schema: Value = crate::check::test_schema();
-        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch: "staging" };
+        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch: "staging", rig: None };
         check(&item, &mt, &id, &ctx).iter().filter(|x| x["level"] == "error").map(|x| x["msg"].as_str().unwrap().to_string()).collect()
     }
     #[test] fn a_belt_loop_without_its_drive_support_is_refused() { assert!(has(&with_rig(|t| t.replace("kind = \"drive\"", "kind = \"idler\"")), "no \"drive\" support")); }
@@ -2412,7 +2414,7 @@ mod crusher_tests {
     #[test] fn a_rig_file_is_not_named_workshop_toml() { assert!(has(&ex(|i| i["model"]["rig"] = json!("workshop.toml")), "'workshop.toml' is the file the game writes")); }
     #[test] fn needs_build_in_a_mod_is_warned_of() {
         let schema: Value = crate::check::test_schema(); let files = HashMap::new();
-        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: None, files: &files, branch: "staging" };
+        let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: None, files: &files, branch: "staging", rig: None };
         let item = json!({"name": "T", "body": [{"name": "b", "mass": 1000, "shape": [{"box": [1.0, 1.0, 1.0], "at": [0.0, 0.0, 0.0]}]}]});
         let out = check(&item, &json!({"id": "t", "name": "T", "version": 2, "needs_build": 20263512248i64}), "t", &ctx);
         assert!(out.iter().any(|x| x["level"] == "warn" && x["msg"].as_str().unwrap_or("").contains("written by the game when it publishes a preview")), "{:?}", out);
@@ -2434,7 +2436,7 @@ mod crusher_tests {
         let schema: Value = crate::check::test_schema(); let files = HashMap::new();
         let run = |branch: &str, nb: Value| {
             let mut m = mt.clone(); m["needs_build"] = nb;
-            let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch };
+            let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(dir), files: &files, branch, rig: None };
             check(&item, &m, mt["item"][0]["id"].as_str().unwrap(), &ctx).iter().filter(|x| x["level"] == "error").map(|x| x["msg"].as_str().unwrap().to_string()).collect::<Vec<_>>()
         };
         assert!(!has(&run("staging", json!(20263512248i64)), "needs_build"), "a build number is fine");
@@ -2530,7 +2532,7 @@ mod stable_after_the_running_gear_tests {
                 let id = it["id"].as_str().unwrap().to_string();
                 let t: toml::Value = std::fs::read_to_string(dir.join(it["file"].as_str().unwrap())).unwrap().parse().unwrap();
                 let item = serde_json::to_value(&t).unwrap(); let files = HashMap::new();
-                let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(&dir), files: &files, branch: "stable" };
+                let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(&dir), files: &files, branch: "stable", rig: None };
                 out.push((id.clone(), check(&item, &mt, &id, &ctx).iter().filter(|x| x["level"] == "error").map(|x| x["msg"].as_str().unwrap().to_string()).collect()));
             }
         }
@@ -2550,5 +2552,22 @@ mod stable_after_the_running_gear_tests {
         assert!(find("semi_trailer").iter().any(|m| m.contains("yaw_max_deg")), "{:?}", find("semi_trailer"));
         assert!(find("drum_roller").iter().any(|m| m.contains("[[exciter]]")) && find("drum_roller").iter().any(|m| m.contains("pedals")), "{:?}", find("drum_roller"));
         assert!(find("three_axle_trailer").iter().any(|m| m.contains("more than one axle line")), "{:?}", find("three_axle_trailer"));
+    }
+}
+
+#[cfg(test)]
+mod own_rig_tests {
+    use super::*;
+    /// A [[belt]] naming a loop made in the Rig panel (in the project's own rig, not yet in a file on disk) is not refused as naming no loop; one naming a
+    /// loop neither has is.
+    #[test] fn a_belt_finds_its_loop_in_the_projects_own_rig() {
+        let schema: Value = crate::check::test_schema();
+        let files = HashMap::new();
+        let item = |l: &str| json!({"name": "T", "model": {"file": "m.mesh", "rig": "t_rig.toml"}, "body": [{"name": "b", "mass": 1000, "shape": [{"box": [1.0, 1.0, 1.0], "at": [0.0, 0.0, 0.0]}]}],
+            "belt": [{"name": "conv", "loop": l, "speed": 3.0, "area": 0.1, "hood": {"front": 0.5, "foot": -0.5}}]});
+        let rig = json!({"loop": {"main": {"width": 0.6, "points": []}}});
+        let msgs = |it: &Value| { let ctx = Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: None, files: &files, branch: "staging", rig: Some(&rig) }; check(it, &json!({"id": "t", "name": "T", "version": 1}), "t", &ctx).iter().map(|x| x["msg"].as_str().unwrap_or("").to_string()).collect::<Vec<_>>() };
+        assert!(!msgs(&item("main")).iter().any(|m| m.contains("names no [loop.")), "{:?}", msgs(&item("main")));
+        assert!(msgs(&item("side")).iter().any(|m| m.contains("names no [loop.side]")));
     }
 }

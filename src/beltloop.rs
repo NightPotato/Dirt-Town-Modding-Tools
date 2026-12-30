@@ -120,3 +120,111 @@ mod tests {
         assert!(s.line.len() > 10 && s.supports.len() > 3 && s.pulleys.len() == 2);
     }
 }
+
+/// A loop's points worked out from its supports, as the belt runs round them (each support's `r` is its radius to the belt's mid-line), in `[z, y]`:
+/// from the tail pulley (the `"plain"` support furthest from the head) along the top run over the idlers to the head pulley (the `"drive"` support),
+/// round it, back along the bottom run over the return rollers, and round the tail. A `"bend"` presses the belt from the side its centre is on, in the
+/// run that passes nearest it. Between two rollers the belt is the tangent line; round each it is an arc. Empty without a drive and a plain support.
+pub fn points_round_supports(supports: &[(f32, f32, f32, String)]) -> Vec<[f32; 2]> {
+    let head = supports.iter().find(|s| s.3 == "drive");
+    let tail = head.and_then(|h| supports.iter().filter(|s| s.3 == "plain").max_by(|a, b| (a.0 - h.0).abs().partial_cmp(&(b.0 - h.0).abs()).unwrap()));
+    let (Some(h), Some(t)) = (head, tail) else { return vec![] };
+    // worked out with the head ahead in z (a mirror otherwise, undone at the end), so the top run runs +z and the loop goes round clockwise
+    let flip = h.0 < t.0;
+    let m = |z: f32| if flip { -z } else { z };
+    type C = ([f32; 2], f32, f32); // centre, radius, side: +1 the belt has the roller on its right (inside the loop), -1 on its left
+    let (hc, tc) = ([m(h.0), h.1], [m(t.0), t.1]);
+    let along = |c: [f32; 2]| { let d = [hc[0] - tc[0], hc[1] - tc[1]]; ((c[0] - tc[0]) * d[0] + (c[1] - tc[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1]).max(1e-9) };
+    let others: Vec<([f32; 2], f32, &str)> = supports.iter().filter(|s| !std::ptr::eq(*s, h) && !std::ptr::eq(*s, t)).map(|s| ([m(s.0), s.1], s.2, s.3.as_str())).collect();
+    // a run's line at z through the tops (or for a bend, the centres) of what it rides on: for placing the bends
+    let line_y = |pts: &Vec<[f32; 2]>, z: f32| -> f32 {
+        let mut p = pts.clone(); p.sort_by(|a, b| a[0].partial_cmp(&b[0]).unwrap());
+        if let Some(w) = p.windows(2).find(|w| w[0][0] <= z && z <= w[1][0]) { let k = (z - w[0][0]) / (w[1][0] - w[0][0]).max(1e-9); w[0][1] + (w[1][1] - w[0][1]) * k } else { p.iter().min_by(|a, b| (a[0] - z).abs().partial_cmp(&(b[0] - z).abs()).unwrap()).map_or(0.0, |q| q[1]) }
+    };
+    let mut top_line: Vec<[f32; 2]> = vec![[tc[0], tc[1] + t.2], [hc[0], hc[1] + h.2]];
+    top_line.extend(others.iter().filter(|o| o.2 == "idler").map(|o| [o.0[0], o.0[1] + o.1]));
+    let mut bot_line: Vec<[f32; 2]> = vec![[tc[0], tc[1] - t.2], [hc[0], hc[1] - h.2]];
+    bot_line.extend(others.iter().filter(|o| o.2 == "return").map(|o| [o.0[0], o.0[1] + o.1]));
+    let (mut top, mut bot): (Vec<C>, Vec<C>) = (vec![], vec![]);
+    for o in &others {
+        match o.2 {
+            "idler" => top.push((o.0, o.1, 1.0)),          // under the top run: inside the loop
+            "return" => bot.push((o.0, o.1, -1.0)),        // under the bottom run: outside the loop
+            _ => {
+                let (ty, by) = (line_y(&top_line, o.0[0]), line_y(&bot_line, o.0[0]));
+                let on_top = (o.0[1] - ty).abs() <= (o.0[1] - by).abs();
+                let above = o.0[1] > if on_top { ty } else { by };
+                // above the top run is outside the loop; above the bottom run is inside it
+                top.extend(on_top.then(|| (o.0, o.1, if above { -1.0 } else { 1.0 })));
+                bot.extend((!on_top).then(|| (o.0, o.1, if above { 1.0 } else { -1.0 })));
+            }
+        }
+    }
+    top.sort_by(|a, b| along(a.0).partial_cmp(&along(b.0)).unwrap());
+    bot.sort_by(|a, b| along(b.0).partial_cmp(&along(a.0)).unwrap());
+    let bot_n = bot.len();
+    let mut ring: Vec<C> = vec![(tc, t.2, 1.0)];
+    ring.extend(top); ring.push((hc, h.2, 1.0)); ring.extend(bot);
+    // the tangent from circle a to circle b with each on its side: the belt's way u (angle th) and its right normal n
+    let tangent = |a: &C, b: &C| -> ([f32; 2], [f32; 2]) {
+        let d = [b.0[0] - a.0[0], b.0[1] - a.0[1]];
+        let len = (d[0] * d[0] + d[1] * d[1]).sqrt().max(1e-9);
+        let k = b.2 * b.1 - a.2 * a.1;
+        let th = d[1].atan2(d[0]) + (k / len).clamp(-1.0, 1.0).asin();
+        let n = [th.sin(), -th.cos()];
+        ([a.0[0] - a.2 * a.1 * n[0], a.0[1] - a.2 * a.1 * n[1]], [b.0[0] - b.2 * b.1 * n[0], b.0[1] - b.2 * b.1 * n[1]])
+    };
+    let n = ring.len();
+    let legs: Vec<([f32; 2], [f32; 2])> = (0..n).map(|i| tangent(&ring[i], &ring[(i + 1) % n])).collect();
+    let mut out: Vec<[f32; 2]> = vec![];
+    for i in 0..n {
+        let (start, end) = legs[i];
+        out.push(start); out.push(end);
+        // round the next circle, from where this leg meets it to where the next leg leaves it: clockwise for one on the right, else anticlockwise
+        let c = &ring[(i + 1) % n];
+        let a0 = (end[1] - c.0[1]).atan2(end[0] - c.0[0]);
+        let next = legs[(i + 1) % n].0;
+        let a1 = (next[1] - c.0[1]).atan2(next[0] - c.0[0]);
+        let mut sweep = a1 - a0;
+        let tau = std::f32::consts::TAU;
+        let pulley = (i + 1) % n == 0 || (i + 1) % n == ring.len() - bot_n - 1;
+        if pulley { if c.2 > 0.0 { while sweep > 1e-6 { sweep -= tau; } } else { while sweep < -1e-6 { sweep += tau; } } }
+        else {
+            // a roller is wrapped less than half round: the short way, and not at all where the belt turns away from it
+            while sweep > std::f32::consts::PI { sweep -= tau; } while sweep < -std::f32::consts::PI { sweep += tau; }
+            if sweep * c.2 > 0.0 { sweep = 0.0; }
+        }
+        let steps = (sweep.abs() / (10f32).to_radians()).ceil() as usize;
+        for s in 1..steps { let a = a0 + sweep * s as f32 / steps as f32; out.push([c.0[0] + c.1 * a.cos(), c.0[1] + c.1 * a.sin()]); }
+    }
+    // the last point is the first leg's start again: drop it, and points closer than 1 mm
+    let mut clean: Vec<[f32; 2]> = vec![];
+    for p in out { if clean.last().map_or(true, |q: &[f32; 2]| (q[0] - p[0]).hypot(q[1] - p[1]) > 1e-3) { clean.push(p); } }
+    if clean.len() > 1 && (clean[0][0] - clean[clean.len() - 1][0]).hypot(clean[0][1] - clean[clean.len() - 1][1]) < 1e-3 { clean.pop(); }
+    let mut pts: Vec<[f32; 2]> = clean.iter().map(|p| [(m(p[0]) * 1e5).round() / 1e5, (p[1] * 1e5).round() / 1e5]).collect();
+    if flip { pts.reverse(); pts.rotate_right(1); }
+    pts
+}
+
+#[cfg(test)]
+mod round_tests {
+    use super::*;
+    /// The crusher's loop worked out from its supports lies on the loop its rig file gives (within the belt's 2 cm thickness, both ways), and runs the same way round.
+    #[test] fn the_crushers_loop_is_worked_out_from_its_supports() {
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Ref/official/examples_f2/wheeled_crusher/jaw_crusher_rig.toml");
+        let Ok(text) = std::fs::read_to_string(&p) else { return };
+        let rig: Value = serde_json::to_value(text.parse::<toml::Value>().unwrap()).unwrap();
+        let sup: Vec<(f32, f32, f32, String)> = rig["main_support"].as_array().unwrap().iter().map(|s| (s["z"].as_f64().unwrap() as f32, s["y"].as_f64().unwrap() as f32, s["r"].as_f64().unwrap() as f32, s["kind"].as_str().unwrap().to_string())).collect();
+        let got = points_round_supports(&sup);
+        let file: Vec<[f32; 2]> = rig["loop"]["main"]["points"].as_array().unwrap().iter().map(|q| [q[0].as_f64().unwrap() as f32, q[1].as_f64().unwrap() as f32]).collect();
+        let dist = |p: [f32; 2], line: &[[f32; 2]]| (0..line.len()).map(|i| { let (a, b) = (line[i], line[(i + 1) % line.len()]); let ab = [b[0] - a[0], b[1] - a[1]]; let t = (((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1]) / (ab[0] * ab[0] + ab[1] * ab[1]).max(1e-9)).clamp(0.0, 1.0); ((p[0] - a[0] - ab[0] * t).powi(2) + (p[1] - a[1] - ab[1] * t).powi(2)).sqrt() }).fold(f32::MAX, f32::min);
+        let worst_a = got.iter().map(|p| dist(*p, &file)).fold(0.0, f32::max);
+        let worst_b = file.iter().map(|p| dist(*p, &got)).fold(0.0, f32::max);
+        eprintln!("{} points; worst gap {:.4} m / {:.4} m", got.len(), worst_a, worst_b);
+        assert!(worst_a < 0.025 && worst_b < 0.025, "gaps {} {}", worst_a, worst_b);
+        // the same way round: the signed area has the file's sign
+        let area = |l: &[[f32; 2]]| (0..l.len()).map(|i| { let (a, b) = (l[i], l[(i + 1) % l.len()]); a[0] * b[1] - b[0] * a[1] }).sum::<f32>();
+        assert_eq!(area(&got).signum(), area(&file).signum());
+        assert!((got[0][0] - file[0][0]).abs() < 0.05 && (got[0][1] - file[0][1]).abs() < 0.02, "starts on the tail's top: {:?} vs {:?}", got[0], file[0]);
+    }
+}

@@ -370,7 +370,7 @@ mod tests {
         let id = mt["item"][0]["id"].as_str()?.to_string(); let f1 = load(&d.join(mt["item"][0]["file"].as_str()?).to_string_lossy())?;
         let (it, _) = convert_item(&f1, branch);
         let schema: Value = serde_json::from_str(include_str!("../schema.json")).unwrap(); let files = HashMap::new();
-        let ctx = crate::check::Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(d), files: &files, branch };
+        let ctx = crate::check::Ctx { schema: &schema, parts: vec![], areas: None, mod_dir: Some(d), files: &files, branch, rig: None };
         let mut m2 = mt.clone(); m2["format"] = json!(2);
         Some(crate::check::check(&it, &m2, &id, &ctx).iter().filter(|f| f["level"] == "error").map(|f| f["msg"].as_str().unwrap().to_string()).collect())
     }

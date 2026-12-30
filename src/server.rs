@@ -62,7 +62,8 @@ pub fn findings_of(p: &Value, mesh_info: &Value) -> Vec<Value> {
         _ => None,
     };
     let branch = p["branch"].as_str().and_then(project::norm_branch).unwrap_or("staging");
-    let ctx = check::Ctx { schema: &schema, parts, areas, mod_dir: mod_dir.as_deref(), files: &files, branch };
+    let own_rig = p.get("rigFile").filter(|r| r.is_object());
+    let ctx = check::Ctx { schema: &schema, parts, areas, mod_dir: mod_dir.as_deref(), files: &files, branch, rig: own_rig };
     let mut f = check::check(&p["item"], &p["mod"], p["itemId"].as_str().unwrap_or(""), &ctx);
     // the project's own rig file (`rigFile`, written as the item's rig on export): every row against the rig tables, and what each names against the
     // model's parts, the item's [model] frames and its wheel hubs
