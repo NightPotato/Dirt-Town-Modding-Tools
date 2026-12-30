@@ -30,7 +30,7 @@ The pages cover version **0.4.0** with both game builds: **stable** (`8bc760ee0d
 | [Paint](paint.md) | Material slots, paint areas and colours |
 | [Audio](audio.md) | Voices, sound files, the waveform and player, converting to the game's WAV format |
 | [Scripts](scripts.md) | The Luau script editor, completion, templates, the template repository, tuning figures, call checking, the Data tab for JSON fields |
-| [Rig tab](rig.md) | The rig file: drawn rams between their pins, posed parts, wheels, axles, linkages, chains, belt shoes; making one for a `.blend` project |
+| [Rig panel](rig.md) | The rig file and its every table: the outline and form, frames and hubs by name, row checks, cylinders, belt loops (worked out from their rollers), suggested rows for a rig from nothing |
 | [Mod Info and items](mod-info-and-items.md) | The mod's details, the game build, items, model source, moved ram pins, the conversion report |
 
 ## Checking and exporting

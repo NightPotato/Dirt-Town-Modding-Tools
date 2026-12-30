@@ -61,7 +61,7 @@ Under the **Hydraulics** heading of the **Joints** tab, a table covers every joi
 
 With **Joint travel and rams** on, each joint's travel is drawn: an arc for a hinge, a line for a slider, an arc per axis for a gimbal. It is green when a ram drives the joint and purple when the joint swings free.
 
-The rig file's `[[cylinder]]` and `[[pinned_ram]]` rows (made and edited in the [Rig tab](rig.md), for a `.blend` project too) are drawn with their barrel and rod between the two pins (green base, red end). They follow the pose, including rocker links and dog-bone linkages that keep their length, and pinned rams that roll past upright.
+The rig file's `[[cylinder]]` and `[[pinned_ram]]` rows (made and edited in the [Rig panel](rig.md), for a `.blend` project too) are drawn with their barrel and rod between the two pins (green base, red end). They follow the pose, including rocker links and dog-bone linkages that keep their length, and pinned rams that roll past upright.
 
 ### Moving a ram's pins
 

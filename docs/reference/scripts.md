@@ -66,7 +66,7 @@ Fields that hold JSON have no form of their own: a governor, a seat's spring, a 
 - If the row is removed, the tab says the field is gone.
 - **Edit…** on a field that is not set yet creates it empty (`{}`) first.
 
-Fields of the rig file (the [Rig tab](rig.md)) open the same way and write into the project's rig.
+Fields of the rig file (the [Rig panel](rig.md)) open the same way and write into the project's rig.
 
 ## Templates
 

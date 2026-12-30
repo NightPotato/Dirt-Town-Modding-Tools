@@ -78,7 +78,7 @@ The game's single-drum roller (the developers' `drum_roller` example) is built o
 
 - **A drum** is a `[[wheel]]` with `drum = { berm, beside }`. It must stand on a `strut` (never a `tyre`) and in no track's path. A wide drum is two wheels side by side, each naming the other as `beside`: same `on` and `radius`, `at`s that differ along x only, faces that meet (their `at`s half their widths apart, within 1 cm). `berm` (0 to 1) is the share of the drum's pressure below which ground settles instead of being pushed aside.
 - **`tread`** (`smooth` or `none`) sets what a wheel prints in its lane: a plain band, or nothing (the roller's tyres that follow the drum).
-- **The rig** draws one drum part over both halves with `[[road_wheel]] wheels = [a, b]` ([Rig tab](rig.md)). On these rows the hub numbers are the `[[wheel]]` rows in order.
+- **The rig** draws one drum part over both halves with `[[road_wheel]] wheels = [a, b]` ([Rig panel](rig.md)). On these rows the hub numbers are the `[[wheel]]` rows in order.
 - **`[[seat]] pedals = { throttle, brake, shuttle_brake }`**: on a machine driven by its `[[motor]]` rows alone, the throttle (an axis control) pushed against the roll brakes before driving back, and the player's Direction selector works. `brake` names a hold control; neither control may be on a panel.
 - **`[[engine]] revs`** may stand beside a motor: the engine settles toward it (over `revs_s`) instead of following the first motor, as the roller's script holds it at rated while it works.
 - A control's **`shows`** gives it a line on the seat card (the roller's Vibration), see [Controls](controls.md).
