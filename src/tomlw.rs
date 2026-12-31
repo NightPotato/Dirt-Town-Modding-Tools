@@ -122,6 +122,12 @@ pub fn emit_mod(m: &Value, items: &[(String, String)]) -> String {
         o.push(format!("file = {}", val(&Value::String(f.clone()))));
         o.push(String::new());
     }
+    for r in m["requires"].as_array().into_iter().flatten() {
+        o.push("[[requires]]".into());
+        o.push(format!("id = {}", val(&Value::String(r["id"].as_str().unwrap_or("").to_string()))));
+        if let Some(v) = r["min_version"].as_i64() { o.push(format!("min_version = {}", v)); }
+        o.push(String::new());
+    }
     o.join("\n").trim_end().to_string() + "\n"
 }
 

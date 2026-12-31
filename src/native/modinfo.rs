@@ -15,6 +15,8 @@ pub enum Confirm { RemoveItem(usize), CloseDoc(usize) }
 enum Do {
     Switch(usize),
     Remove(usize),
+    /// item `.0` to place `.1` in the list
+    Move(usize, usize),
     AddBlank,
     AddFrom(super::dialogs::OpenMode),
     AddFromSelection { attachment: bool },
@@ -82,6 +84,26 @@ impl App {
                 else if let Ok(n) = t.parse::<i64>() { proj["mod"]["needs_build"] = json!(n); changed = true; }
             }
             ui.label(RichText::new("These belong to the whole mod, shared by all its items. Ids are 1 to 32 of a-z 0-9 _, starting with a letter; only a tail of _ and digits such as _2 is refused.").size(10.5).color(DIM));
+            // the mods this one needs
+            ui.add_space(6.0);
+            ui.label(RichText::new("Needs these mods").size(11.5).color(DIM)).on_hover_text("[[requires]]: the game refuses this mod while one of them is missing, switched off or older. To publish, each must be on the Workshop.");
+            let mut req: Vec<Value> = m["requires"].as_array().cloned().unwrap_or_default();
+            let (mut rq, mut gone) = (false, None);
+            for (i, r) in req.iter_mut().enumerate() {
+                // wrapped, and the id takes what is left: a row wider than the pane would widen all of it
+                let w = (ui.available_width() - 150.0).clamp(70.0, 200.0);
+                ui.horizontal_wrapped(|ui| {
+                    let mut rid = r["id"].as_str().unwrap_or("").to_string();
+                    if ui.add(egui::TextEdit::singleline(&mut rid).desired_width(w).hint_text("the mod's id")).changed() { r["id"] = json!(rid.trim()); rq = true; }
+                    ui.label(RichText::new("from v").size(11.0).color(DIM));
+                    let mut v = r["min_version"].as_i64().unwrap_or(1);
+                    if ui.add(egui::DragValue::new(&mut v).range(1..=i32::MAX as i64)).on_hover_text("The lowest version of it that will do").changed() { r["min_version"] = json!(v); rq = true; }
+                    if ui.small_button("Remove").clicked() { gone = Some(i); }
+                });
+            }
+            if let Some(i) = gone { req.remove(i); rq = true; }
+            if req.len() < 16 && ui.small_button("+ Needed mod").clicked() { req.push(json!({"id": "", "min_version": 1})); rq = true; }
+            if rq { if req.is_empty() { if let Some(o) = proj["mod"].as_object_mut() { o.remove("requires"); } } else { proj["mod"]["requires"] = json!(req); } changed = true; }
             if proj["conversion"].is_object() {
                 ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| { ui.label(RichText::new(if proj["conversion"]["kind"] == "drawbar" { "This item's [drawbar] was converted to a [tow_eye]." } else { "This item was converted from mod format 1." }).size(11.5).color(WARN)); if ui.small_button("Conversion report…").clicked() { acts.push(Do::Conversion); } });
@@ -122,7 +144,7 @@ impl App {
                 if on { ui.painter().rect_filled(r, 4.0, BG4); } else if resp.hovered() { ui.painter().rect_filled(r, 4.0, BG3); }
                 ui.painter().circle_filled(egui::pos2(r.left() + 10.0, r.center().y), 3.5, if on { ACC } else { DIM });
                 let nm = it["name"].as_str().filter(|s| !s.is_empty()).or(it["id"].as_str()).unwrap_or("item");
-                let clip = ui.painter().with_clip_rect(egui::Rect::from_min_max(r.min, egui::pos2(r.right() - 30.0, r.bottom())));
+                let clip = ui.painter().with_clip_rect(egui::Rect::from_min_max(r.min, egui::pos2(r.right() - 74.0, r.bottom())));
                 clip.text(egui::pos2(r.left() + 22.0, r.top() + 12.0), egui::Align2::LEFT_CENTER, nm, egui::FontId::proportional(12.5), if on { egui::Color32::WHITE } else { FG });
                 let kind = match it["kind"].as_str() { Some("blend") => "blend", Some("mesh") => "mod", _ => "empty" };
                 clip.text(egui::pos2(r.left() + 22.0, r.top() + 27.0), egui::Align2::LEFT_CENTER, format!("{}  ·  {}", it["id"].as_str().unwrap_or(""), kind), egui::FontId::proportional(10.5), DIM);
@@ -130,7 +152,17 @@ impl App {
                     let x = egui::Rect::from_center_size(egui::pos2(r.right() - 14.0, r.center().y), egui::vec2(18.0, 18.0));
                     let xr = ui.interact(x, ui.id().with(("rmitem", i)), Sense::click());
                     draw_icon(ui.painter(), x.center(), Icon::Cross, if xr.hovered() { ERR } else { DIM });
-                    if xr.on_hover_text("Remove this item").clicked() { acts.push(Do::Remove(i)); }
+                    let mut moved = false;
+                    for (k, (up, to, x)) in [(true, i.checked_sub(1), 58.0), (false, Some(i + 1).filter(|t| *t < items.len()), 38.0)].into_iter().enumerate() {
+                        let Some(to) = to else { continue };
+                        let c = egui::pos2(r.right() - x, r.center().y);
+                        let ar = ui.interact(egui::Rect::from_center_size(c, egui::vec2(18.0, 22.0)), ui.id().with(("mvitem", i, k)), Sense::click());
+                        let col = if ar.hovered() { egui::Color32::WHITE } else { DIM };
+                        let d = if up { -3.0 } else { 3.0 };
+                        ui.painter().add(egui::Shape::line(vec![c + egui::vec2(-4.5, -d), c + egui::vec2(0.0, d), c + egui::vec2(4.5, -d)], egui::Stroke::new(1.6, col)));
+                        if ar.on_hover_text(if up { "Move up (the first item is the one pictured on the Workshop)" } else { "Move down" }).clicked() { acts.push(Do::Move(i, to)); moved = true; }
+                    }
+                    if moved {} else if xr.on_hover_text("Remove this item").clicked() { acts.push(Do::Remove(i)); }
                     else if resp.clicked() && !on { acts.push(Do::Switch(i)); }
                 } else if resp.clicked() && !on { acts.push(Do::Switch(i)); }
             }
@@ -200,6 +232,7 @@ impl App {
         for a in acts {
             match a {
                 Do::Switch(i) => match self.api(Method::Post, "/api/item/switch", &json!({"index": i})) { Ok(st) => self.adopt(st, None), Err(e) => self.say(e, true) },
+                Do::Move(i, to) => match self.api(Method::Post, "/api/item/move", &json!({"index": i, "to": to})) { Ok(st) => { self.state = st; self.dirty = true; } Err(e) => self.say(e, true) },
                 Do::Remove(i) => self.confirm = Some(Confirm::RemoveItem(i)),
                 Do::AddBlank => match self.api(Method::Post, "/api/item/add", &json!({})) { Ok(st) => { self.go(super::dock::Pane::ModInfo); self.adopt(st, Some("Added a blank item.".into())); } Err(e) => self.say(e, true) },
                 Do::AddFrom(mode) => { self.open_mode = mode; self.open_dialog(super::dialogs::Kind::Open); }

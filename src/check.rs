@@ -286,6 +286,19 @@ pub fn check(item: &Value, mod_info: &Value, item_id: &str, ctx: &Ctx) -> Vec<Va
     if mname.is_empty() || mname.len() > 64 { o.err("mod", "mod name must be 1 to 64 bytes".into()); }
     if s(mod_info, "author").len() > 64 { o.err("mod", "author is over 64 bytes".into()); }
     match mod_info["version"].as_i64() { Some(v) if (0..=2147483647).contains(&v) => {}, _ => o.err("mod", "version must be a whole number, 0 to 2147483647".into()) }
+    if let Some(rs) = mod_info.get("requires") {
+        let rows = rs.as_array().cloned().unwrap_or_default();
+        if !rs.is_array() || rows.len() > 16 { o.err("mod", "[[requires]] is 0 to 16 tables, one for each mod this one needs".into()); }
+        let mut seen: Vec<String> = vec![];
+        for r in &rows {
+            let id = s(r, "id").to_string();
+            if !id_ok(&id) { o.err("mod", format!("[[requires]] id = '{}': a mod's id is 1 to 32 of a-z 0-9 _, starting with a letter, with no tail of _ and digits", id)); }
+            else if Some(id.as_str()) == mod_info["id"].as_str() { o.err("mod", format!("[[requires]] names '{}', this mod itself", id)); }
+            else if seen.contains(&id) { o.err("mod", format!("[[requires]] names '{}' twice", id)); }
+            if !r["min_version"].is_null() && r["min_version"].as_i64().map_or(true, |n| n < 1) { o.err("mod", format!("[[requires]] '{}' min_version is a whole number from 1", id)); }
+            seen.push(id);
+        }
+    }
     if let Some(nb) = mod_info.get("needs_build") {
         if ctx.branch == "stable" && crate::project::builds_differ(schema) { o.err("mod", Gate { schema, branch: ctx.branch }.why("needs_build")); }
         o.warn("mod", "needs_build is written by the game when it publishes a preview: do not keep it in your own mod.toml (a preview of a mod that has it is refused, and an older game leaves the mod inactive)".into());

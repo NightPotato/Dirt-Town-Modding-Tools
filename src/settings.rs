@@ -19,6 +19,8 @@ pub struct Settings {
     #[serde(default)] pub pan_by_distance: Option<bool>,
     /// The template repository's address (`http://127.0.0.1:8787` when not set).
     #[serde(default)] pub repo_url: Option<String>,
+    /// The key the template repository asks for, if it does. Kept in this file only: the editor's state says whether there is one, never what it is.
+    #[serde(default)] pub repo_key: Option<String>,
     /// The main window has the desktop's own title bar (the desktop moves it, snaps it, sends it to another screen) instead of the program's, which has its own
     /// minimise, maximise and close. Off unless turned on.
     #[serde(default)] pub system_title_bar: Option<bool>,
@@ -55,7 +57,10 @@ impl Settings {
     pub fn save(&self) {
         let f = file();
         if let Some(d) = f.parent() { let _ = std::fs::create_dir_all(d); }
-        let _ = std::fs::write(f, serde_json::to_vec_pretty(self).unwrap());
+        let _ = std::fs::write(&f, serde_json::to_vec_pretty(self).unwrap());
+        // it may hold the repository's key: for this user's eyes only
+        #[cfg(unix)]
+        if self.repo_key.is_some() { use std::os::unix::fs::PermissionsExt; let _ = std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600)); }
     }
 }
 

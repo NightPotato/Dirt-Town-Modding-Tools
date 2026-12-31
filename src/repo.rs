@@ -3,6 +3,8 @@
 //! users keep their own templates on their machines. Run it with `dt-studio repo` (default 127.0.0.1:8787, templates in `./repo-data/templates`); the
 //! editor's repository address is in Settings. The client goes through the system's `curl`, as the updater does.
 //!
+//! With a key (`DT_REPO_KEY`, or `--key-file FILE`) every request but `health` needs `Authorization: Bearer KEY`, else 401.
+//!
 //! API (JSON unless said), GET only; any other method is refused with 405:
 //!   GET /api/v1/health               {"ok": true, "name": ..., "version": 1}
 //!   GET /api/v1/templates            [{id, name, slot, describe, author, params, tune, bytes}]
@@ -16,7 +18,20 @@ use std::process::{Command, Stdio};
 pub const MAX_BYTES: usize = 64 * 1024;
 
 #[derive(Clone)]
-pub struct Config { pub dir: PathBuf }
+pub struct Config { pub dir: PathBuf,
+    /// When set, every request but `health` must carry it (`Authorization: Bearer KEY`).
+    pub key: Option<String> }
+
+/// A key as it may be used: 8 to 200 of the characters a bearer token has (nothing that could end the line it is sent in).
+pub fn key_ok(k: &str) -> bool { (8..=200).contains(&k.len()) && k.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.~+/=".contains(&b)) }
+
+/// Whether a request with this `Authorization` header may read the repository. The comparison takes the same time wherever the keys differ.
+pub fn allowed(c: &Config, path: &str, auth: Option<&str>) -> bool {
+    let Some(key) = &c.key else { return true };
+    if path.trim_end_matches('/') == "/api/v1/health" { return true; }
+    let given = auth.and_then(|a| a.strip_prefix("Bearer ")).unwrap_or("").trim().as_bytes().to_vec();
+    given.len() == key.len() && given.iter().zip(key.as_bytes()).fold(0u8, |d, (a, b)| d | (a ^ b)) == 0
+}
 
 fn tdir(c: &Config) -> PathBuf { c.dir.join("templates") }
 
@@ -92,7 +107,8 @@ pub fn serve(listen: &str, c: Config) -> Result<(), String> {
     for req in server.incoming_requests() {
         let method = req.method().as_str().to_string();
         let path = req.url().split('?').next().unwrap_or("").to_string();
-        let (code, ctype, out) = handle(&c, &method, &path);
+        let auth = req.headers().iter().find(|h| h.field.equiv("Authorization")).map(|h| h.value.as_str().to_string());
+        let (code, ctype, out) = if allowed(&c, &path, auth.as_deref()) { handle(&c, &method, &path) } else { err(401, "this repository needs its key: put it in Settings, under Template repository") };
         let resp = tiny_http::Response::from_data(out).with_status_code(code).with_header(tiny_http::Header::from_bytes(&b"Content-Type"[..], ctype.as_bytes()).unwrap());
         let _ = req.respond(resp);
     }
@@ -106,13 +122,32 @@ fn base_ok(base: &str) -> Result<String, String> {
     if b.starts_with("http://") || b.starts_with("https://") { Ok(b.to_string()) } else { Err("the repository address starts with http:// or https://".into()) }
 }
 
-fn curl(args: &[&str]) -> Result<Vec<u8>, String> {
+/// A key is a secret: it goes only over https, or to a server on this machine.
+fn key_may_go(base: &str) -> bool {
+    if base.starts_with("https://") { return true; }
+    let host = base.trim_start_matches("http://").split('/').next().unwrap_or("");
+    if host.contains('@') { return false; }
+    let host = if host.starts_with('[') { host.split(']').next().unwrap_or("").trim_start_matches('[') } else { host.split(':').next().unwrap_or("") };
+    matches!(host, "localhost" | "127.0.0.1" | "::1")
+}
+
+fn curl(url: &str, key: Option<&str>) -> Result<Vec<u8>, String> {
+    if let Some(k) = key {
+        if !key_ok(k) { return Err("the repository key in Settings is not a key (8 to 200 letters, digits and -_.~+/=)".into()); }
+        if !key_may_go(url) { return Err("the repository key is only sent over https:// (or to this machine): change the address in Settings, or clear the key".into()); }
+    }
     let mut c = Command::new(if cfg!(windows) { "curl.exe" } else { "curl" });
     #[cfg(windows)]
     { use std::os::windows::process::CommandExt; c.creation_flags(0x0800_0000); }
-    c.args(["-sS", "--max-time", "20", "--max-filesize", "1048576"]).args(args);
-    c.stdout(Stdio::piped()).stderr(Stdio::piped());
-    let o = c.output().map_err(|e| format!("could not run curl ({}): the repository needs it", e))?;
+    // the key goes in by curl's own input, not its arguments: those can be read by anyone on the machine
+    c.args(["-sS", "--max-time", "20", "--max-filesize", "1048576", "-K", "-", "--", url]);
+    c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut run = || -> std::io::Result<std::process::Output> {
+        let mut ch = c.spawn()?;
+        if let Some(mut i) = ch.stdin.take() { use std::io::Write; if let Some(k) = key { let _ = writeln!(i, "header = \"Authorization: Bearer {}\"", k); } }
+        ch.wait_with_output()
+    };
+    let o = run().map_err(|e| format!("could not run curl ({}): the repository needs it", e))?;
     if !o.status.success() { let e = format!("the repository did not answer: {}", String::from_utf8_lossy(&o.stderr).trim()); tracing::warn!(target: "repo", "{}", e); return Err(e); }
     Ok(o.stdout)
 }
@@ -123,19 +158,19 @@ fn server_error(body: &[u8]) -> String { serde_json::from_slice::<Value>(body).o
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry { pub id: String, pub name: String, pub slot: String, pub describe: String, pub author: String }
 
-pub fn list(base: &str) -> Result<Vec<Entry>, String> {
+pub fn list(base: &str, key: Option<&str>) -> Result<Vec<Entry>, String> {
     let b = base_ok(base)?;
-    let out = curl(&[&format!("{}/api/v1/templates", b)])?;
+    let out = curl(&format!("{}/api/v1/templates", b), key)?;
     let v: Value = serde_json::from_slice(&out).map_err(|_| "that address is not a template repository".to_string())?;
     let a = v.as_array().ok_or_else(|| server_error(&out))?;
     let s = |x: &Value, k: &str| x[k].as_str().unwrap_or("").to_string();
     Ok(a.iter().map(|x| Entry { id: s(x, "id"), name: s(x, "name"), slot: s(x, "slot"), describe: s(x, "describe"), author: s(x, "author") }).collect())
 }
 
-pub fn fetch(base: &str, id: &str) -> Result<String, String> {
+pub fn fetch(base: &str, id: &str, key: Option<&str>) -> Result<String, String> {
     let b = base_ok(base)?;
     if !id_ok(id) { return Err("that is not a template id".into()); }
-    let out = curl(&[&format!("{}/api/v1/templates/{}", b, id)])?;
+    let out = curl(&format!("{}/api/v1/templates/{}", b, id), key)?;
     let text = String::from_utf8(out).map_err(|_| "the repository sent something that is not text".to_string())?;
     if snippets::parse(&text, false).is_none() { return Err(server_error(text.as_bytes())); }
     Ok(text)
@@ -148,7 +183,7 @@ mod tests {
     fn cfg(name: &str) -> Config {
         let d = std::env::temp_dir().join(format!("dt_repo_{}_{}", name, std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
-        Config { dir: d }
+        Config { dir: d, key: None }
     }
     const T: &str = "-- template: Wheel spin\n-- slot: render\n-- describe: spins wheels\n-- param: a = x | the a\nlocal a = \"{{a}}\"\n";
     fn json_of(r: &(u16, &'static str, Vec<u8>)) -> Value { serde_json::from_slice(&r.2).unwrap() }
@@ -235,5 +270,38 @@ mod tests {
             for (n, _, _) in &tpl.tune { assert!(filled.contains(&format!("tune.{}", n)), "{} declares tune {} and never reads it", tpl.name, n); }
         }
         let _ = std::fs::remove_dir_all(&c.dir);
+    }
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::*;
+    /// The editor's side with a real server and the system's curl: the key arrives, and without it the server's own words come back.
+    #[test] fn the_client_sends_the_key() {
+        if Command::new("curl").arg("--version").output().is_err() { return; }
+        let dir = std::env::temp_dir().join(format!("dt_repo_key_{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("templates")).unwrap();
+        std::fs::write(dir.join("templates/wheel_spin.luau"), "-- template: Wheel spin\n-- slot: render\n-- describe: d\nlocal a = 1\n").unwrap();
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let (at, c) = (format!("127.0.0.1:{}", port), Config { dir: dir.clone(), key: Some("correct-key-1".into()) });
+        { let at = at.clone(); std::thread::spawn(move || serve(&at, c)); }
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        let base = format!("http://{}", at);
+        assert_eq!(list(&base, Some("correct-key-1")).unwrap().len(), 1);
+        assert!(fetch(&base, "wheel_spin", Some("correct-key-1")).unwrap().contains("local a = 1"));
+        assert!(list(&base, None).unwrap_err().contains("needs its key"));
+        assert!(list(&base, Some("wrong-key-22")).unwrap_err().contains("needs its key"));
+        assert!(list("http://example.invalid", Some("correct-key-1")).unwrap_err().contains("only sent over https"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test] fn a_key_is_asked_for_and_only_sent_where_it_is_safe() {
+        let c = Config { dir: PathBuf::from("x"), key: Some("correct-key-1".into()) };
+        assert!(allowed(&c, "/api/v1/templates", Some("Bearer correct-key-1")));
+        for bad in [None, Some(""), Some("correct-key-1"), Some("Bearer correct-key-2"), Some("Bearer correct-key-11"), Some("Bearer ")] { assert!(!allowed(&c, "/api/v1/templates", bad), "{:?}", bad); }
+        assert!(allowed(&c, "/api/v1/health", None));
+        assert!(allowed(&Config { dir: PathBuf::from("x"), key: None }, "/api/v1/templates", None));
+        for ok in ["https://t.example.com", "http://127.0.0.1:8787/x", "http://localhost", "http://[::1]:80/"] { assert!(key_may_go(ok), "{}", ok); }
+        for no in ["http://example.com", "http://localhost.example.com", "http://localhost@evil.com/", "http://127.0.0.1@evil.com", "http://127.0.0.1.evil.com"] { assert!(!key_may_go(no), "{}", no); }
+        assert!(key_ok("abc-123_XYZ=") && !key_ok("short") && !key_ok("has space in it") && !key_ok("quote\"and\nline-break"));
     }
 }

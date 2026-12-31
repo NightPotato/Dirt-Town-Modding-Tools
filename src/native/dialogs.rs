@@ -158,6 +158,9 @@ impl App {
         let mut blender: String = ctx.data_mut(|d| d.get_temp::<String>(id.with("b"))).unwrap_or_else(|| s["blender"].as_str().unwrap_or("").to_string());
         let mut tools: String = ctx.data_mut(|d| d.get_temp::<String>(id.with("t"))).unwrap_or_else(|| s["officialTools"].as_str().unwrap_or("").to_string());
         let mut repo_url: String = ctx.data_mut(|d| d.get_temp::<String>(id.with("ru"))).unwrap_or_else(|| s["repoUrl"].as_str().unwrap_or("").to_string());
+        let key_set = s["repoKeySet"] == true;
+        let mut repo_key: String = ctx.data_mut(|d| d.get_temp::<String>(id.with("rk"))).unwrap_or_default();
+        let mut forget = false;
         egui::Window::new("Settings").open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
             ui.set_width(430.0);
             section_label(ui, "Programs");
@@ -169,6 +172,11 @@ impl App {
             section_label(ui, "Template repository");
             ui.label(RichText::new("Address (run your own with: dt-studio repo)").size(11.5).color(DIM));
             ui.add(egui::TextEdit::singleline(&mut repo_url).desired_width(f32::INFINITY));
+            ui.label(RichText::new(if key_set { "Key: one is saved (type a new one to replace it)" } else { "Key, if the repository asks for one" }).size(11.5).color(DIM));
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(&mut repo_key).password(true).desired_width(300.0).hint_text(if key_set { "saved" } else { "none" })).on_hover_text("Sent only over https://, or to a repository on this machine. Kept in this program's settings file.");
+                if key_set && ui.small_button("Forget the key").clicked() { forget = true; }
+            });
             ui.add_space(8.0);
             section_label(ui, "Behaviour");
             ui.checkbox(&mut check, "Look for a newer release when the program starts");
@@ -184,13 +192,15 @@ impl App {
             });
         });
         ctx.data_mut(|d| d.insert_temp(egui::Id::new("settings-sysbar"), sys_bar));
-        ctx.data_mut(|d| { d.insert_temp(id.with("b"), blender); d.insert_temp(id.with("t"), tools); d.insert_temp(id.with("ru"), repo_url); });
+        ctx.data_mut(|d| { d.insert_temp(id.with("b"), blender); d.insert_temp(id.with("t"), tools); d.insert_temp(id.with("ru"), repo_url); d.insert_temp(id.with("rk"), repo_key.clone()); });
+        if let Some(b) = apply.as_mut() { if !repo_key.trim().is_empty() { b["repoKey"] = json!(repo_key.trim()); } }
+        if forget { match call(&self.st, Method::Post, "/api/settings", &json!({"repoKey": ""})) { Ok(v) => { self.state = v; self.say("The repository key is forgotten.", false); } Err(e) => self.say(e, true) } }
         if let Some(b) = apply {
             if sys_bar != was_sys_bar { ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Decorations(sys_bar)); }
             match call(&self.st, Method::Post, "/api/settings", &b) { Ok(v) => { self.state = v; self.say("Settings saved.", false); } Err(e) => self.say(e, true) }
             open = false;
         }
-        if !open { self.settings_open = false; ctx.data_mut(|d| { d.remove_temp::<bool>(egui::Id::new("settings-sysbar")); d.remove_temp::<String>(id.with("b")); d.remove_temp::<String>(id.with("t")); d.remove_temp::<String>(id.with("ru")); }); }
+        if !open { self.settings_open = false; ctx.data_mut(|d| { d.remove_temp::<bool>(egui::Id::new("settings-sysbar")); d.remove_temp::<String>(id.with("b")); d.remove_temp::<String>(id.with("t")); d.remove_temp::<String>(id.with("ru")); d.remove_temp::<String>(id.with("rk")); }); }
     }
 
     fn export_window(&mut self, ctx: &egui::Context) {

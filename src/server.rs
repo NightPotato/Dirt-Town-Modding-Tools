@@ -317,6 +317,17 @@ fn switch_item(st: &mut State, i: usize) -> Result<(), String> {
     let m = st.project["mod"].clone();
     park(st); unpark(st, i); st.project["mod"] = m; Ok(())
 }
+/// Move item `i` to place `to`: mod.toml lists the items in this order, and the first is the one pictured on the Workshop. The open item stays open.
+fn move_item(st: &mut State, i: usize, to: usize) -> Result<(), String> {
+    let n = st.slots.len();
+    if i >= n || to >= n { return Err(format!("no item {}", i.max(to))); }
+    let a = st.active;
+    park(st);
+    let s = st.slots.remove(i);
+    st.slots.insert(to, s);
+    let a = if a == i { to } else if i < a && a <= to { a - 1 } else if to <= a && a < i { a + 1 } else { a };
+    unpark(st, a); Ok(())
+}
 fn remove_item(st: &mut State, i: usize) -> Result<(), String> {
     if st.slots.len() <= 1 { return Err("a mod needs at least one item".into()); }
     if i >= st.slots.len() { return Err(format!("no item {}", i)); }
@@ -357,7 +368,7 @@ fn state_json(st: &State) -> Value {
            "mesh": st.mesh_info, "rig": crate::rigrams::effective(&st.project, &st.rig), "hasScene": st.scene["objects"].as_array().map(|a| !a.is_empty()).unwrap_or(false),
            "blender": blender::find(st.settings.blender.as_deref()).map(|p| p.to_string_lossy().to_string()),
            "official": {"tools": official::find_tools(st.settings.official_tools.as_deref()).map(|p| p.to_string_lossy().to_string()), "uv": official::find_uv().map(|p| p.to_string_lossy().to_string())},
-           "settings": {"checkUpdates": st.settings.check_updates.unwrap_or(true), "hideLeftOut": st.settings.hide_left_out.unwrap_or(false), "undoSteps": st.settings.undo_steps.unwrap_or(50), "panByDistance": st.settings.pan_by_distance.unwrap_or(true), "systemTitleBar": crate::settings::system_title_bar(&st.settings), "repoUrl": st.settings.repo_url.clone().unwrap_or_else(|| "http://127.0.0.1:8787".into()), "blender": st.settings.blender, "lastDir": st.settings.last_dir, "officialTools": st.settings.official_tools,
+           "settings": {"checkUpdates": st.settings.check_updates.unwrap_or(true), "hideLeftOut": st.settings.hide_left_out.unwrap_or(false), "undoSteps": st.settings.undo_steps.unwrap_or(50), "panByDistance": st.settings.pan_by_distance.unwrap_or(true), "systemTitleBar": crate::settings::system_title_bar(&st.settings), "repoKeySet": st.settings.repo_key.is_some(), "repoUrl": st.settings.repo_url.clone().unwrap_or_else(|| "http://127.0.0.1:8787".into()), "blender": st.settings.blender, "lastDir": st.settings.last_dir, "officialTools": st.settings.official_tools,
                          "recent": st.settings.recent.iter().map(|r| { let mut r = r.clone(); r["exists"] = json!(r["path"].as_str().map(|p| Path::new(p).exists()).unwrap_or(false)); r }).collect::<Vec<_>>()}})
 }
 
@@ -400,6 +411,7 @@ pub fn handle(st: &Mutex<State>, method: &Method, url: &str, body: &[u8]) -> Rep
         (Method::Post, "/api/project") => { s.project = b; sync_mod(&mut s); json_reply(json!({"findings": findings(&s), "rig": crate::rigrams::effective(&s.project, &s.rig)})) }
         (Method::Post, "/api/item/switch") => { switch_item(&mut s, b["index"].as_u64().unwrap_or(u64::MAX) as usize)?; json_reply(state_json(&s)) }
         (Method::Post, "/api/item/add") => { let n = add_items(&mut s, b["path"].as_str(), b["fromActive"].as_str())?; let mut v = state_json(&s); v["notes"] = json!(n); json_reply(v) }
+        (Method::Post, "/api/item/move") => { move_item(&mut s, b["index"].as_u64().unwrap_or(u64::MAX) as usize, b["to"].as_u64().unwrap_or(u64::MAX) as usize)?; json_reply(state_json(&s)) }
         (Method::Post, "/api/item/remove") => { remove_item(&mut s, b["index"].as_u64().unwrap_or(u64::MAX) as usize)?; json_reply(state_json(&s)) }
         (Method::Post, "/api/doc/switch") => { doc_switch(&mut s, b["index"].as_u64().unwrap_or(u64::MAX) as usize)?; json_reply(state_json(&s)) }
         (Method::Post, "/api/doc/close") => { doc_close(&mut s, b["index"].as_u64().unwrap_or(u64::MAX) as usize)?; json_reply(state_json(&s)) }
@@ -438,14 +450,16 @@ pub fn handle(st: &Mutex<State>, method: &Method, url: &str, body: &[u8]) -> Rep
             json_reply(v)
         }
         (Method::Post, "/api/settings") => {
-            s.settings.blender = b["blender"].as_str().filter(|x| !x.is_empty()).map(String::from);
-            s.settings.official_tools = b["officialTools"].as_str().filter(|x| !x.is_empty()).map(String::from);
+            // only what is sent is set: a request about one setting must not clear the paths
+            if b.get("blender").is_some() { s.settings.blender = b["blender"].as_str().filter(|x| !x.is_empty()).map(String::from); }
+            if b.get("officialTools").is_some() { s.settings.official_tools = b["officialTools"].as_str().filter(|x| !x.is_empty()).map(String::from); }
             if let Some(c) = b["checkUpdates"].as_bool() { s.settings.check_updates = Some(c); }
             if let Some(c) = b["hideLeftOut"].as_bool() { s.settings.hide_left_out = Some(c); }
             if let Some(c) = b["systemTitleBar"].as_bool() { s.settings.system_title_bar = Some(c); }
             if let Some(n) = b["undoSteps"].as_u64() { s.settings.undo_steps = Some(n.min(500) as u32); }
             if let Some(c) = b["panByDistance"].as_bool() { s.settings.pan_by_distance = Some(c); }
             if let Some(u) = b["repoUrl"].as_str() { s.settings.repo_url = Some(u.trim().to_string()).filter(|u| !u.is_empty()); }
+            if let Some(k) = b["repoKey"].as_str() { s.settings.repo_key = Some(k.trim().to_string()).filter(|k| !k.is_empty()); }
             s.settings.save();
             json_reply(state_json(&s))
         }
@@ -871,5 +885,52 @@ mod null_tests {
         assert!(s.project["item"]["joint"][0].get("axes").is_none() && s.project["item"].get("ram").is_none(), "{}", s.project["item"]);
         let f = findings_of(&s.project, &Value::Null);
         assert!(!f.iter().any(|x| x["msg"].as_str().unwrap_or("").contains("axes")), "{:?}", f);
+    }
+}
+#[cfg(test)]
+mod mod_file_tests {
+    use super::*;
+    fn mod_with(ids: &[&str], requires: Value) -> State {
+        let mut st = crate::new_state();
+        st.slots = ids.iter().map(|i| { let mut p = project::blank(i); p["itemId"] = json!(i); p["mod"]["id"] = json!("m"); p["mod"]["requires"] = requires.clone(); Slot { project: p, ..Default::default() } }).collect();
+        unpark(&mut st, 0);
+        st
+    }
+    #[test] fn items_move_and_the_open_one_stays_open() {
+        let order = |st: &State| all_projects(st).iter().map(id_of).collect::<Vec<_>>();
+        for open in 0..3 {
+            let mut st = mod_with(&["a", "b", "c"], json!([]));
+            switch_item(&mut st, open).unwrap();
+            let id = id_of(&st.project);
+            move_item(&mut st, 2, 0).unwrap();
+            assert_eq!(order(&st), ["c", "a", "b"]);
+            assert_eq!(id_of(&st.project), id, "the open item is still open");
+            move_item(&mut st, 0, 1).unwrap();
+            assert_eq!(order(&st), ["a", "c", "b"]);
+            assert_eq!(id_of(&st.project), id);
+            assert!(move_item(&mut st, 0, 9).is_err());
+            assert_eq!(order(&st).len(), 3);
+        }
+    }
+    /// A mod's [[requires]] come in with it and go out again: before, opening and exporting a mod dropped them.
+    #[test] fn needed_mods_survive_open_and_export() {
+        let req = json!([{"id": "crawler_dozer", "min_version": 2}, {"id": "other"}]);
+        let text = crate::tomlw::emit_mod(&json!({"id": "m", "name": "M", "version": 3, "requires": req}), &[("a".into(), "a.toml".into())]);
+        let back: toml::Value = text.parse().unwrap();
+        assert_eq!(serde_json::to_value(&back).unwrap()["requires"], req, "{}", text);
+        let dir = std::env::temp_dir().join(format!("dt-req-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("mod.toml"), &text).unwrap();
+        std::fs::write(dir.join("a.toml"), "name = \"A\"\n[[body]]\nname = \"b\"\nmass = 100\n[[body.shape]]\nbox = [1.0, 1.0, 1.0]\nat = [0.0, 1.0, 0.0]\n").unwrap();
+        let mut st = crate::new_state();
+        load_mod_dir(&mut st, &dir).unwrap();
+        assert_eq!(st.project["mod"]["requires"], req);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test] fn needed_mods_are_checked() {
+        let errs = |r: Value| findings(&mod_with(&["a"], r)).iter().filter_map(|f| f["msg"].as_str().filter(|m| m.contains("[[requires]]")).map(String::from)).collect::<Vec<_>>();
+        assert!(errs(json!([{"id": "crawler_dozer", "min_version": 2}])).is_empty());
+        for bad in [json!([{"id": "m"}]), json!([{"id": "x1"}, {"id": "x1"}]), json!([{"id": "Bad Id"}]), json!([{"id": "x1", "min_version": 0}])] { assert_eq!(errs(bad.clone()).len(), 1, "{}: {:?}", bad, errs(bad.clone())); }
+        assert_eq!(errs(json!((0..17).map(|i| json!({"id": format!("m{}x", i)})).collect::<Vec<_>>())).len(), 1);
     }
 }

@@ -203,8 +203,9 @@ impl super::App {
             });
             ui.label(RichText::new(format!("Your templates are the .luau files in {} (the format is described in src/native/templates.rs).", crate::settings::templates_dir().display())).size(10.5).color(DIM));
         });
-        if refresh { let u = repo_url.clone(); st.status = "Asking…".into(); st.pending = Some(ask(move || Reply::List(crate::repo::list(&u)))); }
-        if let Some(id) = get { let u = repo_url.clone(); st.pending = Some(ask(move || Reply::Fetched(crate::repo::fetch(&u, &id)))); st.status = "Downloading…".into(); }
+        let key = self.st.lock().unwrap().settings.repo_key.clone();
+        if refresh { let (u, k) = (repo_url.clone(), key.clone()); st.status = "Asking…".into(); st.pending = Some(ask(move || Reply::List(crate::repo::list(&u, k.as_deref())))); }
+        if let Some(id) = get { let (u, k) = (repo_url.clone(), key.clone()); st.pending = Some(ask(move || Reply::Fetched(crate::repo::fetch(&u, &id, k.as_deref())))); st.status = "Downloading…".into(); }
         if apply {
             if let Some(t) = st.list.get(st.sel).cloned() {
                 let vals: Vec<(String, String)> = t.params.iter().zip(st.values.iter()).map(|((n, _, _), v)| (n.clone(), v.clone())).collect();

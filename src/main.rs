@@ -85,7 +85,10 @@ fn main() {
             let arg = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).cloned();
             let listen = arg("--listen").unwrap_or_else(|| "127.0.0.1:8787".into());
             let dir = PathBuf::from(arg("--data").unwrap_or_else(|| "repo-data".into()));
-            let cfg = repo::Config { dir };
+            // the key callers must send: from the environment or a file, not the command line, which anyone on the machine can read
+            let key = match arg("--key-file") { Some(f) => match std::fs::read_to_string(&f) { Ok(k) => Some(k.trim().to_string()), Err(e) => { eprintln!("{}: {}", f, e); std::process::exit(2) } }, None => std::env::var("DT_REPO_KEY").ok().filter(|k| !k.is_empty()) };
+            if key.as_deref().map_or(false, |k| !repo::key_ok(k)) { eprintln!("the key must be 8 to 200 letters, digits and -_.~+/="); std::process::exit(2); }
+            let cfg = repo::Config { dir, key };
             // --seed FOLDER: add the templates in FOLDER that the repository does not have yet (tools/script-repo/templates is the curated set)
             if let Some(from) = arg("--seed") {
                 match repo::seed(&cfg, &PathBuf::from(&from)) {
