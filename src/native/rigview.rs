@@ -330,13 +330,7 @@ impl App {
     /// The frames and hubs the item hands its rig, by number: what a row's `frame`, `wheel` and `wheels` name.
     fn rig_handed(&mut self, ui: &mut egui::Ui, proj: &Value) {
         ui.label(RichText::new("Frames and hubs the item hands its rig").strong());
-        let frames = proj["item"]["model"]["frames"].as_array().cloned().unwrap_or_default();
-        ui.label(RichText::new(format!("Frames ([model] frames, Mod Info → This item → Model): {}", if frames.is_empty() { "none".to_string() } else { frames.len().to_string() })).size(11.0).strong());
-        for (i, f) in frames.iter().enumerate() {
-            let at = f["at"].as_array().map(|a| format!(" at [{}]", a.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", "))).unwrap_or_default();
-            ui.label(RichText::new(format!("  {}: body {}{}", i, f["body"].as_str().unwrap_or("?"), at)).size(11.0).color(DIM));
-        }
-        if frames.is_empty() { ui.label(RichText::new("  Rows that name a frame (posed parts, axles, beams, a ram rolled by a frame) need [model] frames: add { body = \"…\" } entries there.").size(11.0).color(DIM)); }
+        self.rig_frames(ui, proj);
         let hubs = pose::hubs(&proj["item"]);
         let wheel_rows: Vec<String> = proj["item"]["wheel"].as_array().into_iter().flatten().map(|w| w["name"].as_str().unwrap_or("?").to_string()).collect();
         let first_wheel = hubs.len().saturating_sub(wheel_rows.len());
@@ -959,4 +953,105 @@ pub fn suggest_road_wheels(doc: &Value, item: &Value, objs: &[(String, [f32; 3])
         if let Some((n, _)) = best { taken.insert(n.clone()); out.push(json!({"part": n, "wheel": i})); }
     }
     out
+}
+
+/// The rig with frame `removed` gone from the item's `[model] frames`: every row's frame number past it one less. Returns the new rig and the rows that
+/// named the removed frame (left as they were, now naming the next one or none: said so the user can fix them).
+pub fn renumber_frames(doc: &Value, removed: u64) -> (Value, Vec<String>) {
+    let rs = rigrams::rig_schema();
+    let mut d = doc.clone();
+    let mut hit = vec![];
+    for (t, s) in rs["tables"].as_object().into_iter().flatten() {
+        let n = if s["array"] == true { d[t.as_str()].as_array().map_or(0, |a| a.len()) } else { 0 };
+        for i in 0..n {
+            let label = row_label(t, &d[t.as_str()][i]);
+            for k in ["frame", "from", "to"] {
+                let Some(f) = d[t.as_str()][i][k].as_u64() else { continue };
+                if f == removed { hit.push(format!("{}: {}", s["title"].as_str().unwrap_or(t), label)); }
+                else if f > removed { d[t.as_str()][i][k] = json!(f - 1); }
+            }
+        }
+    }
+    (d, hit)
+}
+
+impl App {
+    /// The item's `[model] frames`, edited where the rig needs them: each frame's body and point, a new one on a body or at a part selected in the view,
+    /// and Remove (the rig's frame numbers past it follow).
+    fn rig_frames(&mut self, ui: &mut egui::Ui, proj: &Value) {
+        let frames = proj["item"]["model"]["frames"].as_array().cloned().unwrap_or_default();
+        let bodies: Vec<String> = proj["item"]["body"].as_array().into_iter().flatten().filter_map(|b| b["name"].as_str().map(String::from)).collect();
+        ui.label(RichText::new(format!("Frames ([model] frames): {}", frames.len())).size(11.0).strong());
+        ui.label(RichText::new("A frame is a body (and a point on it, in the item's frame at rest) that rows follow by number: posed parts, axles, beams, telescopes, a ram rolled by a frame.").size(10.5).color(DIM));
+        if !proj["item"]["model"].is_object() { ui.label(RichText::new("The item has no [model] yet.").size(11.0).color(WARN)); return; }
+        let mut new_frames: Option<Vec<Value>> = None;
+        let mut removed: Option<usize> = None;
+        let mut fs = frames.clone();
+        egui::Grid::new("rig-frames").num_columns(4).spacing([8.0, 4.0]).show(ui, |ui| {
+            for (i, f) in fs.iter_mut().enumerate() {
+                ui.label(RichText::new(format!("{}", i)).strong());
+                if let Some(t) = f["tailgate"].as_str() { ui.label(format!("tailgate {}", t)); ui.label(""); }
+                else {
+                    let cur = f["body"].as_str().unwrap_or("").to_string();
+                    egui::ComboBox::from_id_salt(("rig-frame-body", i)).selected_text(if cur.is_empty() { "pick a body" } else { cur.as_str() }).width(140.0).show_ui(ui, |ui| {
+                        for b in &bodies { if ui.selectable_label(*b == cur, b).clicked() && *b != cur { f["body"] = json!(b); new_frames = Some(vec![]); } }
+                    });
+                    ui.horizontal(|ui| {
+                        if f["at"].is_array() {
+                            let mut a: Vec<f64> = (0..3).map(|k| f["at"][k].as_f64().unwrap_or(0.0)).collect();
+                            let mut ch = false;
+                            for k in 0..3 { ch |= ui.add(egui::DragValue::new(&mut a[k]).speed(0.01).max_decimals(3).range(-20.0..=20.0)).changed(); }
+                            if ch { f["at"] = json!(a); new_frames = Some(vec![]); }
+                            if ui.small_button("No point").on_hover_text("The frame is the body's own").clicked() { if let Some(o) = f.as_object_mut() { o.remove("at"); } new_frames = Some(vec![]); }
+                        } else if ui.small_button("Give it a point").clicked() { f["at"] = json!([0.0, 0.0, 0.0]); new_frames = Some(vec![]); }
+                    });
+                }
+                if ui.small_button("Remove").on_hover_text("Rows naming a later frame are renumbered").clicked() { removed = Some(i); }
+                ui.end_row();
+            }
+        });
+        if new_frames.is_some() { new_frames = Some(fs.clone()); }
+        ui.horizontal_wrapped(|ui| {
+            ui.menu_button("+ Frame on a body", |ui| { for b in &bodies { if ui.button(b).clicked() { let mut v = frames.clone(); v.push(json!({"body": b})); new_frames = Some(v); ui.close(); } } });
+            let sel = self.selection();
+            let one = (sel.len() == 1).then(|| sel[0]);
+            let b = ui.add_enabled(one.is_some(), egui::Button::new("+ Frame at the selected part")).on_hover_text("On the body the part rides, at the part's origin").on_disabled_hover_text("Select one part in the view");
+            if b.clicked() {
+                if let Some(i) = one {
+                    let rm = pose::rig_map(proj, &self.state["rig"], &self.scene.objects);
+                    let body = pose::bind_of_project(proj, &rm, &self.scene.objects, i).or_else(|| bodies.first().cloned()).unwrap_or_default();
+                    let o = self.scene.objects[i].origin;
+                    let mut v = frames.clone();
+                    v.push(json!({"body": body, "at": [(o[0] as f64 * 1000.0).round() / 1000.0, (o[1] as f64 * 1000.0).round() / 1000.0, (o[2] as f64 * 1000.0).round() / 1000.0]}));
+                    new_frames = Some(v);
+                }
+            }
+        });
+        if let Some(k) = removed {
+            let mut v = frames.clone(); v.remove(k);
+            let doc = rigrams::doc(proj, &self.state["rig"]);
+            let (d, hit) = renumber_frames(&doc, k as u64);
+            let mut p2 = proj.clone();
+            p2["item"]["model"]["frames"] = json!(v);
+            if d != doc { p2["rigFile"] = d; }
+            self.commit(p2);
+            if !hit.is_empty() { self.say(format!("Frame {} removed. These named it and need another: {}", k, hit.join("; ")), true); }
+            return;
+        }
+        if let Some(v) = new_frames { let mut p2 = proj.clone(); p2["item"]["model"]["frames"] = json!(v); if p2 != *proj { self.commit(p2); } }
+    }
+}
+
+#[cfg(test)]
+mod frame_tests {
+    use super::*;
+    #[test] fn removing_a_frame_renumbers_the_rows_after_it() {
+        let doc = json!({"posed": [{"part": "a", "frame": 0}, {"part": "b", "frame": 2}], "telescope": [{"parts": ["s1", "s2"], "from": 1, "to": 2, "stage_len": 1.0}]});
+        let (d, hit) = renumber_frames(&doc, 1);
+        assert_eq!(d["posed"][0]["frame"], 0);
+        assert_eq!(d["posed"][1]["frame"], 1);
+        assert_eq!(d["telescope"][0]["to"], 1);
+        assert_eq!(d["telescope"][0]["from"], 1, "the row that named the removed frame is left, and said");
+        assert_eq!(hit.len(), 1);
+    }
 }
