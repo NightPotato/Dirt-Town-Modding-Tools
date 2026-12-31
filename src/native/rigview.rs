@@ -115,7 +115,7 @@ impl App {
             self.rig_sugg = Some((skey, std::rc::Rc::new(v)));
         }
         let suggestions: Vec<(String, Value)> = self.rig_sugg.as_ref().map(|c| (*c.1).clone()).unwrap_or_default();
-        let sel = self.rig_sel.clone().filter(|(t, i)| t == "handed" || (t == "suggest" && !suggestions.is_empty()) || (t == "loop" && *i < loop_names(&doc).len()) || (rs["tables"][t.as_str()]["array"] == true && *i < doc[t.as_str()].as_array().map_or(0, |a| a.len())) || (rs["tables"][t.as_str()]["array"] != true && doc.get(t.as_str()).is_some()));
+        let sel = self.rig_sel.clone().filter(|(t, i)| t == "handed" || (t == "suggest" && !suggestions.is_empty()) || t == "tracktools" || (t == "loop" && *i < loop_names(&doc).len()) || (rs["tables"][t.as_str()]["array"] == true && *i < doc[t.as_str()].as_array().map_or(0, |a| a.len())) || (rs["tables"][t.as_str()]["array"] != true && doc.get(t.as_str()).is_some()));
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(egui::vec2(270.0, h), Layout::top_down(Align::Min), |ui| {
                 egui::ScrollArea::vertical().id_salt("rig-outline").auto_shrink([false, false]).show(ui, |ui| {
@@ -161,6 +161,8 @@ impl App {
                             } else { draw(ui); }
                         }
                         if !any { ui.label(RichText::new("  none").size(11.0).color(DIM)); }
+                        // the track helpers, under the belt tracks' rows
+                        if head == "Belt tracks" { if ui.selectable_label(sel.as_ref().map_or(false, |s| s.0 == "tracktools"), RichText::new("Track helpers: wheels, path, shoes from the model").size(11.0).color(ACC)).clicked() { acts.push(RigDo::Select("tracktools".into(), 0)); } }
                     }
                     // the belt loops (a conveyor's: an item's [[belt]] names one)
                     ui.add_space(6.0);
@@ -193,6 +195,7 @@ impl App {
                             ui.label(RichText::new("Every name in the rig is a part of the model, and each part is placed by one row at most. Points are in the model's own frame, in metres.").size(11.0).color(DIM));
                         }
                         Some((t, _)) if t == "handed" => self.rig_handed(ui, &proj),
+                        Some((t, _)) if t == "tracktools" => { if let Some(d) = self.rig_track_tools(ui, &doc) { acts.push(RigDo::Doc(d)); } }
                         Some((t, _)) if t == "suggest" => {
                             ui.label(RichText::new("Suggested rows").strong());
                             ui.label(RichText::new("What the model's parts suggest, from their names and places: check each one after adding it (a ram's roll, a wheel's half turn).").size(11.0).color(DIM));

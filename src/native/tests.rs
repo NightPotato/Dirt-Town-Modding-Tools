@@ -871,3 +871,30 @@ fn the_loaders_rams_and_wheels_are_suggested_back() {
     eprintln!("wheels: file {:?}, suggested {:?}", wheels, got_wheels);
     for w in &wheels { assert!(got_wheels.contains(w), "wheel {:?} not suggested; got {:?}", w, got_wheels); }
 }
+
+
+/// The dozer's [path] is the outline round its left wheels at their radii (within 1 mm), and each belt shoe's phase_m is how far round it stands.
+#[test]
+fn the_dozers_track_path_and_shoes_are_made_from_its_model() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Ref/official/examples_f2/crawler_dozer");
+    if !dir.join("mod.toml").exists() { return; }
+    let st = std::sync::Mutex::new(crate::new_state());
+    let _ = super::call(&st, super::Method::Post, "/api/open", &json!({"path": dir.to_str().unwrap()}));
+    let g = st.lock().unwrap();
+    let sc = super::viewport::Scene::build_xf(&g.scene, &g.geom, 1, super::viewport::Xf::for_scene(&g.scene, &g.project));
+    let off = super::viewport::Xf::from_item(&g.project["item"]).map(|x| x.off).unwrap_or([0.0; 3]);
+    let at = |n: &str| super::righelp::fu(sc.objects.iter().find(|o| o.name == n).unwrap().origin, off);
+    let path: Vec<[f32; 2]> = g.rig["path"]["points"].as_array().unwrap().iter().map(|p| [p[0].as_f64().unwrap() as f32, p[1].as_f64().unwrap() as f32]).collect();
+    let left: Vec<([f32; 2], f32)> = g.rig["wheel"].as_array().unwrap().iter().filter(|w| w["side"] == 1).map(|w| (at(w["node"].as_str().unwrap()), w["radius_m"].as_f64().unwrap() as f32)).collect();
+    let got = super::righelp::path_round_wheels(&left, 0.0);
+    assert!((super::righelp::path_length(&got) - super::righelp::path_length(&path)).abs() < 0.005);
+    assert!((got[0][0] - path[0][0]).abs() < 1e-3 && (got[0][1] - path[0][1]).abs() < 1e-3, "{:?} {:?}", got[0], path[0]);
+    let len = super::righelp::path_length(&path);
+    for t in g.rig["track"].as_array().unwrap() {
+        let ph = super::righelp::phase_on(&path, at(t["node"].as_str().unwrap()));
+        let want = t["phase_m"].as_f64().unwrap() as f32;
+        assert!(((ph - want).rem_euclid(len)).min((want - ph).rem_euclid(len)) < 0.005, "{}: {} vs {}", t["node"], ph, want);
+    }
+    // a wheel's side is the side of the machine it stands on
+    for w in g.rig["wheel"].as_array().unwrap() { let x = sc.objects.iter().find(|o| o.name == w["node"].as_str().unwrap()).unwrap().origin[0]; assert_eq!(w["side"].as_i64().unwrap(), if x >= 0.0 { 1 } else { -1 }); }
+}

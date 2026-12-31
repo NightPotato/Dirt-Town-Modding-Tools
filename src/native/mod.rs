@@ -7,6 +7,7 @@ mod bodytools;
 mod rigview;
 mod dock;
 mod panels;
+mod righelp;
 mod jsonedit;
 mod controls;
 mod pads;
