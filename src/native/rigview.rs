@@ -110,10 +110,10 @@ impl App {
         // worked out again only when the rig or the parts change (a scroll redraws the panel)
         let skey = (doc.clone(), parts.len(), self.scene.generation);
         if self.rig_sugg.as_ref().map_or(true, |c| c.0 != skey) {
-            let objs: Vec<(String, [f32; 3])> = self.scene.objects.iter().map(|o| (o.name.clone(), o.origin)).collect();
             // in a .blend project the barrels and wheels are still objects of the bigger parts: they are looked for by object, and become parts when added
             let drawn = if blend { self.state["rig"].clone() } else { doc.clone() };
-            let names: Vec<String> = if blend { objs.iter().map(|o| o.0.clone()).filter(|n| proj["assign"][n.as_str()]["exclude"] != true).collect() } else { parts.clone() };
+            let objs = free_objects(&proj, &drawn, &self.scene.objects);
+            let names: Vec<String> = objs.iter().map(|o| o.0.clone()).collect();
             let mut v: Vec<(String, Value)> = suggest_rams(&drawn, &names).into_iter().map(|r| ("pinned_ram".to_string(), r)).collect();
             // each ram rolls about the joint it works
             let binds = pose::rig_map(&proj, &self.state["rig"], &self.scene.objects);
@@ -1198,4 +1198,14 @@ mod place_tests {
         let gear = json!({"wheel": [{"name": "r", "at": [-1, 1, 0]}, {"name": "l", "like": "r"}]});
         assert_eq!(hub_places(&gear)[1], Some([-1.0, 1.0, 0.0]));
     }
+}
+
+/// The view's objects a suggestion may name: not one the item leaves out of its model, nor one hanging under a part the rig already places (the mesh of a
+/// placed barrel moves with it). `drawn`: the rig as the view draws it (its names are the view's).
+pub fn free_objects(proj: &Value, drawn: &Value, objs: &[super::viewport::Obj]) -> Vec<(String, [f32; 3])> {
+    let used = used_parts(drawn);
+    let left_out = super::outliner::model_left_out(proj, objs);
+    let up: HashMap<&str, Option<&str>> = objs.iter().map(|o| (o.name.as_str(), o.parent.as_deref())).collect();
+    let under_placed = |n: &str| { let mut p = up.get(n).copied().flatten(); for _ in 0..64 { match p { Some(x) if used.contains(x) => return true, Some(x) => p = up.get(x).copied().flatten(), None => return false } } false };
+    objs.iter().enumerate().filter(|(i, o)| !left_out.contains(i) && proj["assign"][o.name.as_str()]["exclude"] != true && !under_placed(&o.name)).map(|(_, o)| (o.name.clone(), o.origin)).collect()
 }

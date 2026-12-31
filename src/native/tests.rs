@@ -952,3 +952,27 @@ fn every_examples_wheels_and_rolls_are_suggested_back() {
     }
     assert!(out.is_empty(), "{:#?}", out);
 }
+
+/// A finished rig has nothing left to suggest: no official example is offered a row.
+#[test]
+fn the_examples_finished_rigs_are_offered_nothing() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Ref/official/examples_f2");
+    if !root.exists() { return; }
+    let mut out = vec![];
+    for ex in ["wheel_loader", "articulated_hauler", "crawler_dozer", "crawler_excavator", "flatbed_truck", "tipping_trailer", "wheeled_crusher", "drum_roller"] {
+        let dir = root.join(ex);
+        if !dir.join("mod.toml").exists() { continue; }
+        let st = std::sync::Mutex::new(crate::new_state());
+        let _ = super::call(&st, super::Method::Post, "/api/open", &json!({"path": dir.to_str().unwrap()}));
+        let n = st.lock().unwrap().slots.len();
+        for i in 0..n {
+            let _ = super::call(&st, super::Method::Post, "/api/item/switch", &json!({"index": i}));
+            let g = st.lock().unwrap();
+            let sc = super::viewport::Scene::build_xf(&g.scene, &g.geom, 1, super::viewport::Xf::for_scene(&g.scene, &g.project));
+            let objs = super::rigview::free_objects(&g.project, &g.rig, &sc.objects);
+            let parts: Vec<String> = objs.iter().map(|o| o.0.clone()).collect();
+            for r in super::rigview::suggest_rams(&g.rig, &parts).into_iter().chain(super::rigview::suggest_road_wheels(&g.rig, &g.project["item"], &objs)) { out.push(format!("{} {}: {}", ex, g.project["itemId"], r)); }
+        }
+    }
+    assert!(out.is_empty(), "{:#?}", out);
+}
