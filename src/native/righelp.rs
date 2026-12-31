@@ -71,12 +71,15 @@ impl App {
         let item = self.project()["item"].clone();
         let off = super::viewport::Xf::from_item(&item).map(|x| x.off).unwrap_or([0.0; 3]);
         let objs = self.scene.objects.clone();
+        // a row names a part; the view holds objects (the same thing in a built mod)
+        let proj = self.project().clone();
+        let obj = |n: &str| if objs.iter().any(|o| o.name == n) { n.to_string() } else { crate::rigrams::object_of(&proj, n) };
         let sel: Vec<String> = self.selection().iter().filter_map(|&i| objs.get(i).map(|o| o.name.clone())).collect();
         let path: Vec<P2> = doc["path"]["points"].as_array().into_iter().flatten().filter_map(|p| Some([p[0].as_f64()? as f32, p[1].as_f64()? as f32])).collect();
-        let named: std::collections::HashSet<String> = ["track", "wheel"].iter().flat_map(|t| doc[*t].as_array().into_iter().flatten().filter_map(|r| r["node"].as_str().map(String::from))).collect();
+        let named: std::collections::HashSet<String> = ["track", "wheel"].iter().flat_map(|t| doc[*t].as_array().into_iter().flatten().filter_map(|r| r["node"].as_str().map(&obj))).collect();
         let fresh: Vec<String> = sel.iter().filter(|n| !named.contains(*n)).cloned().collect();
-        let side_of = |n: &str| objs.iter().find(|o| o.name == n).map_or(1, |o| if o.origin[0] >= 0.0 { 1 } else { -1 });
-        let at = |n: &str| objs.iter().find(|o| o.name == n).map(|o| fu(o.origin, off));
+        let side_of = |n: &str| objs.iter().find(|o| o.name == obj(n)).map_or(1, |o| if o.origin[0] >= 0.0 { 1 } else { -1 });
+        let at = |n: &str| objs.iter().find(|o| o.name == obj(n)).map(|o| fu(o.origin, off));
         let mut d2 = doc.clone();
         let mut changed = false;
 
@@ -180,6 +183,9 @@ pub fn hose_weights(points: &[[f64; 3]]) -> Option<(f64, f64)> {
 }
 
 impl App {
+    /// The model's parts at rest in its own frame: the packed model's as they are, a .blend's as the export will pack them.
+    fn rest_scene(&self) -> Value { if self.project()["source"]["kind"] == "blend" { crate::rigrams::packed_scene(self.project()) } else { json!({"objects": self.st.lock().unwrap().scene["objects"].clone()}) } }
+
     /// A skinned hose's figures that cannot be typed by hand, worked out from the model. True when the row changed.
     pub(super) fn hose_helpers(&mut self, ui: &mut egui::Ui, row: &mut Value) -> bool {
         let mut changed = false;
@@ -187,11 +193,13 @@ impl App {
         let two = a.len() == 2;
         ui.horizontal_wrapped(|ui| {
             if ui.add_enabled(two, egui::Button::new("Inverses from the anchors").small()).on_hover_text("inverse0 and inverse1: the inverses of the two anchors' poses at rest").on_disabled_hover_text("Pick the two anchors first").clicked() {
-                let inv = { let s = self.st.lock().unwrap(); (hose_inverse(&s.scene, &a[0]), hose_inverse(&s.scene, &a[1])) };
+                let sc = self.rest_scene();
+                let inv = (hose_inverse(&sc, &a[0]), hose_inverse(&sc, &a[1]));
                 match inv { (Some(x), Some(y)) => { row["inverse0"] = json!(x); row["inverse1"] = json!(y); changed = true; } _ => self.say("The model does not give these parts' turns, so their inverses cannot be worked out.", true) }
             }
             if ui.add_enabled(two, egui::Button::new("Straight between the anchors").small()).on_hover_text("Eight points on the line from the first anchor's origin to the second's, to shape by hand").on_disabled_hover_text("Pick the two anchors first").clicked() {
-                let ends = { let s = self.st.lock().unwrap(); let at = |n: &str| -> Option<[f64; 3]> { let o = s.scene["objects"].as_array()?.iter().find(|o| o["name"].as_str() == Some(n))?; Some([o["origin"][0].as_f64()?, o["origin"][1].as_f64()?, o["origin"][2].as_f64()?]) }; at(&a[0]).zip(at(&a[1])) };
+                let sc = self.rest_scene();
+                let ends = { let at = |n: &str| -> Option<[f64; 3]> { let o = sc["objects"].as_array()?.iter().find(|o| o["name"].as_str() == Some(n))?; Some([o["origin"][0].as_f64()?, o["origin"][1].as_f64()?, o["origin"][2].as_f64()?]) }; at(&a[0]).zip(at(&a[1])) };
                 if let Some((p, q)) = ends { row["points"] = json!((0..8).map(|k| { let t = k as f64 / 7.0; (0..3).map(|c| ((p[c] + (q[c] - p[c]) * t) * 1e5).round() / 1e5).collect::<Vec<_>>() }).collect::<Vec<_>>()); changed = true; }
             }
             let pts: Vec<[f64; 3]> = row["points"].as_array().into_iter().flatten().filter_map(|p| Some([p[0].as_f64()?, p[1].as_f64()?, p[2].as_f64()?])).collect();

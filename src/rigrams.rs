@@ -541,3 +541,65 @@ mod turn_tests {
         assert_eq!(item["lamp"][1]["at"], json!([1, 2, 3]), "a part with no turn is left alone");
     }
 }
+
+/// Rows the Rig panel's helpers write name what is in the view, which in a .blend project are Blender objects: each one named that is not a model part yet
+/// becomes one (`split_part`), and the row takes the part's name. A built mod's names stand. What could not be made a part is returned to be said.
+pub fn adopt_objects(proj: &mut Value, doc: &mut Value, objs: &[(String, [f32; 3])]) -> Vec<String> {
+    if proj["source"]["kind"] != "blend" { return vec![]; }
+    let mut errs = vec![];
+    let rs = rig_schema();
+    let mut take = |s: &mut Value, errs: &mut Vec<String>| {
+        let Some(n) = s.as_str().filter(|n| !n.is_empty()) else { return };
+        if proj["parts"].as_array().map_or(false, |a| a.iter().any(|p| p["name"] == n)) { return; }
+        let Some((_, at)) = objs.iter().find(|o| o.0 == n) else { return };
+        match split_part(proj, n, *at) { Ok(p) => *s = Value::String(p), Err(e) => { if !errs.contains(&e) { errs.push(e); } } }
+    };
+    let Some(m) = doc.as_object_mut() else { return errs };
+    for (t, v) in m.iter_mut() {
+        // a belt loop's segments and pulleys (`<loop>_segment`, `<loop>_pulley`) are not in the schema's tables
+        let keys: Vec<String> = match rs["tables"].get(t) {
+            Some(s) => s["fields"].as_array().into_iter().flatten().filter(|f| f["ref"] == "part").filter_map(|f| f["key"].as_str().map(String::from)).collect(),
+            None if t.ends_with("_segment") || t.ends_with("_pulley") => vec!["node".into()],
+            None => continue,
+        };
+        let rows: Vec<&mut Value> = match v { Value::Array(a) => a.iter_mut().collect(), x => vec![x] };
+        for r in rows { for k in &keys { match r.get_mut(k) { Some(Value::Array(a)) => for x in a { take(x, &mut errs); }, Some(x) => take(x, &mut errs), None => {} } } }
+    }
+    errs
+}
+
+/// The scene object a rig name stands for: the object of that name, or in a .blend project the (first) object the part of that name is made of.
+pub fn object_of(proj: &Value, name: &str) -> String {
+    if proj["source"]["kind"] != "blend" || proj["assign"][name]["part"].as_str() == Some(name) { return name.to_string(); }
+    let mut v: Vec<&String> = proj["assign"].as_object().into_iter().flatten().filter(|(_, a)| a["part"].as_str() == Some(name)).map(|(o, _)| o).collect();
+    v.sort();
+    v.first().map_or_else(|| name.to_string(), |s| s.to_string())
+}
+
+/// A .blend project's parts as the packed model will hold them (`origin`, row-major `rot`), in the shape of a scene: for what reads a part's pose at rest.
+pub fn packed_scene(p: &Value) -> Value {
+    let turns = part_turns(p);
+    let id: Turn = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    serde_json::json!({"objects": blend_places(p).into_iter().map(|(n, (o, _))| { let t = turns.get(&n).copied().unwrap_or(id); serde_json::json!({"name": n, "origin": o, "rot": [t[0][0], t[1][0], t[2][0], t[0][1], t[1][1], t[2][1], t[0][2], t[1][2], t[2][2]]}) }).collect::<Vec<_>>()})
+}
+
+#[cfg(test)]
+mod adopt_tests {
+    use super::*;
+    use serde_json::json;
+    #[test] fn objects_a_helper_names_become_parts() {
+        let mut p = json!({"source": {"kind": "blend"}, "parts": [{"name": "hull", "origin": [0, 0, 0]}], "assign": {"Shoe \u{2022} 1": {"part": "hull"}, "roller": {"part": "hull"}, "seg": {"part": "hull"}, "gone": {"exclude": true}}});
+        let objs: Vec<(String, [f32; 3])> = [("Shoe \u{2022} 1", [1.0, 0.0, 2.0]), ("roller", [1.0, 0.5, 0.0]), ("seg", [0.0; 3]), ("gone", [0.0; 3])].iter().map(|(n, o)| (n.to_string(), *o)).collect();
+        let mut d = json!({"track": [{"node": "Shoe \u{2022} 1", "side": 1}], "wheel": [{"node": "roller"}, {"node": "gone"}], "main_segment": [{"node": "seg", "index": 0}], "posed": [{"part": "hull", "frame": 0}]});
+        let errs = adopt_objects(&mut p, &mut d, &objs);
+        assert_eq!(d["track"][0]["node"], "Shoe _ 1");
+        assert_eq!(d["main_segment"][0]["node"], "seg");
+        assert_eq!(errs.len(), 1, "{:?}", errs);
+        let names: Vec<&str> = p["parts"].as_array().unwrap().iter().filter_map(|x| x["name"].as_str()).collect();
+        for n in ["hull", "Shoe _ 1", "roller", "seg"] { assert_eq!(names.iter().filter(|x| **x == n).count(), 1, "{}: {:?}", n, names); }
+        assert_eq!(object_of(&p, "Shoe _ 1"), "Shoe \u{2022} 1");
+        assert_eq!(object_of(&p, "roller"), "roller");
+        let again = d.clone();
+        assert!(adopt_objects(&mut p, &mut d, &objs).len() == 1 && d == again, "a second time changes nothing");
+    }
+}

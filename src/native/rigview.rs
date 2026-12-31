@@ -13,7 +13,8 @@ const ROLLS: [(&str, &str); 7] = [("across:x", "across x (swings in the side pla
 enum Do { Set(usize, &'static str, String), Clear(usize, &'static str), Roll(usize, String), Frame(usize, u64), Up(usize, String), Remove(usize), Add, AddPair, Show(usize) }
 
 /// What the Rig panel was asked this frame.
-enum RigDo { Deselect, AddLoop, AddRows(Vec<(String, Value)>), Select(String, usize), Add(String), Remove(String, usize), Show(String, usize), Doc(Value), MakeParts }
+enum RigDo { /// a new rig whose rows may name objects of the view (see `rigrams::adopt_objects`)
+    Objects(Value), Deselect, AddLoop, AddRows(Vec<(String, Value)>), Select(String, usize), Add(String), Remove(String, usize), Show(String, usize), Doc(Value), MakeParts }
 
 /// A row's name in the outline: the parts it draws, as short as says which row it is.
 pub fn row_label(table: &str, r: &Value) -> String {
@@ -110,8 +111,11 @@ impl App {
         let skey = (doc.clone(), parts.len(), self.scene.generation);
         if self.rig_sugg.as_ref().map_or(true, |c| c.0 != skey) {
             let objs: Vec<(String, [f32; 3])> = self.scene.objects.iter().map(|o| (o.name.clone(), o.origin)).collect();
-            let mut v: Vec<(String, Value)> = suggest_rams(&doc, &parts).into_iter().map(|r| ("pinned_ram".to_string(), r)).collect();
-            v.extend(suggest_road_wheels(&doc, &proj["item"], &objs).into_iter().map(|r| ("road_wheel".to_string(), r)));
+            // in a .blend project the barrels and wheels are still objects of the bigger parts: they are looked for by object, and become parts when added
+            let drawn = if blend { self.state["rig"].clone() } else { doc.clone() };
+            let names: Vec<String> = if blend { objs.iter().map(|o| o.0.clone()).filter(|n| proj["assign"][n.as_str()]["exclude"] != true).collect() } else { parts.clone() };
+            let mut v: Vec<(String, Value)> = suggest_rams(&drawn, &names).into_iter().map(|r| ("pinned_ram".to_string(), r)).collect();
+            v.extend(suggest_road_wheels(&drawn, &proj["item"], &objs).into_iter().map(|r| ("road_wheel".to_string(), r)));
             self.rig_sugg = Some((skey, std::rc::Rc::new(v)));
         }
         let suggestions: Vec<(String, Value)> = self.rig_sugg.as_ref().map(|c| (*c.1).clone()).unwrap_or_default();
@@ -195,7 +199,7 @@ impl App {
                             ui.label(RichText::new("Every name in the rig is a part of the model, and each part is placed by one row at most. Points are in the model's own frame, in metres.").size(11.0).color(DIM));
                         }
                         Some((t, _)) if t == "handed" => self.rig_handed(ui, &proj),
-                        Some((t, _)) if t == "tracktools" => { if let Some(d) = self.rig_track_tools(ui, &doc) { acts.push(RigDo::Doc(d)); } }
+                        Some((t, _)) if t == "tracktools" => { if let Some(d) = self.rig_track_tools(ui, &doc) { acts.push(RigDo::Objects(d)); } }
                         Some((t, _)) if t == "suggest" => {
                             ui.label(RichText::new("Suggested rows").strong());
                             ui.label(RichText::new("What the model's parts suggest, from their names and places: check each one after adding it (a ram's roll, a wheel's half turn).").size(11.0).color(DIM));
@@ -212,7 +216,7 @@ impl App {
                         Some((t, i)) if t == "pinned_ram" => self.rig_rams_section(ui, Some(*i)),
                         Some((t, i)) if t == "loop" => {
                             let name = loop_names(&doc).get(*i).cloned().unwrap_or_default();
-                            if let Some((d, gone)) = self.rig_loop(ui, &doc, &name, &parts) { acts.push(RigDo::Doc(d)); if gone { acts.push(RigDo::Deselect); } }
+                            if let Some((d, gone)) = self.rig_loop(ui, &doc, &name, &parts) { acts.push(RigDo::Objects(d)); if gone { acts.push(RigDo::Deselect); } }
                         }
                         Some((t, i)) => {
                             let spec = &rs["tables"][t.as_str()];
@@ -262,11 +266,14 @@ impl App {
             return;
         }
         let mut d2 = doc.clone();
+        let mut proj2 = proj.clone();
+        let mut adopt = false;
         for a in acts {
             match a {
                 RigDo::Select(t, i) => self.rig_sel = Some((t, i)),
                 RigDo::Deselect => self.rig_sel = None,
                 RigDo::AddRows(rows) => {
+                    adopt = true;
                     let n = rows.len();
                     for (t, r) in rows { if !d2[t.as_str()].is_array() { d2[t.as_str()] = json!([]); } d2[t.as_str()].as_array_mut().unwrap().push(r); }
                     self.say(format!("{} row{} added: check each in its form.", n, if n == 1 { "" } else { "s" }), false);
@@ -310,6 +317,7 @@ impl App {
                     if pick.is_empty() { self.say("It names no part of the model yet.", true); } else { self.msel = pick.iter().copied().collect(); self.sel = pick.first().copied(); self.prop_row = None; }
                 }
                 RigDo::Doc(d) => d2 = d,
+                RigDo::Objects(d) => { d2 = d; adopt = true; }
                 RigDo::MakeParts => {
                     let mut p2 = proj.clone();
                     let mut made = vec![];
@@ -319,10 +327,16 @@ impl App {
                 }
             }
         }
+        if adopt {
+            let objs: Vec<(String, [f32; 3])> = self.scene.objects.iter().map(|o| (o.name.clone(), o.origin)).collect();
+            let errs = rigrams::adopt_objects(&mut proj2, &mut d2, &objs);
+            if proj2 != proj { self.outl_cache = None; }
+            if !errs.is_empty() { self.say(errs.join("; "), true); }
+        }
         if d2 != doc {
             // a table emptied by its last row's removal goes from the file
             if let Some(o) = d2.as_object_mut() { o.retain(|_, v| !(v.is_array() && v.as_array().unwrap().is_empty()) && !v.is_null()); }
-            let mut p2 = proj.clone();
+            let mut p2 = proj2.clone();
             p2["rigFile"] = d2;
             self.commit(p2);
         }
