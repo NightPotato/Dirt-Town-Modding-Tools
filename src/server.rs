@@ -757,7 +757,11 @@ mod end_to_end_tests {
     }
     /// A rig file made in the editor for a .blend: two objects made parts of their own (at their origins, on the parts they were in), a drawn ram between
     /// them, exported: the item names a new rig file, the rig holds the ram, and the packed mesh has the two parts. Needs Blender and the .blend.
-    #[test] fn a_blend_gets_a_rig_file_made_in_the_editor() {
+    #[test] fn a_blend_gets_a_rig_file_made_in_the_editor() { blend_rig("builtin"); }
+    /// The same through the developers' packer (a GLB, then their mod_build.py), where their tools are.
+    #[test] fn a_blends_rig_goes_through_the_developers_packer_too() { if tools_dir().is_some() { blend_rig("official"); } }
+    fn tools_dir() -> Option<PathBuf> { Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Ref/official/format2/tools")).filter(|d| d.join("mod_build.py").is_file()) }
+    fn blend_rig(packer: &str) {
         let here = Path::new(env!("CARGO_MANIFEST_DIR"));
         let Some(blend) = std::env::var("DT_TEST_BLEND").ok().map(PathBuf::from).into_iter().chain(["../../SM_Projects/trencher/trencher.blend", "../../../../../SM_Projects/trencher/trencher.blend"].iter().map(|r| here.join(r))).find(|p| p.is_file()) else { return };
         if crate::blender::find(None).is_none() { return; }
@@ -780,6 +784,9 @@ mod end_to_end_tests {
             let mut p = s.project.clone();
             let b = crate::rigrams::split_part(&mut p, &objs[0].0, objs[0].1).expect("the first object becomes a part");
             let r = crate::rigrams::split_part(&mut p, &objs[1].0, objs[1].1).expect("the second object becomes a part");
+            p["export"]["packer"] = json!(packer);
+            if packer == "official" { s.settings.official_tools = tools_dir().map(|d| d.to_string_lossy().into_owned()); }
+            p["item"]["lamp"] = json!([{"part": b, "at": [0.1, 0.2, 0.3], "aim": [0.0, 0.0, 1.0]}]);
             p["rigFile"] = json!({"pinned_ram": [{"barrel": b, "rod": r, "across": "x"}]});
             s.project = p;
             let rig_findings: Vec<Value> = findings(&s).into_iter().filter(|f| f["where"].as_str().unwrap_or("").starts_with("rig")).collect();
@@ -787,7 +794,8 @@ mod end_to_end_tests {
             assert_eq!(state_json(&s)["rig"]["pinned_ram"][0]["barrel"], json!(b), "the view draws it");
             (b, r)
         };
-        let out = temp("blend-rig");
+        let before = st.lock().unwrap().project.clone();
+        let out = temp(&format!("blend-rig-{}", packer));
         let (code, reply) = call("/api/export", json!({"outdir": out.to_string_lossy(), "force": true}));
         assert_eq!(code, 200, "export: {}", reply);
         assert_eq!(reply["ok"], true, "the export did not finish: {}", reply);
@@ -804,6 +812,38 @@ mod end_to_end_tests {
         let refs = crate::rigrams::references(&rig_of(&out.join(&name)), &crate::rigrams::rig_schema(), &parts, 0, 64);
         assert!(refs.is_empty(), "{:?}", refs);
         for (id, _, mesh_err) in all_findings(&again) { assert!(mesh_err.is_none(), "{}: mesh: {:?}", id, mesh_err); }
+        // the halves are packed turned, their +z along the line between the pins (the game lays them by it), and at rest every part stands where it does
+        // in the same model exported without the ram
+        let bare = temp(&format!("blend-bare-{}", packer));
+        assert_eq!(st.lock().unwrap().project["item"]["lamp"], before["item"]["lamp"], "the project keeps its own figures: a second export must not turn them again");
+        { let mut s = st.lock().unwrap(); s.project = before.clone(); s.project.as_object_mut().unwrap().remove("rigFile"); }
+        let (_, reply) = call("/api/export", json!({"outdir": bare.to_string_lossy(), "force": true}));
+        assert_eq!(reply["ok"], true, "{}", reply);
+        let mut plain = crate::new_state();
+        load_mod_dir(&mut plain, &bare).unwrap();
+        let obj = |s: &State, n: &str| s.scene["objects"].as_array().unwrap().iter().find(|o| o["name"] == n).cloned().unwrap_or(Value::Null);
+        let f = |v: &Value| v.as_f64().unwrap();
+        let mut seen = 0;
+        for o in plain.scene["objects"].as_array().unwrap() {
+            let t = obj(&again, o["name"].as_str().unwrap());
+            for c in 0..3 {
+                assert!((f(&o["origin"][c]) - f(&t["origin"][c])).abs() < 1e-3, "{} moved", o["name"]);
+                for e in 0..2 { if o["i"][1] != 0 { assert!((f(&o["bbox"][e][c]) - f(&t["bbox"][e][c])).abs() < 2e-3, "{} stands otherwise: {} vs {}", o["name"], o["bbox"], t["bbox"]); } }
+            }
+            seen += 1;
+        }
+        assert!(seen > 2);
+        let (b, r) = (obj(&again, &barrel), obj(&again, &rod));
+        let line: Vec<f64> = (0..3).map(|c| f(&r["origin"][c]) - f(&b["origin"][c])).collect();
+        let len = line.iter().map(|x| x * x).sum::<f64>().sqrt();
+        assert!(len > 0.01, "the two pins stand apart");
+        let along = |o: &Value| (0..3).map(|c| f(&o["rot"][3 * c + 2]) * line[c] / len).sum::<f64>();
+        eprintln!("PINS [{}] {} -> {} {:.3} m; +z along the line: barrel {:.5}, rod {:.5}; {} parts compared", packer, barrel, rod, len, along(&b), along(&r), seen);
+        // the lamp on the turned barrel stands where the project has it
+        let lamp = &again.project["item"]["lamp"][0]["at"];
+        for (c, want) in [0.1, 0.2, 0.3].iter().enumerate() { let got = (0..3).map(|k| f(&b["rot"][3 * c + k]) * f(&lamp[k])).sum::<f64>(); assert!((got - want).abs() < 1e-3, "lamp {} {}", got, want); }
+        assert!(along(&b) > 0.9999 && along(&r) < -0.9999, "barrel {} rod {}", along(&b), along(&r));
+        let _ = std::fs::remove_dir_all(&bare);
         let _ = std::fs::remove_dir_all(&out);
     }
     #[test] fn a_failing_check_stops_an_export_until_it_is_forced() {

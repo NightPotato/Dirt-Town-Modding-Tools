@@ -245,6 +245,10 @@ pub fn export(p: &Value, schema: &Value, blender_bin: Option<&Path>, outdir: &Pa
     let mut log = vec![];
     let mut files = vec![];
     let mut item = p["item"].clone();
+    // a .blend's ram halves (and the like) are packed turned along their line, as the game lays them. What the item places on such a part turns with it, in
+    // the file only: `item` goes back into the open project, which keeps its figures as if the parts had no turn (else each export would turn them again)
+    let turns = crate::rigrams::part_turns(p);
+    let as_packed = |item: &Value| { let mut i = item.clone(); crate::rigrams::turn_item(&mut i, &turns); i };
     let id = p["itemId"].as_str().unwrap_or("vehicle").to_string();
     std::fs::create_dir_all(outdir).map_err(|e| format!("{}: {}", outdir.display(), e))?;
     let mesh_name = item["model"]["file"].as_str().unwrap_or("").trim_end_matches(".mesh").to_string();
@@ -261,8 +265,9 @@ pub fn export(p: &Value, schema: &Value, blender_bin: Option<&Path>, outdir: &Pa
         let official = official.unwrap();
         log.push(if official { "Packing with the developers' packer (mod_build.py).".to_string() } else { "Packing with the built-in writer.".to_string() });
         let pp = work.join("export_project.json");
-        std::fs::write(&pp, serde_json::to_vec(p).unwrap()).map_err(|e| e.to_string())?;
+        std::fs::write(&pp, serde_json::to_vec(&crate::rigrams::with_turns(p)).unwrap()).map_err(|e| e.to_string())?;
         let r = blender::run(bb, Some(Path::new(p["source"]["path"].as_str().unwrap_or(""))), "export", &[pp.to_string_lossy().into(), outdir.to_string_lossy().into(), mesh_name.clone(), if official { "glb".into() } else { "mesh".into() }], work)?;
+        if !turns.is_empty() { log.push(format!("Turned {} part(s) along the line the rig lays them on", turns.len())); }
         if !r.ok { return Ok(ExportOut { ok: false, log: vec![format!("Blender export failed:\n{}", blender::tail(&r.log, 12))], files, item }); }
         let res = r.result.unwrap();
         for k in ["notes", "warnings"] { for m in res[k].as_array().cloned().unwrap_or_default() { log.push(format!("{}: {}", if k == "notes" { "Note" } else { "Warning" }, m.as_str().unwrap_or(""))); } }
@@ -390,7 +395,7 @@ pub fn export(p: &Value, schema: &Value, blender_bin: Option<&Path>, outdir: &Pa
     }
     if ok {
         let comment = format!("{}, written by Dirt Town Mod Suite (mod format 2).\nFrame: x = left, y = up, z = forward. In-game behaviour is untested until the game loads it.", item["name"].as_str().unwrap_or(&id));
-        std::fs::write(outdir.join(format!("{}.toml", id)), tomlw::emit(&item, schema, &comment)).map_err(|e| e.to_string())?;
+        std::fs::write(outdir.join(format!("{}.toml", id)), tomlw::emit(&as_packed(&item), schema, &comment)).map_err(|e| e.to_string())?;
         std::fs::write(outdir.join("mod.toml"), tomlw::emit_mod(&p["mod"], &(if env.items.is_empty() { vec![(id.clone(), format!("{}.toml", id))] } else { env.items.clone() }))).map_err(|e| e.to_string())?;
         files.push(format!("{}.toml", id));
         files.push("mod.toml".into());
@@ -405,7 +410,7 @@ pub fn export(p: &Value, schema: &Value, blender_bin: Option<&Path>, outdir: &Pa
                     Ok(m) => {
                         for (f, tris, kept, bytes) in &m.files { log.push(format!("far copy {}: {} triangles, level 1 {}, level 2 {}, {} bytes", f, tris, kept[0], kept[1], bytes)); }
                         let f = m.files.iter().map(|x| x.0.clone()).find(|f| f.trim_end_matches(".coarse") == stem).or_else(|| m.files.first().map(|x| x.0.clone()));
-                        if let Some(f) = f { item["model"]["coarse"] = json!(f.clone()); if !files.contains(&f) { files.push(f); } std::fs::write(outdir.join(format!("{}.toml", id)), tomlw::emit(&item, schema, &comment)).map_err(|e| e.to_string())?; }
+                        if let Some(f) = f { item["model"]["coarse"] = json!(f.clone()); if !files.contains(&f) { files.push(f); } std::fs::write(outdir.join(format!("{}.toml", id)), tomlw::emit(&as_packed(&item), schema, &comment)).map_err(|e| e.to_string())?; }
                     }
                     Err(e) => { tracing::warn!(target: "export", "no far copy for {}: {}", id, e); log.push(format!("Warning: no far copy was made ({}), so the game will draw the full model at every distance (the mod still loads)", e)); }
                 }
@@ -416,7 +421,7 @@ pub fn export(p: &Value, schema: &Value, blender_bin: Option<&Path>, outdir: &Pa
                 let drawn: Vec<String> = opts["walk_drawn"].as_str().unwrap_or("").split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
                 let stem = format!("{}", mesh_name);
                 let f = format!("{}.walk.toml", stem);
-                if item["model"]["walk"].as_str().is_none() { item["model"]["walk"] = json!(f.clone()); std::fs::write(outdir.join(format!("{}.toml", id)), tomlw::emit(&item, schema, &comment)).map_err(|e| e.to_string())?; }
+                if item["model"]["walk"].as_str().is_none() { item["model"]["walk"] = json!(f.clone()); std::fs::write(outdir.join(format!("{}.toml", id)), tomlw::emit(&as_packed(&item), schema, &comment)).map_err(|e| e.to_string())?; }
                 match crate::walkfit::make_for_mod(outdir, skip, &drawn) {
                     Ok(m) => { for n in &m.notes { log.push(n.clone()); } for (file, line) in &m.files { log.push(format!("walk surface: {}", line)); if !files.contains(file) { files.push(file.clone()); } } }
                     Err(e) => { tracing::warn!(target: "export", "no walk surface for {}: {}", id, e); log.push(format!("Warning: the walk surface was not made ({}): a player on foot has nothing to stand on (the mod still loads)", e)); }

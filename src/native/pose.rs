@@ -589,7 +589,7 @@ pub fn rig_mats(proj: &Value, rig: &Value, objs: &[Obj], bodies: &HashMap<String
         }
         look(objs, m, a, pa, d, Some(r0), up, up0);
         look(objs, m, b, pb, mul(d, -1.0), Some(mul(r0, -1.0)), up, up0);
-        if let Some(s) = r["sleeve"].as_str().and_then(&idx) { look(objs, m, s, mul(add(pa, pb), 0.5), d, None, up_y, up_y); }
+        if let Some(s) = r["sleeve"].as_str().and_then(&idx) { look(objs, m, s, mul(add(pa, pb), 0.5), d, if objs[s].turned { None } else { Some(r0) }, up_y, up_y); }
     }
     // ---- a telescopic ram: its stages, base first, spread along the line between two of the model's frames. The first stands at `from`, the last ends at `to`
     // (each `stage_len` long, so the spread is what the drawn-out ram leaves past one stage), and each looks at `to` with `from`'s y for up.

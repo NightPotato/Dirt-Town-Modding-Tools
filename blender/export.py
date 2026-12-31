@@ -4,7 +4,7 @@ Game frame: x = left, y = up, z = forward; every vertex is relative to its part'
 import collections, json, math, os, struct, sys
 import bpy
 import bmesh
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 MAX_BYTES = 16 << 20
 GEOM = {"MESH", "CURVE", "SURFACE", "FONT", "META"}
@@ -35,6 +35,18 @@ def from_game(g):
 SHIFT = from_game(src.get("shift", [0, 0, 0]))
 
 
+def own(p, g):
+    """A way in the game's axes, in part p's own."""
+    return tuple(sum(a * b for a, b in zip(ax, g)) for ax in p.turn) if p is not None and p.turn else tuple(g)
+
+
+def turn_in_parent(p):
+    """Part p's turn in its parent's axes as a quaternion x, y, z, w."""
+    cols = [own(p.parent, ax) for ax in (p.turn or ((1, 0, 0), (0, 1, 0), (0, 0, 1)))]
+    q = Matrix(cols).transposed().to_quaternion().normalized()
+    return (q.x, q.y, q.z, q.w)
+
+
 def clean(raw, what):
     s = "".join(c if 32 <= ord(c) < 127 else "_" for c in raw).strip() or "unnamed"
     if len(s) > 31:
@@ -53,6 +65,7 @@ for i, d in enumerate(P["parts"]):
     p.name = clean(d["name"], "Part")
     p.pname = d.get("parent")
     p.origin = from_game(d.get("origin", [0, 0, 0]))
+    p.turn = d.get("turn")  # its own x, y and z in the game's axes (a ram half, laid along its line), or None: unturned
     p.wheel = bool(d.get("wheel"))
     p.keep = bool(d.get("keep")) or p.wheel
     p.radius, p.width = float(d.get("wheel_radius", 0)), float(d.get("wheel_width", 0))
@@ -273,7 +286,7 @@ def pack(ratio):
             table, local, start, b0 = {}, [], it, vt
             for pos, nor in tris:
                 for pp, nn in zip(pos, nor):
-                    gp, gn = G(pp), G(nn)
+                    gp, gn = own(p, G(pp)), own(p, G(nn))
                     ln = math.sqrt(sum(x * x for x in gn)) or 1.0
                     gn = tuple(x / ln for x in gn)
                     key = (q(gp, 20000), q(gn, 500))
@@ -299,7 +312,7 @@ def pack(ratio):
         pb += p.name.encode("ascii").ljust(32, b"\0")
         pb += struct.pack("<i", parts.index(p.parent) if p.parent else -1)
         rel = p.origin - (p.parent.origin if p.parent else Vector((0, 0, 0)))
-        pb += struct.pack("<7f", *G(rel), 0, 0, 0, 1)
+        pb += struct.pack("<7f", *own(p.parent, G(rel)), *turn_in_parent(p))
     prim_blob = b"".join(struct.pack("<5I", *x[:5]) for x in prims)
     area_blob = b""
     if named:
@@ -352,7 +365,7 @@ def build_glb():
             table, pv, nv, cv, idx = {}, [], [], [], []
             for pos, nor in tris:
                 for pp, nn in zip(pos, nor):
-                    gp, gn = G(pp), G(nn)
+                    gp, gn = own(p, G(pp)), own(p, G(nn))
                     ln = math.sqrt(sum(x * x for x in gn)) or 1.0
                     gn = tuple(x / ln for x in gn)
                     key = (q(gp, 20000), q(gn, 500))
@@ -370,9 +383,11 @@ def build_glb():
         node = {"name": p.name}
         if p.parent is not None:
             rel = p.origin - p.parent.origin
-            node["translation"] = [round(c, 6) for c in G(rel)]
+            node["translation"] = [round(c, 6) for c in own(p.parent, G(rel))]
         else:
             node["translation"] = [round(c, 6) for c in G(p.origin)]
+        if p.turn or (p.parent is not None and p.parent.turn):
+            node["rotation"] = list(turn_in_parent(p))
         if prims:
             meshes.append({"name": p.name, "primitives": prims})
             node["mesh"] = len(meshes) - 1
@@ -389,7 +404,7 @@ def build_glb():
             warnings.append("mark '%s' names no part '%s'; left out" % (m.get("name"), m.get("parent")))
             continue
         gpar = G(par.origin)
-        nodes.append({"name": clean(m["name"], "Mark"), "translation": [round(a - b, 6) for a, b in zip(m.get("at", [0, 0, 0]), gpar)]})
+        nodes.append({"name": clean(m["name"], "Mark"), "translation": [round(c, 6) for c in own(par, [a - b for a, b in zip(m.get("at", [0, 0, 0]), gpar)])]})
         nodes[node_of[id(par)]].setdefault("children", []).append(len(nodes) - 1)
     roots = [node_of[id(p)] for p in parts if p.parent is None]
     doc = {"asset": {"version": "2.0", "generator": "Dirt Town Vehicle Studio"}, "scene": 0, "scenes": [{"nodes": roots}], "nodes": nodes, "meshes": meshes,

@@ -407,3 +407,137 @@ mod group_tests {
         assert!(p["rigFile"].get("_preview_groups").is_none(), "the project's own rig is not touched");
     }
 }
+
+// ---- the turns a .blend's parts are exported with
+
+type D3 = [f64; 3];
+/// A part's turn as its own x, y and z in the model's frame.
+pub type Turn = [D3; 3];
+fn cross(a: D3, b: D3) -> D3 { [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]] }
+fn unit(a: D3) -> Option<D3> { let l = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt(); (l > 1e-6).then(|| [a[0] / l, a[1] / l, a[2] / l]) }
+fn less(a: D3, b: D3) -> D3 { [a[0] - b[0], a[1] - b[1], a[2] - b[2]] }
+fn vec3(v: &Value) -> Option<D3> { Some([v[0].as_f64()?, v[1].as_f64()?, v[2].as_f64()?]) }
+fn axis_of(s: Option<&str>) -> Option<D3> { Some(match s? { "x" => [1.0, 0.0, 0.0], "y" => [0.0, 1.0, 0.0], "z" => [0.0, 0.0, 1.0], _ => return None }) }
+/// `v`, given in a turned part's own axes, in the model's frame; and the way back.
+fn out_of(t: &Turn, v: D3) -> D3 { [0, 1, 2].map(|c| v[0] * t[0][c] + v[1] * t[1][c] + v[2] * t[2][c]) }
+fn into(t: &Turn, v: D3) -> D3 { [0, 1, 2].map(|k| v[0] * t[k][0] + v[1] * t[k][1] + v[2] * t[k][2]) }
+/// The turn whose +z runs along `z`, rolled so its y is as near `up` as it can be.
+fn turn_to(z: D3, up: D3) -> Option<Turn> {
+    let z = unit(z)?;
+    let x = unit(cross(up, z)).or_else(|| unit(cross([1.0, 0.0, 0.0], z))).or_else(|| unit(cross([0.0, 1.0, 0.0], z)))?;
+    Some([x, cross(z, x), z])
+}
+
+/// The turn each part a rig lays along a line must have in the model, so that at rest it stands as it was modelled. The game lays a ram's halves, a
+/// telescope's stages and a driveshaft's middle along each part's own +z, and a part packed from a .blend has no turn of its own (its +z is the
+/// machine's forward), so without one the game would swing a barrel modelled pointing up round to point forward. By part name; `places`: each part's
+/// origin and parent.
+pub fn turns_of(rig: &Value, places: &std::collections::HashMap<String, (D3, Option<String>)>) -> std::collections::HashMap<String, Turn> {
+    const UP: D3 = [0.0, 1.0, 0.0];
+    let mut out: std::collections::HashMap<String, Turn> = Default::default();
+    let at = |n: Option<&str>| n.and_then(|n| places.get(n)).map(|p| p.0);
+    // an axis given in a part's (or its parent's) own frame follows that part's turn: a second pass sees the turns the first one found
+    for _ in 0..2 {
+        let had = out.clone();
+        let in_part = |n: Option<&str>, v: D3| n.and_then(|n| had.get(n)).map_or(v, |t| out_of(t, v));
+        let mut put = |n: Option<&str>, t: Option<Turn>| { if let (Some(n), Some(t)) = (n, t) { if places.contains_key(n) { out.insert(n.to_string(), t); } } };
+        for r in rig["pinned_ram"].as_array().into_iter().flatten() {
+            let (b, d) = (r["barrel"].as_str(), r["rod"].as_str());
+            let (Some(p), Some(q)) = (at(b), at(d)) else { continue };
+            let line = less(q, p);
+            let parent = b.and_then(|b| places.get(b)).and_then(|x| x.1.as_deref());
+            let up = if let Some(a) = axis_of(r["across"].as_str()) { cross(line, in_part(parent, a)) } else if let Some(a) = axis_of(r["along"].as_str()) { in_part(parent, a) } else { axis_of(r["up"].as_str()).unwrap_or(UP) };
+            put(b, turn_to(line, up));
+            put(d, turn_to([-line[0], -line[1], -line[2]], up));
+            put(r["sleeve"].as_str(), turn_to(line, up));
+        }
+        for r in rig["cylinder"].as_array().into_iter().flatten() {
+            let (Some(p), Some(q)) = (at(r["base"].as_str()), at(r["end"].as_str())) else { continue };
+            let line = less(q, p);
+            // the pins' axis is each half's own x
+            let pin = in_part(r["base"].as_str(), vec3(&r["pin_axis"]).unwrap_or([1.0, 0.0, 0.0]));
+            let back = [-line[0], -line[1], -line[2]];
+            put(r["barrel"].as_str(), turn_to(line, cross(line, pin)));
+            put(r["shaft"].as_str(), turn_to(back, cross(back, pin)));
+        }
+        for r in rig["driveshaft"].as_array().into_iter().flatten() {
+            let (Some(p), Some(q)) = (at(r["tube"].as_str()), at(r["slip"].as_str())) else { continue };
+            let (line, up) = (less(q, p), axis_of(r["up"].as_str()).unwrap_or(UP));
+            put(r["tube"].as_str(), turn_to(line, up));
+            put(r["slip"].as_str(), turn_to([-line[0], -line[1], -line[2]], up));
+        }
+        for r in rig["telescope"].as_array().into_iter().flatten() {
+            let names: Vec<&str> = r["parts"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).collect();
+            if let (Some(p), Some(q)) = (at(names.first().copied()), at(names.last().copied())) { for n in names { put(Some(n), turn_to(less(q, p), UP)); } }
+        }
+    }
+    out
+}
+
+/// A .blend project's parts by exported name: where each stands and what it hangs from.
+fn blend_places(p: &Value) -> std::collections::HashMap<String, (D3, Option<String>)> {
+    p["parts"].as_array().into_iter().flatten().filter_map(|x| Some((part_name(x["name"].as_str()?), (vec3(&x["origin"]).unwrap_or([0.0; 3]), x["parent"].as_str().map(part_name))))).collect()
+}
+
+/// The turns a .blend project's parts are exported with (none for a built mod, whose model has its own).
+pub fn part_turns(p: &Value) -> std::collections::HashMap<String, Turn> {
+    if p["source"]["kind"] != "blend" || !has_own(p) { return Default::default(); }
+    turns_of(&p["rigFile"], &blend_places(p))
+}
+
+/// The project as Blender's exporter gets it: each turned part with its `turn`.
+pub fn with_turns(p: &Value) -> Value {
+    let turns = part_turns(p);
+    let mut q = p.clone();
+    for x in q["parts"].as_array_mut().into_iter().flatten() { if let Some(t) = x["name"].as_str().and_then(|n| turns.get(&part_name(n))) { x["turn"] = serde_json::json!(t); } }
+    q
+}
+
+/// What the item places in a turned part's own frame (a lamp or a hose fitting on a ram's barrel), rewritten for the turn the part is exported with: the
+/// editor holds it as if the part had none.
+pub fn turn_item(item: &mut Value, turns: &std::collections::HashMap<String, Turn>) {
+    if turns.is_empty() { return; }
+    let fix = |r: &mut Value, part: &str, keys: &[&str]| {
+        let Some(t) = r[part].as_str().and_then(|n| turns.get(n)).copied() else { return };
+        for k in keys { if let Some(v) = r.get(*k).and_then(vec3) { r[*k] = serde_json::json!(into(&t, v).map(|x| (x * 1e5).round() / 1e5)); } }
+    };
+    let Some(m) = item.as_object_mut() else { return };
+    for t in ["lamp", "tell_tale"] { for r in m.get_mut(t).and_then(|v| v.as_array_mut()).into_iter().flatten() { fix(r, "part", &["at", "aim"]); } }
+    for t in ["exhaust", "warning_light"] { if let Some(r) = m.get_mut(t).filter(|r| r.is_object()) { fix(r, "part", &["at", "aim"]); } }
+    for r in m.get_mut("hose").and_then(|v| v.as_array_mut()).into_iter().flatten() { fix(r, "from", &["at", "out"]); fix(r, "to", &["to_at", "to_out"]); }
+}
+
+#[cfg(test)]
+mod turn_tests {
+    use super::*;
+    use serde_json::json;
+    /// The developers' own models carry these turns: worked out from the pins alone they come out the same, aim and roll. (The large loader's halves are
+    /// modelled along +z with no turn, and the game swings them onto their line, so they say nothing here.)
+    #[test] fn the_games_own_ram_halves_have_the_turns_we_work_out() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Ref/official/examples_f2");
+        for (ex, tables) in [("crawler_dozer", vec!["cylinder"]), ("articulated_hauler", vec!["pinned_ram"])] {
+            let dir = root.join(ex);
+            if !dir.join("mod.toml").exists() { continue; }
+            let mut st = crate::new_state();
+            crate::server::open_initial(&mut st, dir.to_str().unwrap()).unwrap();
+            let places = st.scene["objects"].as_array().unwrap().iter().filter_map(|o| Some((o["name"].as_str()?.to_string(), (vec3(&o["origin"])?, o["parent"].as_str().map(String::from))))).collect();
+            let turns = turns_of(&st.rig, &places);
+            for t in tables { for r in st.rig[t].as_array().into_iter().flatten() { for k in ["barrel", "rod", "shaft"] {
+                let Some(n) = r[k].as_str() else { continue };
+                let rot: Vec<f64> = st.scene["objects"].as_array().unwrap().iter().find(|o| o["name"] == n).unwrap()["rot"].as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect();
+                let got = turns[n];
+                let d = |j: usize| (0..3).map(|c| got[j][c] * rot[3 * c + j]).sum::<f64>();
+                assert!(d(2) > 0.9999 && d(0) > 0.9999, "{} {}: aim {} roll {}", ex, n, d(2), d(0));
+            } } }
+        }
+    }
+    #[test] fn a_lamp_on_a_turned_barrel_stays_where_it_was() {
+        let t = turn_to([0.0, 1.0, 0.0], [0.0, 0.0, -1.0]).unwrap();
+        let mut item = json!({"lamp": [{"part": "b", "at": [0.1, 0.2, 0.3], "aim": [0, 1, 0]}, {"part": "hull", "at": [1, 2, 3], "aim": [0, 0, 1]}]});
+        turn_item(&mut item, &[("b".to_string(), t)].into_iter().collect());
+        let back = out_of(&t, vec3(&item["lamp"][0]["at"]).unwrap());
+        for (a, b) in back.iter().zip([0.1, 0.2, 0.3]) { assert!((a - b).abs() < 1e-4); }
+        assert_eq!(item["lamp"][0]["aim"], json!([0.0, 0.0, 1.0]), "up the barrel is its own +z");
+        assert_eq!(item["lamp"][1]["at"], json!([1, 2, 3]), "a part with no turn is left alone");
+    }
+}
