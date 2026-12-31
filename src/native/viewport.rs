@@ -107,7 +107,10 @@ impl Camera {
 
 /// `[model] axes` and `offset`: where the model's own x, y and z point in the item's frame, and where its origin stands there.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Xf { pub ax: [V3; 3], pub off: V3 }
+pub struct Xf { pub ax: [V3; 3], pub off: V3,
+    /// Where an unturned packed part's own x, y and z point in the item's frame: `[model] axes` alone. For a .blend scene this is not `ax`, which also holds the
+    /// Blender-to-game step: the exporter writes a part's vertices in the game's axes already.
+    pub part: [V3; 3] }
 impl Xf {
     pub fn from_item(item: &Value) -> Option<Xf> {
         let m = &item["model"];
@@ -120,7 +123,7 @@ impl Xf {
         // `rot_deg` turns the model further about the item's axes, after `axes` (a box's rot_deg order)
         let rot = match m["rot_deg"].as_array() { Some(a) if a.len() == 3 => [0, 1, 2].map(|i| a[i].as_f64().unwrap_or(0.0) as f32), _ => [0.0; 3] };
         let ax = if rot == [0.0; 3] { ax } else { ax.map(|v| super::overlays::rot_xyz(v, rot)) };
-        if ax.iter().zip([[1.0f32, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]).all(|(a, b)| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-6)) && off == [0.0; 3] { None } else { Some(Xf { ax, off }) }
+        if ax.iter().zip([[1.0f32, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]).all(|(a, b)| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-6)) && off == [0.0; 3] { None } else { Some(Xf { ax, off, part: ax }) }
     }
     /// The transform a scene needs to stand in the item's frame: the Blender-to-game step first when the scene came from a .blend (its forward axis, scale and
     /// shift), then `[model] axes/offset`.
@@ -133,12 +136,14 @@ impl Xf {
         let (fx, fy) = match src["forward"].as_str().unwrap_or("NEG_Y") { "POS_Y" => (0.0f32, 1.0f32), "NEG_X" => (-1.0, 0.0), "POS_X" => (1.0, 0.0), _ => (0.0, -1.0) };
         let (lx, ly) = (-fy, fx);
         // game x = (x lx + y ly) k, game y = z k, game z = (x fx + y fy) k, then the shift
-        let blend = Xf { ax: [[lx * k, 0.0, fx * k], [ly * k, 0.0, fy * k], [0.0, k, 0.0]], off: sh };
-        Some(match item { None => blend, Some(t) => Xf { ax: [t.lin(blend.ax[0]), t.lin(blend.ax[1]), t.lin(blend.ax[2])], off: t.point(sh) } })
+        let blend = Xf { ax: [[lx * k, 0.0, fx * k], [ly * k, 0.0, fy * k], [0.0, k, 0.0]], off: sh, part: FRAME_ID };
+        Some(match item { None => blend, Some(t) => Xf { ax: [t.lin(blend.ax[0]), t.lin(blend.ax[1]), t.lin(blend.ax[2])], off: t.point(sh), part: t.ax } })
     }
     /// The model's own x, y and z as unit directions in the item's frame.
     pub fn axes(&self) -> [V3; 3] { [norm(self.ax[0]), norm(self.ax[1]), norm(self.ax[2])] }
     pub fn lin(&self, p: V3) -> V3 { [0, 1, 2].map(|c| p[0] * self.ax[0][c] + p[1] * self.ax[1][c] + p[2] * self.ax[2][c]) }
+    /// A way given in an unturned part's own axes, in the item's frame (see `part`).
+    pub fn part_lin(&self, p: V3) -> V3 { [0, 1, 2].map(|c| p[0] * self.part[0][c] + p[1] * self.part[1][c] + p[2] * self.part[2][c]) }
     pub fn point(&self, p: V3) -> V3 { add(self.lin(p), self.off) }
     /// The model's own point that lands on `p` in the item's frame (the axes are turns and flips, so each is its own inverse direction).
     pub fn unpoint(&self, p: V3) -> V3 { let q = sub(p, self.off); [0, 1, 2].map(|k| { let a = self.ax[k]; dot(q, a) / dot(a, a).max(1e-12) }) }
@@ -225,10 +230,10 @@ impl Scene {
             if count > 0 { for a in 0..3 { lo[a] = lo[a].min(bb[0][a]); hi[a] = hi[a].max(bb[1][a]); } }
             let origin = v3_of(&o["origin"]).map(|p| xf.map_or(p, |t| t.point(p))).unwrap_or([(bb[0][0] + bb[1][0]) / 2.0, (bb[0][1] + bb[1][1]) / 2.0, (bb[0][2] + bb[1][2]) / 2.0]);
             // the way the game aims a part is its own +z, turned by the part's rotation; its length is its extent along that
-            let aim = { let r = o["rot"].as_array().filter(|a| a.len() == 9); let a = r.map_or([0.0, 0.0, 1.0], |a| [a[2].as_f64().unwrap_or(0.0) as f32, a[5].as_f64().unwrap_or(0.0) as f32, a[8].as_f64().unwrap_or(1.0) as f32]); norm(xf.map_or(a, |t| t.lin(a))) };
+            let aim = { let r = o["rot"].as_array().filter(|a| a.len() == 9); let a = r.map_or([0.0, 0.0, 1.0], |a| [a[2].as_f64().unwrap_or(0.0) as f32, a[5].as_f64().unwrap_or(0.0) as f32, a[8].as_f64().unwrap_or(1.0) as f32]); norm(xf.map_or(a, |t| t.part_lin(a))) };
             let len = { let l = &o["lbox"]; let lz = l[1][2].as_f64().zip(l[0][2].as_f64()).map(|(h, lo)| (h - lo) as f32).filter(|v| v.is_finite() && *v > 0.0 && *v < 1e6); lz.unwrap_or_else(|| (0..3).map(|i| aim[i].abs() * (bb[1][i] - bb[0][i])).sum()) };
             // the part's axes: its node's turn (row-major, so axis k is column k), then the model's axes into the item's
-            let frame = { let r = o["rot"].as_array().filter(|a| a.len() == 9); let col = |k: usize| -> V3 { r.map_or(FRAME_ID[k], |a| [a[k].as_f64().unwrap_or(0.0) as f32, a[3 + k].as_f64().unwrap_or(0.0) as f32, a[6 + k].as_f64().unwrap_or(0.0) as f32]) }; [0, 1, 2].map(|k| xf.map_or(col(k), |t| t.lin(col(k)))) };
+            let frame = { let r = o["rot"].as_array().filter(|a| a.len() == 9); let col = |k: usize| -> V3 { r.map_or(FRAME_ID[k], |a| [a[k].as_f64().unwrap_or(0.0) as f32, a[3 + k].as_f64().unwrap_or(0.0) as f32, a[6 + k].as_f64().unwrap_or(0.0) as f32]) }; [0, 1, 2].map(|k| xf.map_or(col(k), |t| t.part_lin(col(k)))) };
             out.objects.push(Obj { name: o["name"].as_str().unwrap_or("").to_string(), parent: o["parent"].as_str().map(|s| s.to_string()), first, count, bbox: bb, origin, aim, len, frame, turned: o["rot"].as_array().map_or(false, |a| a.len() == 9) });
         }
         // a .blend's empty nodes: parts with no geometry, so they show as dots and can be clicked like a built mod's marks
@@ -459,5 +464,24 @@ mod frame_tests {
         assert!(dot(sub(near, rest), sub(near, rest)) < 1e-6, "{:?}", near);
         // no frame, or the identity: the camera as it is
         assert!(cam.in_frame(Some(super::super::pose::IDENT)).frame.is_none());
+    }
+}
+
+#[cfg(test)]
+mod blend_part_tests {
+    use super::*;
+    use serde_json::json;
+    /// The exporter writes a .blend part's vertices in the game's axes with no turn, so a lamp's offset on it is the item's own: the Blender-to-game step
+    /// (its forward axis, its scale) that carries the scene's points must not touch it.
+    #[test] fn a_blend_parts_frame_is_the_items_own() {
+        for fwd in ["NEG_X", "NEG_Y", "POS_X", "POS_Y"] {
+            let scene = json!({"frame": "blender", "objects": [{"name": "body", "origin": [0.0, 0.0, 1.0], "v": [0, 0], "i": [0, 0], "groups": [], "bbox": [[0, 0, 0], [1, 1, 1]]}]});
+            let project = json!({"source": {"kind": "blend", "forward": fwd, "scale": 2.0}, "item": {}});
+            let sc = Scene::build_xf(&scene, &[], 1, Xf::for_scene(&scene, &project));
+            let o = &sc.objects[0];
+            assert_eq!(o.to_item([0.1, 0.2, 0.3]), [0.1, 0.2, 0.3], "{}", fwd);
+            assert_eq!(o.aim, [0.0, 0.0, 1.0], "{}", fwd);
+            assert_eq!(o.origin, [0.0, 2.0, 0.0], "the part itself still goes through the step");
+        }
     }
 }

@@ -405,10 +405,10 @@ fn basis(z: V3, hint: V3) -> Mat {
 fn look(objs: &[Obj], m: &mut [Mat], i: usize, p: V3, dir_: V3, rest_dir: Option<V3>, up: V3, up0: V3) {
     if dot(dir_, dir_) < 1e-12 { return; }
     let o = &objs[i];
-    let mut a = o.aim;
     // the game lays each half along its own +z, looking at the other pin, however it is modelled (a loader's rods are modelled pointing away from their barrels,
-    // and the game turns them round). Only where the part's turn is not known (a .blend scan) is it kept the way it is modelled toward the other pin.
-    if let Some(r) = rest_dir { if !o.turned && dot(a, r) < 0.0 { a = mul(a, -1.0); } }
+    // and the game turns them round). A .blend part has no turn of its own: the export gives a ram half one, its +z along its line at rest, so it is drawn
+    // here as modelled at rest and swings from there.
+    let a = match rest_dir { Some(r) if !o.turned && dot(r, r) > 1e-12 => norm(r), _ => o.aim };
     let r = mat_mul(&basis(dir_, up), &inverse_rigid(&basis(a, up0)));
     m[i] = mat_mul(&mat_mul(&translation(p), &r), &translation(mul(o.origin, -1.0)));
 }
