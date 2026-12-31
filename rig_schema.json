@@ -106,7 +106,7 @@
         { "key": "side", "type": "int", "min": -1, "max": 1, "req": true, "help": "1 the left belt, -1 the right" },
         { "key": "radius_m", "type": "num", "min": 0.01, "max": 5, "unit": "m", "req": true },
         { "key": "carrier", "type": "bool", "help": "a top roller, fed dirt by the belt instead of the ground" } ] },
-    "hose": { "title": "Skinned hoses", "array": true, "max": 64, "help": "a hose drawn as a part skinned between two anchors (exported by the developers' tools; edit with care)",
+    "hose": { "title": "Skinned hoses", "array": true, "max": 64, "help": "a hose drawn as a part skinned between two anchors: pick the anchors, then work out its figures with the buttons",
       "fields": [
         { "key": "anchors", "type": "strlist", "ref": "part", "items": 2, "req": true, "help": "two parts, the first and the second anchor" },
         { "key": "points", "type": "any", "req": true, "default": [], "help": "2 to 64 [x, y, z] points" },

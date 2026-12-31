@@ -238,6 +238,7 @@ impl App {
                             let mut row_now = row.clone();
                             let picked = self.rig_pickers(ui, spec, &mut row_now, &format!("{}{}", t, i));
                             let picked = picked | (t == "cylinder" && self.cylinder_helpers(ui, &mut row_now));
+                            let picked = picked | (t == "hose" && self.hose_helpers(ui, &mut row_now));
                             let mut lean = spec.clone();
                             if let Some(f) = lean["fields"].as_array_mut() { f.retain(|x| !PICKED.contains(&x["key"].as_str().unwrap_or(""))); }
                             let mut schema2 = schema.clone();

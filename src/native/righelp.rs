@@ -154,3 +154,50 @@ mod tests {
         assert!((ph - (std::f32::consts::FRAC_PI_4 + 1.0)).abs() < 0.02, "{}", ph);
     }
 }
+
+/// A skinned hose anchor's `inverse0`/`inverse1`: the inverse of the part's pose at rest in the model's own frame, 16 numbers column by column, from the
+/// scene's part (`origin` and row-major `rot`, as the packed model gives them). None when the scene does not give the part's turn (a .blend scan's
+/// parts before their turns are read).
+pub fn hose_inverse(scene: &Value, part: &str) -> Option<Vec<f64>> {
+    let o = scene["objects"].as_array()?.iter().find(|o| o["name"].as_str() == Some(part))?;
+    let t: Vec<f64> = (0..3).map(|k| o["origin"][k].as_f64()).collect::<Option<_>>()?;
+    let r: Vec<f64> = o["rot"].as_array().filter(|a| a.len() == 9)?.iter().map(|x| x.as_f64()).collect::<Option<_>>()?;
+    let row = |i: usize| [r[3 * i], r[3 * i + 1], r[3 * i + 2]];
+    // the inverse's turn is the transpose: its column j is the turn's row j; its shift is minus the transpose times the origin
+    let mut m = vec![0.0; 16];
+    for j in 0..3 { let rj = row(j); for i in 0..3 { m[4 * j + i] = rj[i]; } }
+    for i in 0..3 { m[12 + i] = -(0..3).map(|k| row(k)[i] * t[k]).sum::<f64>(); }
+    m[15] = 1.0;
+    Some(m.into_iter().map(|x| if x.abs() < 1e-9 { 0.0 } else { (x * 1e7).round() / 1e7 }).collect())
+}
+
+/// A skinned hose's `weight_min` and `weight_max` off its points: the least and greatest x (a point's x is what blends the first anchor's motion into the
+/// second's). None when the points hardly differ in x (a hose straight along the machine has nothing to blend by).
+pub fn hose_weights(points: &[[f64; 3]]) -> Option<(f64, f64)> {
+    let lo = points.iter().map(|p| p[0]).fold(f64::MAX, f64::min);
+    let hi = points.iter().map(|p| p[0]).fold(f64::MIN, f64::max);
+    (points.len() >= 2 && hi - lo > 1e-3).then_some((lo, hi))
+}
+
+impl App {
+    /// A skinned hose's figures that cannot be typed by hand, worked out from the model. True when the row changed.
+    pub(super) fn hose_helpers(&mut self, ui: &mut egui::Ui, row: &mut Value) -> bool {
+        let mut changed = false;
+        let a: Vec<String> = row["anchors"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).filter(|s| !s.is_empty()).map(String::from).collect();
+        let two = a.len() == 2;
+        ui.horizontal_wrapped(|ui| {
+            if ui.add_enabled(two, egui::Button::new("Inverses from the anchors").small()).on_hover_text("inverse0 and inverse1: the inverses of the two anchors' poses at rest").on_disabled_hover_text("Pick the two anchors first").clicked() {
+                let inv = { let s = self.st.lock().unwrap(); (hose_inverse(&s.scene, &a[0]), hose_inverse(&s.scene, &a[1])) };
+                match inv { (Some(x), Some(y)) => { row["inverse0"] = json!(x); row["inverse1"] = json!(y); changed = true; } _ => self.say("The model does not give these parts' turns, so their inverses cannot be worked out.", true) }
+            }
+            if ui.add_enabled(two, egui::Button::new("Straight between the anchors").small()).on_hover_text("Eight points on the line from the first anchor's origin to the second's, to shape by hand").on_disabled_hover_text("Pick the two anchors first").clicked() {
+                let ends = { let s = self.st.lock().unwrap(); let at = |n: &str| -> Option<[f64; 3]> { let o = s.scene["objects"].as_array()?.iter().find(|o| o["name"].as_str() == Some(n))?; Some([o["origin"][0].as_f64()?, o["origin"][1].as_f64()?, o["origin"][2].as_f64()?]) }; at(&a[0]).zip(at(&a[1])) };
+                if let Some((p, q)) = ends { row["points"] = json!((0..8).map(|k| { let t = k as f64 / 7.0; (0..3).map(|c| ((p[c] + (q[c] - p[c]) * t) * 1e5).round() / 1e5).collect::<Vec<_>>() }).collect::<Vec<_>>()); changed = true; }
+            }
+            let pts: Vec<[f64; 3]> = row["points"].as_array().into_iter().flatten().filter_map(|p| Some([p[0].as_f64()?, p[1].as_f64()?, p[2].as_f64()?])).collect();
+            let w = hose_weights(&pts);
+            if ui.add_enabled(w.is_some(), egui::Button::new("Weights from the points").small()).on_hover_text("weight_min and weight_max: the least and greatest x of the points").on_disabled_hover_text("The points hardly differ in x, so there is nothing to blend by").clicked() { if let Some((lo, hi)) = w { row["weight_min"] = json!(lo); row["weight_max"] = json!(hi); changed = true; } }
+        });
+        changed
+    }
+}

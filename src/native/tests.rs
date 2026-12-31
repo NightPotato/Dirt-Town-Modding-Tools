@@ -898,3 +898,30 @@ fn the_dozers_track_path_and_shoes_are_made_from_its_model() {
     // a wheel's side is the side of the machine it stands on
     for w in g.rig["wheel"].as_array().unwrap() { let x = sc.objects.iter().find(|o| o.name == w["node"].as_str().unwrap()).unwrap().origin[0]; assert_eq!(w["side"].as_i64().unwrap(), if x >= 0.0 { 1 } else { -1 }); }
 }
+
+/// The dozer's skinned hoses' inverse0 and inverse1 are the inverses of their anchors' poses at rest: worked out from the scene they come out the same.
+#[test]
+fn the_dozers_hose_inverses_are_worked_out_from_its_anchors() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Ref/official/examples_f2/crawler_dozer");
+    if !dir.join("mod.toml").exists() { return; }
+    let st = std::sync::Mutex::new(crate::new_state());
+    let _ = super::call(&st, super::Method::Post, "/api/open", &json!({"path": dir.to_str().unwrap()}));
+    let g = st.lock().unwrap();
+    let mut n = 0;
+    for h in g.rig["hose"].as_array().unwrap() {
+        for (k, key) in ["inverse0", "inverse1"].iter().enumerate() {
+            let part = h["anchors"][k].as_str().unwrap();
+            let got = super::righelp::hose_inverse(&g.scene, part).expect("the packed model gives the turn");
+            let want: Vec<f64> = h[*key].as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect();
+            if (0..16).any(|i| (got[i] - want[i]).abs() >= 1e-4) { eprintln!("MISMATCH {} {}\n got  {:?}\n want {:?}", part, key, got, want); }
+            for i in 0..16 { assert!((got[i] - want[i]).abs() < 1e-4, "{} {}[{}]: {} vs {}", part, key, i, got[i], want[i]); }
+            n += 1;
+        }
+        // and its weights the least and greatest x of its points
+        let pts: Vec<[f64; 3]> = h["points"].as_array().unwrap().iter().map(|p| [p[0].as_f64().unwrap(), p[1].as_f64().unwrap(), p[2].as_f64().unwrap()]).collect();
+        let (lo, hi) = super::righelp::hose_weights(&pts).expect("weights");
+        let (wl, wh) = (h["weight_min"].as_f64().unwrap(), h["weight_max"].as_f64().unwrap());
+        assert!((lo - wl).abs() < 1e-3 && (hi - wh).abs() < 1e-3, "{:?}: worked out {} {} file {} {}", h["anchors"], lo, hi, wl, wh);
+    }
+    assert!(n > 0);
+}
