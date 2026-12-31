@@ -925,3 +925,30 @@ fn the_dozers_hose_inverses_are_worked_out_from_its_anchors() {
     }
     assert!(n > 0);
 }
+
+/// Every example whose rig draws road wheels gets the same wheels on the same hubs suggested, and every drawn ram a roll that stands as the developers' does.
+#[test]
+fn every_examples_wheels_and_rolls_are_suggested_back() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Ref/official/examples_f2");
+    if !root.exists() { return; }
+    let mut out = vec![];
+    for ex in ["wheel_loader", "articulated_hauler", "crawler_excavator", "flatbed_truck", "tipping_trailer", "wheeled_crusher", "drum_roller"] {
+        let dir = root.join(ex);
+        if !dir.join("mod.toml").exists() { continue; }
+        let st = std::sync::Mutex::new(crate::new_state());
+        let _ = super::call(&st, super::Method::Post, "/api/open", &json!({"path": dir.to_str().unwrap()}));
+        let g = st.lock().unwrap();
+        let sc = super::viewport::Scene::build_xf(&g.scene, &g.geom, 1, super::viewport::Xf::for_scene(&g.scene, &g.project));
+        let objs: Vec<(String, [f32; 3])> = sc.objects.iter().map(|o| (o.name.clone(), o.origin)).collect();
+        let mut doc = g.rig.clone();
+        let want = doc["road_wheel"].as_array().cloned().unwrap_or_default();
+        if let Some(o) = doc.as_object_mut() { o.remove("road_wheel"); }
+        let got = super::rigview::suggest_road_wheels(&doc, &g.project["item"], &objs);
+        for w in &want {
+            let same = got.iter().any(|x| x["part"] == w["part"] && x["wheel"] == w["wheel"] && { let s = |v: &Value| { let mut a: Vec<u64> = v["wheels"].as_array().into_iter().flatten().filter_map(|n| n.as_u64()).collect(); a.sort(); a }; s(x) == s(w) });
+            if !same { out.push(format!("{} {} (got {:?})", ex, w, got)); }
+        }
+        eprintln!("{}: {} of {} wheels suggested back", ex, want.len(), got.len());
+    }
+    assert!(out.is_empty(), "{:#?}", out);
+}

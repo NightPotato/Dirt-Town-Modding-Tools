@@ -2002,7 +2002,12 @@ impl App {
         }
         if resp.clicked() {
             if let Some(p) = resp.interact_pointer_pos() {
-                if let Some(req) = self.pick.take() { self.apply_pick(req, p, rect); }
+                if let Some(req) = self.pick.clone().filter(|r| r.row.starts_with("rignum/")) {
+                    // a hub or a frame for a rig row: the nearest one shown
+                    let near = self.rig_pick_marks(&req).into_iter().filter_map(|(i, at, _)| Some((i, self.cam.project(at, rect)?.distance(p)))).filter(|x| x.1 < 18.0).min_by(|a, b| a.1.total_cmp(&b.1));
+                    if let Some((i, _)) = near { self.pick = None; self.apply_rig_pick(req, i); }
+                }
+                else if let Some(req) = self.pick.take() { self.apply_pick(req, p, rect); }
                 else if let Some((b, si)) = (if locked || !self.show.boxes || !matches!(self.pick_mode, 0 | 2) { None } else { self.prop_row.as_ref().filter(|(t, _)| t == "body").map(|(_, b)| *b).and_then(|b| self.shape_edge_at(b, &body_m, rect, p, 7.0)) }) { self.shape_sel = Some((b, si)); }
                 else if let Some(m) = { let all: Vec<overlays::Marker> = self.marker_list().into_iter().filter(|m| (!locked || m.table.starts_with("hose")) && mode_takes_marker(self.pick_mode, m.table)).collect(); if posed { let (hose, rest): (Vec<_>, Vec<_>) = all.into_iter().partition(|m| m.table.starts_with("hose")); overlays::marker_at_posed(&rest, &self.project()["item"], &body_m, &self.cam, rect, p, 14.0).or_else(|| overlays::marker_at(&hose, &self.cam, rect, p, 14.0)) } else { overlays::marker_at(&all, &self.cam, rect, p, 14.0) } }  { self.select_marker(&ctx, m); }
                 else if let Some(ji) = (if self.show.rams && !locked && matches!(self.pick_mode, 0 | 3 | 4) { overlays::arc_hit_posed(&self.project()["item"], if posed { Some(&body_m) } else { None }, &self.cam, rect, p, 8.0) } else { None }) { self.select_marker(&ctx, overlays::Marker { table: "joint", index: ji, at: [0.0; 3] }); }
@@ -2089,7 +2094,15 @@ impl App {
         }
         if let Some(m) = &sel_marker { overlays::draw_gizmo(&painter, &self.edit_cam, rect, m.at, self.gz.as_ref().map(|g| g.axis).or(hover_axis)); }
         if let Some(req) = &self.pick {
-            let g = painter.layout_no_wrap(format!("Click the model to set {}   (Esc cancels)", req.label), egui::FontId::proportional(12.5), Color32::WHITE);
+            let marks = if req.row.starts_with("rignum/") { Some(self.rig_pick_marks(req)) } else { None };
+            for (_, at, l) in marks.iter().flatten() {
+                let Some(s) = self.cam.project(*at, rect).filter(|s| rect.contains(*s)) else { continue };
+                let near = ui.input(|i| i.pointer.hover_pos()).map_or(false, |q| q.distance(s) < 18.0);
+                painter.circle_filled(s, if near { 9.0 } else { 7.0 }, ACC);
+                painter.circle_stroke(s, 9.0, Stroke::new(1.5, Color32::WHITE));
+                painter.text(s + egui::vec2(12.0, 0.0), egui::Align2::LEFT_CENTER, l, egui::FontId::proportional(12.0), Color32::WHITE);
+            }
+            let g = painter.layout_no_wrap(if marks.is_some() { format!("Click {} for this row   (Esc cancels)", req.label) } else { format!("Click the model to set {}   (Esc cancels)", req.label) }, egui::FontId::proportional(12.5), Color32::WHITE);
             let r = egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.bottom() - 28.0), g.size() + egui::vec2(24.0, 12.0));
             painter.rect_filled(r, 6.0, ACC_D); painter.galley(r.min + egui::vec2(12.0, 6.0), g, Color32::WHITE);
         }

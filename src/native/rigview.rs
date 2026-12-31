@@ -115,6 +115,16 @@ impl App {
             let drawn = if blend { self.state["rig"].clone() } else { doc.clone() };
             let names: Vec<String> = if blend { objs.iter().map(|o| o.0.clone()).filter(|n| proj["assign"][n.as_str()]["exclude"] != true).collect() } else { parts.clone() };
             let mut v: Vec<(String, Value)> = suggest_rams(&drawn, &names).into_iter().map(|r| ("pinned_ram".to_string(), r)).collect();
+            // each ram rolls about the joint it works
+            let binds = pose::rig_map(&proj, &self.state["rig"], &self.scene.objects);
+            for (_, r) in v.iter_mut() {
+                let i = |k: &str| self.scene.objects.iter().position(|o| Some(o.name.as_str()) == r[k].as_str());
+                let (Some(b), Some(d)) = (i("barrel"), i("rod")) else { continue };
+                let on = |k: usize| pose::bind_of_project(&proj, &binds, &self.scene.objects, k);
+                let (p, q, o) = (self.scene.objects[b].origin, self.scene.objects[d].origin, &self.scene.objects[b]);
+                let roll = guess_roll(&proj["item"], (on(b).as_deref(), on(d).as_deref()), [q[0] - p[0], q[1] - p[1], q[2] - p[2]], o.turned.then(|| o.frame[1]));
+                r["across"] = json!(roll);
+            }
             v.extend(suggest_road_wheels(&drawn, &proj["item"], &objs).into_iter().map(|r| ("road_wheel".to_string(), r)));
             self.rig_sugg = Some((skey, std::rc::Rc::new(v)));
         }
@@ -554,6 +564,41 @@ fn pick_number(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, cu
 }
 
 impl App {
+    /// The button that lets a hub or frame be clicked in the 3D view for field `k` of the row `salt` stands for (its place `j` in a pair).
+    fn pick_in_view(&self, ui: &mut egui::Ui, salt: &str, k: &str, j: Option<usize>) {
+        if !ui.small_button("Pick in the view").on_hover_text("Shows every one in the view: click the one you mean (Esc cancels)").clicked() { return; }
+        let what = if k.starts_with("wheel") { "hub" } else { "frame" };
+        ui.ctx().data_mut(|d| d.insert_temp(forms::pick_id(), forms::PickReq { row: format!("rignum/{}", salt), key: format!("{}{}", k, j.map_or(String::new(), |j| format!(".{}", j))), label: format!("the {}", what) }));
+    }
+
+    /// The hubs or frames a `rignum` pick offers, where the pose has put them: number, place, name.
+    pub(super) fn rig_pick_marks(&self, req: &forms::PickReq) -> Vec<(usize, [f32; 3], String)> {
+        let item = &self.project()["item"];
+        let bodies = pose::body_mats(item, &self.pose);
+        let on = |b: Option<&str>, p: [f32; 3]| b.and_then(|b| bodies.get(b)).map_or(p, |m| pose::point(m, p));
+        if req.key.starts_with("wheel") {
+            let hubs = pose::hubs(item);
+            hub_places(item).into_iter().zip(hub_labels(item)).enumerate().filter_map(|(i, (p, l))| Some((i, on(hubs[i].0.as_deref(), p?), l))).collect()
+        } else {
+            frame_places(item).into_iter().zip(frame_labels(item)).enumerate().filter_map(|(i, ((p, b), l))| Some((i, on(b.as_deref(), p?), l))).collect()
+        }
+    }
+
+    /// The hub or frame clicked in the view, put into the row that asked.
+    pub(super) fn apply_rig_pick(&mut self, req: forms::PickReq, n: usize) {
+        let mut doc = rigrams::doc(self.project(), &self.state["rig"]);
+        let (t, i) = { let s = req.row.trim_start_matches("rignum/"); let cut = s.trim_end_matches(|c: char| c.is_ascii_digit()).len(); (s[..cut].to_string(), s[cut..].parse::<usize>().unwrap_or(0)) };
+        if doc[t.as_str()][i].is_null() { return; }
+        let row = &mut doc[t.as_str()][i];
+        match req.key.split_once('.') {
+            Some((k, j)) => { let mut a = [row[k][0].as_u64().unwrap_or(0), row[k][1].as_u64().unwrap_or(0)]; if let Some(x) = j.parse::<usize>().ok().and_then(|j| a.get_mut(j)) { *x = n as u64; } row[k] = json!(a); }
+            None => row[req.key.as_str()] = json!(n),
+        }
+        let mut p2 = self.project().clone();
+        p2["rigFile"] = doc;
+        self.commit(p2);
+    }
+
     /// The picker rows of a rig row (frames and hubs by name, not number), and a part selected in the view put into one of its part fields. True when the row changed.
     fn rig_pickers(&mut self, ui: &mut egui::Ui, spec: &Value, row: &mut Value, salt: &str) -> bool {
         let item = self.project()["item"].clone();
@@ -581,6 +626,7 @@ impl App {
                         ui.horizontal(|ui| {
                             let cur: Vec<Option<u64>> = (0..2).map(|j| row[k][j].as_u64()).collect();
                             for j in 0..2 {
+                                self.pick_in_view(ui, salt, k, Some(j));
                                 if let Some(v) = pick_number(ui, ("rig-pick", salt, k, j), cur[j], labels, false) {
                                     let mut a = vec![cur[0].map_or(json!(0), |x| json!(x)), cur[1].map_or(json!(0), |x| json!(x))];
                                     a[j] = json!(v.unwrap_or(0));
@@ -591,9 +637,14 @@ impl App {
                             }
                             if !req && row.get(k).is_some() && ui.small_button("One hub instead").clicked() { let a = row[k][0].as_u64().unwrap_or(0); if let Some(o) = row.as_object_mut() { o.remove(k); } row["wheel"] = json!(a); changed = true; }
                         });
-                    } else if let Some(v) = pick_number(ui, ("rig-pick", salt, k), row[k].as_u64(), labels, !req) {
+                    } else {
+                        ui.horizontal(|ui| {
+                            if let Some(v) = pick_number(ui, ("rig-pick", salt, k), row[k].as_u64(), labels, !req) {
                         match v { Some(n) => { row[k] = json!(n); if k == "wheel" { if let Some(o) = row.as_object_mut() { o.remove("wheels"); } } } None => { if let Some(o) = row.as_object_mut() { o.remove(k); } } }
                         changed = true;
+                            }
+                            self.pick_in_view(ui, salt, k, None);
+                        });
                     }
                     ui.end_row();
                 }
@@ -955,20 +1006,26 @@ pub fn suggest_rams(doc: &Value, parts: &[String]) -> Vec<Value> {
 pub fn suggest_road_wheels(doc: &Value, item: &Value, objs: &[(String, [f32; 3])]) -> Vec<Value> {
     let used = used_parts(doc);
     let drawn: HashSet<u64> = doc["road_wheel"].as_array().into_iter().flatten().flat_map(|r| r["wheel"].as_u64().into_iter().chain(r["wheels"].as_array().into_iter().flatten().filter_map(|x| x.as_u64()))).collect();
-    let hubs = pose::hubs(item);
+    let places = hub_places(item);
+    let rows = item["wheel"].as_array().cloned().unwrap_or_default();
+    let first = places.len().saturating_sub(rows.len());
     let mut taken: HashSet<String> = HashSet::new();
+    let mut done: HashSet<usize> = HashSet::new();
     let mut out = vec![];
-    for (i, (_, axle)) in hubs.iter().enumerate() {
-        let Some(axle) = axle else { continue };
-        if drawn.contains(&(i as u64)) { continue; }
-        let Some(a) = item["axle"].as_array().and_then(|v| v.iter().find(|x| x["name"].as_str() == Some(axle.as_str()))) else { continue };
-        let half = a["track"].as_f64().unwrap_or(0.0) as f32 / 2.0;
-        let hub = [if i % 2 == 0 { -half } else { half }, a["y"].as_f64().unwrap_or(0.0) as f32, a["z"].as_f64().unwrap_or(0.0) as f32];
-        let wheelish = |n: &str| { let l = n.to_lowercase(); ["wheel", "tyre", "tire"].iter().any(|w| l.contains(w)) };
+    for i in 0..places.len() {
+        if drawn.contains(&(i as u64)) || done.contains(&i) { continue; }
+        let Some(mut hub) = places[i] else { continue };
+        // a drum of two halves (`drum = { beside }`) is one part between its two hubs
+        let other = i.checked_sub(first).and_then(|k| rows.get(k)).and_then(|w| w["drum"]["beside"].as_str()).and_then(|b| rows.iter().position(|w| w["name"].as_str() == Some(b))).map(|k| k + first);
+        if let Some(q) = other.and_then(|o| places[o]) { hub = [0, 1, 2].map(|c| (hub[c] + q[c]) / 2.0); }
+        let wheelish = |n: &str| { let l = n.to_lowercase(); ["wheel", "tyre", "tire", "drum"].iter().any(|w| l.contains(w)) };
         let best = objs.iter().filter(|(n, _)| wheelish(n) && !used.contains(n) && !taken.contains(n))
             .map(|(n, o)| (n, ((o[0] - hub[0]).powi(2) + (o[1] - hub[1]).powi(2) + (o[2] - hub[2]).powi(2)).sqrt()))
             .filter(|(_, d)| *d < 0.6).min_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
-        if let Some((n, _)) = best { taken.insert(n.clone()); out.push(json!({"part": n, "wheel": i})); }
+        if let Some((n, _)) = best {
+            taken.insert(n.clone());
+            match other { Some(o) => { done.insert(o); out.push(json!({"part": n, "wheels": [i, o]})); } None => out.push(json!({"part": n, "wheel": i})) }
+        }
     }
     out
 }
@@ -1071,5 +1128,74 @@ mod frame_tests {
         assert_eq!(d["telescope"][0]["to"], 1);
         assert_eq!(d["telescope"][0]["from"], 1, "the row that named the removed frame is left, and said");
         assert_eq!(hit.len(), 1);
+    }
+}
+
+/// Where each wheel hub stands at rest in the item's frame, by hub number: an axle's two at its height and place, half its track either side (the right
+/// one, -x, first), a running gear `[[wheel]]` at its `at` (its own, or the row's it is `like`). None for a track pair's stations: the format does not say
+/// which way they are counted.
+pub fn hub_places(item: &Value) -> Vec<Option<[f32; 3]>> {
+    let rows = item["wheel"].as_array().cloned().unwrap_or_default();
+    let at = |w: &Value| -> Option<[f32; 3]> { let mut w = w.clone(); for _ in 0..8 { if w["at"].is_array() { break; } w = rows.iter().find(|x| x["name"] == w["like"])?.clone(); } Some([w["at"][0].as_f64()? as f32, w["at"][1].as_f64()? as f32, w["at"][2].as_f64()? as f32]) };
+    let hubs = pose::hubs(item);
+    let first = hubs.len().saturating_sub(rows.len());
+    let mut nth: HashMap<String, usize> = HashMap::new();
+    hubs.iter().enumerate().map(|(i, (_, axle))| {
+        if let Some(name) = axle {
+            let a = item["axle"].as_array()?.iter().find(|x| x["name"].as_str() == Some(name))?;
+            let k = nth.entry(name.clone()).or_insert(0); let right = *k == 0; *k += 1;
+            let half = a["track"].as_f64()? as f32 / 2.0;
+            return Some([if right { -half } else { half }, a["y"].as_f64().unwrap_or(0.0) as f32, a["z"].as_f64().unwrap_or(0.0) as f32]);
+        }
+        if i >= first { at(&rows[i - first]) } else { None }
+    }).collect()
+}
+
+/// Where each of the item's `[model] frames` stands at rest: its point, else its body's origin; and the body it rides.
+pub fn frame_places(item: &Value) -> Vec<(Option<[f32; 3]>, Option<String>)> {
+    let p3 = |v: &Value| Some([v[0].as_f64()? as f32, v[1].as_f64()? as f32, v[2].as_f64()? as f32]);
+    item["model"]["frames"].as_array().into_iter().flatten().map(|f| {
+        let body = f["body"].as_str().map(String::from);
+        let b = item["body"].as_array().into_iter().flatten().find(|b| b["name"].as_str() == body.as_deref()).cloned().unwrap_or(Value::Null);
+        (p3(&f["at"]).or_else(|| p3(&b["origin"])).or_else(|| p3(&b["shape"][0]["at"])).or(body.as_ref().map(|_| [0.0; 3])), body)
+    }).collect()
+}
+
+/// The `across` axis a drawn ram should roll about: the axis of the joint between the two bodies it works (a boom's pin: x), so it keeps its roll through the
+/// whole swing. `stands`: the barrel's own y at rest where the model gives it a turn; an axis that would roll the barrel away from how it is modelled is
+/// passed over. x when nothing says otherwise.
+pub fn guess_roll(item: &Value, bodies: (Option<&str>, Option<&str>), line: [f32; 3], stands: Option<[f32; 3]>) -> &'static str {
+    let cross = |a: [f32; 3], b: [f32; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    let len = |a: [f32; 3]| (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
+    let axes = [("x", [1.0, 0.0, 0.0]), ("y", [0.0, 1.0, 0.0]), ("z", [0.0, 0.0, 1.0])];
+    let joint = if let (Some(a), Some(b)) = bodies {
+        item["joint"].as_array().into_iter().flatten().find(|j| { let (p, c) = (j["parent"].as_str(), j["child"].as_str()); (p == Some(a) && c == Some(b)) || (p == Some(b) && c == Some(a)) }).and_then(|j| {
+            let v = if j["axis"].is_array() { &j["axis"] } else { &j["axes"][0]["axis"] };
+            let v: Vec<f32> = v.as_array()?.iter().filter_map(|x| x.as_f64().map(|x| x as f32)).collect();
+            axes.iter().enumerate().find(|(k, _)| v.get(*k).map_or(false, |x| x.abs() > 0.9)).map(|(_, a)| *a)
+        })
+    } else { None };
+    let fits = |ax: [f32; 3]| { let up = cross(line, ax); let l = len(up); l > 0.2 * len(line).max(1e-6) && stands.map_or(true, |s| (up[0] * s[0] + up[1] * s[1] + up[2] * s[2]) / l > 0.8) };
+    joint.into_iter().chain(axes).find(|(_, a)| fits(*a)).map_or("x", |(n, _)| n)
+}
+
+#[cfg(test)]
+mod place_tests {
+    use super::*;
+    #[test] fn a_steering_rams_roll_is_the_hitchs_axis_where_the_model_allows_it() {
+        let item = json!({"joint": [{"name": "hitch", "kind": "articulation", "parent": "rear", "child": "front", "axes": [{"name": "steer", "axis": [0, 1, 0]}]}, {"name": "lift", "kind": "hinge", "parent": "front", "child": "arm", "axis": [1, 0, 0]}]});
+        let line = [0.3, 0.0, 0.9];
+        assert_eq!(guess_roll(&item, (Some("rear"), Some("front")), line, None), "y");
+        assert_eq!(guess_roll(&item, (Some("rear"), Some("front")), line, Some([0.0, 1.0, 0.0])), "x", "modelled standing up: y would lay it on its side");
+        assert_eq!(guess_roll(&item, (Some("arm"), Some("front")), [0.0, 0.3, 0.9], None), "x");
+        assert_eq!(guess_roll(&item, (None, None), [1.0, 0.0, 0.0], None), "y", "a ram lying along x cannot roll across x");
+    }
+    #[test] fn hubs_and_frames_have_their_places() {
+        let item = json!({"body": [{"name": "a", "origin": [0, 1, 2]}], "model": {"frames": [{"body": "a"}, {"body": "a", "at": [1, 2, 3]}]}, "track_pair": [{"stations": 1}],
+            "axle": [{"name": "f", "body": "a", "track": 2.0, "y": 0.5, "z": 1.5}]});
+        assert_eq!(hub_places(&item), vec![None, None, Some([-1.0, 0.5, 1.5]), Some([1.0, 0.5, 1.5])]);
+        assert_eq!(frame_places(&item).iter().map(|f| f.0).collect::<Vec<_>>(), vec![Some([0.0, 1.0, 2.0]), Some([1.0, 2.0, 3.0])]);
+        let gear = json!({"wheel": [{"name": "r", "at": [-1, 1, 0]}, {"name": "l", "like": "r"}]});
+        assert_eq!(hub_places(&gear)[1], Some([-1.0, 1.0, 0.0]));
     }
 }
