@@ -27,14 +27,16 @@ cp target/cli/release/dt-studio "$OUT/dt-studio-cli-linux-x86_64"; chmod 755 "$O
 cp target/release/dt-studio "$OUT/dt-studio-linux-x86_64"; chmod 755 "$OUT/dt-studio-linux-x86_64"
 nix shell nixpkgs#patchelf --command bash -c "patchelf --set-interpreter /lib64/ld-linux-x86-64.so.2 --remove-rpath '$OUT/dt-studio-linux-x86_64' '$OUT/dt-studio-cli-linux-x86_64'"
 GLIBC=$(nix shell nixpkgs#binutils --command bash -c "objdump -T '$OUT/dt-studio-linux-x86_64' | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1")
-echo "== the Linux desktop program needs ${GLIBC:-glibc}: a distribution older than that cannot run it (build on an older machine for those)"
+echo "== the Linux desktop program needs ${GLIBC:-glibc}"
+# Ubuntu 24.04 has 2.39: a newer need shuts out most people (see src/oldglibc.rs)
+if [ "$(printf '%s\n' "$GLIBC" GLIBC_2.39 | sort -V | tail -1)" != GLIBC_2.39 ]; then echo "it needs a newer glibc than Ubuntu 24.04 has"; exit 1; fi
 rm -f "$OUT/dt-studio-linux-x86_64.AppImage"
 LIBS=$(nix develop --command ldd target/release/dt-studio | awk '/=> \/nix\/store/ && $1 !~ /^(\/|libc\.|libm\.|libdl\.|libpthread\.|librt\.)/ {print $3}' | tr '\n' ' ')
 echo "== bundled into the AppImage: $LIBS"
 # appimagetool is not in nixpkgs any more: use $APPIMAGETOOL, or a copy on PATH (https://github.com/AppImage/appimagetool/releases, the x86_64 AppImage, made executable)
 TOOL="${APPIMAGETOOL:-$(command -v appimagetool || true)}"
 if [ -n "$TOOL" ] && [ -x "$TOOL" ]; then
-  APPIMAGETOOL="$TOOL" BUNDLE_LIBS="$LIBS" nix shell nixpkgs#patchelf --command scripts/make-appimage.sh "$OUT/dt-studio-linux-x86_64" "$OUT/dt-studio-linux-x86_64.AppImage" >/dev/null || echo "(the AppImage was not made)"
+  APPIMAGETOOL="$TOOL" BUNDLE_LIBS="$LIBS" nix shell nixpkgs#patchelf nixpkgs#file --command scripts/make-appimage.sh "$OUT/dt-studio-linux-x86_64" "$OUT/dt-studio-linux-x86_64.AppImage" >/dev/null || { echo "the AppImage was not made: people running the last one could not update to this release"; exit 1; }
 else echo "(no AppImage: set APPIMAGETOOL to the appimagetool program, or put it on PATH)"; fi
 ( cd "$OUT" && sha256sum dt-studio-* > SHA256SUMS && sha256sum -c SHA256SUMS )
 echo "== $OUT"; ls -la "$OUT"
