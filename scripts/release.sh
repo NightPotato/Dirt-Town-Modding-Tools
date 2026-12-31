@@ -31,11 +31,13 @@ echo "== the Linux desktop program needs ${GLIBC:-glibc}"
 # Ubuntu 24.04 has 2.39: a newer need shuts out most people (see src/oldglibc.rs)
 if [ "$(printf '%s\n' "$GLIBC" GLIBC_2.39 | sort -V | tail -1)" != GLIBC_2.39 ]; then echo "it needs a newer glibc than Ubuntu 24.04 has"; exit 1; fi
 rm -f "$OUT/dt-studio-linux-x86_64.AppImage"
-LIBS=$(nix develop --command ldd target/release/dt-studio | awk '/=> \/nix\/store/ && $1 !~ /^(\/|libc\.|libm\.|libdl\.|libpthread\.|librt\.)/ {print $3}' | tr '\n' ' ')
+# (libudev is the system's: every desktop has it, and this machine's copy asks for a newer glibc than Ubuntu 24.04 has)
+LIBS=$(nix develop --command ldd target/release/dt-studio | awk '/=> \/nix\/store/ && $1 !~ /^(\/|libc\.|libm\.|libdl\.|libpthread\.|librt\.|libudev\.)/ {print $3}' | tr '\n' ' ')
 echo "== bundled into the AppImage: $LIBS"
 # appimagetool is not in nixpkgs any more: use $APPIMAGETOOL, or a copy on PATH (https://github.com/AppImage/appimagetool/releases, the x86_64 AppImage, made executable)
 TOOL="${APPIMAGETOOL:-$(command -v appimagetool || true)}"
 if [ -n "$TOOL" ] && [ -x "$TOOL" ]; then
+  for l in $LIBS; do if nix shell nixpkgs#binutils --command objdump -p "$l" | grep -Eq 'GLIBC_2\.4[0-9]|GLIBC_ABI_GNU2_TLS'; then echo "$l asks for a newer glibc than Ubuntu 24.04 has: it cannot be bundled"; exit 1; fi; done
   APPIMAGETOOL="$TOOL" BUNDLE_LIBS="$LIBS" nix shell nixpkgs#patchelf nixpkgs#file --command scripts/make-appimage.sh "$OUT/dt-studio-linux-x86_64" "$OUT/dt-studio-linux-x86_64.AppImage" >/dev/null || { echo "the AppImage was not made: people running the last one could not update to this release"; exit 1; }
 else echo "(no AppImage: set APPIMAGETOOL to the appimagetool program, or put it on PATH)"; fi
 ( cd "$OUT" && sha256sum dt-studio-* > SHA256SUMS && sha256sum -c SHA256SUMS )

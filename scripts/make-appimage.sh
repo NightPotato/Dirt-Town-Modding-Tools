@@ -9,7 +9,7 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 dir="$(mktemp -d)/DirtTown.AppDir"
 mkdir -p "$dir/usr/bin"
 cp "$prog" "$dir/usr/bin/dt-studio"; chmod 755 "$dir/usr/bin/dt-studio"
-if [ -n "${BUNDLE_LIBS:-}" ]; then   # libstdc++, libgcc_s, libudev: found by release.sh with ldd
+if [ -n "${BUNDLE_LIBS:-}" ]; then   # libstdc++, libgcc_s: found by release.sh with ldd
   mkdir -p "$dir/usr/lib"
   for l in $BUNDLE_LIBS; do cp -L "$l" "$dir/usr/lib/"; done
   chmod 644 "$dir"/usr/lib/*
