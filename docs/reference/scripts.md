@@ -121,4 +121,5 @@ The **Online** list asks a template repository for its templates (**Refresh**). 
 | My edits are not in the mod's folder | Edits live in the project and are written on **export**. The original file is never changed. | Export, or copy the text out. |
 | **Use in the … script** replaced my script | A template replaces the slot's text. | `Ctrl+Z` brings it back. |
 | The **Online** list is empty | No template server at the address in Settings. | Run `dt-studio repo`, or set the address under **Settings → Template repository**. |
+| *this repository needs its key* | The repository asks for a key. | Put it under **Settings → Template repository → Key**. |
 | Renaming a ram did not update a script | Only quoted calls such as `machine.ram("lift_ram")` in loaded scripts are updated. | Search the script for the old name. |

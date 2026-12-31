@@ -12,11 +12,17 @@ Ids are 1 to 32 of `a-z 0-9 _`, starting with a letter. A tail of `_` and digits
 
 **Needs game build** (`needs_build`) is the oldest game build that can read the mod. Leave it empty: the game writes it when you publish a preview to the Workshop, and an older game then lists the mod as inactive. The stable build refuses the key.
 
+## Needed mods
+
+**Needs these mods** lists the mods this one cannot do without (`[[requires]]` in `mod.toml`, up to 16): each one's **id** and the lowest **version** that will do. The game refuses your mod while one is missing, switched off or older. To publish, each must be on the Workshop ([Mods that need other mods](../playing-and-sharing.md#mods-that-need-other-mods)).
+
 ## Game build
 
 **stable** or **staging**, for the whole mod: every item follows. The Checks are made for that build. See [Game builds](game-builds.md).
 
 ## Items
+
+The arrows beside an item move it up or down. The order is the one `mod.toml` lists, and the **first** item is the one pictured on the Workshop.
 
 One mod can hold several machines, such as an excavator with its bucket and its rock claw. *Items (N)* lists them. Click an item to edit it. Export writes every item and one `mod.toml` that lists them.
 

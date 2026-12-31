@@ -103,4 +103,4 @@ A mod can list mods it depends on with `[[requires]]` in `mod.toml` ([Game rules
 
 ## Pictures
 
-The game photographs each item itself: alone on flat sand at noon, from the front left, the same view for every mod. The station card shows that picture, and the Workshop thumbnail is the picture of the **first** `[[item]]` in `mod.toml`, so list the machine you want shown first. The program writes the items in the order they were added (the first item of the project first) and cannot reorder them yet. A `.jpg` or other picture in the folder is ignored and never uploaded.
+The game photographs each item itself: alone on flat sand at noon, from the front left, the same view for every mod. The station card shows that picture, and the Workshop thumbnail is the picture of the **first** `[[item]]` in `mod.toml`, so list the machine you want shown first. In the program, move it to the top of **Mod Info → Items** with the arrows. A `.jpg` or other picture in the folder is ignored and never uploaded.

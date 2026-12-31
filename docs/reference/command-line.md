@@ -10,7 +10,7 @@ dt-studio far <mod folder>                     make each item's far copy (.coars
 dt-studio walk <mod folder> [--skip P] [--drawn B ...]   fit each item's walk surface
 dt-studio blender                              show the Blender that will be used
 dt-studio mcp                                  serve the checker and schema to AI agents (stdio)
-dt-studio repo [--listen ADDR] [--data DIR] [--seed DIR] serve the script-template repository
+dt-studio repo [--listen ADDR] [--data DIR] [--seed DIR] [--key-file FILE] serve the script-template repository
 ```
 
 ## dt-studio check
@@ -69,6 +69,8 @@ dt-studio repo [--listen 127.0.0.1:8787] [--data repo-data] [--seed FOLDER]
 ```
 
 Serves the script-template repository that the Scripts window's *Online* list reads ([Scripts](scripts.md#online-templates)).
+
+To let in only people who have a key, put it in the `DT_REPO_KEY` environment variable, or in a file named with `--key-file FILE` (8 to 200 letters, digits and `-_.~+/=`). Every request but the health check then needs it. The server speaks plain `http`; for use over the internet, put it behind a web server that adds `https`, since the program does not send a key over plain `http` to another machine.
 
 - `--listen` is the address (default `127.0.0.1:8787`). Use `0.0.0.0:8787` to be reachable from other machines.
 - `--data` is the folder that holds the templates (default `repo-data`).

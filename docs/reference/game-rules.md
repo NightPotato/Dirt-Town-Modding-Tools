@@ -56,7 +56,7 @@ min_version = 2
 
 A mod whose requirement is not met (the required mod missing, refused, switched off, or older than `min_version`) is refused with a line naming what is missing, and so is anything that requires *it*. Folder order does not matter. The Mods page lists a loaded mod's requirements under its id. On the Workshop, see [Mods that need other mods](../playing-and-sharing.md#mods-that-need-other-mods).
 
-> The program does not write `[[requires]]` yet. To use it, add the rows to the exported `mod.toml` by hand (and again after each export).
+The program edits these under **Mod Info → Needs these mods** ([Mod Info and Items](mod-info-and-items.md#needed-mods)).
 
 ## Signals and their order
 

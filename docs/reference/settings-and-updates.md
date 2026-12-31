@@ -9,6 +9,7 @@
 | **Blender** | The `blender` program. Leave it blank to let the program look for it (below). |
 | **The developers' mod tools folder** | The folder that holds `mod_build.py` (from the developers' mod zip). Leave it blank to let the program look for it. Optional: see [Export](export.md#mesh-packer). |
 | **Template repository → Address** | Where the Scripts window's *Online* list asks for templates. `http://127.0.0.1:8787` when blank. Run your own with [`dt-studio repo`](command-line.md#dt-studio-repo). |
+| **Template repository → Key** | For a repository that asks for one. It is sent only over `https://`, or to a repository on this machine, and is kept in the program's settings file. **Forget the key** removes it. |
 | **Look for a newer release when the program starts** | On by default |
 | **Leave "Left out of the model" out of the outliner** | Hides that Outliner section entirely |
 | **Undo steps** | How many edits Undo can step back through, 0 to 500. 50 when not set; 0 turns undo off. |
