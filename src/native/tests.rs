@@ -842,7 +842,7 @@ fn a_barrels_length_is_measured_off_the_model() {
     let sc = super::viewport::Scene::build_xf(&g.scene, &g.geom, 1, super::viewport::Xf::for_scene(&g.scene, &g.project));
     for c in g.rig["cylinder"].as_array().into_iter().flatten() {
         let want = c["barrel_length_m"].as_f64().unwrap() as f32;
-        let got = super::rigview::barrel_length(&sc.objects, c["barrel"].as_str().unwrap()).expect("measured");
+        let got = super::rigview::barrel_length(&sc.objects, c["barrel"].as_str().unwrap(), None).expect("measured");
         eprintln!("{}: file {want}, measured {got}", c["barrel"]);
         assert!((got - want).abs() < 0.25 * want.max(0.2), "{}: file {want}, measured {got}", c["barrel"]);
     }

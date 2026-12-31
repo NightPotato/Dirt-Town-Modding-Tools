@@ -14,7 +14,7 @@ enum Do { Set(usize, &'static str, String), Clear(usize, &'static str), Roll(usi
 
 /// What the Rig panel was asked this frame.
 enum RigDo { /// a new rig whose rows may name objects of the view (see `rigrams::adopt_objects`)
-    Objects(Value), Deselect, AddLoop, AddRows(Vec<(String, Value)>), Select(String, usize), Add(String), Remove(String, usize), Show(String, usize), Doc(Value), MakeParts }
+    Objects(Value), Deselect, AddLoop, AddRows(Vec<(String, Value)>), Select(String, usize), Add(String), Remove(String, usize), Show(String, usize), MakeParts }
 
 /// A row's name in the outline: the parts it draws, as short as says which row it is.
 pub fn row_label(table: &str, r: &Value) -> String {
@@ -250,7 +250,7 @@ impl App {
                             if single { d2[t.as_str()] = row_now; } else { d2[t.as_str()][*i] = row_now; }
                             let changed = picked | if single { forms::fields(ui, &lean, &mut d2[t.as_str()], &refs, &br, t, &format!("rigedit{}", t), t) } else { forms::row(ui, t, *i, &mut d2, &schema2, &refs, &br, "rigedit") };
                             ui.ctx().data_mut(|d| d.remove_temp::<String>(forms::root_id()));
-                            if changed { acts.push(RigDo::Doc(d2)); }
+                            if changed { acts.push(RigDo::Objects(d2)); }
                         }
                     }
                 });
@@ -316,7 +316,6 @@ impl App {
                     let pick: Vec<usize> = named_parts(spec, &row).iter().map(|n| objs_of.get(n).cloned().unwrap_or_else(|| n.clone())).filter_map(|n| self.scene.objects.iter().position(|o| o.name == n)).collect();
                     if pick.is_empty() { self.say("It names no part of the model yet.", true); } else { self.msel = pick.iter().copied().collect(); self.sel = pick.first().copied(); self.prop_row = None; }
                 }
-                RigDo::Doc(d) => d2 = d,
                 RigDo::Objects(d) => { d2 = d; adopt = true; }
                 RigDo::MakeParts => {
                     let mut p2 = proj.clone();
@@ -610,8 +609,8 @@ impl App {
                 ui.label(RichText::new(format!("Selected in the view: {}", name)).size(11.0).color(ACC));
                 for k in &part_keys {
                     if row[k.as_str()].as_str() != Some(name.as_str()) && ui.small_button(format!("use as {}", k)).clicked() {
-                        let pn = if self.project()["source"]["kind"] == "blend" { let origin = self.scene.objects[sel[0]].origin; let mut p2 = self.project().clone(); match rigrams::split_part(&mut p2, &name, origin) { Ok(n) => { if p2 != *self.project() { self.outl_cache = None; self.commit(p2); } n } Err(e) => { self.say(e, true); continue; } } } else { name.clone() };
-                        row[k.as_str()] = json!(pn);
+                        // a .blend object named here becomes a part of its own as the row is saved (`RigDo::Objects`)
+                        row[k.as_str()] = json!(name);
                         changed = true;
                     }
                 }
@@ -705,7 +704,11 @@ impl App {
         let mut changed = false;
         ui.horizontal_wrapped(|ui| {
             let barrel = row["barrel"].as_str().unwrap_or("").to_string();
-            let len = barrel_length(&self.scene.objects, &barrel);
+            // a .blend part has no turn yet: its barrel is measured along the line the row lays it on, from the base to the end
+            let proj = self.project();
+            let at = |k: &str| { let n = rigrams::object_of(proj, row[k].as_str().unwrap_or("")); self.scene.objects.iter().find(|o| o.name == n).map(|o| o.origin) };
+            let way = if proj["source"]["kind"] == "blend" { at("base").zip(at("end")).map(|(p, q)| [q[0] - p[0], q[1] - p[1], q[2] - p[2]]) } else { None };
+            let len = barrel_length(&self.scene.objects, &rigrams::object_of(proj, &barrel), way);
             let b = ui.add_enabled(len.is_some(), egui::Button::new(match len { Some(l) => format!("Barrel length from the model ({:.3} m)", l), None => "Barrel length from the model".into() }).small())
                 .on_hover_text("The barrel part's length along its own +z, the way it is laid").on_disabled_hover_text("Pick the barrel part first");
             if b.clicked() { if let Some(l) = len { row["barrel_length_m"] = json!((l as f64 * 1000.0).round() / 1000.0); changed = true; } }
@@ -740,9 +743,9 @@ mod problem_tests {
 
 /// How far a barrel reaches from its pin along its own +z, measured off the model: the barrel part and every part hanging under it (a barrel node often
 /// holds no triangles itself), each mesh's box corners taken along the barrel's way from its origin. None when nothing there has geometry.
-pub fn barrel_length(objs: &[super::viewport::Obj], barrel: &str) -> Option<f32> {
+pub fn barrel_length(objs: &[super::viewport::Obj], barrel: &str, way: Option<[f32; 3]>) -> Option<f32> {
     let b = objs.iter().find(|o| o.name == barrel)?;
-    let way = { let a = b.aim; let l = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt(); if l < 1e-6 { return None; } [a[0] / l, a[1] / l, a[2] / l] };
+    let way = { let a = way.unwrap_or(b.aim); let l = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt(); if l < 1e-6 { return None; } [a[0] / l, a[1] / l, a[2] / l] };
     let under = |o: &super::viewport::Obj| { let mut p = Some(o.name.clone()); let mut n = 0; while let Some(x) = p { if x == barrel { return true; } p = objs.iter().find(|q| q.name == x).and_then(|q| q.parent.clone()); n += 1; if n > 64 { break; } } false };
     let mut best: Option<f32> = None;
     for o in objs.iter().filter(|o| o.count > 0 && under(o)) {

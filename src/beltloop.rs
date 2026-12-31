@@ -201,9 +201,8 @@ pub fn points_round_supports(supports: &[(f32, f32, f32, String)]) -> Vec<[f32; 
     let mut clean: Vec<[f32; 2]> = vec![];
     for p in out { if clean.last().map_or(true, |q: &[f32; 2]| (q[0] - p[0]).hypot(q[1] - p[1]) > 1e-3) { clean.push(p); } }
     if clean.len() > 1 && (clean[0][0] - clean[clean.len() - 1][0]).hypot(clean[0][1] - clean[clean.len() - 1][1]) < 1e-3 { clean.pop(); }
-    let mut pts: Vec<[f32; 2]> = clean.iter().map(|p| [(m(p[0]) * 1e5).round() / 1e5, (p[1] * 1e5).round() / 1e5]).collect();
-    if flip { pts.reverse(); pts.rotate_right(1); }
-    pts
+    // (the mirror undone keeps the order: the belt still runs along the top to the head)
+    clean.iter().map(|p| [(m(p[0]) * 1e5).round() / 1e5, (p[1] * 1e5).round() / 1e5]).collect()
 }
 
 #[cfg(test)]
@@ -227,4 +226,32 @@ mod round_tests {
         assert_eq!(area(&got).signum(), area(&file).signum());
         assert!((got[0][0] - file[0][0]).abs() < 0.05 && (got[0][1] - file[0][1]).abs() < 0.02, "starts on the tail's top: {:?} vs {:?}", got[0], file[0]);
     }
+}
+
+#[cfg(test)]
+mod shape_tests {
+    use super::*;
+    fn s(z: f32, y: f32, r: f32, k: &str) -> (f32, f32, f32, String) { (z, y, r, k.to_string()) }
+    fn length(p: &[[f32; 2]]) -> f32 { (0..p.len()).map(|i| { let (a, b) = (p[i], p[(i + 1) % p.len()]); (b[0] - a[0]).hypot(b[1] - a[1]) }).sum() }
+    /// Two pulleys, 4 m apart: two straight runs and a whole turn round, whichever way the head lies.
+    #[test] fn two_pulleys_make_a_stadium_either_way_round() {
+        for head in [4.0, -4.0] {
+            let p = points_round_supports(&[s(0.0, 1.0, 0.2, "plain"), s(head, 1.0, 0.2, "drive")]);
+            assert!((length(&p) - (8.0 + std::f32::consts::TAU * 0.2)).abs() < 0.02, "{}: {}", head, length(&p));
+            assert!((p[0][0]).abs() < 1e-3 && (p[0][1] - 1.2).abs() < 1e-3, "starts on top of the tail: {:?}", p[0]);
+            // the top run goes to the head
+            assert!((p[1][0] - head).abs() < 1e-3 && (p[1][1] - 1.2).abs() < 1e-3, "{}: {:?}", head, &p[..3]);
+        }
+    }
+    /// A flat conveyor on idlers and return rollers, unlike pulleys, and its mirror image: every point clears every roller, the one the mirror of the other.
+    #[test] fn a_flat_conveyor_and_its_mirror_clear_their_rollers() {
+        let make = |f: f32| vec![s(0.0, 1.0, 0.15, "plain"), s(f * 5.0, 1.05, 0.25, "drive"), s(f * 1.5, 1.05, 0.06, "idler"), s(f * 3.0, 1.09, 0.06, "idler"), s(f * 2.5, 0.72, 0.05, "return"), s(f * 4.4, 0.85, 0.05, "bend")];
+        let (a, b) = (points_round_supports(&make(1.0)), points_round_supports(&make(-1.0)));
+        for (pts, f) in [(&a, 1.0), (&b, -1.0)] {
+            for r in make(f) { for q in pts.iter() { assert!((q[0] - r.0).hypot(q[1] - r.1) > r.2 - 2e-3, "{:?} cuts into {:?}", q, r); } }
+            assert!(length(pts) > 10.0 && length(pts) < 12.0, "{}", length(pts));
+        }
+        assert!((length(&a) - length(&b)).abs() < 1e-3);
+    }
+    #[test] fn a_loop_needs_its_two_pulleys() { assert!(points_round_supports(&[s(0.0, 1.0, 0.2, "plain"), s(1.0, 1.0, 0.1, "idler")]).is_empty()); }
 }
