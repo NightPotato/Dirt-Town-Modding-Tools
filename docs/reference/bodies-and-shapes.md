@@ -33,7 +33,7 @@ At the bottom of a body's form, under **Shape tools**:
 |---|---|
 | **Add a box by clicking** | Click the model: a small box is added to the body at that point, ready to move and size |
 | **Fit boxes** | Replaces all of the body's shapes with boxes fitted to the parts that ride it. Choose how many (1 to 12, three by default) and the axis the piece bends about (x for an arm seen from the side). Works at the rest pose only. |
-| **Duplicate** / **Remove** | Act on the selected shape. A body must keep at least one shape. The game allows 64 boxes a body (its own and its posed parts' together), but in 0.4.0 these tools stop at 32: see Common issues. |
+| **Duplicate** / **Remove** | Act on the selected shape. A body must keep at least one shape. The game allows 64 boxes a body (its own and its posed parts' together). |
 | **Shape ← selected parts** | Sets the selected shape to the box round the selected parts |
 
 Pick a shape by clicking its row in the Outliner, or its edge in the view while the body is selected.
@@ -93,7 +93,7 @@ The checker applies the developers' rules for bodies and shapes (for example at 
 | *hull cannot be set on a body that cuts, bears, or never touches the ground* | `hull` on the wrong body. | Move `hull` to the body that rides on the ground. |
 | *body '…': its shapes must agree on ground contact* | Some boxes touch the ground and some are marked not to. | Make them all agree (unless the body cuts). |
 | *N boxes on body '…': at most 64* | Too many boxes, counting the body's posed parts. | Merge boxes; refit with fewer. |
-| **Duplicate** or **Fit boxes** refuses past 32 boxes | Known issue in 0.4.0: these tools still use the older limit of 32. The game and the checker allow 64. | Type extra boxes into the body's `shape` list, or merge boxes. |
+| **Duplicate** or **Fit boxes** refuses more boxes | A body holds at most 64 shapes. | Merge or remove some. |
 | `Delete` will not remove a box | It is the body's cut face or load box. | Remove the `cut` key or the container instead. |
 | A box cannot be dragged | Simulate is on, or the pick mode excludes shapes. | Turn Simulate off; set **Pick: Shapes** or **Everything**. |
 | Renaming a body broke a script | A script that names the body some way other than in a quoted call was not updated. | Search the script for the old name ([Renaming](#renaming)). |

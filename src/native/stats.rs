@@ -57,7 +57,7 @@ pub fn groups(item: &Value, mesh: &Value, objects: usize, sound_bytes: Option<u6
     let shapes: usize = bodies.iter().map(|b| b["shape"].as_array().map_or(0, |a| a.len())).sum();
     let most = bodies.iter().map(|b| b["shape"].as_array().map_or(0, |a| a.len())).max().unwrap_or(0);
     let machine = vec![
-        row("Bodies", bodies.len()), row("Collision shapes", shapes), limited("Most shapes on one body", most, most as f64, 32.0, "32"),
+        row("Bodies", bodies.len()), row("Collision shapes", shapes), limited("Most shapes on one body", most, most as f64, 64.0, "64"),
         row("Total mass", format!("{} kg", thousands(total.round() as u64))),
         row("Heaviest body", heavy.map_or("—".to_string(), |b| format!("{} {} kg", b["name"].as_str().unwrap_or(""), thousands(mass(b).round() as u64)))),
         row("Joints", n("joint")), row("Rams", n("ram")), row("Pumps", n("pump")), row("Engines", n("engine")), row("Seats", n("seat")),

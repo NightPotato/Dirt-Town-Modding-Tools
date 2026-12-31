@@ -591,14 +591,14 @@ pub fn remove_many(item: &mut Value, list: &[(usize, usize)]) -> Result<usize, S
     Ok(n)
 }
 
-/// Copy several shapes (each moved 0.2 m along x, next to the original); returns where the copies stand. A body holds at most 32.
+/// Copy several shapes (each moved 0.2 m along x, next to the original); returns where the copies stand. A body holds at most 64.
 pub fn duplicate_many(item: &mut Value, list: &[(usize, usize)]) -> Result<Vec<(usize, usize)>, String> {
     let mut order: Vec<(usize, usize)> = list.iter().copied().filter(|&(_, si)| si < CUT).collect();
     order.sort_unstable_by(|a, b| b.cmp(a));
     let mut made = vec![];
     for (b, si) in order {
         let len = item["body"][b]["shape"].as_array().map_or(0, |a| a.len());
-        if len >= 32 { return Err("A body holds at most 32 shapes.".into()); }
+        if len >= 64 { return Err("A body holds at most 64 shapes.".into()); }
         let Some(mut c) = item["body"][b]["shape"].get(si).cloned() else { continue };
         if let Some(at) = v3(&c["at"]) { c["at"] = json!([round3(at[0] + 0.2, None), at[1], at[2]]); }
         item["body"][b]["shape"].as_array_mut().unwrap().insert(si + 1, c);

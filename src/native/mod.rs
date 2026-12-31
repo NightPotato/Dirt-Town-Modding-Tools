@@ -1847,7 +1847,7 @@ impl App {
         if req.key == "+shape" {
             let b: usize = req.row.trim_start_matches("body/").parse().unwrap_or(usize::MAX);
             let n = proj["item"]["body"][b]["shape"].as_array().map_or(0, |a| a.len());
-            if n >= 32 { self.say("A body holds at most 32 shapes.", true); return; }
+            if n >= 64 { self.say("A body holds at most 64 shapes.", true); return; }
             if !proj["item"]["body"][b]["shape"].is_array() { self.say("That body is gone.", true); return; }
             proj["item"]["body"][b]["shape"].as_array_mut().unwrap().push(json!({"box": [0.25, 0.25, 0.25], "at": [r3(pt[0]), r3(pt[1]), r3(pt[2])]}));
             self.commit(proj);

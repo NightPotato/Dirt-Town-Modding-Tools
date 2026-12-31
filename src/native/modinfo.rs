@@ -396,7 +396,7 @@ impl App {
             else { ui.label(RichText::new(format!("After conversion the checker still finds {} problem{}:", errs.len(), if errs.len() == 1 { "" } else { "s" })).color(WARN)); for f in errs.iter().take(8) { ui.label(RichText::new(format!("{}: {}", f["where"].as_str().unwrap_or(""), f["msg"].as_str().unwrap_or(""))).size(11.0).color(ERR)); } }
             ui.add_space(4.0);
             egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
-                for (st, title) in [("dropped", "Not converted"), ("approximated", "Approximated"), ("converted", "Converted")] {
+                for (st, title) in [("dropped", "Not converted"), ("approximated", "Approximated"), ("changed", "Changed"), ("added", "Added"), ("converted", "Converted")] {
                     let es: Vec<&Value> = cv["entries"].as_array().unwrap().iter().filter(|e| e["status"] == st).collect();
                     if es.is_empty() { continue; }
                     let n: u64 = es.iter().map(|e| e["count"].as_u64().unwrap_or(1)).sum();

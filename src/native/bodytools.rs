@@ -114,7 +114,7 @@ impl App {
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Duplicate").clicked() {
                         let n_shapes = p2["item"]["body"][b]["shape"].as_array().map_or(0, |a| a.len());
-                        if n_shapes >= 32 { say = Some(("A body holds at most 32 shapes.".into(), true)); }
+                        if n_shapes >= 64 { say = Some(("A body holds at most 64 shapes.".into(), true)); }
                         else if let Some(mut c) = p2["item"]["body"][b]["shape"].get(si).cloned() {
                             if let Some(at) = c["at"].as_array().filter(|a| a.len() == 3) { c["at"] = json!([r3(at[0].as_f64().unwrap_or(0.0) as f32 + 0.2), at[1], at[2]]); }
                             p2["item"]["body"][b]["shape"].as_array_mut().unwrap().insert(si + 1, c);

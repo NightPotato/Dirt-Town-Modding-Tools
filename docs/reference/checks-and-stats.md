@@ -39,7 +39,7 @@ The **Stats** tab (left panel) shows how big the mod is against the game's limit
 | Group | Rows |
 |---|---|
 | **Model** | For a built mod (from its `.mesh`): mesh file (16 MB), parts (1024), primitives (2048), triangles, vertices, paint areas (32). For a `.blend` project, which has no packed mesh yet: model parts and paint areas (32). |
-| **Machine** | Bodies, collision shapes, most shapes on one body (the bar is measured against 32 in 0.4.0; the game allows 64), total mass, heaviest body, joints, rams, pumps, engines, seats, controls, track pairs, axles |
+| **Machine** | Bodies, collision shapes, most shapes on one body (of the 64 the game allows), total mass, heaviest body, joints, rams, pumps, engines, seats, controls, track pairs, axles |
 | **Sound** | Sound files, sound size (16 MB) |
 | **Checks** | Errors, warnings |
 
@@ -66,5 +66,4 @@ The log keeps the last 5000 lines and is also printed to the terminal. A crash i
 | All checks pass but the game refuses the mod | The game has rules the README does not state, and reports one problem per launch. | Read the line the game's Mods page and log name, fix it, export again. |
 | A finding does not jump anywhere useful | Its table is in a tab the jump cannot tell (a mod-level finding). | Read its `[where]` and open that table by hand. |
 | The Stats tab shows no mesh size for a `.blend` | A `.blend` project has no packed mesh until export. | Export once; the log shows the mesh size. |
-| The *Most shapes on one body* bar is red at 33 to 64 | Known issue in 0.4.0: the bar uses the older limit of 32; the game allows 64. | Trust the checker, which uses 64. |
 | The console is empty after a crash | The log lives in memory. | The terminal shows the same lines; run from a terminal, or **Save** often while reproducing a bug. `DT_LOG=debug` keeps more. |

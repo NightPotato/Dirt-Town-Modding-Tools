@@ -149,7 +149,7 @@ Picking an object in a row (a list, **← selected** or **use as …**) does ste
 
 A part made of several Blender objects is drawn whole: the rig places one of its objects, and the rest of the part moves with it.
 
-The game lays a ram along its parts' own +z. A `.blend` part has no turn of its own, so **export turns a ram's barrel and rod** (and a cylinder's, a telescope's stages, a driveshaft's middle) along their line and turns their meshes back: at rest they stand as you modelled them, and they swing right in the game. Lamps and hose fittings on them follow. Mods exported from a `.blend` with version 0.4.0 or older should be exported again.
+The game lays a ram along its parts' own +z. A `.blend` part has no turn of its own, so **export turns a ram's barrel and rod** (and a cylinder's, a telescope's stages, a driveshaft's middle) along their line and turns their meshes back: at rest they stand as you modelled them, and they swing right in the game. Lamps and hose fittings on them follow.
 
 ## The rig file's tables
 

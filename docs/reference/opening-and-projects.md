@@ -49,8 +49,6 @@ A mod written for the old **format 1** is converted to format 2 as it is read. N
 
 The report also says whether the checker finds problems with the result.
 
-> **Known issue (0.4.0):** the dialog shows only the *Not converted* (dropped) and *Converted* groups. Entries with the status *added* or *changed* are left out of the dialog. **Copy the report** copies every entry with its status, so use it to see them all.
-
 Of the developers' seven format 1 examples, the skid pallet, skid steer, tip and flat trailers, backhoe and snow blower convert into mods the format 2 checker accepts. Passing the checker is not the same as keeping what the machine was: a trailer's mounts cannot be converted, so the result no longer attaches to anything, and the report says so. The helicopter does not pass and needs rebuilding by hand.
 
 An item written with the older `[drawbar]` table is rewritten as a `[tow_eye]` in the same way ([Drive, wheels and towing](drive-and-towing.md#coupling-towing-and-carrying)).
@@ -81,7 +79,6 @@ The header shows a dot while the project has unsaved changes. **Quit does not as
 | Opening a `.blend` takes a long time | Blender reads every object in the background. | Wait; a big file takes a minute. Hidden objects that you do not need can be deleted in Blender. |
 | A `.zip` is refused | Paths that escape the folder, or more than 512 MB unpacked. | Unpack it yourself and open the folder. |
 | A loader package opens the wrong `mod.toml` | Rare: the inner mod could not be found. | Open the inner `official/<id>/` folder directly. |
-| A format 1 mod's report has fewer entries than expected | Known issue in 0.4.0: the dialog leaves out *added* and *changed* entries. | **Copy the report** has every entry. |
 | A converted trailer no longer attaches | Format 2 has no mounts. | Rebuild the coupling with a `[tow_eye]` and the carrier's `[[hitch]]`. |
 | Unsaved work was lost | **Quit** and the window's close button do not ask. | Save often (`Ctrl+S`). |
 | Undo history vanished | Switching project tabs starts the history again. | Finish an edit before switching. |
